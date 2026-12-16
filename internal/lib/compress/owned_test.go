@@ -35,7 +35,7 @@ func TestOwnedResults(t *testing.T) {
 			label := fmt.Sprintf("%s %q", algo, in)
 			ownedtest.Check(t, "pack "+label, ownedtest.Func(t, packFn, a, raw), a, raw)
 			ownedtest.Check(t, "unpack "+label, ownedtest.Func(t, unpackFn, a, packed), a, packed)
-			ownedtest.Check(t, "unpackWith "+label, ownedtest.Func(t, unpackWithFn, a, packed, opts), a, packed, opts)
+			ownedtest.Check(t, "unpack opts "+label, ownedtest.Func(t, unpackFn, a, packed, opts), a, packed, opts)
 			if algo == "lzw" {
 				continue // no streaming form
 			}

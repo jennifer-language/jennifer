@@ -54,7 +54,7 @@ func Install(in runtime.Registry) {
 		{Name: "lastId", Type: types.PrimitiveType(types.TypeInt)},
 	})
 
-	// sql.openWith's options: allowInsecure accepts a DSN that weakens TLS;
+	// sql.open's options: allowInsecure accepts a DSN that weakens TLS;
 	// queryTimeoutMs is the connection's client query deadline (0 = the
 	// default, 30 s; the largest int = none).
 	in.RegisterNamespacedStruct(LibraryName, "Options", []types.Field{

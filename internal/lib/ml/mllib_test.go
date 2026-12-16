@@ -111,7 +111,7 @@ func TestClassifiers(t *testing.T) {
 		{"kNN", ok(t, kNNFn, X, y, iv(3))},
 		{"naiveBayes", ok(t, naiveBayesFn, X, y)},
 		{"decisionTree", ok(t, decisionTreeFn, X, y)},
-		{"randomForest", ok(t, randomForestWithFn, X, y, forestOpt(15, 0))},
+		{"randomForest", ok(t, randomForestFn, X, y, forestOpt(15, 0))},
 		{"logistic", ok(t, logisticRegressionFn, X, y)},
 	} {
 		got := fvals(ok(t, predictFn, tc.model, test))
@@ -319,15 +319,15 @@ func TestIntrospectionAndExtras(t *testing.T) {
 func TestResourceCaps(t *testing.T) {
 	X := mat([]float64{1}, []float64{2}, []float64{3}, []float64{4})
 	y := vec(0, 1, 0, 1)
-	fails(t, decisionTreeWithFn, X, y, treeOpt(1000000))                  // maxDepth > 64 (recursion depth)
-	fails(t, randomForestWithFn, X, y, forestOpt(1000000, 0))             // nTrees > 1000 (OOM)
-	fails(t, kMeansWithFn, X, iv(2), kMeansOpt(100000000))                // maxIter > 10000 (hang)
-	fails(t, logisticRegressionWithFn, X, y, logisticOpt(0.1, 999999999)) // epochs (hang)
-	fails(t, kFoldFn, iv(1000000), iv(1000000))                           // nSamples*k amplification (OOM)
+	fails(t, decisionTreeFn, X, y, treeOpt(1000000))                  // maxDepth > 64 (recursion depth)
+	fails(t, randomForestFn, X, y, forestOpt(1000000, 0))             // nTrees > 1000 (OOM)
+	fails(t, kMeansFn, X, iv(2), kMeansOpt(100000000))                // maxIter > 10000 (hang)
+	fails(t, logisticRegressionFn, X, y, logisticOpt(0.1, 999999999)) // epochs (hang)
+	fails(t, kFoldFn, iv(1000000), iv(1000000))                       // nSamples*k amplification (OOM)
 	// The generous ceilings still admit any realistic setting.
-	ok(t, decisionTreeWithFn, X, y, treeOpt(64))
-	ok(t, randomForestWithFn, X, y, forestOpt(1000, 0))
-	ok(t, kMeansWithFn, X, iv(2), kMeansOpt(10000))
+	ok(t, decisionTreeFn, X, y, treeOpt(64))
+	ok(t, randomForestFn, X, y, forestOpt(1000, 0))
+	ok(t, kMeansFn, X, iv(2), kMeansOpt(10000))
 	ok(t, kFoldFn, iv(10000), iv(10))
 
 	// polynomialFeatures must not leak a non-finite product (overflow guard).
@@ -463,8 +463,10 @@ func TestStandardScalerConstantColumn(t *testing.T) {
 	}
 }
 
-// TestChainedArgumentsRefused: the fit functions' trailing hyper-parameter
-// arguments are refused, naming the options form that replaces them.
+// TestChainedArgumentsRefused: the fit functions' removed trailing
+// hyper-parameter arguments are refused: a third argument must be the
+// options struct (named, with the plain function's name), and four or more
+// arguments are an arity error.
 func TestChainedArgumentsRefused(t *testing.T) {
 	X := mat([]float64{1, 1}, []float64{1, 2}, []float64{2, 2}, []float64{8, 8}, []float64{8, 9}, []float64{9, 9})
 	y := vec(0, 0, 0, 1, 1, 1)
@@ -473,25 +475,22 @@ func TestChainedArgumentsRefused(t *testing.T) {
 		args []runtime.Value
 		want string
 	}{
-		{logisticRegressionFn, []runtime.Value{X, y, runtime.FloatVal(0.1)}, "ml.logisticRegressionWith(X, y, ml.LogisticOptions{"},
-		{logisticRegressionFn, []runtime.Value{X, y, runtime.FloatVal(0.1), iv(100)}, "ml.logisticRegressionWith(X, y, ml.LogisticOptions{"},
-		{kMeansFn, []runtime.Value{X, iv(2), iv(100)}, "ml.kMeansWith(X, k, ml.KMeansOptions{"},
-		{decisionTreeFn, []runtime.Value{X, y, iv(4)}, "ml.decisionTreeWith(X, y, ml.TreeOptions{"},
-		{decisionTreeRegressorFn, []runtime.Value{X, y, iv(4)}, "ml.decisionTreeRegressorWith(X, y, ml.TreeOptions{"},
-		{randomForestFn, []runtime.Value{X, y, iv(5)}, "ml.randomForestWith(X, y, ml.ForestOptions{"},
-		{randomForestFn, []runtime.Value{X, y, iv(5), iv(4)}, "ml.randomForestWith(X, y, ml.ForestOptions{"},
-		{randomForestRegressorFn, []runtime.Value{X, y, iv(5), iv(4)}, "ml.randomForestRegressorWith(X, y, ml.ForestOptions{"},
+		{logisticRegressionFn, []runtime.Value{X, y, runtime.FloatVal(0.1)}, "ml.logisticRegression: argument 3 must be an ml.LogisticOptions, got float"},
+		{logisticRegressionFn, []runtime.Value{X, y, runtime.FloatVal(0.1), iv(100)}, "ml.logisticRegression expects 2 or 3 arguments (X, y, ml.LogisticOptions?), got 4"},
+		{kMeansFn, []runtime.Value{X, iv(2), iv(100)}, "ml.kMeans: argument 3 must be an ml.KMeansOptions, got int"},
+		{decisionTreeFn, []runtime.Value{X, y, iv(4)}, "ml.decisionTree: argument 3 must be an ml.TreeOptions, got int"},
+		{decisionTreeRegressorFn, []runtime.Value{X, y, iv(4)}, "ml.decisionTreeRegressor: argument 3 must be an ml.TreeOptions, got int"},
+		{randomForestFn, []runtime.Value{X, y, iv(5)}, "ml.randomForest: argument 3 must be an ml.ForestOptions, got int"},
+		{randomForestFn, []runtime.Value{X, y, iv(5), iv(4)}, "ml.randomForest expects 2 or 3 arguments (X, y, ml.ForestOptions?), got 4"},
+		{randomForestRegressorFn, []runtime.Value{X, y, iv(5), iv(4)}, "ml.randomForestRegressor expects 2 or 3 arguments"},
+		{kMeansFn, []runtime.Value{X}, "ml.kMeans expects 2 or 3 arguments"},
 	} {
 		_, err := tc.fn(runtime.BuiltinCtx{}, tc.args)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%d arguments: got %v, want an error naming %s", len(tc.args), err, tc.want)
 		}
-	}
-	// Too few or too many arguments keep the plain count error.
-	if _, err := kMeansFn(runtime.BuiltinCtx{}, []runtime.Value{X}); err == nil || strings.Contains(err.Error(), "With") {
-		t.Errorf("kMeans(X): %v", err)
-	}
-	if _, err := randomForestFn(runtime.BuiltinCtx{}, []runtime.Value{X, y, iv(5), iv(4), iv(1)}); err == nil || strings.Contains(err.Error(), "With") {
-		t.Errorf("randomForest with 5 arguments: %v", err)
+		if err != nil && strings.Contains(err.Error(), "With") {
+			t.Errorf("%d arguments: %v names a With form", len(tc.args), err)
+		}
 	}
 }

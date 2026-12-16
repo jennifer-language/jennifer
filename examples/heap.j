@@ -55,7 +55,7 @@ while (heap.size($todo) > 0) {
 io.printf("still queued: %d\n", heap.size($jobs));
 
 # Largest first: order "max".
-def scores as heap.Heap init heap.newWith(identity, heap.Options{order: "max"});
+def scores as heap.Heap init heap.new(identity, heap.Options{order: "max"});
 for (def s in [42, 7, 99, 13]) {
     $scores = heap.push($scores, $s);
 }

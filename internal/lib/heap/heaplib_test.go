@@ -122,7 +122,7 @@ for (def x in [2, 3, 1]) {
     $b = heap.push($b, $x);
 }
 def c as heap.Heap init heap.pop($a);
-def maxA as heap.Heap init heap.newWith(id, heap.Options{order: "max"});
+def maxA as heap.Heap init heap.new(id, heap.Options{order: "max"});
 def other as heap.Heap init heap.new(neg);
 io.printf("%t %t %t %t %t\n", $a == $b, $a == $c, $a == $a, heap.new(id) == $maxA, heap.new(id) == $other);
 `)
@@ -247,19 +247,19 @@ func TestMaxOrder(t *testing.T) {
 func word(s as string) as string {
     return $s;
 }
-def q as heap.Heap init heap.newWith(priorityOf, heap.Options{order: "max"});
+def q as heap.Heap init heap.new(priorityOf, heap.Options{order: "max"});
 $q = heap.push($q, Job{priority: 3, name: "c"});
 $q = heap.push($q, Job{priority: 5, name: "e1"});
 $q = heap.push($q, Job{priority: 1, name: "a"});
 $q = heap.push($q, Job{priority: 5, name: "e2"});
 drain($q);
-def w as heap.Heap init heap.newWith(word, heap.Options{order: "max"});
+def w as heap.Heap init heap.new(word, heap.Options{order: "max"});
 for (def s in ["fig", "pear", "apple"]) {
     $w = heap.push($w, $s);
 }
 io.printf("%s", heap.peek($w));
 for (def order in ["", "min"]) {
-    def m as heap.Heap init heap.newWith(word, heap.Options{order: $order});
+    def m as heap.Heap init heap.new(word, heap.Options{order: $order});
     for (def s in ["fig", "pear", "apple"]) {
         $m = heap.push($m, $s);
     }
@@ -299,6 +299,7 @@ def b as heap.Heap init heap.new(boom);
 try { $b = heap.push($b, 1); } catch (e) { show($e); }
 io.printf("%d\n", heap.size($b));
 try { heap.newWith(id, heap.Options{order: "desc"}); } catch (e) { show($e); }
+try { heap.new(id, heap.Options{order: "desc"}); } catch (e) { show($e); }
 `)
 	want := "runtime: heap.peek: the heap is empty\n" +
 		"runtime: heap.pop: the heap is empty\n" +
@@ -306,7 +307,8 @@ try { heap.newWith(id, heap.Options{order: "desc"}); } catch (e) { show($e); }
 		"runtime: heap.push: the key function must return int, float, string or bool, got list\n" +
 		"custom: no key\n" +
 		"0\n" +
-		"runtime: heap.newWith: order \"desc\" is not \"min\" or \"max\"\n"
+		"runtime: heap.newWith: order \"desc\" is not \"min\" or \"max\"\n" +
+		"runtime: heap.new: order \"desc\" is not \"min\" or \"max\"\n"
 	expect(t, got, want)
 }
 
@@ -365,6 +367,40 @@ func TestArguments(t *testing.T) {
 	}
 	if _, err := newWithFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(1), runtime.IntVal(2)}); err == nil || !strings.Contains(err.Error(), "must be a func") {
 		t.Errorf("newWith with an int: %v", err)
+	}
+}
+
+// TestNewOptionalOptions: heap.new takes its heap.Options as an optional
+// last argument; empty options are the plain min-heap, a wrong-type options
+// argument and a third argument are refused naming heap.new, and newWith is
+// the same call under its own name.
+func TestNewOptionalOptions(t *testing.T) {
+	got := run(t, `
+use io;
+use heap;
+func id(x as int) as int {
+    return $x;
+}
+def plain as heap.Heap init heap.new(id);
+def empty as heap.Heap init heap.new(id, heap.Options{});
+def maxQ as heap.Heap init heap.new(id, heap.Options{order: "max"});
+def alias as heap.Heap init heap.newWith(id, heap.Options{order: "max"});
+for (def x in [3, 1, 2]) {
+    $plain = heap.push($plain, $x);
+    $empty = heap.push($empty, $x);
+    $maxQ = heap.push($maxQ, $x);
+    $alias = heap.push($alias, $x);
+}
+io.printf("%d %d %d %d %t\n", heap.peek($plain), heap.peek($empty), heap.peek($maxQ), heap.peek($alias), $plain == $empty);
+`)
+	expect(t, got, "1 1 3 3 true\n")
+	key := runtime.Value{Kind: runtime.KindFunc}
+	if _, err := newFn(runtime.BuiltinCtx{}, []runtime.Value{key, runtime.StringVal("max")}); err == nil || !strings.Contains(err.Error(), "heap.new: options must be a heap.Options, got string") {
+		t.Errorf("new with a string option: %v", err)
+	}
+	opts := runtime.NamespacedStructVal(LibraryName, "Options", nil)
+	if _, err := newFn(runtime.BuiltinCtx{}, []runtime.Value{key, opts, opts}); err == nil || !strings.Contains(err.Error(), "heap.new expects 1 or 2 arguments") {
+		t.Errorf("new with three arguments: %v", err)
 	}
 }
 

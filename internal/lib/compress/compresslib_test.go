@@ -30,12 +30,12 @@ func packOpts(level string) runtime.Value {
 	})
 }
 
-// packAt calls compress.packWith at level.
+// packAt calls compress.pack at level.
 func packAt(t *testing.T, algo, data, level string) runtime.Value {
 	t.Helper()
-	v, err := packWithFn(runtime.BuiltinCtx{}, []runtime.Value{str(algo), b(data), packOpts(level)})
+	v, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str(algo), b(data), packOpts(level)})
 	if err != nil {
-		t.Fatalf("packWith(%s, %q, %s): %v", algo, data, level, err)
+		t.Fatalf("pack(%s, %q, %s): %v", algo, data, level, err)
 	}
 	return v
 }
@@ -135,7 +135,7 @@ func TestLevels(t *testing.T) {
 	if len(best.Bytes()) > len(fast.Bytes()) {
 		t.Errorf("best (%d) should not exceed fast (%d)", len(best.Bytes()), len(fast.Bytes()))
 	}
-	if _, err := packWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("gzip"), b(data), packOpts("turbo")}); err == nil {
+	if _, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str("gzip"), b(data), packOpts("turbo")}); err == nil {
 		t.Error("expected an error for an unknown level")
 	}
 }
@@ -223,18 +223,18 @@ func TestErrors(t *testing.T) {
 	}
 }
 
-// unpackWith's maxBytes stops decompression one byte past the cap and raises
+// unpack's maxBytes stops decompression one byte past the cap and raises
 // a catchable Error{kind: "limit"} naming it; output that fits is returned
 // whole, and a bad maxBytes is an argument error.
 func TestUnpackMaxBytes(t *testing.T) {
 	data := strings.Repeat("a", 1000)
 	for _, algo := range []string{"gzip", "zlib", "deflate"} {
 		comp := pack(t, str(algo), b(data))
-		got, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str(algo), comp, unpackOpts(1000)})
+		got, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str(algo), comp, unpackOpts(1000)})
 		if err != nil || string(got.Bytes()) != data {
 			t.Errorf("%s: output at exactly maxBytes should be returned whole: %v", algo, err)
 		}
-		_, err = unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str(algo), comp, unpackOpts(999)})
+		_, err = unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str(algo), comp, unpackOpts(999)})
 		sig, ok := err.(*runtime.ErrorSignal)
 		if !ok {
 			t.Fatalf("%s: over the cap want *ErrorSignal, got %T %v", algo, err, err)
@@ -249,19 +249,63 @@ func TestUnpackMaxBytes(t *testing.T) {
 	comp := pack(t, str("zlib"), b(data))
 	bad := runtime.NamespacedStructVal(LibraryName, "UnpackOptions", []runtime.StructField{{Name: "maxBytes", Value: str("10")}})
 	for _, o := range []runtime.Value{unpackOpts(-1), bad} {
-		if _, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("zlib"), comp, o}); err == nil {
+		if _, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str("zlib"), comp, o}); err == nil {
 			t.Errorf("maxBytes %v should be rejected", o)
 		}
 	}
 }
 
-// The positional cap compress.unpack(algo, bytes, maxBytes) is refused,
-// naming compress.unpackWith.
-func TestUnpackPositionalCapRemoved(t *testing.T) {
-	comp := pack(t, str("zlib"), b("data"))
-	_, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str("zlib"), comp, runtime.IntVal(1000)})
-	if err == nil || !strings.Contains(err.Error(), "compress.unpackWith(algo, bytes, compress.UnpackOptions{maxBytes: n})") {
-		t.Errorf("unpack(algo, bytes, n): %v, want an error naming compress.unpackWith", err)
+// pack, unpack and stream take their options struct as an optional last
+// argument: empty options are the plain call, another type and one argument
+// more are refused naming the function; the xWith aliases behave the same.
+func TestOptionalOptions(t *testing.T) {
+	ctx := runtime.BuiltinCtx{}
+	must := func(v runtime.Value, err error) runtime.Value {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	data := b(strings.Repeat("abc", 100))
+	plain := must(packFn(ctx, []runtime.Value{str("gzip"), data}))
+	if got := must(packFn(ctx, []runtime.Value{str("gzip"), data, packOpts("")})); string(got.Bytes()) != string(plain.Bytes()) {
+		t.Error("pack with empty options differs from pack")
+	}
+	if got := must(packWithFn(ctx, []runtime.Value{str("gzip"), data, packOpts("best")})); string(got.Bytes()) != string(must(packFn(ctx, []runtime.Value{str("gzip"), data, packOpts("best")})).Bytes()) {
+		t.Error("packWith differs from pack with options")
+	}
+	empty := runtime.NamespacedStructVal(LibraryName, "UnpackOptions", nil)
+	if got := must(unpackFn(ctx, []runtime.Value{str("gzip"), plain, empty})); string(got.Bytes()) != string(data.Bytes()) {
+		t.Error("unpack with empty options differs from unpack")
+	}
+	if got := must(unpackWithFn(ctx, []runtime.Value{str("gzip"), plain, empty})); string(got.Bytes()) != string(data.Bytes()) {
+		t.Error("unpackWith differs from unpack")
+	}
+	for _, fn := range []runtime.Builtin{streamFn, streamWithFn} {
+		s := must(fn(ctx, []runtime.Value{str("deflate"), packOpts("fast")}))
+		if _, err := discardFn(ctx, []runtime.Value{s}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		fn   runtime.Builtin
+		args []runtime.Value
+		want string
+	}{
+		{packFn, []runtime.Value{str("gzip"), data, str("best")}, "compress.pack: options must be a compress.PackOptions"},
+		{unpackFn, []runtime.Value{str("zlib"), plain, runtime.IntVal(1000)}, "compress.unpack: options must be a compress.UnpackOptions"},
+		{streamFn, []runtime.Value{str("gzip"), str("fast")}, "compress.stream: options must be a compress.PackOptions"},
+		{packFn, []runtime.Value{str("gzip"), data, packOpts(""), str("x")}, "compress.pack expects 2 or 3 arguments"},
+		{unpackFn, []runtime.Value{str("gzip"), plain, empty, str("x")}, "compress.unpack expects 2 or 3 arguments"},
+		{streamFn, []runtime.Value{str("gzip"), packOpts(""), str("x")}, "compress.stream expects 1 or 2 arguments"},
+		{packFn, []runtime.Value{str("gzip"), data, packOpts("turbo")}, "compress.pack: unknown level"},
+		{packWithFn, []runtime.Value{str("gzip"), data, packOpts("turbo")}, "compress.packWith: unknown level"},
+		{streamWithFn, []runtime.Value{str("gzip"), str("fast")}, "compress.streamWith: options must be a compress.PackOptions"},
+	} {
+		if _, err := c.fn(ctx, c.args); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("got %v, want %q", err, c.want)
+		}
 	}
 }
 

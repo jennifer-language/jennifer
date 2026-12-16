@@ -409,24 +409,35 @@ func readOptions(fn string, v Value) (openOptions, error) {
 	return o, nil
 }
 
-// sql.open(driver, dsn) -> sql.Connection: sql.openWith with zero options.
+// sql.open(driver, dsn[, sql.Options]) -> sql.Connection; without options
+// the zero sql.Options.
 func openFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) != 2 {
-		return runtime.Null(), fmt.Errorf("sql.open expects 2 arguments (driver, dsn), got %d", len(args))
+	if len(args) != 2 && len(args) != 3 {
+		return runtime.Null(), fmt.Errorf("sql.open expects 2 or 3 arguments (driver, dsn, sql.Options), got %d", len(args))
 	}
-	return openConn(ctx, "sql.open", args, openOptions{})
+	return openAs(ctx, "sql.open", args)
 }
 
-// sql.openWith(driver, dsn, sql.Options) -> sql.Connection.
+// sql.openWith(driver, dsn, sql.Options) -> sql.Connection, the deprecated
+// alias of sql.open with the options.
 func openWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 3 {
 		return runtime.Null(), fmt.Errorf("sql.openWith expects 3 arguments (driver, dsn, sql.Options), got %d", len(args))
 	}
-	o, err := readOptions("sql.openWith", args[2])
-	if err != nil {
-		return runtime.Null(), err
+	return openAs(ctx, "sql.openWith", args)
+}
+
+// openAs is open named fn: args holds the driver, the DSN and, optionally, a
+// sql.Options.
+func openAs(ctx runtime.BuiltinCtx, fn string, args []Value) (Value, error) {
+	var o openOptions
+	if len(args) == 3 {
+		var err error
+		if o, err = readOptions(fn, args[2]); err != nil {
+			return runtime.Null(), err
+		}
 	}
-	return openConn(ctx, "sql.openWith", args, o)
+	return openConn(ctx, fn, args, o)
 }
 
 // openDB applies the TLS policy and builds the pool (no connection yet).

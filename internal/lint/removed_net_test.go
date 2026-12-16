@@ -24,10 +24,10 @@ func TestRemovedNetShapes(t *testing.T) {
 		want int
 		frag string
 	}{
-		{"connect with a timeout", "use net;\ndef c as net.Conn init net.connect(\"h:1\", 500);", 1, "`net.connect(addr, timeoutMs)` was removed in 0.29.0; use `net.connectWith(addr, net.ConnectOptions{timeoutMs: ...})`"},
-		{"aliased connect with a timeout", "use net as n;\ndef c as n.Conn init n.connect(\"h:1\", 500);", 1, "`n.connectWith("},
+		{"connect with a timeout", "use net;\ndef c as net.Conn init net.connect(\"h:1\", 500);", 1, "`net.connect(addr, timeoutMs)` was removed in 0.29.0; use `net.connect(addr, net.ConnectOptions{timeoutMs: ...})`"},
+		{"aliased connect with a timeout", "use net as n;\ndef c as n.Conn init n.connect(\"h:1\", 500);", 1, "use `n.connect(addr, n.ConnectOptions{"},
 		{"connect", "use net;\ndef c as net.Conn init net.connect(\"h:1\");", 0, ""},
-		{"connectWith", "use net;\ndef c as net.Conn init net.connectWith(\"h:1\", net.ConnectOptions{timeoutMs: 500, tls: true});", 0, ""},
+		{"connect options", "use net;\ndef c as net.Conn init net.connect(\"h:1\", net.ConnectOptions{timeoutMs: 500, tls: true});", 0, ""},
 		{"connectTLS with an int", "use net;\ndef c as net.Conn init net.connectTLS(\"h:1\", 500);", 1, "`net.connectTLS(..., timeoutMs)`"},
 		{"connectTLS with options", head + "def d as net.Conn init net.connectTLS(\"h:1\", $o);", 0, ""},
 		{"connectTLS with options and an int", head + "def d as net.Conn init net.connectTLS(\"h:1\", $o, 500);", 1, "`net.connectTLS(..., timeoutMs)`"},
@@ -35,14 +35,14 @@ func TestRemovedNetShapes(t *testing.T) {
 		{"startTLS with options", head + "net.startTLS($c, $o);", 0, ""},
 		{"startTLS with options and an int", head + "net.startTLS($c, $o, 500);", 1, "`net.startTLS(..., timeoutMs)`"},
 		{"startTLSWith", head + "net.startTLSWith($c, net.ConnectOptions{timeoutMs: 500});", 0, ""},
-		{"readAll with an idle timeout", head + "def b as bytes init net.readAll($c, 100, 500);", 1, "`net.setIdleTimeout(conn, ms)` before `net.readAllWith(conn, net.ReadOptions{maxBytes: ...})`"},
+		{"readAll with an idle timeout", head + "def b as bytes init net.readAll($c, 100, 500);", 1, "`net.setIdleTimeout(conn, ms)` before `net.readAll(conn, net.ReadOptions{maxBytes: ...})`"},
 		{"readAll with a cap", head + "def b as bytes init net.readAll($c, 100);", 1, "`net.readAll(conn, maxBytes)` was removed in 0.30.0"},
 		{"readAll", head + "def b as bytes init net.readAll($c);", 0, ""},
 		{"readN with an idle timeout", head + "def b as bytes init net.readN($c, 4, 500);", 1, "`net.readN(conn, n, idleTimeoutMs)`"},
 		{"readN", head + "def b as bytes init net.readN($c, 4);", 0, ""},
 		{"eof", head + "def e as bool init net.eof($c);", 1, "`net.eof` was removed in 0.29.0; use an empty `net.readBytes`"},
 		{"setIdleTimeout", head + "net.setIdleTimeout($c, 500);", 0, ""},
-		{"lookupWith", "use net;\ndef a as list of string init net.lookupWith(\"localhost\", net.LookupOptions{timeoutMs: 500});", 0, ""},
+		{"lookup options", "use net;\ndef a as list of string init net.lookup(\"localhost\", net.LookupOptions{timeoutMs: 500});", 0, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -322,15 +322,14 @@ const (
 	defaultEpochs       = 1000
 )
 
-// logisticRegressionFn fits with the default learning rate and epochs;
-// logisticRegressionWithFn takes them as options. The trailing (X, y, lr
-// [, epochs]) arguments are refused, naming the options form.
+// logisticRegressionFn fits with the default learning rate and epochs, or
+// with an ml.LogisticOptions as the optional third argument.
 func logisticRegressionFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	if len(args) == 3 || len(args) == 4 {
-		return runtime.Null(), fmt.Errorf("ml.logisticRegression expects 2 arguments (X, y), got %d; for a learning rate or epoch count, write ml.logisticRegressionWith(X, y, ml.LogisticOptions{learningRate: ..., epochs: ...})", len(args))
+	if len(args) == 3 {
+		return logisticRegressionOpts(ctx, "logisticRegression", args)
 	}
 	if len(args) != 2 {
-		return runtime.Null(), fmt.Errorf("ml.logisticRegression expects 2 arguments (X, y), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("ml.logisticRegression expects 2 or 3 arguments (X, y, ml.LogisticOptions?), got %d", len(args))
 	}
 	x, y, err := fitData("logisticRegression", args)
 	if err != nil {
@@ -342,10 +341,15 @@ func logisticRegressionFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime
 	return fitLogistic("logisticRegression", x, y, defaultLearningRate, defaultEpochs, ctx.Cancel)
 }
 
-// logisticRegressionWithFn implements
-// `ml.logisticRegressionWith(X, y, ml.LogisticOptions{learningRate, epochs})`.
+// logisticRegressionWithFn implements `ml.logisticRegressionWith`, the
+// deprecated alias of logisticRegression with options.
 func logisticRegressionWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	const name = "logisticRegressionWith"
+	return logisticRegressionOpts(ctx, "logisticRegressionWith", args)
+}
+
+// logisticRegressionOpts implements `ml.logisticRegression(X, y,
+// ml.LogisticOptions{learningRate, epochs})`; name names the call.
+func logisticRegressionOpts(ctx runtime.BuiltinCtx, name string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
 		return runtime.Null(), fmt.Errorf("ml.%s expects 3 arguments (X, y, ml.LogisticOptions), got %d", name, len(args))
 	}

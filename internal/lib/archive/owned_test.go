@@ -39,7 +39,7 @@ func TestOwnedResults(t *testing.T) {
 		packed := must(packFn(ctx, []runtime.Value{f, entries}))
 		ownedtest.Check(t, "pack "+format, ownedtest.Func(t, packFn, f, entries), f, entries)
 		ownedtest.Check(t, "unpack "+format, ownedtest.Func(t, unpackFn, f, packed), f, packed)
-		ownedtest.Check(t, "unpackWith "+format, ownedtest.Func(t, unpackWithFn, f, packed, opts), f, packed, opts)
+		ownedtest.Check(t, "unpack opts "+format, ownedtest.Func(t, unpackFn, f, packed, opts), f, packed, opts)
 	}
 	linked := runtime.BytesVal(tarWith(t, []member{
 		{tar.Header{Name: "real", Mode: 0o644, Typeflag: tar.TypeReg}, "payload"},

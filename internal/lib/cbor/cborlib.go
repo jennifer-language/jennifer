@@ -111,8 +111,11 @@ func throwShared(ctx runtime.BuiltinCtx, err error) error {
 
 func decodeFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "cbor.decode"
+	if len(args) == 2 {
+		return decodeOpts(ctx, fn, args)
+	}
 	if len(args) != 1 {
-		return runtime.Null(), fmt.Errorf("%s expects 1 argument (bytes), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 or 2 arguments (bytes, cbor.DecodeOptions?), got %d", fn, len(args))
 	}
 	if args[0].Kind != runtime.KindBytes {
 		return runtime.Null(), fmt.Errorf("%s: argument must be bytes, got %s", fn, args[0].Kind)
@@ -120,10 +123,15 @@ func decodeFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 	return decodeBytes(ctx, fn, args[0].Bytes(), defaultCaps())
 }
 
-// decodeWithFn is `cbor.decodeWith(bytes, cbor.DecodeOptions)`: decode under
-// lower caps than decode's.
+// decodeWithFn is `cbor.decodeWith`, the deprecated alias of decode with
+// options.
 func decodeWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	const fn = "cbor.decodeWith"
+	return decodeOpts(ctx, "cbor.decodeWith", args)
+}
+
+// decodeOpts is `cbor.decode(bytes, cbor.DecodeOptions)` (fn names the call):
+// decode under lower caps than decode's.
+func decodeOpts(ctx runtime.BuiltinCtx, fn string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (bytes, cbor.DecodeOptions), got %d", fn, len(args))
 	}

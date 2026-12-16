@@ -321,20 +321,26 @@ func TestDSNParseErrorsHideThePassword(t *testing.T) {
 	}
 }
 
-// TestOpenRefusesWeakTLS: sql.open refuses before it dials; openWith with
-// allowInsecure gets past the policy (and fails to connect to the closed
-// loopback port instead).
+// TestOpenRefusesWeakTLS: sql.open refuses before it dials, with or without
+// options (M32.13: the sql.Options is an optional third argument, which must
+// be a sql.Options; a fourth is refused).
 func TestOpenRefusesWeakTLS(t *testing.T) {
 	_, err := openFn(ctx(), []Value{sv("postgres"), sv("postgres://u:secret@db.invalid/app?sslmode=disable")})
 	if err == nil || errKind(err) != "runtime" || !strings.Contains(err.Error(), "sql.open: sslmode=disable") {
 		t.Errorf("open: %v", err)
 	}
-	_, err = openWithFn(ctx(), []Value{sv("mysql"), sv("u:secret@tcp(db.invalid:3306)/app?tls=false"), options(false, 0)})
-	if err == nil || !strings.Contains(err.Error(), "sql.openWith: tls=false") {
-		t.Errorf("openWith: %v", err)
+	_, err = openFn(ctx(), []Value{sv("mysql"), sv("u:secret@tcp(db.invalid:3306)/app?tls=false"), options(false, 0)})
+	if err == nil || !strings.Contains(err.Error(), "sql.open: tls=false") {
+		t.Errorf("open with options: %v", err)
 	}
-	if _, err := openWithFn(ctx(), []Value{sv("mysql"), sv("u:p@/db"), sv("x")}); err == nil || !strings.Contains(err.Error(), "sql.Options") {
-		t.Errorf("openWith with a string for options: %v", err)
+	if _, err := openFn(ctx(), []Value{sv("mysql"), sv("u:p@/db"), sv("x")}); err == nil || !strings.Contains(err.Error(), "sql.open: options must be a sql.Options, got string") {
+		t.Errorf("open with a string for options: %v", err)
+	}
+	if _, err := openFn(ctx(), []Value{sv("mysql"), sv("u:p@/db"), options(false, 0), options(false, 0)}); err == nil || !strings.Contains(err.Error(), "sql.open expects 2 or 3 arguments (driver, dsn, sql.Options), got 4") {
+		t.Errorf("open with 4 arguments: %v", err)
+	}
+	if _, err := openWithFn(ctx(), []Value{sv("mysql"), sv("u:p@/db")}); err == nil || !strings.Contains(err.Error(), "sql.openWith expects 3 arguments") {
+		t.Errorf("openWith with 2 arguments: %v", err)
 	}
 	if _, err := openFn(ctx(), []Value{sv("sqlite"), sv("x")}); err == nil || !strings.Contains(err.Error(), `use "mysql" or "postgres"`) {
 		t.Errorf("unknown driver: %v", err)
@@ -370,7 +376,7 @@ func TestTransportFailureIsNetError(t *testing.T) {
 		{"mysql", "u:s3cr3t@tcp(" + addr + ")/db"},
 		{"postgres", "postgres://u:s3cr3t@" + addr + "/db"},
 	} {
-		_, err := openWithFn(ctx(), []Value{sv(c.driver), sv(c.dsn), options(false, 5000)})
+		_, err := openFn(ctx(), []Value{sv(c.driver), sv(c.dsn), options(false, 5000)})
 		if errKind(err) != "net" {
 			t.Errorf("%s: %v, want kind net", c.driver, err)
 			continue
@@ -405,12 +411,12 @@ func TestQueryTimeoutRules(t *testing.T) {
 		{maxTimeoutMs + 1, maxTimeoutMs * int64(time.Millisecond), false},
 		{-1, 0, true},
 	} {
-		ns, err := resolveQueryTimeout("sql.openWith", c.ms)
+		ns, err := resolveQueryTimeout("sql.open", c.ms)
 		if (err != nil) != c.err || ns != c.ns {
 			t.Errorf("queryTimeoutMs %d: got %d %v", c.ms, ns, err)
 		}
 	}
-	if _, err := openWithFn(ctx(), []Value{sv("mysql"), sv("u:p@/db"), options(false, -5)}); err == nil ||
+	if _, err := openFn(ctx(), []Value{sv("mysql"), sv("u:p@/db"), options(false, -5)}); err == nil ||
 		errKind(err) != "runtime" || !strings.Contains(err.Error(), "queryTimeoutMs must be >= 0") {
 		t.Errorf("negative queryTimeoutMs: %v", err)
 	}

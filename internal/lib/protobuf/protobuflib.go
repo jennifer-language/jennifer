@@ -65,7 +65,7 @@ func Install(in runtime.Registry) {
 		{Name: "offset", Type: intType},
 	})
 
-	// decodeWith's options: maxFields lowers the field budget (0 keeps it).
+	// decode's options (and decodeWith's, its deprecated alias): maxFields lowers the field budget (0 keeps it).
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", []types.Field{
 		{Name: "maxFields", Type: intType},
 	})
@@ -271,8 +271,11 @@ func fresh(b []byte) []byte {
 
 func decodeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.decode"
-	if err := arity(fn, args, 1, "bytes"); err != nil {
-		return runtime.Null(), err
+	if len(args) == 2 {
+		return decodeOpts(ctx, fn, args)
+	}
+	if len(args) != 1 {
+		return runtime.Null(), fmt.Errorf("%s expects 1 or 2 arguments (bytes, protobuf.DecodeOptions?), got %d", fn, len(args))
 	}
 	b, err := takeBytes(fn, args, 0, "argument")
 	if err != nil {
@@ -281,10 +284,15 @@ func decodeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	return decodeFields(ctx, fn, b, maxFields)
 }
 
-// decodeWithFn is `protobuf.decodeWith(bytes, protobuf.DecodeOptions)`:
-// decode under a lower field budget than decode's.
+// decodeWithFn is `protobuf.decodeWith`, the deprecated alias of decode with
+// options.
 func decodeWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	const fn = "protobuf.decodeWith"
+	return decodeOpts(ctx, "protobuf.decodeWith", args)
+}
+
+// decodeOpts is `protobuf.decode(bytes, protobuf.DecodeOptions)` (fn names
+// the call): decode under a lower field budget than decode's.
+func decodeOpts(ctx runtime.BuiltinCtx, fn string, args []Value) (Value, error) {
 	if err := arity(fn, args, 2, "bytes, protobuf.DecodeOptions"); err != nil {
 		return runtime.Null(), err
 	}

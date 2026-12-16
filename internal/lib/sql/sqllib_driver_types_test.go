@@ -205,7 +205,7 @@ func TestOpenPingBoundedByQueryTimeout(t *testing.T) {
 	dsn := sv("u:p@tcp(" + ln.Addr().String() + ")/db")
 	opens := map[string]func() error{
 		"queryTimeoutMs": func() error {
-			_, err := openWithFn(ctx(), []Value{sv("mysql"), dsn, options(false, 200)})
+			_, err := openFn(ctx(), []Value{sv("mysql"), dsn, options(false, 200)})
 			return err
 		},
 	}

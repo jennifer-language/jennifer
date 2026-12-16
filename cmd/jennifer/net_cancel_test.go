@@ -114,7 +114,7 @@ func fetch(url as string) {
 }
 
 func readRaw(addr as string) {
-    def c as net.Conn init net.connectWith($addr, net.ConnectOptions{timeoutMs: 5000});
+    def c as net.Conn init net.connect($addr, net.ConnectOptions{timeoutMs: 5000});
     defer net.close($c);
     net.writeBytes($c, encoding.encode("utf-8", "GET /raw HTTP/1.1\r\n\r\n"));
     while (true) {

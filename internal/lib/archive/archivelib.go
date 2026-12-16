@@ -183,7 +183,7 @@ func Install(in runtime.Registry) {
 		{Name: "mtime", Type: types.PrimitiveType(types.TypeInt)},
 		{Name: "stored", Type: types.PrimitiveType(types.TypeBool)},
 	})
-	// Caps for unpackWith: a 0 field takes the default, a positive field sets
+	// Caps for unpack's options: a 0 field takes the default, a positive field sets
 	// it, math.MAX_INT disables it, a negative field throws. The zero value is
 	// all defaults, so a bare `archive.UnpackOptions{}` behaves like
 	// archive.unpack.
@@ -303,9 +303,14 @@ func packFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return runtime.BytesVal(out), nil
 }
 
+// unpackFn implements `archive.unpack(format, bytes[, archive.UnpackOptions])`:
+// under the default caps without options, with them as unpackOptsFn reads them.
 func unpackFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	if len(args) == 3 {
+		return unpackOptsFn(ctx, "archive.unpack", args)
+	}
 	if len(args) != 2 {
-		return runtime.Null(), fmt.Errorf("archive.unpack expects 2 arguments (format, bytes), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("archive.unpack expects 2 or 3 arguments (format, bytes[, archive.UnpackOptions]), got %d", len(args))
 	}
 	if args[0].Kind != runtime.KindString {
 		return runtime.Null(), fmt.Errorf("archive.unpack: format must be string, got %s", args[0].Kind)
@@ -317,26 +322,32 @@ func unpackFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 	return finishUnpack(ctx, "archive.unpack", entries, err)
 }
 
-// unpackWithFn is archive.unpack with caller-set caps: archive.unpackWith(format,
-// bytes, archive.UnpackOptions). A 0 option field takes the default cap;
-// math.MAX_INT disables that cap (for a trusted archive); a negative field
-// throws. Exceeding a cap raises Error{kind: "limit"}.
+// unpackWithFn implements `archive.unpackWith`, the deprecated alias of
+// archive.unpack with options (removed in 0.32.0).
 func unpackWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	return unpackOptsFn(ctx, "archive.unpackWith", args)
+}
+
+// unpackOptsFn is unpack with caller-set caps, errors naming fn. A 0 option
+// field takes the default cap; math.MAX_INT disables that cap (for a trusted
+// archive); a negative field throws. Exceeding a cap raises
+// Error{kind: "limit"}.
+func unpackOptsFn(ctx runtime.BuiltinCtx, fn string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
-		return runtime.Null(), fmt.Errorf("archive.unpackWith expects 3 arguments (format, bytes, archive.UnpackOptions), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 3 arguments (format, bytes, archive.UnpackOptions), got %d", fn, len(args))
 	}
 	if args[0].Kind != runtime.KindString {
-		return runtime.Null(), fmt.Errorf("archive.unpackWith: format must be string, got %s", args[0].Kind)
+		return runtime.Null(), fmt.Errorf("%s: format must be string, got %s", fn, args[0].Kind)
 	}
 	if args[1].Kind != runtime.KindBytes {
-		return runtime.Null(), fmt.Errorf("archive.unpackWith: second argument must be bytes, got %s", args[1].Kind)
+		return runtime.Null(), fmt.Errorf("%s: second argument must be bytes, got %s", fn, args[1].Kind)
 	}
-	caps, err := capsFromOptions(args[2])
+	caps, err := capsFromOptions(fn, args[2])
 	if err != nil {
 		return runtime.Null(), err
 	}
 	entries, derr := unpackBytes(args[1].Bytes(), args[0].Str(), caps)
-	return finishUnpack(ctx, "archive.unpackWith", entries, derr)
+	return finishUnpack(ctx, fn, entries, derr)
 }
 
 // unpackBytes decodes a bundle in the given format under the given caps. A
@@ -397,9 +408,9 @@ func finishUnpack(ctx runtime.BuiltinCtx, fnName string, entries []entry, err er
 // capsFromOptions reads an archive.UnpackOptions into unpackCaps: a 0 field takes
 // the default, math.MAX_INT is unlimited, another positive field is that cap, a
 // negative field is an error.
-func capsFromOptions(v runtime.Value) (unpackCaps, error) {
+func capsFromOptions(fn string, v runtime.Value) (unpackCaps, error) {
 	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "UnpackOptions" {
-		return unpackCaps{}, fmt.Errorf("archive.unpackWith: options must be an archive.UnpackOptions, got %s", v.Kind)
+		return unpackCaps{}, fmt.Errorf("%s: options must be an archive.UnpackOptions, got %s", fn, v.Kind)
 	}
 	def := defaultUnpackCaps()
 	caps := def
@@ -407,12 +418,12 @@ func capsFromOptions(v runtime.Value) (unpackCaps, error) {
 		var err error
 		switch f.Name {
 		case "maxTotalBytes":
-			caps.total, err = capFromOpt(f.Name, f.Value.Int(), def.total)
+			caps.total, err = capFromOpt(fn, f.Name, f.Value.Int(), def.total)
 		case "maxEntryBytes":
-			caps.entryBytes, err = capFromOpt(f.Name, f.Value.Int(), def.entryBytes)
+			caps.entryBytes, err = capFromOpt(fn, f.Name, f.Value.Int(), def.entryBytes)
 		case "maxEntries":
 			var n int64
-			n, err = capFromOpt(f.Name, f.Value.Int(), int64(def.entries))
+			n, err = capFromOpt(fn, f.Name, f.Value.Int(), int64(def.entries))
 			caps.entries = int(min(n, math.MaxInt))
 		case "skipSpecial":
 			caps.skipSpecial = f.Value.Bool()
@@ -427,14 +438,14 @@ func capsFromOptions(v runtime.Value) (unpackCaps, error) {
 // capFromOpt maps a UnpackOptions field: 0 -> the default, math.MAX_INT ->
 // unlimited (internal 0), another positive value -> that value, a negative
 // value -> an error.
-func capFromOpt(name string, v, def int64) (int64, error) {
+func capFromOpt(fn, name string, v, def int64) (int64, error) {
 	switch {
 	case v == 0:
 		return def, nil
 	case v == math.MaxInt64:
 		return 0, nil
 	case v < 0:
-		return 0, fmt.Errorf("archive.unpackWith: %s must be 0 (the default), positive, or math.MAX_INT (no cap), got %d", name, v)
+		return 0, fmt.Errorf("%s: %s must be 0 (the default), positive, or math.MAX_INT (no cap), got %d", fn, name, v)
 	default:
 		return v, nil
 	}

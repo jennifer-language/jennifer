@@ -99,11 +99,12 @@ func encodeFnFor(pretty bool) runtime.Builtin {
 	}
 }
 
-// The two-argument xml.decode(s, ns) is refused, naming xml.decodeWith.
+// A two-argument xml.decode takes xml.DecodeOptions: the namespaces map of
+// the removed decode(s, ns) is refused with the options type error.
 func TestDecodeNamespacesArgumentRemoved(t *testing.T) {
 	frag := sval(`<gpx:wpt/>`)
 	_, err := decodeFn([]runtime.Value{frag, prefixes("gpx", "urn:gpx")})
-	if err == nil || dataerr.KindOf(err) != "" || !strings.Contains(err.Error(), "xml.decodeWith(s, xml.DecodeOptions{namespaces: ns})") {
-		t.Errorf("decode(s, ns): %v, want a runtime error naming xml.decodeWith", err)
+	if err == nil || dataerr.KindOf(err) != "" || !strings.Contains(err.Error(), "xml.decode: argument 2 must be a xml.DecodeOptions, got map") {
+		t.Errorf("decode(s, ns): %v, want the options type error", err)
 	}
 }

@@ -26,7 +26,7 @@ func opts(indent int64, sortKeys, rawHtml, canonical bool) runtime.Value {
 
 func encWith(t *testing.T, v, o runtime.Value) string {
 	t.Helper()
-	out, err := encodeWithFn([]runtime.Value{v, o})
+	out, err := encodeWithFn("json.encode", []runtime.Value{v, o})
 	if err != nil {
 		t.Fatalf("encodeWith: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestEncodeWithCanonical(t *testing.T) {
 		t.Errorf("canonical =\n%s\nwant\n%s", got, want)
 	}
 	for _, n := range []int64{1<<53 + 1, -(1<<53 + 1), math.MaxInt64} {
-		if _, err := encodeWithFn([]runtime.Value{runtime.IntVal(n), opts(0, false, false, true)}); err == nil ||
+		if _, err := encodeWithFn("json.encode", []runtime.Value{runtime.IntVal(n), opts(0, false, false, true)}); err == nil ||
 			!strings.Contains(err.Error(), "2^53") {
 			t.Errorf("canonical %d: err = %v, want a 2^53 error", n, err)
 		}
@@ -145,11 +145,11 @@ func TestEncodeWithErrors(t *testing.T) {
 		{runtime.IntVal(2), "must be a json.EncodeOptions"},
 	}
 	for _, c := range cases {
-		if _, err := encodeWithFn([]runtime.Value{runtime.IntVal(1), c.o}); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := encodeWithFn("json.encode", []runtime.Value{runtime.IntVal(1), c.o}); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("err = %v, want %q", err, c.want)
 		}
 	}
-	if _, err := encodeWithFn([]runtime.Value{runtime.IntVal(1)}); err == nil {
+	if _, err := encodeWithFn("json.encode", []runtime.Value{runtime.IntVal(1)}); err == nil {
 		t.Error("one argument: want an arity error")
 	}
 }

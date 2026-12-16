@@ -379,32 +379,24 @@ func sameSpawnFile(f *stdos.File, path string) bool {
 	return err == nil && stdos.SameFile(a, b)
 }
 
-// spawnFn implements `os.spawn(argv) -> os.Process`. Non-blocking: starts the
-// child and returns immediately with a handle, capturing both streams. A
+// spawnFn implements `os.spawn(argv[, os.SpawnOptions]) -> os.Process`.
+// Non-blocking: starts the child and returns immediately with a handle. A
 // background goroutine calls cmd.Wait() and records the result; `os.wait` /
-// `os.poll` consult it. An options argument is refused, naming os.spawnWith,
-// which takes the stream modes in an os.SpawnOptions.
+// `os.poll` consult it. Without options both streams are captured.
 func spawnFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	if len(args) == 2 {
-		return runtime.Null(), errors.New("os.spawn expects 1 argument (argv list), got 2; for stream modes, write os.spawnWith(argv, os.SpawnOptions{stdout: ..., stderr: ...})")
-	}
 	if !execSupported() {
 		return runtime.Null(), execUnsupportedErr("os.spawn")
 	}
-	if len(args) != 1 {
-		return runtime.Null(), fmt.Errorf("os.spawn expects 1 argument (argv list), got %d", len(args))
+	if len(args) != 1 && len(args) != 2 {
+		return runtime.Null(), fmt.Errorf("os.spawn expects 1 or 2 arguments (argv list, os.SpawnOptions), got %d", len(args))
 	}
-	argv, err := argvFromList("os.spawn", args[0])
-	if err != nil {
-		return runtime.Null(), err
-	}
-	return spawnProcess("os.spawn", argv, spawnConfig{})
+	return spawnAs("os.spawn", args)
 }
 
-// spawnConfig is what os.spawn / os.spawnWith hand spawnProcess: each stream's
-// mode (checked by checkSpawnMode) and, from os.SpawnOptions only, the working
+// spawnConfig is what os.spawn hands spawnProcess: each stream's mode
+// (checked by checkSpawnMode) and, from os.SpawnOptions only, the working
 // directory, the environment and the process-group flag. The zero value is
-// os.spawn(argv): capture both streams, inherit the parent's directory and
+// os.spawn(argv) without options: capture both streams, inherit the parent's directory and
 // environment, no new group.
 type spawnConfig struct {
 	outMode, errMode string
@@ -414,11 +406,8 @@ type spawnConfig struct {
 	group            bool     // the child leads a new process group (Unix)
 }
 
-// spawnWithFn implements `os.spawnWith(argv, os.SpawnOptions) -> os.Process`:
-// os.spawn with each stream's mode, the working directory, the environment and
-// the process group in an options struct. The zero value captures both streams
-// and inherits the rest, so os.spawnWith(argv, os.SpawnOptions{}) is
-// os.spawn(argv).
+// spawnWithFn implements `os.spawnWith(argv, os.SpawnOptions) -> os.Process`,
+// the deprecated alias of os.spawn with the options.
 func spawnWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "os.spawnWith"
 	if !execSupported() {
@@ -427,9 +416,20 @@ func spawnWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, err
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (argv list, os.SpawnOptions), got %d", fn, len(args))
 	}
+	return spawnAs(fn, args)
+}
+
+// spawnAs is spawn named fn: args holds the argv list and, optionally, an
+// os.SpawnOptions: each stream's mode, the working directory, the environment
+// and the process group. Its zero value captures both streams and inherits
+// the rest, as no options do.
+func spawnAs(fn string, args []runtime.Value) (runtime.Value, error) {
 	argv, err := argvFromList(fn, args[0])
 	if err != nil {
 		return runtime.Null(), err
+	}
+	if len(args) == 1 {
+		return spawnProcess(fn, argv, spawnConfig{})
 	}
 	o := args[1]
 	if o.Kind != runtime.KindStruct || o.StructNS() != LibraryName || o.StructName() != "SpawnOptions" {

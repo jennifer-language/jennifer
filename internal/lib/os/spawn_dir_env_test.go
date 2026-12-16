@@ -33,7 +33,7 @@ func spawnOptsWith(fields ...runtime.StructField) runtime.Value {
 func spawnWithOut(t *testing.T, opts runtime.Value, argv ...string) string {
 	t.Helper()
 	ctx := runtime.BuiltinCtx{}
-	p, err := spawnWithFn(ctx, []runtime.Value{stringList(argv...), opts})
+	p, err := spawnFn(ctx, []runtime.Value{stringList(argv...), opts})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,10 +64,10 @@ func TestSpawnWithDir(t *testing.T) {
 	}
 	log := filepath.Join(dir, "out.log")
 	for _, c := range []struct{ dir, want string }{
-		{filepath.Join(dir, "missing"), `os.spawnWith: dir "` + filepath.Join(dir, "missing") + `" does not exist`},
-		{file, `os.spawnWith: dir "` + file + `" is not a directory`},
+		{filepath.Join(dir, "missing"), `os.spawn: dir "` + filepath.Join(dir, "missing") + `" does not exist`},
+		{file, `os.spawn: dir "` + file + `" is not a directory`},
 	} {
-		_, err := spawnWithFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("true"), spawnOptsWith(
+		_, err := spawnFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("true"), spawnOptsWith(
 			runtime.StructField{Name: "stdout", Value: runtime.StringVal(log)},
 			runtime.StructField{Name: "dir", Value: runtime.StringVal(c.dir)},
 		)})
@@ -112,12 +112,12 @@ func TestSpawnWithEnvRefusesBadNames(t *testing.T) {
 		env  runtime.Value
 		want string
 	}{
-		{envMap("", "x"), "os.spawnWith: os.SpawnOptions.env: empty variable name"},
-		{envMap("A=B", "x"), `os.spawnWith: os.SpawnOptions.env: variable name "A=B" contains '=' or NUL`},
-		{envMap("A\x00B", "x"), `os.spawnWith: os.SpawnOptions.env: variable name "A\x00B" contains '=' or NUL`},
-		{envMap("A", "x\x00y"), `os.spawnWith: os.SpawnOptions.env: the value of "A" contains NUL`},
+		{envMap("", "x"), "os.spawn: os.SpawnOptions.env: empty variable name"},
+		{envMap("A=B", "x"), `os.spawn: os.SpawnOptions.env: variable name "A=B" contains '=' or NUL`},
+		{envMap("A\x00B", "x"), `os.spawn: os.SpawnOptions.env: variable name "A\x00B" contains '=' or NUL`},
+		{envMap("A", "x\x00y"), `os.spawn: os.SpawnOptions.env: the value of "A" contains NUL`},
 	} {
-		_, err := spawnWithFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("true"), spawnOptsWith(runtime.StructField{Name: "env", Value: c.env})})
+		_, err := spawnFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("true"), spawnOptsWith(runtime.StructField{Name: "env", Value: c.env})})
 		if err == nil || err.Error() != c.want {
 			t.Errorf("err %v, want %q", err, c.want)
 		}

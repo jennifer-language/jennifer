@@ -76,7 +76,7 @@ func spawnBackground(t *testing.T, group bool, tail string) (runtime.Value, int)
 	if group {
 		fields = append(fields, groupOpt)
 	}
-	p, err := spawnWithFn(runtime.BuiltinCtx{}, []runtime.Value{
+	p, err := spawnFn(runtime.BuiltinCtx{}, []runtime.Value{
 		stringList("sh", "-c", "sleep 30 & echo $! > "+pidFile+"; "+tail),
 		spawnOptsWith(fields...),
 	})
@@ -148,7 +148,7 @@ func TestSignalKillAfterIgnoredTerm(t *testing.T) {
 	skipIfNotLinux(t)
 	ctx := runtime.BuiltinCtx{}
 	ready := filepath.Join(t.TempDir(), "ready")
-	p, err := spawnWithFn(ctx, []runtime.Value{
+	p, err := spawnFn(ctx, []runtime.Value{
 		stringList("sh", "-c", `trap "" TERM; echo > `+ready+`; exec sleep 30`),
 		spawnOptsWith(),
 	})
@@ -172,7 +172,7 @@ func TestSignalNames(t *testing.T) {
 	skipIfNotLinux(t)
 	ctx := runtime.BuiltinCtx{}
 	for _, name := range sendSignalNames {
-		p, err := spawnWithFn(ctx, []runtime.Value{stringList("sleep", "30"), spawnOptsWith()})
+		p, err := spawnFn(ctx, []runtime.Value{stringList("sleep", "30"), spawnOptsWith()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -184,7 +184,7 @@ func TestSignalNames(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p, err := spawnWithFn(ctx, []runtime.Value{stringList("true"), spawnOptsWith()})
+	p, err := spawnFn(ctx, []runtime.Value{stringList("true"), spawnOptsWith()})
 	if err != nil {
 		t.Fatal(err)
 	}

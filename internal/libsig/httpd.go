@@ -5,9 +5,9 @@ package libsig
 
 func init() {
 	add("httpd", `
-listen(string) httpd.Server -- Starts an HTTP server listening on the TCP address or "unix:" socket path.
-listenWith(string, httpd.Options) httpd.Server -- Starts an HTTP server on the address with the options: limits, HTTPS certificate and key, TLS settings, ETags.
-setMaxBufferBudget(int) null -- Sets the process-wide memory budget in bytes that listenWith enforces (default 4 GiB).
+listen(string, httpd.Options?) httpd.Server -- Starts an HTTP server on the TCP address or "unix:" socket path, with the options' limits, HTTPS certificate and key, TLS settings and ETags.
+listenWith(string, httpd.Options) httpd.Server -- Deprecated alias of httpd.listen with the options (removed in 0.32.0).
+setMaxBufferBudget(int) null -- Sets the process-wide memory budget in bytes that httpd.listen with options enforces (default 4 GiB).
 setMaxBufferBudgetFromRAM(int|float) int -- Sets the memory budget to the fraction of the detected RAM or cgroup limit and returns the bytes set.
 address(httpd.Server) string -- Returns the address the server is bound to, with the chosen port for ":0".
 maxInFlight(httpd.Server) int -- Returns the server's limit on requests in flight.

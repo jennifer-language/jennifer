@@ -805,7 +805,7 @@ func TestDAPStdio(t *testing.T) {
 	if err := os.WriteFile(main, []byte(`use io;
 use os;
 io.printf("from io\n");
-def p as os.Process init os.spawnWith(["sh", "-c", "echo from child"], os.SpawnOptions{stdout: "inherit"});
+def p as os.Process init os.spawn(["sh", "-c", "echo from child"], os.SpawnOptions{stdout: "inherit"});
 def r as os.Result init os.wait($p);
 io.printf("child %d\n", $r.exitCode);
 def x as int init [1][3];

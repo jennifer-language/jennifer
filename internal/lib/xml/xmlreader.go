@@ -300,8 +300,11 @@ func readerSource(fn string, v runtime.Value) (string, error) {
 // readerWith with zero options.
 func readerFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "xml.reader"
+	if len(args) == 2 {
+		return readerOpts(fn, args)
+	}
 	if len(args) != 1 {
-		return runtime.Null(), fmt.Errorf("%s expects 1 argument (string or bytes), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 or 2 arguments (string or bytes, xml.DecodeOptions?), got %d", fn, len(args))
 	}
 	src, err := readerSource(fn, args[0])
 	if err != nil {
@@ -310,11 +313,15 @@ func readerFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	return openReader(fn, src, runtime.Null(), defaultCaps())
 }
 
-// readerWithFn: xml.readerWith(src, xml.DecodeOptions) -> xml.Reader under
-// lower depth / node caps than reader's, with the options' namespaces in
-// scope at the root, as decodeWith reads them.
+// readerWithFn: xml.readerWith, the deprecated alias of reader with options.
 func readerWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	const fn = "xml.readerWith"
+	return readerOpts("xml.readerWith", args)
+}
+
+// readerOpts: xml.reader(src, xml.DecodeOptions) -> xml.Reader under lower
+// depth / node caps than reader's, with the options' namespaces in scope at
+// the root, as decode reads them; fn names the call.
+func readerOpts(fn string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (string or bytes, xml.DecodeOptions), got %d", fn, len(args))
 	}

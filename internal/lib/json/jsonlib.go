@@ -41,12 +41,15 @@ func Install(in runtime.Registry) {
 	lib.Install(in)
 
 	in.RegisterNamespaced(LibraryName, "encode", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+		if len(args) == 2 {
+			return encodeWithFn("json.encode", args)
+		}
 		return encodeFn(args, false)
 	})
 	in.RegisterNamespaced(LibraryName, "encodePretty", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return encodeFn(args, true)
 	})
-	// Options for encodeWith. The zero value is json.encode's output, so
+	// Options for encode (and its deprecated alias encodeWith). The zero value is json.encode's output, so
 	// `json.EncodeOptions{}` changes nothing and each field opts into one
 	// difference.
 	in.RegisterNamespacedStruct(LibraryName, "EncodeOptions", []types.Field{
@@ -56,7 +59,7 @@ func Install(in runtime.Registry) {
 		{Name: "canonical", Type: types.PrimitiveType(types.TypeBool)},
 	})
 	in.RegisterNamespaced(LibraryName, "encodeWith", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-		return encodeWithFn(args)
+		return encodeWithFn("json.encodeWith", args)
 	})
 	in.RegisterNamespaced(LibraryName, "mergePatch", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return mergePatchFn(args)
@@ -68,12 +71,12 @@ func Install(in runtime.Registry) {
 		}
 		return wrap(tree), nil
 	})
-	// Caps for decodeWith, each at most json.decode's and 0 for that default:
+	// Caps for decode's options (and decodeWith, its deprecated alias), each at most json.decode's and 0 for that default:
 	// a service decoding untrusted input lowers them to bound what a document
 	// may build (2M nodes can take some 300 MB from 6 MB of text).
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", doctree.DecodeOptionFields())
 	in.RegisterNamespaced(LibraryName, "decodeWith", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-		tree, err := decodeWithFn(args)
+		tree, err := decodeWithFn("json.decodeWith", args)
 		if err != nil {
 			return runtime.Null(), err
 		}
@@ -109,14 +112,17 @@ func encodeFn(args []runtime.Value, pretty bool) (runtime.Value, error) {
 		e.indent = prettyIndent
 	}
 	if len(args) != 1 {
+		if !pretty {
+			return runtime.Null(), fmt.Errorf("%s expects 1 or 2 arguments (value, json.EncodeOptions?), got %d", verb, len(args))
+		}
 		return runtime.Null(), fmt.Errorf("%s expects 1 argument (value), got %d", verb, len(args))
 	}
 	return e.run(verb, args[0])
 }
 
-// encodeWithFn is json.encodeWith(value, json.EncodeOptions).
-func encodeWithFn(args []runtime.Value) (runtime.Value, error) {
-	const verb = "json.encodeWith"
+// encodeWithFn is json.encode(value, json.EncodeOptions) and its deprecated
+// alias json.encodeWith; verb names the call.
+func encodeWithFn(verb string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (value, json.EncodeOptions), got %d", verb, len(args))
 	}

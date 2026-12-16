@@ -40,10 +40,15 @@ type Rule struct {
 	Field       string // the field of a field rule
 	Arity       int    // the argument count of the deprecated call
 	Shape       bool   // Arity tells the deprecated shape from a current one
-	Since       string // deprecated, and the replacement available
-	Removed     string // the deprecated form removed
-	Kind        Kind
-	To          string // the replacement, as Help shows it
+	// Opts is set on a shape rule whose arity the current form shares, its
+	// last argument then being the library's options struct of this name
+	// (M32.13): the shape is the deprecated one only when that argument is
+	// certainly something else, which the caller tells by its static type.
+	Opts    string
+	Since   string // deprecated, and the replacement available
+	Removed string // the deprecated form removed
+	Kind    Kind
+	To      string // the replacement, as Help shows it
 	// Old and Use spell a call-shape rule's deprecated shape and its
 	// replacement for lint's message; `{p}` stands for the prefix the call is
 	// written with.
@@ -97,10 +102,36 @@ func (r *Rule) Message(prefix string) string {
 const (
 	v029 = "0.29.0"
 	v030 = "0.30.0"
+	v031 = "0.31.0"
+	v032 = "0.32.0"
 )
 
 // Rules is every rewrite fix knows, in the order the docs list them.
-var Rules = []*Rule{
+var Rules = concatRules(rules030, libWithRules, moduleWithRules)
+
+func concatRules(sets ...[]*Rule) []*Rule {
+	var out []*Rule
+	for _, s := range sets {
+		out = append(out, s...)
+	}
+	return out
+}
+
+// libWith is a 0.31.0 rename (M32.13): the builtin xWith becomes x, which
+// takes the options struct as an optional last argument.
+func libWith(lib, name, to string) *Rule {
+	return &Rule{Lib: lib, Name: name, Since: v031, Removed: v032, Kind: KindRename,
+		To: "{p}." + to, plan: planRename(to)}
+}
+
+// moduleWith is libWith for a bundled module's function of arity arguments.
+func moduleWith(module, name string, arity int, to string) *Rule {
+	return &Rule{Module: module, Name: name, Arity: arity, Since: v031, Removed: v032, Kind: KindRename,
+		To: "{p}." + to, plan: planRename(to)}
+}
+
+// rules030 are the forms 0.29.0 deprecated and 0.30.0 removed.
+var rules030 = []*Rule{
 	// csv: the delimiter moves into a dialect.
 	csvDialect("parseWith", "parseDialect"),
 	csvDialect("formatWith", "formatDialect"),
@@ -139,22 +170,22 @@ var Rules = []*Rule{
 		To: "{p}.size", plan: planRename("size")},
 	// Call shapes (M30.53): a trailing tuning argument moves into options.
 	{Lib: "net", Name: "readAll", Arity: 2, Shape: true, Since: v029, Removed: v030, Kind: KindOptions,
-		To:   "{p}.readAllWith(conn, {p}.ReadOptions{maxBytes: ...})",
+		To: "{p}.readAll(conn, {p}.ReadOptions{maxBytes: ...})", Opts: "ReadOptions",
 		Old:  "`{p}.readAll(conn, maxBytes)`",
-		Use:  "`{p}.readAllWith(conn, {p}.ReadOptions{maxBytes: ...})` (`math.MAX_INT` for no cap, where a negative value meant none)",
+		Use:  "`{p}.readAll(conn, {p}.ReadOptions{maxBytes: ...})` (`math.MAX_INT` for no cap, where a negative value meant none)",
 		plan: planReadAll},
-	libOptions("compress", "pack", 3, "packWith", "PackOptions", "level", "algo, data"),
-	libOptions("compress", "stream", 2, "streamWith", "PackOptions", "level", "algo"),
-	libOptions("images", "encode", 3, "encodeWith", "EncodeOptions", "quality", "format, img"),
-	libOptions("images", "resize", 4, "resizeWith", "ResizeOptions", "filter", "img, w, h"),
-	libOptions("images", "fit", 4, "fitWith", "ResizeOptions", "filter", "img, w, h"),
+	libOptions("compress", "pack", 3, "pack", "PackOptions", "level", "algo, data"),
+	libOptions("compress", "stream", 2, "stream", "PackOptions", "level", "algo"),
+	libOptions("images", "encode", 3, "encode", "EncodeOptions", "quality", "format, img"),
+	libOptions("images", "resize", 4, "resize", "ResizeOptions", "filter", "img, w, h"),
+	libOptions("images", "fit", 4, "fit", "ResizeOptions", "filter", "img, w, h"),
 	{Lib: "decimal", Name: "div", Arity: 3, Shape: true, Since: v029, Removed: v030, Kind: KindRename,
 		To:   "{p}.divRound(a, b, scale)",
 		Old:  "`{p}.div(a, b, scale)`",
 		Use:  "`{p}.divRound(a, b, scale)`",
 		plan: planRename("divRound")},
-	libOptions("decimal", "div", 4, "divRoundWith", "RoundOptions", "mode", "a, b, scale"),
-	libOptions("decimal", "round", 3, "roundWith", "RoundOptions", "mode", "d, scale"),
+	libOptions("decimal", "div", 4, "divRound", "RoundOptions", "mode", "a, b, scale"),
+	libOptions("decimal", "round", 3, "round", "RoundOptions", "mode", "d, scale"),
 }
 
 func csvDialect(name, to string) *Rule {
@@ -169,19 +200,25 @@ func moduleRename(module, name string, arity int, to string) *Rule {
 
 // libOptions is a call-shape rule whose trailing argument field moves into
 // an opts literal of the function to; args names the arguments that stay.
+// When to is name itself, its current form has the same arity (Rule.Opts).
 func libOptions(lib, name string, arity int, to, opts, field, args string) *Rule {
-	return &Rule{Lib: lib, Name: name, Arity: arity, Shape: true, Since: v029, Removed: v030, Kind: KindOptions,
+	r := &Rule{Lib: lib, Name: name, Arity: arity, Shape: true, Since: v029, Removed: v030, Kind: KindOptions,
 		To:   "{p}." + to + "(..., {p}." + opts + "{" + field + ": ...})",
 		Old:  "`{p}." + name + "(" + args + ", " + field + ")`",
 		Use:  "`{p}." + to + "(" + args + ", {p}." + opts + "{" + field + ": ...})`",
 		plan: planOptions(to, opts, field)}
+	if to == name {
+		r.Opts = opts
+	}
+	return r
 }
 
 // CallRule returns the rule for a call of name with nargs arguments into the
 // builtin library lib or the bundled module module (one of them set), or nil.
 // A module or renamed-builtin rule matches any argument count, so a call of
 // the wrong arity is reported rather than passed over; a shape rule matches
-// its own count only.
+// its own count only; one with Opts also matches the current form of that
+// count, which the caller tells apart by the last argument's type.
 func CallRule(lib, module, name string, nargs int) *Rule {
 	for _, r := range Rules {
 		if r.Field != "" || r.Name != name || r.Lib != lib || r.Module != module {

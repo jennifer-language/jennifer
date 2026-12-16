@@ -21,14 +21,14 @@ func TestRemovedWaitShapes(t *testing.T) {
 		frag string
 	}{
 		{"fs.watch with an interval", "use fs;\ndef w as fs.Watcher init fs.watch(\".\", 100);", 1,
-			"`fs.watch(path, intervalMs)` was removed in 0.29.0; use `fs.watchWith(path, fs.WatchOptions{intervalMs: ...})`"},
-		{"aliased fs.watch with an interval", "use fs as f;\ndef w as f.Watcher init f.watch(\".\", 100);", 1, "`f.watchWith(path, f.WatchOptions{"},
+			"`fs.watch(path, intervalMs)` was removed in 0.29.0; use `fs.watch(path, fs.WatchOptions{intervalMs: ...})`"},
+		{"aliased fs.watch with an interval", "use fs as f;\ndef w as f.Watcher init f.watch(\".\", 100);", 1, "use `f.watch(path, f.WatchOptions{"},
 		{"fs.watch", "use fs;\ndef w as fs.Watcher init fs.watch(\".\");", 0, ""},
-		{"fs.watchWith", "use fs;\ndef w as fs.Watcher init fs.watchWith(\".\", fs.WatchOptions{intervalMs: 100});", 0, ""},
-		{"os.spawn with options", "use os;\ndef p as os.Process init os.spawn([\"true\"], {\"stdout\": \"inherit\"});", 1,
-			"`os.spawn(argv, options)` was removed in 0.29.0; use `os.spawnWith(argv, os.SpawnOptions{stdout: ..., stderr: ...})`"},
+		{"fs.watch with options", "use fs;\ndef w as fs.Watcher init fs.watch(\".\", fs.WatchOptions{intervalMs: 100});", 0, ""},
+		{"os.spawn with a map", "use os;\ndef p as os.Process init os.spawn([\"true\"], {\"stdout\": \"inherit\"});", 1,
+			"`os.spawn(argv, options)` was removed in 0.29.0; use `os.spawn(argv, os.SpawnOptions{stdout: ..., stderr: ...})`"},
 		{"os.spawn", "use os;\ndef p as os.Process init os.spawn([\"true\"]);", 0, ""},
-		{"os.spawnWith", "use os;\ndef p as os.Process init os.spawnWith([\"true\"], os.SpawnOptions{stdout: \"inherit\"});", 0, ""},
+		{"os.spawn with options", "use os;\ndef p as os.Process init os.spawn([\"true\"], os.SpawnOptions{stdout: \"inherit\"});", 0, ""},
 		{"os.waitTimeout", "use os;\ndef p as os.Process init os.spawn([\"true\"]);\ndef r as os.Result init os.waitTimeout($p, 100);", 0, ""},
 		{"os.run is untouched", "use os;\ndef r as os.Result init os.run([\"true\"], \"in\");", 0, ""},
 	}

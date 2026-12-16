@@ -29,9 +29,7 @@ try {
 
 # spi: full-duplex transfer (send one byte, read one back).
 try {
-    def dev as spi.Device init spi.openWith(
-        "/dev/spidev0.0",
-        spi.Options{mode: 0, speedHz: 1000000});
+    def dev as spi.Device init spi.open("/dev/spidev0.0", spi.Options{mode: 0, speedHz: 1000000});
     defer spi.close($dev);
     def cmd as bytes;
     $cmd[] = 0x9f; # e.g. a JEDEC read-id opcode

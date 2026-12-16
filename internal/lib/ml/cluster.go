@@ -31,7 +31,7 @@ func (m *kMeansModel) predictOne(x []float64) float64 {
 // defaultMaxIter is ml.KMeansOptions' maxIter when zero.
 const defaultMaxIter = 100
 
-// kMeansArgs reads (X, k) of kMeans / kMeansWith.
+// kMeansArgs reads (X, k) of kMeans.
 func kMeansArgs(name string, args []runtime.Value) ([][]float64, int, error) {
 	x, err := matrix(name, args, 0)
 	if err != nil {
@@ -49,9 +49,15 @@ func kMeansArgs(name string, args []runtime.Value) ([][]float64, int, error) {
 	return x, k, nil
 }
 
-// kMeansWithFn implements `ml.kMeansWith(X, k, ml.KMeansOptions{maxIter})`.
+// kMeansWithFn implements `ml.kMeansWith`, the deprecated alias of kMeans
+// with options.
 func kMeansWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	const name = "kMeansWith"
+	return kMeansOpts(ctx, "kMeansWith", args)
+}
+
+// kMeansOpts implements `ml.kMeans(X, k, ml.KMeansOptions{maxIter})`; name
+// names the call.
+func kMeansOpts(ctx runtime.BuiltinCtx, name string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
 		return runtime.Null(), fmt.Errorf("ml.%s expects 3 arguments (X, k, ml.KMeansOptions), got %d", name, len(args))
 	}
@@ -70,15 +76,14 @@ func kMeansWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, 
 	return trainKMeans(name, x, k, maxIter, ctx.Cancel)
 }
 
-// kMeansFn fits with the default iteration cap; kMeansWithFn takes it as an
-// option. A trailing (X, k, maxIter) argument is refused, naming the options
-// form.
+// kMeansFn fits with the default iteration cap, or with an ml.KMeansOptions
+// as the optional third argument.
 func kMeansFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) == 3 {
-		return runtime.Null(), fmt.Errorf("ml.kMeans expects 2 arguments (X, k), got 3; for an iteration cap, write ml.kMeansWith(X, k, ml.KMeansOptions{maxIter: ...})")
+		return kMeansOpts(ctx, "kMeans", args)
 	}
 	if len(args) != 2 {
-		return runtime.Null(), fmt.Errorf("ml.kMeans expects 2 arguments (X, k), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("ml.kMeans expects 2 or 3 arguments (X, k, ml.KMeansOptions?), got %d", len(args))
 	}
 	x, k, err := kMeansArgs("kMeans", args)
 	if err != nil {

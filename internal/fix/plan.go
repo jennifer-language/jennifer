@@ -141,7 +141,7 @@ func Plan(src *Source, site Site, env *Env) ([]Edit, error) {
 	}
 	c := &planCtx{src: src, site: site, env: env, p: site.Prefix}
 	r := site.Rule
-	if site.Call != nil && !r.Shape && len(site.Call.Args) != r.Arity {
+	if site.Call != nil && !r.Shape && r.Arity > 0 && len(site.Call.Args) != r.Arity {
 		return nil, unplaceable("`%s.%s` takes %d arguments, this call passes %d", c.p, r.Name, r.Arity, len(site.Call.Args))
 	}
 	return r.plan(c)
@@ -242,13 +242,13 @@ func planReadAll(c *planCtx) ([]Edit, error) {
 		return nil, unplaceable("the cap is not an integer literal or constant, and a negative cap (none) becomes `math.MAX_INT`; rewrite it by hand")
 	}
 	if v >= 0 {
-		return c.wrapLast("readAllWith", c.p+".ReadOptions{maxBytes: ", "}")
+		return c.wrapLast("readAll", c.p+".ReadOptions{maxBytes: ", "}")
 	}
 	m := c.env.Libs["math"]
 	if m == "" {
 		return nil, unplaceable("a negative cap (none) becomes `math.MAX_INT`, and the file has no `use math;`")
 	}
-	e, err := c.calleeEdit("readAllWith")
+	e, err := c.calleeEdit("readAll")
 	if err != nil {
 		return nil, err
 	}

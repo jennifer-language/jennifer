@@ -22,9 +22,9 @@ import (
 // program an empty body; an over-cap body is 413.
 func TestContentLengthMaxInt64(t *testing.T) {
 	ResetForTest()
-	srvV, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(1024, 0)})
+	srvV, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(1024, 0)})
 	if err != nil {
-		t.Fatalf("listenWith: %v", err)
+		t.Fatalf("listen: %v", err)
 	}
 	defer shutdownFn(noCtx, []Value{srvV})
 	addrV, _ := addressFn(noCtx, []Value{srvV})

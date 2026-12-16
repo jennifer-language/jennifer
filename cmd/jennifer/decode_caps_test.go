@@ -15,8 +15,8 @@ func TestDecodeCapsAreLimit(t *testing.T) {
 	cases := []struct{ name, body string }{
 		{"json depth", `json.decode(strings.replicate("[", 1001) + strings.replicate("]", 1001));`},
 		{"json depth in an object", `json.decode(strings.replicate('{"a":', 1001) + "1" + strings.replicate('}', 1001));`},
-		{"json decodeWith nodes", `json.decodeWith("[1,2,3,4]", json.DecodeOptions{maxDepth: 0, maxNodes: 4});`},
-		{"json decodeWith depth", `json.decodeWith("[[[1]]]", json.DecodeOptions{maxDepth: 2, maxNodes: 0});`},
+		{"json decode nodes", `json.decode("[1,2,3,4]", json.DecodeOptions{maxDepth: 0, maxNodes: 4});`},
+		{"json decode depth", `json.decode("[[[1]]]", json.DecodeOptions{maxDepth: 2, maxNodes: 0});`},
 		{"toml depth", `toml.decode("a = " + strings.replicate("[", 1001) + strings.replicate("]", 1001));`},
 		{"toml key segments", `toml.decode(strings.replicate("a.", 1001) + "b = 1");`},
 		{"yaml depth", `yaml.decode(strings.replicate("[", 1001) + strings.replicate("]", 1001));`},
@@ -55,15 +55,15 @@ try { ` + c.body + ` io.printf("no error\n"); } catch (e) { io.printf("%s %s\n",
 	}
 }
 
-// TestDecodeWith: json.decodeWith decodes as json.decode within its caps, and
-// refuses options that would raise a cap or are negative.
+// TestDecodeWith: json.decode with options decodes as without them within
+// its caps, and refuses options that would raise a cap or are negative.
 func TestDecodeWith(t *testing.T) {
 	out, err := runProgramOutput("caps.j", `use io; use json;
-def v as json.Value init json.decodeWith("[1,[2,3]]", json.DecodeOptions{maxDepth: 2, maxNodes: 5});
+def v as json.Value init json.decode("[1,[2,3]]", json.DecodeOptions{maxDepth: 2, maxNodes: 5});
 io.printf("%s\n", json.encode($v));
 for (def o in [json.DecodeOptions{maxDepth: 1001, maxNodes: 0}, json.DecodeOptions{maxDepth: 0, maxNodes: -1}]) {
 	try {
-		json.decodeWith("1", $o);
+		json.decode("1", $o);
 	} catch (e) {
 		io.printf("%s: %s\n", $e.kind, $e.message);
 	}
@@ -72,8 +72,8 @@ for (def o in [json.DecodeOptions{maxDepth: 1001, maxNodes: 0}, json.DecodeOptio
 		t.Fatalf("run: %v", err)
 	}
 	want := "[1,[2,3]]\n" +
-		"runtime: json.decodeWith: maxDepth must be 0 (the default) to 1000, got 1001\n" +
-		"runtime: json.decodeWith: maxNodes must be 0 (the default) to 2097152, got -1\n"
+		"runtime: json.decode: maxDepth must be 0 (the default) to 1000, got 1001\n" +
+		"runtime: json.decode: maxNodes must be 0 (the default) to 2097152, got -1\n"
 	if out != want {
 		t.Errorf("got %q, want %q", out, want)
 	}

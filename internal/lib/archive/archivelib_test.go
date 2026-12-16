@@ -226,7 +226,7 @@ func TestUnpackWithCaps(t *testing.T) {
 	}
 	// Each cap trips, and the breach classifies as kind "limit".
 	check := func(name string, o runtime.Value) {
-		_, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("tar"), packed, o})
+		_, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str("tar"), packed, o})
 		if err == nil {
 			t.Errorf("%s: expected a cap error", name)
 			return
@@ -239,7 +239,7 @@ func TestUnpackWithCaps(t *testing.T) {
 	check("per-entry", opts(0, 100, 0))
 	check("total", opts(1000, 0, 0))
 	// A 0 field = default, so a bare options unpacks fine.
-	if _, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("tar"), packed, opts(0, 0, 0)}); err != nil {
+	if _, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str("tar"), packed, opts(0, 0, 0)}); err != nil {
 		t.Errorf("default (all-zero) options should unpack: %v", err)
 	}
 	// math.MAX_INT disables every cap, with the defaults lowered so they
@@ -248,12 +248,12 @@ func TestUnpackWithCaps(t *testing.T) {
 	maxDecompressed, maxEntries = 100, 1
 	defer func() { maxDecompressed, maxEntries = savedTotal, savedEntries }()
 	check("lowered defaults", opts(0, 0, 0))
-	if _, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("tar"), packed, opts(math.MaxInt64, math.MaxInt64, math.MaxInt64)}); err != nil {
+	if _, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str("tar"), packed, opts(math.MaxInt64, math.MaxInt64, math.MaxInt64)}); err != nil {
 		t.Errorf("math.MAX_INT options should unpack: %v", err)
 	}
 	// A negative field is misuse ("runtime"), in every dimension.
 	for i, o := range []runtime.Value{opts(-1, 0, 0), opts(0, -1, 0), opts(0, 0, -1)} {
-		_, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("tar"), packed, o})
+		_, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str("tar"), packed, o})
 		if err == nil {
 			t.Errorf("negative field %d: expected an error", i)
 			continue
@@ -482,16 +482,16 @@ func TestSpecialEntries(t *testing.T) {
 		t.Errorf("zip symlink with skipSpecial: %+v, %v; want only src/real.j", es, err)
 	}
 
-	// The option reaches unpackWith through archive.UnpackOptions.
+	// The option reaches unpack through archive.UnpackOptions.
 	opts := runtime.NamespacedStructVal("archive", "UnpackOptions", []runtime.StructField{
 		{Name: "maxTotalBytes", Value: runtime.IntVal(0)},
 		{Name: "maxEntryBytes", Value: runtime.IntVal(0)},
 		{Name: "maxEntries", Value: runtime.IntVal(0)},
 		{Name: "skipSpecial", Value: runtime.BoolVal(true)},
 	})
-	got, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("zip"), runtime.BytesVal(buf.Bytes()), opts})
+	got, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str("zip"), runtime.BytesVal(buf.Bytes()), opts})
 	if err != nil || len(got.List()) != 1 {
-		t.Errorf("unpackWith skipSpecial: %v entries, %v", len(got.List()), err)
+		t.Errorf("unpack skipSpecial: %v entries, %v", len(got.List()), err)
 	}
 }
 
@@ -583,5 +583,43 @@ func TestZipMtimeOutOfRange(t *testing.T) {
 	in := []entry{{name: "a", data: []byte("x"), mode: 0o644, mtime: 1<<32 - 1}}
 	if back := roundtrip(t, "zip", in); back[0].mtime != 1<<32-1 {
 		t.Errorf("zip max mtime came back as %d", back[0].mtime)
+	}
+}
+
+// archive.unpack takes its archive.UnpackOptions as an optional last
+// argument: empty options are the plain call, another type and one argument
+// more are refused naming archive.unpack, and the unpackWith alias behaves
+// the same under its own name.
+func TestUnpackOptionalOptions(t *testing.T) {
+	ctx := runtime.BuiltinCtx{}
+	es := []entry{{name: "a", data: []byte("hello"), mtime: 1700000000}}
+	packed, err := packFn(ctx, []runtime.Value{str("tar"), entriesVal(es)})
+	if err != nil {
+		t.Fatalf("pack: %v", err)
+	}
+	empty := runtime.NamespacedStructVal(LibraryName, "UnpackOptions", nil)
+	plain, err := unpackFn(ctx, []runtime.Value{str("tar"), packed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, fn := range map[string]runtime.Builtin{"unpack": unpackFn, "unpackWith": unpackWithFn} {
+		got, err := fn(ctx, []runtime.Value{str("tar"), packed, empty})
+		if err != nil || !got.Equal(plain) {
+			t.Errorf("%s with empty options: %v, %v; want the plain unpack's entries", name, got, err)
+		}
+	}
+	for _, c := range []struct {
+		fn   runtime.Builtin
+		args []runtime.Value
+		want string
+	}{
+		{unpackFn, []runtime.Value{str("tar"), packed, runtime.IntVal(5)}, "archive.unpack: options must be an archive.UnpackOptions, got int"},
+		{unpackFn, []runtime.Value{str("tar"), packed, empty, empty}, "archive.unpack expects 2 or 3 arguments"},
+		{unpackWithFn, []runtime.Value{str("tar"), packed, runtime.IntVal(5)}, "archive.unpackWith: options must be an archive.UnpackOptions"},
+		{unpackFn, []runtime.Value{str("tar"), packed, runtime.NamespacedStructVal(LibraryName, "UnpackOptions", []runtime.StructField{{Name: "maxEntries", Value: runtime.IntVal(-1)}})}, "archive.unpack: maxEntries must be 0"},
+	} {
+		if _, err := c.fn(ctx, c.args); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("got %v, want %q", err, c.want)
+		}
 	}
 }

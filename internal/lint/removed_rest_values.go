@@ -39,15 +39,20 @@ func removedRestValues(t *typer, lib string, qc *parser.QualifiedCallExpr, resol
 			return fmt.Sprintf("`%s.toInt(float)` throws for a fractional float since 0.29.0 (it truncated); use `math.trunc` / `round` / `floor` / `ceil`, which return the int", p)
 		}
 	case "ml":
+		// Three arguments are also the options form (M32.13): the removed
+		// shape only when the third certainly is not the options struct.
+		if n == 3 && !lastArgNotOptions(t, lib, qc, resolve) {
+			return ""
+		}
 		switch {
 		case qc.Callee == "logisticRegression" && n >= 3:
-			return fmt.Sprintf("`%s.logisticRegression(X, y, lr[, epochs])` %s; use `%s.logisticRegressionWith(X, y, %s.LogisticOptions{learningRate: ..., epochs: ...})`", p, removed, p, p)
+			return fmt.Sprintf("`%s.logisticRegression(X, y, lr[, epochs])` %s; use `%s.logisticRegression(X, y, %s.LogisticOptions{learningRate: ..., epochs: ...})`", p, removed, p, p)
 		case qc.Callee == "kMeans" && n == 3:
-			return fmt.Sprintf("`%s.kMeans(X, k, maxIter)` %s; use `%s.kMeansWith(X, k, %s.KMeansOptions{maxIter: ...})`", p, removed, p, p)
+			return fmt.Sprintf("`%s.kMeans(X, k, maxIter)` %s; use `%s.kMeans(X, k, %s.KMeansOptions{maxIter: ...})`", p, removed, p, p)
 		case (qc.Callee == "decisionTree" || qc.Callee == "decisionTreeRegressor") && n == 3:
-			return fmt.Sprintf("`%s.%s(X, y, maxDepth)` %s; use `%s.%sWith(X, y, %s.TreeOptions{maxDepth: ...})`", p, qc.Callee, removed, p, qc.Callee, p)
+			return fmt.Sprintf("`%s.%s(X, y, maxDepth)` %s; use `%s.%s(X, y, %s.TreeOptions{maxDepth: ...})`", p, qc.Callee, removed, p, qc.Callee, p)
 		case (qc.Callee == "randomForest" || qc.Callee == "randomForestRegressor") && n >= 3:
-			return fmt.Sprintf("`%s.%s(X, y, nTrees[, maxDepth])` %s; use `%s.%sWith(X, y, %s.ForestOptions{nTrees: ..., maxDepth: ...})`", p, qc.Callee, removed, p, qc.Callee, p)
+			return fmt.Sprintf("`%s.%s(X, y, nTrees[, maxDepth])` %s; use `%s.%s(X, y, %s.ForestOptions{nTrees: ..., maxDepth: ...})`", p, qc.Callee, removed, p, qc.Callee, p)
 		}
 	}
 	return ""

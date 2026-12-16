@@ -95,12 +95,12 @@ func Install(in runtime.Registry) {
 	// regOwned registers a builtin whose result is private to the caller (M30.6).
 	regOwned := func(name string, fn runtime.Builtin) { in.RegisterNamespacedOwned(LibraryName, name, fn) }
 	reg("decode", decodeFn)
-	// The pixel cap of decodeWith: 0 is the default, math.MAX_INT none.
+	// The pixel cap of decode's options: 0 is the default, math.MAX_INT none.
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", []types.Field{intField("maxPixels")})
 	reg("decodeWith", decodeWithFn)
 	regOwned("info", infoFn)
 	regOwned("encode", encodeFn)
-	// The JPEG quality of encodeWith: 0 is the default (90), 1..100 "jpeg" only.
+	// The JPEG quality of encode's options: 0 is the default (90), 1..100 "jpeg" only.
 	in.RegisterNamespacedStruct(LibraryName, "EncodeOptions", []types.Field{intField("quality")})
 	regOwned("encodeWith", encodeWithFn)
 	reg("create", createFn)
@@ -128,7 +128,7 @@ func Install(in runtime.Registry) {
 	reg("crop", cropFn)
 	reg("resize", resizeFn)
 	reg("fit", fitFn)
-	// The resampling filter of resizeWith / fitWith: "nearest", "bilinear",
+	// The resampling filter of resize / fit options: "nearest", "bilinear",
 	// "catmullrom"; "" is the default (catmullrom).
 	in.RegisterNamespacedStruct(LibraryName, "ResizeOptions", []types.Field{
 		{Name: "filter", Type: types.PrimitiveType(types.TypeString)},
@@ -240,15 +240,16 @@ func newCanvas(ctx runtime.BuiltinCtx, fn string, w, h int) (*image.NRGBA, error
 
 // --- codecs -----------------------------------------------------------------
 
-// decodeFn implements `images.decode(data) -> images.Image` under the default
-// pixel cap; images.decodeWith sets another.
+// decodeFn implements `images.decode(data[, images.DecodeOptions]) ->
+// images.Image`: without options under the default pixel cap, with them as
+// decodeOptsFn reads them.
 func decodeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.decode"
 	if len(args) == 2 {
-		return runtime.Null(), fmt.Errorf("%s expects 1 argument (data), got 2; for another pixel cap, write images.decodeWith(data, images.DecodeOptions{maxPixels: n})", fn)
+		return decodeOptsFn(ctx, fn, args)
 	}
 	if len(args) != 1 {
-		return runtime.Null(), fmt.Errorf("%s expects 1 argument (data), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 or 2 arguments (data[, images.DecodeOptions]), got %d", fn, len(args))
 	}
 	if args[0].Kind != runtime.KindBytes {
 		return runtime.Null(), fmt.Errorf("%s: data must be bytes, got %s", fn, describe(args[0]))
@@ -256,11 +257,16 @@ func decodeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	return decodeImage(ctx, fn, args[0].Bytes(), int64(maxPixels))
 }
 
-// decodeWithFn implements `images.decodeWith(data, images.DecodeOptions) ->
-// images.Image`: maxPixels 0 is the default cap, a negative value throws,
-// math.MAX_INT decodes without a cap.
+// decodeWithFn implements `images.decodeWith`, the deprecated alias of
+// images.decode with options (removed in 0.32.0).
 func decodeWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	const fn = "images.decodeWith"
+	return decodeOptsFn(ctx, "images.decodeWith", args)
+}
+
+// decodeOptsFn decodes under an images.DecodeOptions, errors naming fn:
+// maxPixels 0 is the default cap, a negative value throws, math.MAX_INT
+// decodes without a cap.
+func decodeOptsFn(ctx runtime.BuiltinCtx, fn string, args []Value) (Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (data, images.DecodeOptions), got %d", fn, len(args))
 	}
@@ -365,15 +371,15 @@ func infoFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	}), nil
 }
 
-// encodeFn implements `images.encode(format, img) -> bytes` at the default
-// quality; images.encodeWith takes another.
+// encodeFn implements `images.encode(format, img[, images.EncodeOptions]) ->
+// bytes`, at the default quality without options.
 func encodeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.encode"
 	if len(args) == 3 {
-		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (format, image), got 3; for a quality, write images.encodeWith(format, image, images.EncodeOptions{quality: n})", fn)
+		return encodeOptsFn(fn, args)
 	}
 	if len(args) != 2 {
-		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (format, image), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 or 3 arguments (format, image[, images.EncodeOptions]), got %d", fn, len(args))
 	}
 	format, err := stringArg(fn, args[0], "format")
 	if err != nil {
@@ -386,10 +392,15 @@ func encodeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	return encodeImage(fn, format, m, 0)
 }
 
-// encodeWithFn implements `images.encodeWith(format, img, images.EncodeOptions)`:
-// quality 0 is the default (90), 1..100 is for "jpeg" only.
+// encodeWithFn implements `images.encodeWith`, the deprecated alias of
+// images.encode with options (removed in 0.32.0).
 func encodeWithFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
-	const fn = "images.encodeWith"
+	return encodeOptsFn("images.encodeWith", args)
+}
+
+// encodeOptsFn encodes under an images.EncodeOptions, errors naming fn:
+// quality 0 is the default (90), 1..100 is for "jpeg" only.
+func encodeOptsFn(fn string, args []Value) (Value, error) {
 	if len(args) != 3 {
 		return runtime.Null(), fmt.Errorf("%s expects 3 arguments (format, image, images.EncodeOptions), got %d", fn, len(args))
 	}
@@ -736,33 +747,28 @@ func filterNamed(fn, name string) (kernel, error) {
 	return kernel{}, fmt.Errorf("%s: unknown filter %q; known: \"nearest\", \"bilinear\", \"catmullrom\"", fn, name)
 }
 
-// filterHint renders a removed positional filter for the error that names
-// the options form.
-func filterHint(v Value) string {
-	if v.Kind == runtime.KindString {
-		return fmt.Sprintf("%q", v.Str())
-	}
-	return "..."
-}
-
-// resizeFn implements `images.resize(img, width, height)` with the
-// default filter; images.resizeWith takes another. A 0 width or height is
-// computed from the other, keeping the aspect ratio.
+// resizeFn implements `images.resize(img, width, height[,
+// images.ResizeOptions])`, the default filter without options. A 0 width or
+// height is computed from the other, keeping the aspect ratio.
 func resizeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.resize"
 	if len(args) == 4 {
-		return runtime.Null(), fmt.Errorf("%s expects 3 arguments (image, width, height), got 4; for a filter, write images.resizeWith(image, width, height, images.ResizeOptions{filter: %s})", fn, filterHint(args[3]))
+		return resizeOptsFn(ctx, fn, args)
 	}
 	if len(args) != 3 {
-		return runtime.Null(), fmt.Errorf("%s expects 3 arguments (image, width, height), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 3 or 4 arguments (image, width, height[, images.ResizeOptions]), got %d", fn, len(args))
 	}
 	return resizeImage(ctx, fn, args, catmullRom)
 }
 
-// resizeWithFn implements `images.resizeWith(img, width, height,
-// images.ResizeOptions)`.
+// resizeWithFn implements `images.resizeWith`, the deprecated alias of
+// images.resize with options (removed in 0.32.0).
 func resizeWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	const fn = "images.resizeWith"
+	return resizeOptsFn(ctx, "images.resizeWith", args)
+}
+
+// resizeOptsFn is resize with an images.ResizeOptions, errors naming fn.
+func resizeOptsFn(ctx runtime.BuiltinCtx, fn string, args []Value) (Value, error) {
 	if len(args) != 4 {
 		return runtime.Null(), fmt.Errorf("%s expects 4 arguments (image, width, height, images.ResizeOptions), got %d", fn, len(args))
 	}
@@ -816,24 +822,28 @@ func boundArg(fn string, v Value, what string) (int, error) {
 	return intArg(fn, v, what)
 }
 
-// fitFn implements `images.fit(img, maxWidth, maxHeight)` with the default
-// filter (images.fitWith takes another): the largest size inside the box
-// that keeps the aspect ratio, never enlarging.
+// fitFn implements `images.fit(img, maxWidth, maxHeight[,
+// images.ResizeOptions])`, the default filter without options: the largest
+// size inside the box that keeps the aspect ratio, never enlarging.
 func fitFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.fit"
 	if len(args) == 4 {
-		return runtime.Null(), fmt.Errorf("%s expects 3 arguments (image, maxWidth, maxHeight), got 4; for a filter, write images.fitWith(image, maxWidth, maxHeight, images.ResizeOptions{filter: %s})", fn, filterHint(args[3]))
+		return fitOptsFn(ctx, fn, args)
 	}
 	if len(args) != 3 {
-		return runtime.Null(), fmt.Errorf("%s expects 3 arguments (image, maxWidth, maxHeight), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 3 or 4 arguments (image, maxWidth, maxHeight[, images.ResizeOptions]), got %d", fn, len(args))
 	}
 	return fitImage(ctx, fn, args, catmullRom)
 }
 
-// fitWithFn implements `images.fitWith(img, maxWidth, maxHeight,
-// images.ResizeOptions)`.
+// fitWithFn implements `images.fitWith`, the deprecated alias of images.fit
+// with options (removed in 0.32.0).
 func fitWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	const fn = "images.fitWith"
+	return fitOptsFn(ctx, "images.fitWith", args)
+}
+
+// fitOptsFn is fit with an images.ResizeOptions, errors naming fn.
+func fitOptsFn(ctx runtime.BuiltinCtx, fn string, args []Value) (Value, error) {
 	if len(args) != 4 {
 		return runtime.Null(), fmt.Errorf("%s expects 4 arguments (image, maxWidth, maxHeight, images.ResizeOptions), got %d", fn, len(args))
 	}

@@ -251,11 +251,15 @@ func value(h *heapBox) runtime.Value {
 	return runtime.NativeObjectValOf(heapIdentity, h)
 }
 
-// newFn: heap.new(keyFn) -> heap.Heap. keyFn(x) returns the element's key: an
-// int, float, string or bool; the smallest key leaves first.
+// newFn: heap.new(keyFn[, heap.Options]) -> heap.Heap. keyFn(x) returns the
+// element's key: an int, float, string or bool; without options the smallest
+// key leaves first.
 func newFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	if err := arity("new", args, 1); err != nil {
-		return runtime.Null(), err
+	if len(args) == 2 {
+		return newOpts("new", args)
+	}
+	if len(args) != 1 {
+		return runtime.Null(), fmt.Errorf("heap.new expects 1 or 2 arguments (keyFn[, heap.Options]), got %d", len(args))
 	}
 	if args[0].Kind != runtime.KindFunc {
 		return runtime.Null(), fmt.Errorf("heap.new: argument 1 must be a func, got %s", args[0].Kind)
@@ -263,18 +267,25 @@ func newFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return value(&heapBox{keyFn: args[0], alloc: boxBytes}), nil
 }
 
-// newWithFn: heap.newWith(keyFn, heap.Options) -> heap.Heap. Options.order is
-// "" or "min" (as heap.new) or "max"; anything else is an error.
+// newWithFn: heap.newWith, the deprecated alias of heap.new with options
+// (removed in 0.32.0).
 func newWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	if err := arity("newWith", args, 2); err != nil {
+	return newOpts("newWith", args)
+}
+
+// newOpts is heap.new with a heap.Options, errors naming heap.<fn>.
+// Options.order is "" or "min" (the default) or "max"; anything else is an
+// error.
+func newOpts(fn string, args []runtime.Value) (runtime.Value, error) {
+	if err := arity(fn, args, 2); err != nil {
 		return runtime.Null(), err
 	}
 	if args[0].Kind != runtime.KindFunc {
-		return runtime.Null(), fmt.Errorf("heap.newWith: argument 1 must be a func, got %s", args[0].Kind)
+		return runtime.Null(), fmt.Errorf("heap.%s: argument 1 must be a func, got %s", fn, args[0].Kind)
 	}
 	o := args[1]
 	if o.Kind != runtime.KindStruct || o.StructNS() != LibraryName || o.StructName() != "Options" {
-		return runtime.Null(), fmt.Errorf("heap.newWith: argument 2 must be a heap.Options, got %s", o.Kind)
+		return runtime.Null(), fmt.Errorf("heap.%s: options must be a heap.Options, got %s", fn, o.Kind)
 	}
 	h := &heapBox{keyFn: args[0], alloc: boxBytes}
 	for _, f := range o.Fields() {
@@ -286,7 +297,7 @@ func newWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error
 		case "max":
 			h.max = true
 		default:
-			return runtime.Null(), fmt.Errorf("heap.newWith: order %q is not \"min\" or \"max\"", f.Value.Str())
+			return runtime.Null(), fmt.Errorf("heap.%s: order %q is not \"min\" or \"max\"", fn, f.Value.Str())
 		}
 	}
 	return value(h), nil

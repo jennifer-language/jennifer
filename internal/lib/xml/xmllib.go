@@ -32,7 +32,7 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "decode", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return decodeFn(args)
 	})
-	// Caps for decodeWith, each at most xml.decode's and 0 for that default,
+	// Options of decode (and its deprecated alias decodeWith): caps, each at most xml.decode's and 0 for that default,
 	// and the namespace bindings in scope at the root.
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", doctree.DecodeOptionFields(types.Field{
 		Name: "namespaces",
@@ -82,10 +82,10 @@ func Install(in runtime.Registry) {
 func decodeFn(args []runtime.Value) (runtime.Value, error) {
 	const fn = "xml.decode"
 	if len(args) == 2 {
-		return runtime.Null(), fmt.Errorf("%s expects 1 argument (string), got 2; for namespaces in scope at the root, write xml.decodeWith(s, xml.DecodeOptions{namespaces: ns})", fn)
+		return decodeOpts(fn, args)
 	}
 	if len(args) != 1 {
-		return runtime.Null(), fmt.Errorf("%s expects 1 argument (string), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 or 2 arguments (string, xml.DecodeOptions?), got %d", fn, len(args))
 	}
 	if args[0].Kind != runtime.KindString {
 		return runtime.Null(), fmt.Errorf("%s: argument must be string, got %s", fn, args[0].Kind)
@@ -93,11 +93,16 @@ func decodeFn(args []runtime.Value) (runtime.Value, error) {
 	return decodeWithNS(fn, args[0].Str(), runtime.Null(), defaultCaps())
 }
 
-// decodeWithFn implements `xml.decodeWith(text, xml.DecodeOptions)`: decode
-// under lower caps than xml.decode's, with the options' namespaces in scope at
-// the root.
+// decodeWithFn implements `xml.decodeWith`, the deprecated alias of decode
+// with options.
 func decodeWithFn(args []runtime.Value) (runtime.Value, error) {
-	const fn = "xml.decodeWith"
+	return decodeOpts("xml.decodeWith", args)
+}
+
+// decodeOpts implements `xml.decode(text, xml.DecodeOptions)` (fn names the
+// call): decode under lower caps than xml.decode's, with the options'
+// namespaces in scope at the root.
+func decodeOpts(fn string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (string, xml.DecodeOptions), got %d", fn, len(args))
 	}

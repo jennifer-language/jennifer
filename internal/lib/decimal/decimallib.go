@@ -55,7 +55,7 @@ func Install(in runtime.Registry) {
 	reg("abs", unary("abs", func(d dec) (dec, error) { return dec{coef: new(big.Int).Abs(d.coef), scale: d.scale}, nil }))
 	reg("normalize", unary("normalize", func(d dec) (dec, error) { return normalize(d), nil }))
 	reg("round", roundFn)
-	// The rounding of roundWith / divRoundWith: mode "" is "half-even".
+	// The rounding of round / divRound options: mode "" is "half-even".
 	in.RegisterNamespacedStruct(LibraryName, "RoundOptions", []types.Field{
 		{Name: "mode", Type: types.PrimitiveType(types.TypeString)},
 	})
@@ -219,15 +219,15 @@ func modeHint(v Value) string {
 	return "..."
 }
 
-// divFn implements `decimal.div(a, b)`, the exact quotient; divRound and
-// divRoundWith take a scale.
+// divFn implements `decimal.div(a, b)`, the exact quotient; divRound takes
+// a scale.
 func divFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	switch len(args) {
 	case 2:
 	case 3:
 		return runtime.Null(), errors.New("decimal.div expects 2 arguments (a, b), got 3; for a scale, write decimal.divRound(a, b, scale)")
 	case 4:
-		return runtime.Null(), fmt.Errorf("decimal.div expects 2 arguments (a, b), got 4; for a scale and a rounding mode, write decimal.divRoundWith(a, b, scale, decimal.RoundOptions{mode: %s})", modeHint(args[3]))
+		return runtime.Null(), fmt.Errorf("decimal.div expects 2 arguments (a, b), got 4; for a scale and a rounding mode, write decimal.divRound(a, b, scale, decimal.RoundOptions{mode: %s})", modeHint(args[3]))
 	default:
 		return runtime.Null(), fmt.Errorf("decimal.div expects 2 arguments (a, b), got %d", len(args))
 	}
@@ -246,14 +246,14 @@ func divFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	return wrap(r), nil
 }
 
-// roundFn implements `decimal.round(d, scale)`, rounding half-even;
-// roundWith takes another mode.
+// roundFn implements `decimal.round(d, scale[, decimal.RoundOptions])`,
+// rounding half-even without options.
 func roundFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) == 3 {
-		return runtime.Null(), fmt.Errorf("decimal.round expects 2 arguments (d, scale), got 3; for a rounding mode, write decimal.roundWith(d, scale, decimal.RoundOptions{mode: %s})", modeHint(args[2]))
+		return roundOptsFn(ctx, "round", args)
 	}
 	if len(args) != 2 {
-		return runtime.Null(), fmt.Errorf("decimal.round expects 2 arguments (d, scale), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("decimal.round expects 2 or 3 arguments (d, scale[, decimal.RoundOptions]), got %d", len(args))
 	}
 	d, err := operand(ctx, "round", args[0])
 	if err != nil {
@@ -283,11 +283,17 @@ func roundOptions(fn string, o Value) (mode, error) {
 	return halfEven, nil
 }
 
-// roundWithFn implements `decimal.roundWith(d, scale, decimal.RoundOptions)`.
+// roundWithFn implements `decimal.roundWith`, the deprecated alias of
+// decimal.round with options (removed in 0.32.0).
 func roundWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	const fn = "roundWith"
+	return roundOptsFn(ctx, "roundWith", args)
+}
+
+// roundOptsFn is round with a decimal.RoundOptions, errors naming
+// decimal.<fn>.
+func roundOptsFn(ctx runtime.BuiltinCtx, fn string, args []Value) (Value, error) {
 	if len(args) != 3 {
-		return runtime.Null(), fmt.Errorf("decimal.roundWith expects 3 arguments (d, scale, decimal.RoundOptions), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("decimal.%s expects 3 arguments (d, scale, decimal.RoundOptions), got %d", fn, len(args))
 	}
 	d, err := operand(ctx, fn, args[0])
 	if err != nil {
@@ -308,21 +314,30 @@ func roundWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	return wrap(r), nil
 }
 
-// divRoundFn implements `decimal.divRound(a, b, scale)`: the quotient at
-// exactly scale places, rounded half-even.
+// divRoundFn implements `decimal.divRound(a, b, scale[,
+// decimal.RoundOptions])`: the quotient at exactly scale places, rounded
+// half-even without options.
 func divRoundFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
+	if len(args) == 4 {
+		return divRoundOptsFn(ctx, "divRound", args)
+	}
 	if len(args) != 3 {
-		return runtime.Null(), fmt.Errorf("decimal.divRound expects 3 arguments (a, b, scale), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("decimal.divRound expects 3 or 4 arguments (a, b, scale[, decimal.RoundOptions]), got %d", len(args))
 	}
 	return divAtScale(ctx, "divRound", args, halfEven)
 }
 
-// divRoundWithFn implements `decimal.divRoundWith(a, b, scale,
-// decimal.RoundOptions)`.
+// divRoundWithFn implements `decimal.divRoundWith`, the deprecated alias of
+// decimal.divRound with options (removed in 0.32.0).
 func divRoundWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	const fn = "divRoundWith"
+	return divRoundOptsFn(ctx, "divRoundWith", args)
+}
+
+// divRoundOptsFn is divRound with a decimal.RoundOptions, errors naming
+// decimal.<fn>.
+func divRoundOptsFn(ctx runtime.BuiltinCtx, fn string, args []Value) (Value, error) {
 	if len(args) != 4 {
-		return runtime.Null(), fmt.Errorf("decimal.divRoundWith expects 4 arguments (a, b, scale, decimal.RoundOptions), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("decimal.%s expects 4 arguments (a, b, scale, decimal.RoundOptions), got %d", fn, len(args))
 	}
 	m, err := roundOptions(fn, args[3])
 	if err != nil {

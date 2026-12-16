@@ -4,7 +4,7 @@
 //go:build !unix || tinygo
 
 // Process groups and signals where there are no Unix signals (Windows), and
-// for the TinyGo build, which has no os/exec (os.spawnWith and os.signal refuse
+// for the TinyGo build, which has no os/exec (os.spawn and os.signal refuse
 // there before reaching this file). os.SpawnOptions{group: true} is an error;
 // os.signal delivers "term" and "kill", both as a hard stop (Process.Kill), as
 // os.kill does on Windows; the other names are errors.

@@ -14,10 +14,10 @@ div(decimal.Decimal|int|string, decimal.Decimal|int|string) decimal.Decimal -- R
 neg(decimal.Decimal|int|string) decimal.Decimal -- Returns the negated value.
 abs(decimal.Decimal|int|string) decimal.Decimal -- Returns the absolute value.
 normalize(decimal.Decimal|int|string) decimal.Decimal -- Returns the value with trailing zeros after the point removed.
-round(decimal.Decimal|int|string, int) decimal.Decimal -- Returns the value at exactly the given scale, rounded half-even or padded with zeros.
-roundWith(decimal.Decimal|int|string, int, decimal.RoundOptions) decimal.Decimal -- Returns the value at exactly the given scale, rounded by the mode in decimal.RoundOptions.
-divRound(decimal.Decimal|int|string, decimal.Decimal|int|string, int) decimal.Decimal -- Returns the quotient at exactly the given scale, rounded half-even; throws for a zero divisor.
-divRoundWith(decimal.Decimal|int|string, decimal.Decimal|int|string, int, decimal.RoundOptions) decimal.Decimal -- Returns the quotient at exactly the given scale, rounded by the mode in decimal.RoundOptions.
+round(decimal.Decimal|int|string, int, decimal.RoundOptions?) decimal.Decimal -- Returns the value at exactly the given scale, rounded half-even (or by the options' mode) or padded with zeros.
+roundWith(decimal.Decimal|int|string, int, decimal.RoundOptions) decimal.Decimal -- Deprecated alias of decimal.round with options (removed in 0.32.0).
+divRound(decimal.Decimal|int|string, decimal.Decimal|int|string, int, decimal.RoundOptions?) decimal.Decimal -- Returns the quotient at exactly the given scale, rounded half-even (or by the options' mode); throws for a zero divisor.
+divRoundWith(decimal.Decimal|int|string, decimal.Decimal|int|string, int, decimal.RoundOptions) decimal.Decimal -- Deprecated alias of decimal.divRound with options (removed in 0.32.0).
 pow(decimal.Decimal|int|string, int) decimal.Decimal -- Returns the value raised to a non-negative int power, exactly.
 sum(list of any) decimal.Decimal -- Returns the exact sum of a list of operands, 0 for an empty list.
 compare(decimal.Decimal|int|string, decimal.Decimal|int|string) int -- Returns -1, 0 or 1 as the first value is less than, equal to or greater than the second.

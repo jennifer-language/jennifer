@@ -50,13 +50,13 @@ io.printf("stdout:    %s", $wr.stdout);
 def again as os.Result init os.wait($p);
 io.printf("idempotent wait: stdout matches = %t\n", $again.stdout == $wr.stdout);
 
-# os.spawnWith routes each stream: "" (capture, for os.wait), "inherit",
+# os.SpawnOptions routes each stream: "" (capture, for os.wait), "inherit",
 # "discard", or a file path containing a separator.
-def quiet as os.Process init os.spawnWith(
+def quiet as os.Process init os.spawn(
     ["sh", "-c", "echo dropped; echo kept 1>&2"],
     os.SpawnOptions{stdout: "discard"});
 def qr as os.Result init os.wait($quiet);
-io.printf("=== os.spawnWith ===\n");
+io.printf("=== os.spawn with options ===\n");
 io.printf("stdout empty: %t, stderr: %s", $qr.stdout == "", $qr.stderr);
 
 # ---- Kill ------------------------------------------------------------

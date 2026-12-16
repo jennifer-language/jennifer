@@ -50,7 +50,7 @@ func Install(in runtime.Registry) {
 		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
 	// Options carries the per-server limits, TLS certificate and switches for
-	// httpd.listenWith. A 0 field selects that limit's built-in default.
+	// httpd.listen with options. A 0 field selects that limit's built-in default.
 	in.RegisterNamespacedStruct(LibraryName, "Options", []types.Field{
 		{Name: "maxBodyBytes", Type: types.PrimitiveType(types.TypeInt)},
 		{Name: "maxInFlight", Type: types.PrimitiveType(types.TypeInt)},
@@ -166,9 +166,9 @@ func takeBytesArg(fnName string, args []Value, idx int, role string) ([]byte, er
 type serverOpts struct {
 	maxBody, inFlight, respondMs, bodyMs, writeMs, maxHeader int64
 	dirListing, followSymlinks, etag                         bool
-	// certPem / keyPem make listenWith serve TLS (both or neither).
+	// certPem / keyPem make listen with options serve TLS (both or neither).
 	certPem, keyPem []byte
-	// minVersion / keyExchange as written; listenWith validates them.
+	// minVersion / keyExchange as written; listen with options validates them.
 	minVersion, keyExchange string
 }
 

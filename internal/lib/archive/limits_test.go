@@ -29,7 +29,7 @@ func TestUnpackWithMaxInt64Caps(t *testing.T) {
 			t.Fatalf("%s pack: %v", format, err)
 		}
 		for _, eb := range []int64{0, math.MaxInt64} {
-			v, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str(format), packed, opts(eb)})
+			v, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str(format), packed, opts(eb)})
 			if err != nil {
 				t.Fatalf("%s/%d: %v", format, eb, err)
 			}

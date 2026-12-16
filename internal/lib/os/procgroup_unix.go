@@ -7,7 +7,7 @@
 // starts the child as the leader of a new process group (setpgid), and
 // os.signal sends any of its signal names to the child or to that group. The
 // TinyGo build has no os/exec (and its syscall has no Setpgid), so it uses
-// procgroup_other.go; os.spawnWith and os.signal refuse before reaching it.
+// procgroup_other.go; os.spawn and os.signal refuse before reaching it.
 package oslib
 
 import (

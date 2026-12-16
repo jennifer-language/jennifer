@@ -29,13 +29,13 @@ func TestRemovedRestHandles(t *testing.T) {
 		{"gpio aliased", "use gpio as g;\ng.setup(17, g.OUT);", 1, "the pin-only `g.setup`"},
 		{"gpio chip handle", "use gpio;\ndef c as gpio.Chip init gpio.open(\"/dev/gpiochip0\");\ngpio.setup($c, 17, gpio.OUT);\ngpio.write($c, 17, 1);\ndef v as int init gpio.read($c, 17);\ngpio.release($c, 17);\ngpio.close($c);", 0, ""},
 		{"spi.configure", "use spi;\ndef d as spi.Device init spi.open(\"/dev/spidev0.0\");\nspi.configure($d, 0, 1000000);", 1,
-			"`spi.configure` was removed in 0.29.0; use `spi.openWith(path, spi.Options{mode: ..., speedHz: ..., bitsPerWord: ...})`"},
-		{"spi.openWith", "use spi;\ndef d as spi.Device init spi.openWith(\"/dev/spidev0.0\", spi.Options{speedHz: 1000000});", 0, ""},
+			"`spi.configure` was removed in 0.29.0; use `spi.open(path, spi.Options{mode: ..., speedHz: ..., bitsPerWord: ...})`"},
+		{"spi.open", "use spi;\ndef d as spi.Device init spi.open(\"/dev/spidev0.0\", spi.Options{speedHz: 1000000});", 0, ""},
 		{"httpd.listenTLS", "use httpd;\ndef pem as bytes;\ndef s as httpd.Server init httpd.listenTLS(\":8443\", $pem, $pem);", 1,
-			"`httpd.listenTLS` was removed in 0.29.0; use `httpd.listenWith(addr, httpd.Options{certPem: ..., keyPem: ...})`"},
+			"`httpd.listenTLS` was removed in 0.29.0; use `httpd.listen(addr, httpd.Options{certPem: ..., keyPem: ...})`"},
 		{"httpd.serveFileEtag", "use httpd;\nfunc h(r as httpd.Request) {\n    httpd.serveFileEtag($r, \"index.html\");\n}", 1,
 			"use `httpd.serveFile` on a server opened with `httpd.Options{etag: true}`"},
-		{"httpd.listenWith TLS", "use httpd;\ndef pem as bytes;\ndef s as httpd.Server init httpd.listenWith(\":8443\", httpd.Options{certPem: $pem, keyPem: $pem, etag: true});", 0, ""},
+		{"httpd.listen TLS", "use httpd;\ndef pem as bytes;\ndef s as httpd.Server init httpd.listen(\":8443\", httpd.Options{certPem: $pem, keyPem: $pem, etag: true});", 0, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

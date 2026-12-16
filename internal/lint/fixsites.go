@@ -32,7 +32,7 @@ func FixSites(prog *parser.Program, cfg Config) []fix.Site {
 					r = fix.CallRule("", stem, n.Callee, len(n.Args))
 				}
 			} else if lib, ok := t.libCall(n.Prefix); ok {
-				r = fix.CallRule(lib, "", n.Callee, len(n.Args))
+				r = libCallRule(t, lib, n, resolve)
 			}
 			if r != nil {
 				sites = append(sites, fix.Site{Rule: r, Prefix: n.Prefix, Call: n})

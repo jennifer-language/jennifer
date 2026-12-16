@@ -32,8 +32,8 @@ insert(yaml.Value, string, any) yaml.Value -- Returns a copy with the value inse
 append(yaml.Value, string, any) yaml.Value -- Returns a copy with the value pushed onto the end of the list at the path.
 remove(yaml.Value, string) yaml.Value -- Returns a copy without the map member or list element at the path; a path that does not resolve throws.
 move(yaml.Value, string, string) yaml.Value -- Returns a copy with the subtree at the first path removed and set at the second path.
-decode(string) yaml.Value -- Parses a single-document YAML string into a yaml.Value; a multi-document stream throws, and an empty string is null.
-decodeWith(string, yaml.DecodeOptions) yaml.Value -- Parses a single-document YAML string under the lower depth and node caps of a yaml.DecodeOptions.
+decode(string, yaml.DecodeOptions?) yaml.Value -- Parses a single-document YAML string under the options' lower depth and node caps; a multi-document stream throws, an empty string is null.
+decodeWith(string, yaml.DecodeOptions) yaml.Value -- Deprecated alias of yaml.decode with the options (removed in 0.32.0).
 owned decodeAll(string) list of yaml.Value -- Parses every document of a ----separated YAML stream into a list of yaml.Value.
 encode(any) string -- Encodes any encodable value, a yaml.Value included, as compact flow-style YAML.
 encodePretty(any) string -- Encodes any encodable value as indented block-style YAML.

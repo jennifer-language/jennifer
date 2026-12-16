@@ -23,13 +23,13 @@ func TestRemovedSQL(t *testing.T) {
 	}{
 		{"open mariadb", "use sql;\ndef c as sql.Connection init sql.open(\"mariadb\", \"u:p@/db\");", 1,
 			"the `sql.open` driver \"mariadb\" was removed in 0.29.0; use \"mysql\""},
-		{"openWith postgresql", "use sql;\ndef c as sql.Connection init sql.openWith(\"postgresql\", \"host=/tmp\", sql.Options{});", 1,
-			"the `sql.openWith` driver \"postgresql\" was removed in 0.29.0; use \"postgres\""},
+		{"open options postgresql", "use sql;\ndef c as sql.Connection init sql.open(\"postgresql\", \"host=/tmp\", sql.Options{});", 1,
+			"the `sql.open` driver \"postgresql\" was removed in 0.29.0; use \"postgres\""},
 		{"aliased", "use sql as db;\ndef c as db.Connection init db.open(\"mariadb\", \"u:p@/db\");", 1, "the `db.open` driver \"mariadb\""},
 		{"setQueryTimeout", "use sql;\nsql.setQueryTimeout(0);", 1,
-			"`sql.setQueryTimeout` was removed in 0.29.0; use `sql.openWith(driver, dsn, sql.Options{queryTimeoutMs: ...})`"},
+			"`sql.setQueryTimeout` was removed in 0.29.0; use `sql.open(driver, dsn, sql.Options{queryTimeoutMs: ...})`"},
 		{"open mysql", "use sql;\ndef c as sql.Connection init sql.open(\"mysql\", \"u:p@/db\");", 0, ""},
-		{"openWith postgres", "use sql;\ndef c as sql.Connection init sql.openWith(\"postgres\", \"host=/tmp\", sql.Options{queryTimeoutMs: 5000});", 0, ""},
+		{"open options postgres", "use sql;\ndef c as sql.Connection init sql.open(\"postgres\", \"host=/tmp\", sql.Options{queryTimeoutMs: 5000});", 0, ""},
 		{"driver from a variable", "use sql;\ndef d as string init \"mariadb\";\ndef c as sql.Connection init sql.open($d, \"u:p@/db\");", 0, ""},
 	}
 	for _, c := range cases {

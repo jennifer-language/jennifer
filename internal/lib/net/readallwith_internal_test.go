@@ -52,3 +52,33 @@ func TestReadAllWith(t *testing.T) {
 		t.Errorf("an int for the options: %v", err)
 	}
 }
+
+// net.readAll takes the net.ReadOptions as an optional second argument
+// (M32.13): with it, it reads as readAllWith does, naming net.readAll; without
+// it, under the default cap; a third argument or an int is refused.
+func TestReadAllOptional(t *testing.T) {
+	read := func(args ...Value) (string, error) {
+		_, client, server, _ := unixPair(t)
+		call(t, writeBytesFn, client, bv("hello"))
+		call(t, closeFn, client)
+		v, err := readAllFn(noCtx, append([]Value{server}, args...))
+		if err != nil {
+			return "", err
+		}
+		return string(v.Bytes()), nil
+	}
+	for _, args := range [][]Value{nil, {readOptions(0)}, {readOptions(5)}} {
+		if got, err := read(args...); err != nil || got != "hello" {
+			t.Errorf("%d options: %q, %v", len(args), got, err)
+		}
+	}
+	if _, err := read(readOptions(4)); !errHas(err, "net.readAll: stream exceeds the 4-byte limit") {
+		t.Errorf("maxBytes 4: %v", err)
+	}
+	if _, err := read(runtime.IntVal(5)); !errHas(err, "net.readAll: options must be a net.ReadOptions, got int") {
+		t.Errorf("an int for the options: %v", err)
+	}
+	if _, err := read(readOptions(0), readOptions(0)); !errHas(err, "net.readAll expects 1 or 2 arguments") {
+		t.Errorf("three arguments: %v", err)
+	}
+}

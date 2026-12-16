@@ -68,7 +68,7 @@ func ping(ctx as web.Context) { web.text($ctx, 200, "pong"); }
 def app as web.App init web.new();
 $app = web.get($app, "/", slow);
 $app = web.get($app, "/ping", ping);
-def srv as httpd.Server init httpd.listenWith("127.0.0.1:0",
+def srv as httpd.Server init httpd.listen("127.0.0.1:0",
     httpd.Options{maxBodyBytes: 0, maxInFlight: 1, respondTimeoutMs: 150});
 def t as task of null init spawn {
     web.serveOn($app, $srv);

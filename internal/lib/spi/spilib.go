@@ -27,8 +27,8 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "Device", []types.Field{
 		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
-	// Configuration for openWith; open() is openWith with every field zero
-	// (mode 0, 500 kHz, 8 bits per word).
+	// The options of open; every field zero is open without options (mode
+	// 0, 500 kHz, 8 bits per word).
 	in.RegisterNamespacedStruct(LibraryName, "Options", []types.Field{
 		{Name: "mode", Type: types.PrimitiveType(types.TypeInt)},
 		{Name: "speedHz", Type: types.PrimitiveType(types.TypeInt)},

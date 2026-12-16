@@ -60,7 +60,7 @@ kv.set($store, "active", "0", 0);
 kv.set($store, "peak", "0", 0);
 def app as web.App init web.new();
 $app = web.get($app, "/slow", slow);
-def srv as httpd.Server init httpd.listenWith("127.0.0.1:0", httpd.Options{maxInFlight: 2, respondTimeoutMs: 100});
+def srv as httpd.Server init httpd.listen("127.0.0.1:0", httpd.Options{maxInFlight: 2, respondTimeoutMs: 100});
 def addr as string init httpd.address($srv);
 def server as task of null init spawn { web.serveOn($app, $srv); };
 

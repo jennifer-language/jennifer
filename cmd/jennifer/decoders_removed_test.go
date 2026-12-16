@@ -9,12 +9,14 @@ import (
 )
 
 // TestDecoderShapesRemoved: the decoder call shapes and names removed in
-// 0.29.0 (M30.25) are refused at run time, naming what replaces them.
+// 0.29.0 (M30.25) are refused at run time: a positional cap or namespace map
+// where the options struct now goes (M32.13) as options of the wrong type,
+// the others naming what replaces them.
 func TestDecoderShapesRemoved(t *testing.T) {
 	for _, c := range []struct{ name, body, want string }{
-		{"xml.decode(s, ns)", `xml.decode("<p:a/>", {"p": "urn:p"});`, "xml.decodeWith(s, xml.DecodeOptions{namespaces: ns})"},
-		{"compress.unpack maxBytes", `compress.unpack("gzip", compress.pack("gzip", encoding.encode("utf-8", "x")), 10);`, "compress.unpackWith(algo, bytes, compress.UnpackOptions{maxBytes: n})"},
-		{"images.decode maxPixels", `images.decode(encoding.encode("utf-8", "x"), 10);`, "images.decodeWith(data, images.DecodeOptions{maxPixels: n})"},
+		{"xml.decode(s, ns)", `xml.decode("<p:a/>", {"p": "urn:p"});`, "xml.decode: argument 2 must be a xml.DecodeOptions, got map"},
+		{"compress.unpack maxBytes", `compress.unpack("gzip", compress.pack("gzip", encoding.encode("utf-8", "x")), 10);`, "compress.unpack: options must be a compress.UnpackOptions, got int"},
+		{"images.decode maxPixels", `images.decode(encoding.encode("utf-8", "x"), 10);`, "images.decode: options must be an images.DecodeOptions, got int"},
 		{"archive.pack tgz", `archive.pack("tgz", []);`, `unknown format "tgz"; write "tar.gz"`},
 		{"archive.unpack tgz", `archive.unpack("tgz", encoding.encode("utf-8", "x"));`, `unknown format "tgz"; write "tar.gz"`},
 		{"images.rgba", `images.rgba(1, 2, 3, 4);`, `unknown function "rgba" in namespace "images"`},

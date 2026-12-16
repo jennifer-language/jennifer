@@ -16,8 +16,9 @@ import (
 	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-// TestOpenWith (M29.49): spi.openWith applies mode, speed and word size at
-// open (zero fields take the defaults), and transfer sends the word size. A
+// TestOpenWith (M29.49): spi.open with a spi.Options applies mode, speed and
+// word size at open (zero fields take the defaults, as no options do; M32.13),
+// and transfer sends the word size. spi.openWith is the deprecated alias. A
 // regular file stands in for the device and a recorder for the ioctls.
 func TestOpenWith(t *testing.T) {
 	ResetForTest()
@@ -48,18 +49,27 @@ func TestOpenWith(t *testing.T) {
 		return runtime.NamespacedStructVal(LibraryName, "Options", fields)
 	}
 	iv := runtime.IntVal
-	dflt, err := openWithFn(ctx, []Value{runtime.StringVal(path), opts()})
+	dflt, err := openFn(ctx, []Value{runtime.StringVal(path), opts()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	d16, err := openWithFn(ctx, []Value{runtime.StringVal(path), opts(
+	d16, err := openFn(ctx, []Value{runtime.StringVal(path), opts(
 		runtime.StructField{Name: "mode", Value: iv(3)},
 		runtime.StructField{Name: "speedHz", Value: iv(8000000)},
 		runtime.StructField{Name: "bitsPerWord", Value: iv(16)})})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(modes) != "\x00\x03" || string(bitss) != "\x08\x10" || len(speeds) != 2 || speeds[0] != 500000 || speeds[1] != 8000000 {
+	for _, open := range []func() (Value, error){
+		func() (Value, error) { return openFn(ctx, []Value{runtime.StringVal(path)}) },
+		func() (Value, error) { return openWithFn(ctx, []Value{runtime.StringVal(path), opts()}) },
+	} {
+		if _, err := open(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if string(modes) != "\x00\x03\x00\x00" || string(bitss) != "\x08\x10\x08\x08" || len(speeds) != 4 ||
+		speeds[0] != 500000 || speeds[1] != 8000000 || speeds[2] != 500000 || speeds[3] != 500000 {
 		t.Fatalf("configured modes %v bits %v speeds %v", modes, bitss, speeds)
 	}
 	if _, err := transferFn(ctx, []Value{d16, runtime.BytesVal([]byte{1, 2})}); err != nil {
@@ -83,9 +93,20 @@ func TestOpenWith(t *testing.T) {
 		{"speedHz", -1, "speedHz must be in"},
 		{"bitsPerWord", 33, "bitsPerWord must be 1..32"},
 	} {
-		_, err := openWithFn(ctx, []Value{runtime.StringVal(path), opts(runtime.StructField{Name: c.field, Value: iv(c.v)})})
+		_, err := openFn(ctx, []Value{runtime.StringVal(path), opts(runtime.StructField{Name: c.field, Value: iv(c.v)})})
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s %d: %v", c.field, c.v, err)
+		}
+	}
+	for _, c := range []struct {
+		args []Value
+		want string
+	}{
+		{[]Value{runtime.StringVal(path), iv(3)}, "spi.open: second argument must be a spi.Options, got int"},
+		{[]Value{runtime.StringVal(path), opts(), opts()}, "spi.open expects 1 or 2 arguments (path, spi.Options), got 3"},
+	} {
+		if _, err := openFn(ctx, c.args); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%d arguments: %v, want %q", len(c.args), err, c.want)
 		}
 	}
 }

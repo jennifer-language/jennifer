@@ -6,8 +6,8 @@ package libsig
 func init() {
 	addDataKind("asn1", "asn1")
 	add("asn1", `
-decode(bytes) asn1.Value -- Parses one BER element into an opaque tree; trailing bytes or malformed input throw kind "asn1".
-decodeWith(bytes, asn1.DecodeOptions) asn1.Value -- Parses one BER element like decode under lower depth and node caps (maxDepth, maxNodes).
+decode(bytes, asn1.DecodeOptions?) asn1.Value -- Parses one BER element into an opaque tree under the options' lower depth and node caps; trailing bytes or malformed input throw kind "asn1".
+decodeWith(bytes, asn1.DecodeOptions) asn1.Value -- Deprecated alias of asn1.decode with the options (removed in 0.32.0).
 owned encode(asn1.Value) bytes -- Returns the DER encoding of the value, writing SET children in ascending encoding order.
 typeOf(asn1.Value, string?) string -- Returns the universal type name ("integer", "sequence", ...) or the tag class of the element at the optional child-index pointer.
 tagClass(asn1.Value, string?) string -- Returns the tag class ("universal", "application", "context", "private") of the element at the optional pointer.

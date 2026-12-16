@@ -51,7 +51,7 @@ fs.close($f);`, file))
 func TestWatchReportsChangeRightAfterStart(t *testing.T) {
 	dir := t.TempDir()
 	out, err := runProg(t, fmt.Sprintf(`use io; use fs;
-def w as fs.Watcher init fs.watchWith(%q, fs.WatchOptions{intervalMs: 50});
+def w as fs.Watcher init fs.watch(%q, fs.WatchOptions{intervalMs: 50});
 fs.writeString(%q, "x");
 def seen as bool init false;
 for (def k in 0..10) {

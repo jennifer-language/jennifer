@@ -45,7 +45,7 @@ io.printf("dithered: %d of %d pixels black\n", $black, len($raw) // 4);
 
 # A decode bomb is refused from the header alone.
 try {
-    images.decodeWith($png, images.DecodeOptions{maxPixels: 1000});
+    images.decode($png, images.DecodeOptions{maxPixels: 1000});
 } catch (e) {
     io.printf("%s: %s\n", $e.kind, $e.message);
 }

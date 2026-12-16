@@ -14,8 +14,8 @@ unsetEnv(string) null -- Removes the environment variable from this process and 
 hasEnv(string) bool -- Reports whether the environment variable is set, even to "".
 owned run(list of string, string|bytes?) os.Result -- Runs the command to completion with the optional stdin, blocking, and returns its UTF-8 output and exit code.
 owned runBytes(list of string, string|bytes?) os.BytesResult -- Runs the command like os.run, returning stdout and stderr as unchecked bytes.
-spawn(list of string) os.Process -- Starts the command without blocking, capturing both output streams, and returns a process handle.
-spawnWith(list of string, os.SpawnOptions) os.Process -- Starts the command without blocking, with stream routing, directory, environment and process group from the options.
+spawn(list of string, os.SpawnOptions?) os.Process -- Starts the command without blocking; the options route the streams (captured by default) and set directory, environment and group.
+spawnWith(list of string, os.SpawnOptions) os.Process -- Deprecated alias of os.spawn with the options (removed in 0.32.0).
 owned wait(os.Process) os.Result -- Blocks until the process exits and returns its captured UTF-8 output and exit code.
 owned waitBytes(os.Process) os.BytesResult -- Blocks until the process exits and returns its captured output as bytes and its exit code.
 owned waitTimeout(os.Process, int) os.Result -- Waits like os.wait for at most the milliseconds, throwing kind "timeout" and leaving the process running.

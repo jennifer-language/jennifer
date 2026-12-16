@@ -274,8 +274,8 @@ func TestFixAliases(t *testing.T) {
 	})
 	out, stderr, _ := fixRun(t, false, filepath.Join(dir, "a.j"), filepath.Join(dir, "own/b.j"))
 	for _, w := range []string{
-		"+def d as dec.Decimal init dec.roundWith(\"1.25\", 1, dec.RoundOptions{mode: \"up\"});",
-		"+def r as list of list of string init tab.parseDialect(\"a;b\", tab.dialect(\";\"));",
+		"+def d as dec.Decimal init dec.round(\"1.25\", 1, dec.RoundOptions{mode: \"up\"});",
+		"+def r as list of list of string init tab.parse(\"a;b\", tab.dialect(\";\"));",
 	} {
 		if !strings.Contains(out, w) {
 			t.Errorf("diff lacks %q:\n%s", w, out)
@@ -437,6 +437,9 @@ func TestFixRulesAreL302(t *testing.T) {
 	}
 	all := strings.Join(msgs, "\n")
 	for _, r := range fix.Rules {
+		if !r.Gone() {
+			continue // a 0.31.0 rename (M32.13), still deprecated
+		}
 		ns := r.Lib
 		if ns == "" {
 			ns = r.Module

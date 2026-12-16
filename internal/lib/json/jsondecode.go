@@ -18,8 +18,11 @@ import (
 )
 
 func decodeFn(args []runtime.Value) (node, error) {
+	if len(args) == 2 {
+		return decodeWithFn("json.decode", args)
+	}
 	if len(args) != 1 {
-		return node{}, fmt.Errorf("json.decode expects 1 argument (string), got %d", len(args))
+		return node{}, fmt.Errorf("json.decode expects 1 or 2 arguments (string, json.DecodeOptions?), got %d", len(args))
 	}
 	if args[0].Kind != runtime.KindString {
 		return node{}, fmt.Errorf("json.decode: argument must be string, got %s", args[0].Kind)
@@ -27,21 +30,22 @@ func decodeFn(args []runtime.Value) (node, error) {
 	return decodeText("json.decode", args[0].Str(), maxNestingDepth, maxDecodedNodes)
 }
 
-// decodeWithFn implements `json.decodeWith(text, json.DecodeOptions)`: decode
-// under lower caps than json.decode's. A zero field keeps the default; a value
+// decodeWithFn implements `json.decode(text, json.DecodeOptions)` and its
+// deprecated alias `json.decodeWith` (fn names the call): decode under lower
+// caps than json.decode's. A zero field keeps the default; a value
 // above the default, or negative, is an error: the options only lower a cap.
-func decodeWithFn(args []runtime.Value) (node, error) {
+func decodeWithFn(fn string, args []runtime.Value) (node, error) {
 	if len(args) != 2 {
-		return node{}, fmt.Errorf("json.decodeWith expects 2 arguments (string, json.DecodeOptions), got %d", len(args))
+		return node{}, fmt.Errorf("%s expects 2 arguments (string, json.DecodeOptions), got %d", fn, len(args))
 	}
 	if args[0].Kind != runtime.KindString {
-		return node{}, fmt.Errorf("json.decodeWith: argument 1 must be string, got %s", args[0].Kind)
+		return node{}, fmt.Errorf("%s: argument 1 must be string, got %s", fn, args[0].Kind)
 	}
-	caps, err := doctree.ReadDecodeOptions("json.decodeWith", LibraryName, args[1], doctree.DecodeCaps{Depth: maxNestingDepth, Nodes: maxDecodedNodes})
+	caps, err := doctree.ReadDecodeOptions(fn, LibraryName, args[1], doctree.DecodeCaps{Depth: maxNestingDepth, Nodes: maxDecodedNodes})
 	if err != nil {
 		return node{}, err
 	}
-	return decodeText("json.decodeWith", args[0].Str(), caps.Depth, caps.Nodes)
+	return decodeText(fn, args[0].Str(), caps.Depth, caps.Nodes)
 }
 
 // decodeText decodes one JSON document under the given caps.

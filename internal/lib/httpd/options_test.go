@@ -29,16 +29,16 @@ func field(name string, v Value) runtime.StructField {
 	return runtime.StructField{Name: name, Value: v}
 }
 
-// TestListenWithTLS (M29.48): httpd.Options.certPem / keyPem make listenWith
+// TestListenWithTLS (M29.48): httpd.Options.certPem / keyPem make listen with options
 // serve TLS; one without the other is refused.
 func TestListenWithTLS(t *testing.T) {
 	ResetForTest()
 	certPEM, keyPEM := selfSignedPEM(t)
-	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optsVal(
+	srv, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optsVal(
 		field("certPem", runtime.BytesVal(certPEM)),
 		field("keyPem", runtime.BytesVal(keyPEM)))})
 	if err != nil {
-		t.Fatalf("listenWith TLS: %v", err)
+		t.Fatalf("listen TLS: %v", err)
 	}
 	defer shutdownFn(noCtx, []Value{srv})
 	addr, _ := addressFn(noCtx, []Value{srv})
@@ -58,7 +58,7 @@ func TestListenWithTLS(t *testing.T) {
 		t.Errorf("body = %q, TLS = %v", b, resp.TLS != nil)
 	}
 
-	_, err = listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optsVal(field("certPem", runtime.BytesVal(certPEM)))})
+	_, err = listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optsVal(field("certPem", runtime.BytesVal(certPEM)))})
 	if err == nil || !strings.Contains(err.Error(), "set both httpd.Options.certPem and keyPem") {
 		t.Errorf("cert without key: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestEtagOption(t *testing.T) {
 	wantTag := sha256Tag(content)
 	plain, plainAddr := startServer(t)
 	defer shutdownFn(noCtx, []Value{plain})
-	tagged, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optsVal(field("etag", runtime.BoolVal(true)))})
+	tagged, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optsVal(field("etag", runtime.BoolVal(true)))})
 	if err != nil {
 		t.Fatal(err)
 	}

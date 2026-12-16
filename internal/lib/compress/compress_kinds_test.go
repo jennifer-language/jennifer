@@ -34,7 +34,7 @@ func TestErrorKinds(t *testing.T) {
 	}
 	unpackCapped := func(algo string, in []byte, maxBytes int64) func() error {
 		return func() error {
-			_, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str(algo), runtime.BytesVal(in), unpackOpts(maxBytes)})
+			_, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str(algo), runtime.BytesVal(in), unpackOpts(maxBytes)})
 			return err
 		}
 	}
@@ -62,7 +62,7 @@ func TestErrorKinds(t *testing.T) {
 			return err
 		}, ""},
 		{"pack unknown level", func() error {
-			_, err := packWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("gzip"), b("x"), packOpts("max")})
+			_, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str("gzip"), b("x"), packOpts("max")})
 			return err
 		}, ""},
 	}

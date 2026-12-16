@@ -617,11 +617,11 @@ func init() {
 	removeAPI("stats", "multipleRegression", "`ml.linearRegression` with `ml.intercept` / `ml.coefficients`", release)
 	removeAPI("ml", "free", "nothing (drop the call; a model is a value the garbage collector frees)", release)
 	removeAPI("decimal", "toString", "`convert.toString` or `%v`", release)
-	removeAPI("httpd", "listenTLS", "`httpd.listenWith(addr, httpd.Options{certPem: ..., keyPem: ...})`", release)
-	removeAPI("httpd", "listenTLSWith", "`httpd.listenWith` with `certPem` / `keyPem` in its `httpd.Options`", release)
+	removeAPI("httpd", "listenTLS", "`httpd.listen(addr, httpd.Options{certPem: ..., keyPem: ...})`", release)
+	removeAPI("httpd", "listenTLSWith", "`httpd.listen` with `certPem` / `keyPem` in its `httpd.Options`", release)
 	removeAPI("httpd", "serveFileEtag", "`httpd.serveFile` on a server opened with `httpd.Options{etag: true}`", release)
 	removeAPI("httpd", "serveDirEtag", "`httpd.serveDir` on a server opened with `httpd.Options{etag: true}`", release)
-	removeAPI("spi", "configure", "`spi.openWith(path, spi.Options{mode: ..., speedHz: ..., bitsPerWord: ...})`", release)
+	removeAPI("spi", "configure", "`spi.open(path, spi.Options{mode: ..., speedHz: ..., bitsPerWord: ...})`", release)
 	removeAPI("gpio", "chip", "`gpio.open(path)`, passing the `gpio.Chip` to `setup` / `read` / `write` / `release`", release)
 	moduleRemovals["gpio"] = Removal{
 		Instead: "the `gpio` library: `use gpio;`, then `gpio.open(path)` -> `gpio.Chip`, passed first to `setup` / `read` / `write` / `release`",
@@ -630,7 +630,7 @@ func init() {
 	removeAPI("net", "eof", "an empty `net.readBytes` (the peer closed)", release)
 	removeAPI("os", "hasFlag", "the `args` module: `args.boolFlag`, then `args.asBool`", release)
 	removeAPI("os", "flag", "the `args` module: `args.flag`, then `args.asString`", release)
-	removeAPI("sql", "setQueryTimeout", "`sql.openWith(driver, dsn, sql.Options{queryTimeoutMs: ...})`", release)
+	removeAPI("sql", "setQueryTimeout", "`sql.open(driver, dsn, sql.Options{queryTimeoutMs: ...})`", release)
 	httpFuncs := []struct{ name, instead string }{
 		{"requestWith", "`http.send` with `http.Options{timeoutMs, maxBytes}`"},
 		{"requestTls", "`http.send` with `http.Options{tlsOptions}`"},

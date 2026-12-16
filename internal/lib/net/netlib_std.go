@@ -519,38 +519,39 @@ func typeName(v Value) string {
 	return v.Kind.String()
 }
 
-// connectFn implements `net.connect(address) -> net.Conn`, a plaintext
-// connectWith with the zero ConnectOptions. A trailing timeoutMs is refused,
-// naming connectWith.
+// connectFn implements `net.connect(address[, net.ConnectOptions]) ->
+// net.Conn`: connect, with TLS when the options say so, within timeoutMs (the
+// default deadline without options).
 func connectFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) == 2 {
-		return runtime.Null(), errors.New("net.connect expects 1 argument (address), got 2; for a timeout, write net.connectWith(address, net.ConnectOptions{timeoutMs: ...})")
+	if len(args) != 1 && len(args) != 2 {
+		return runtime.Null(), fmt.Errorf("net.connect expects 1 or 2 arguments (address, net.ConnectOptions), got %d", len(args))
 	}
-	if len(args) != 1 {
-		return runtime.Null(), fmt.Errorf("net.connect expects 1 argument (address), got %d", len(args))
-	}
-	addr, err := takeStringArg("net.connect", args, 0, "address")
-	if err != nil {
-		return runtime.Null(), err
-	}
-	return dial(ctx, "net.connect", addr, dialOptions{timeout: defaultTimeout})
+	return connectAs(ctx, "net.connect", args)
 }
 
 // connectWithFn implements `net.connectWith(address, net.ConnectOptions) ->
-// net.Conn`: connect, with TLS when the options say so, within timeoutMs.
+// net.Conn`, the deprecated alias of net.connect with the options.
 func connectWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("net.connectWith expects 2 arguments (address, net.ConnectOptions), got %d", len(args))
 	}
-	addr, err := takeStringArg("net.connectWith", args, 0, "address")
+	return connectAs(ctx, "net.connectWith", args)
+}
+
+// connectAs is connect named fnName: args holds the address and, optionally,
+// a net.ConnectOptions.
+func connectAs(ctx runtime.BuiltinCtx, fnName string, args []Value) (Value, error) {
+	addr, err := takeStringArg(fnName, args, 0, "address")
 	if err != nil {
 		return runtime.Null(), err
 	}
-	o, err := connectOptions("net.connectWith", args[1])
-	if err != nil {
-		return runtime.Null(), err
+	o := dialOptions{timeout: defaultTimeout}
+	if len(args) == 2 {
+		if o, err = connectOptions(fnName, args[1]); err != nil {
+			return runtime.Null(), err
+		}
 	}
-	return dial(ctx, "net.connectWith", addr, o)
+	return dial(ctx, fnName, addr, o)
 }
 
 // dial opens a connection: TCP, then a TLS handshake when o.tls, both within
@@ -725,8 +726,8 @@ func tlsOptions(fnName string, args []Value, idx int) (tlsSettings, error) {
 
 // tlsArity checks the arguments of connectTLS / startTLS, which share the
 // shape `fn(head[, net.TLSOptions])`. A trailing timeoutMs (an int second
-// argument, or a third argument) is refused, naming the With form that
-// takes one (want).
+// argument, or a third argument) is refused, naming the call that takes
+// one (want).
 func tlsArity(fnName, head, want string, args []Value) error {
 	if len(args) == 3 || (len(args) == 2 && args[1].Kind == runtime.KindInt) {
 		return fmt.Errorf("%s expects 1 or 2 arguments (%s[, net.TLSOptions]), got a timeoutMs; for a timeout, write %s", fnName, head, want)
@@ -748,11 +749,11 @@ type bufferedConn struct {
 func (b *bufferedConn) Read(p []byte) (int, error) { return b.r.Read(p) }
 
 // connectTLSFn implements `net.connectTLS(address[, net.TLSOptions]) ->
-// net.Conn`, connectWith with `tls: true`: dial `address` (host:port) and
+// net.Conn`, connect with `tls: true`: dial `address` (host:port) and
 // complete a TLS handshake within the default deadline, verifying the server
 // certificate against the address's host.
 func connectTLSFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	if err := tlsArity("net.connectTLS", "address", "net.connectWith(address, net.ConnectOptions{timeoutMs: ..., tls: true, tlsOptions: ...})", args); err != nil {
+	if err := tlsArity("net.connectTLS", "address", "net.connect(address, net.ConnectOptions{timeoutMs: ..., tls: true, tlsOptions: ...})", args); err != nil {
 		return runtime.Null(), err
 	}
 	addr, err := takeStringArg("net.connectTLS", args, 0, "address")
@@ -791,51 +792,54 @@ func tlsDialFailure(ctx runtime.BuiltinCtx, prefix string, err error) error {
 	return newNetError(ctx, op, failureReason(op, err), fmt.Sprintf("%s: %v", prefix, err))
 }
 
-// readAllFn implements `net.readAll(conn) -> bytes`: read from the
-// connection until EOF and return the whole remaining stream as one bytes,
-// grown once in a Go loop (32 KiB chunks) instead of the per-byte interpreted
+// readAllFn implements `net.readAll(conn[, net.ReadOptions]) -> bytes`: read
+// from the connection until EOF and return the whole remaining stream as one
+// bytes, grown once in a Go loop (32 KiB chunks) instead of the per-byte interpreted
 // accumulation a `.j` read-to-EOF loop pays. This is the throughput fix for
 // whole-body reads (an HTTP / S3 object download).
 //
 // The default 256 MiB cap (matching net.readBytes / readN / recvFrom) makes an
 // attacker-shaped endless stream a catchable error, not an OOM of the
-// recover-less interpreter; net.readAllWith sets another cap. The idle timeout
-// of net.setIdleTimeout re-arms the read deadline before each chunk.
+// recover-less interpreter; a net.ReadOptions sets another cap. The idle
+// timeout of net.setIdleTimeout re-arms the read deadline before each chunk.
 func readAllFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	switch len(args) {
-	case 1:
-	case 2:
-		return runtime.Null(), errors.New("net.readAll expects 1 argument (net.Conn), got 2; for a byte cap, write net.readAllWith(conn, net.ReadOptions{maxBytes: n})")
+	case 1, 2:
 	case 3:
-		return runtime.Null(), errors.New("net.readAll expects 1 argument (net.Conn), got 3; for an idle timeout, call net.setIdleTimeout(conn, ms) first")
+		return runtime.Null(), errors.New("net.readAll expects 1 or 2 arguments (net.Conn, net.ReadOptions), got 3; for an idle timeout, call net.setIdleTimeout(conn, ms) first")
 	default:
-		return runtime.Null(), fmt.Errorf("net.readAll expects 1 argument (net.Conn), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.readAll expects 1 or 2 arguments (net.Conn, net.ReadOptions), got %d", len(args))
 	}
-	id, err := extractID("net.readAll", "Conn", args[0])
-	if err != nil {
-		return runtime.Null(), err
-	}
-	return readAllConn(ctx, "net.readAll", id, int64(maxReadBytes), true)
+	return readAllAs(ctx, "net.readAll", args)
 }
 
-// readAllWithFn implements `net.readAllWith(conn, net.ReadOptions) -> bytes`:
-// maxBytes 0 is the default cap (256 MiB), a negative value throws,
-// math.MAX_INT reads without a cap.
+// readAllWithFn implements `net.readAllWith(conn, net.ReadOptions) -> bytes`,
+// the deprecated alias of net.readAll with the options.
 func readAllWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "net.readAllWith"
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (net.Conn, net.ReadOptions), got %d", fn, len(args))
 	}
+	return readAllAs(ctx, fn, args)
+}
+
+// readAllAs is readAll named fn: args holds the connection and, optionally, a
+// net.ReadOptions. maxBytes 0 is the default cap (256 MiB), a negative value
+// throws, math.MAX_INT reads without a cap.
+func readAllAs(ctx runtime.BuiltinCtx, fn string, args []Value) (Value, error) {
 	id, err := extractID(fn, "Conn", args[0])
 	if err != nil {
 		return runtime.Null(), err
+	}
+	capped := true
+	maxBytes := int64(maxReadBytes)
+	if len(args) == 1 {
+		return readAllConn(ctx, fn, id, maxBytes, capped)
 	}
 	o := args[1]
 	if o.Kind != runtime.KindStruct || o.StructNS() != LibraryName || o.StructName() != "ReadOptions" {
 		return runtime.Null(), fmt.Errorf("%s: options must be a net.ReadOptions, got %s", fn, typeName(o))
 	}
-	capped := true
-	maxBytes := int64(maxReadBytes)
 	for _, f := range o.Fields() {
 		if f.Name != "maxBytes" {
 			continue
@@ -1890,7 +1894,7 @@ func lookupDeadline(ctx runtime.BuiltinCtx, fnName, name string, timeout time.Du
 	return lookupWithin(ctx, fnName, name, timeout, false, run)
 }
 
-// lookupWithin is lookupDeadline; explicitServers (lookupWith's dnsServers)
+// lookupWithin is lookupDeadline; explicitServers (LookupOptions.dnsServers)
 // leaves out the configuration hint, which is about the configured resolver.
 func lookupWithin(ctx runtime.BuiltinCtx, fnName, name string, timeout time.Duration, explicitServers bool,
 	run func(context.Context, string) ([]string, error)) (Value, error) {
@@ -1915,21 +1919,21 @@ func lookupWithin(ctx runtime.BuiltinCtx, fnName, name string, timeout time.Dura
 	return stringSlice(out), nil
 }
 
-// lookupArgs reads `(name)` or, for the With form, `(name, net.ConnectOptions)`
-// and returns the name and the options (the zero form: the default deadline).
+// lookupArgs reads `(name[, net.LookupOptions])` (with: the With alias, whose
+// options are required) and returns the name and the options (without them:
+// the default deadline).
 func lookupArgs(fnName, role string, args []Value, with bool) (string, dialOptions, error) {
-	want, shape := 1, "1 argument ("+role+")"
-	if with {
-		want, shape = 2, "2 arguments ("+role+", net.LookupOptions)"
+	if with && len(args) != 2 {
+		return "", dialOptions{}, fmt.Errorf("%s expects 2 arguments (%s, net.LookupOptions), got %d", fnName, role, len(args))
 	}
-	if len(args) != want {
-		return "", dialOptions{}, fmt.Errorf("%s expects %s, got %d", fnName, shape, len(args))
+	if len(args) != 1 && len(args) != 2 {
+		return "", dialOptions{}, fmt.Errorf("%s expects 1 or 2 arguments (%s, net.LookupOptions), got %d", fnName, role, len(args))
 	}
 	name, err := takeStringArg(fnName, args, 0, role)
 	if err != nil {
 		return "", dialOptions{}, err
 	}
-	if !with {
+	if len(args) == 1 {
 		return name, dialOptions{timeout: defaultTimeout}, nil
 	}
 	o, err := lookupOptions(fnName, args[1])
@@ -1939,20 +1943,21 @@ func lookupArgs(fnName, role string, args []Value, with bool) (string, dialOptio
 	return name, o, nil
 }
 
+// lookupFn implements `net.lookup(host[, net.LookupOptions])`: within the
+// options' timeoutMs (30 s without). With dnsServers it asks only those (no
+// hosts file, no search list, A then AAAA).
 func lookupFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	host, o, err := lookupArgs("net.lookup", "host", args, false)
-	if err != nil {
-		return runtime.Null(), err
-	}
-	return lookupDeadline(ctx, "net.lookup", host, o.timeout, hostsFirst(resolver.LookupHost))
+	return lookupAs(ctx, "net.lookup", args, false)
 }
 
-// lookupWithFn implements `net.lookupWith(host, net.LookupOptions)`: lookup
-// within the options' timeoutMs. With dnsServers it asks only those (no hosts
-// file, no search list, A then AAAA).
+// lookupWithFn implements `net.lookupWith(host, net.LookupOptions)`, the
+// deprecated alias of net.lookup with the options.
 func lookupWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	const fnName = "net.lookupWith"
-	host, o, err := lookupArgs(fnName, "host", args, true)
+	return lookupAs(ctx, "net.lookupWith", args, true)
+}
+
+func lookupAs(ctx runtime.BuiltinCtx, fnName string, args []Value, with bool) (Value, error) {
+	host, o, err := lookupArgs(fnName, "host", args, with)
 	if err != nil {
 		return runtime.Null(), err
 	}
@@ -1964,25 +1969,28 @@ func lookupWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	})
 }
 
+// reverseLookupFn implements `net.reverseLookup(ip[, net.LookupOptions])`:
+// within the options' timeoutMs (30 s without), through the configured
+// resolver. It asks no named server, so a dnsServers list is refused rather
+// than ignored.
 func reverseLookupFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	ip, o, err := lookupArgs("net.reverseLookup", "ip", args, false)
-	if err != nil {
-		return runtime.Null(), err
-	}
-	return lookupDeadline(ctx, "net.reverseLookup", ip, o.timeout, resolver.LookupAddr)
+	return reverseLookupAs(ctx, "net.reverseLookup", args, false)
 }
 
 // reverseLookupWithFn implements `net.reverseLookupWith(ip,
-// net.LookupOptions)`: reverseLookup within the options' timeoutMs, through
-// the configured resolver. It asks no named server, so a dnsServers list is
-// refused rather than ignored.
+// net.LookupOptions)`, the deprecated alias of net.reverseLookup with the
+// options.
 func reverseLookupWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	ip, o, err := lookupArgs("net.reverseLookupWith", "ip", args, true)
+	return reverseLookupAs(ctx, "net.reverseLookupWith", args, true)
+}
+
+func reverseLookupAs(ctx runtime.BuiltinCtx, fnName string, args []Value, with bool) (Value, error) {
+	ip, o, err := lookupArgs(fnName, "ip", args, with)
 	if err != nil {
 		return runtime.Null(), err
 	}
 	if len(o.dnsServers) > 0 {
-		return runtime.Null(), fmt.Errorf("net.reverseLookupWith: net.LookupOptions.dnsServers is not supported (a reverse lookup asks the configured resolver)")
+		return runtime.Null(), fmt.Errorf("%s: net.LookupOptions.dnsServers is not supported (a reverse lookup asks the configured resolver)", fnName)
 	}
-	return lookupDeadline(ctx, "net.reverseLookupWith", ip, o.timeout, resolver.LookupAddr)
+	return lookupDeadline(ctx, fnName, ip, o.timeout, resolver.LookupAddr)
 }

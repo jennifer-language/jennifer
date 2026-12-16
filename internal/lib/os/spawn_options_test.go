@@ -22,23 +22,23 @@ func TestSpawnModeTypoErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stdos.Chdir(wd)
-	_, err := spawnWithFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("true"), spawnOpts("inhert", "")})
-	if err == nil || !strings.HasPrefix(err.Error(), `os.spawnWith: unknown stdout mode "inhert"`) {
+	_, err := spawnFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("true"), spawnOpts("inhert", "")})
+	if err == nil || !strings.HasPrefix(err.Error(), `os.spawn: unknown stdout mode "inhert"`) {
 		t.Fatalf("err %v", err)
 	}
 	if _, serr := stdos.Stat(filepath.Join(dir, "inhert")); serr == nil {
 		t.Fatal("the typo created a file")
 	}
 	// A bad stderr mode is reported before stdout's file is created.
-	_, err = spawnWithFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("true"), spawnOpts("./out.log", "discrad")})
-	if err == nil || !strings.HasPrefix(err.Error(), `os.spawnWith: unknown stderr mode "discrad"`) {
+	_, err = spawnFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("true"), spawnOpts("./out.log", "discrad")})
+	if err == nil || !strings.HasPrefix(err.Error(), `os.spawn: unknown stderr mode "discrad"`) {
 		t.Fatalf("err %v", err)
 	}
 	if _, serr := stdos.Stat(filepath.Join(dir, "out.log")); serr == nil {
 		t.Fatal("stdout file created despite the stderr error")
 	}
 	// "./name" is the explicit form for a file in the working directory.
-	p, err := spawnWithFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("echo", "hi"), spawnOpts("./capture", "")})
+	p, err := spawnFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("echo", "hi"), spawnOpts("./capture", "")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,26 +48,50 @@ func TestSpawnModeTypoErrors(t *testing.T) {
 	}
 }
 
-// TestSpawnRefusesOptions: the options map removed in 0.29.0 (or any second
-// argument) is refused, naming os.spawnWith, and starts no process.
+// TestSpawnRefusesOptions: the options map removed in 0.29.0 (or any other
+// non-SpawnOptions second argument) is refused as the wrong options type, and
+// starts no process; os.SpawnOptions{} and the alias os.spawnWith run the
+// child as os.spawn without options does (M32.13).
 func TestSpawnRefusesOptions(t *testing.T) {
 	skipIfNotLinux(t)
 	dir := t.TempDir()
 	log := filepath.Join(dir, "out.log")
-	const want = "os.spawn expects 1 argument (argv list), got 2; for stream modes, write os.spawnWith(argv, os.SpawnOptions{stdout: ..., stderr: ...})"
-	for _, opts := range []runtime.Value{
-		optsMap("stdout", log),
-		optsMap(),
-		runtime.IntVal(1),
-		spawnOpts("discard", ""),
+	for _, c := range []struct {
+		opts runtime.Value
+		want string
+	}{
+		{optsMap("stdout", log), "os.spawn: options must be an os.SpawnOptions, got map"},
+		{optsMap(), "os.spawn: options must be an os.SpawnOptions, got map"},
+		{runtime.IntVal(1), "os.spawn: options must be an os.SpawnOptions, got int"},
 	} {
-		_, err := spawnFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("true"), opts})
-		if err == nil || err.Error() != want {
-			t.Errorf("err %v, want %q", err, want)
+		_, err := spawnFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("true"), c.opts})
+		if err == nil || err.Error() != c.want {
+			t.Errorf("err %v, want %q", err, c.want)
 		}
 	}
 	if _, serr := stdos.Stat(log); serr == nil {
 		t.Fatal("a refused spawn created its redirect file")
+	}
+	for _, args := range [][]runtime.Value{
+		{stringList("echo", "hi")},
+		{stringList("echo", "hi"), spawnOpts("", "")},
+	} {
+		p, err := spawnFn(runtime.BuiltinCtx{}, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := waitFn(runtime.BuiltinCtx{}, []runtime.Value{p})
+		if out, _ := resultStdout(r); err != nil || out != "hi\n" {
+			t.Errorf("%d arguments: stdout %q, %v", len(args), out, err)
+		}
+	}
+	p, err := spawnWithFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("echo", "hi"), spawnOpts("", "")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := waitFn(runtime.BuiltinCtx{}, []runtime.Value{p})
+	if out, _ := resultStdout(r); err != nil || out != "hi\n" {
+		t.Errorf("spawnWith: stdout %q, %v", out, err)
 	}
 }
 
@@ -77,7 +101,7 @@ func TestSpawnSameFileForBothStreams(t *testing.T) {
 	skipIfNotLinux(t)
 	dir := t.TempDir()
 	log := filepath.Join(dir, "x.log")
-	p, err := spawnWithFn(runtime.BuiltinCtx{}, []runtime.Value{
+	p, err := spawnFn(runtime.BuiltinCtx{}, []runtime.Value{
 		stringList("sh", "-c", "echo OUT-LINE-ONE; echo ERR >&2; echo OUT-LINE-TWO"),
 		spawnOpts(log, dir+"/./x.log"),
 	})

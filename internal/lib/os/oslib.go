@@ -108,7 +108,7 @@ func Install(in runtime.Registry) {
 		{Name: "stderr", Type: byt},
 		{Name: "truncated", Type: types.PrimitiveType(types.TypeBool)},
 	})
-	// Options of spawnWith: where each child stream goes. "" (the zero
+	// Options of spawn: where each child stream goes. "" (the zero
 	// value) or "capture" captures it for os.wait; "inherit", "discard", or
 	// a file path containing a separator. dir is the child's working
 	// directory ("" the parent's); env is set on top of the inherited

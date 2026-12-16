@@ -75,7 +75,7 @@ func Install(in runtime.Registry) {
 		{Name: "minVersion", Type: types.PrimitiveType(types.TypeString)},
 		{Name: "keyExchange", Type: types.PrimitiveType(types.TypeString)},
 	})
-	// Options of connectWith / startTLSWith / lookupWith / reverseLookupWith;
+	// Options of connect / startTLSWith;
 	// the zero value is a plaintext connect within the default deadline.
 	// timeoutMs: 0 = DefaultTimeoutMs, the largest int = none, negative throws.
 	in.RegisterNamespacedStruct(LibraryName, "ConnectOptions", []types.Field{
@@ -83,15 +83,15 @@ func Install(in runtime.Registry) {
 		{Name: "tls", Type: types.PrimitiveType(types.TypeBool)},
 		{Name: "tlsOptions", Type: types.Type{Kind: types.TypeStruct, StructNS: LibraryName, StructName: "TLSOptions"}},
 	})
-	// The options of lookupWith / reverseLookupWith. timeoutMs as in
+	// The options of lookup / reverseLookup. timeoutMs as in
 	// ConnectOptions. dnsServers ("ip" or "ip:port", port 53 by default, at
-	// most 16): lookupWith asks those servers alone (no hosts file, no search
-	// list); empty is the configured resolver. reverseLookupWith refuses it.
+	// most 16): lookup asks those servers alone (no hosts file, no search
+	// list); empty is the configured resolver. reverseLookup refuses it.
 	in.RegisterNamespacedStruct(LibraryName, "LookupOptions", []types.Field{
 		{Name: "timeoutMs", Type: types.PrimitiveType(types.TypeInt)},
 		{Name: "dnsServers", Type: types.ListType(types.PrimitiveType(types.TypeString))},
 	})
-	// The options of readAllWith. maxBytes: 0 = the default cap (256 MiB),
+	// The options of readAll. maxBytes: 0 = the default cap (256 MiB),
 	// math.MAX_INT = none, negative throws.
 	in.RegisterNamespacedStruct(LibraryName, "ReadOptions", []types.Field{
 		{Name: "maxBytes", Type: types.PrimitiveType(types.TypeInt)},

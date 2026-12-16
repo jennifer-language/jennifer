@@ -164,7 +164,7 @@ func TestDirListingHidesDotfiles(t *testing.T) {
 	opts := runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
 		{Name: "dirListing", Value: runtime.BoolVal(true)},
 	})
-	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), opts})
+	srv, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), opts})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -116,8 +116,11 @@ func throwShared(ctx runtime.BuiltinCtx, err error) error {
 
 func decodeFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "msgpack.decode"
+	if len(args) == 2 {
+		return decodeOpts(ctx, fn, args)
+	}
 	if len(args) != 1 {
-		return runtime.Null(), fmt.Errorf("%s expects 1 argument (bytes), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 or 2 arguments (bytes, msgpack.DecodeOptions?), got %d", fn, len(args))
 	}
 	if args[0].Kind != runtime.KindBytes {
 		return runtime.Null(), fmt.Errorf("%s: argument must be bytes, got %s", fn, args[0].Kind)
@@ -125,10 +128,15 @@ func decodeFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 	return decodeBytes(ctx, fn, args[0].Bytes(), defaultCaps())
 }
 
-// decodeWithFn is `msgpack.decodeWith(bytes, msgpack.DecodeOptions)`: decode
-// under lower caps than decode's.
+// decodeWithFn is `msgpack.decodeWith`, the deprecated alias of decode with
+// options.
 func decodeWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	const fn = "msgpack.decodeWith"
+	return decodeOpts(ctx, "msgpack.decodeWith", args)
+}
+
+// decodeOpts is `msgpack.decode(bytes, msgpack.DecodeOptions)` (fn names the call):
+// decode under lower caps than decode's.
+func decodeOpts(ctx runtime.BuiltinCtx, fn string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (bytes, msgpack.DecodeOptions), got %d", fn, len(args))
 	}

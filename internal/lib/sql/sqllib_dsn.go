@@ -3,7 +3,7 @@
 
 //go:build !tinygo
 
-// The TLS policy of sql.open / sql.openWith (M29.36). A connection that
+// The TLS policy of sql.open (M29.36). A connection that
 // leaves the host needs verified TLS: a DSN that names no TLS mode gets the
 // verifying one (Postgres `sslmode=verify-full`, MySQL `tls=true`), and one
 // that names any other mode is refused unless sql.Options.allowInsecure is
@@ -36,7 +36,7 @@ import (
 )
 
 // insecureFix is the opt-out every refusal names.
-const insecureFix = "sql.openWith(driver, dsn, sql.Options{allowInsecure: true})"
+const insecureFix = "sql.open(driver, dsn, sql.Options{allowInsecure: true})"
 
 // isLoopbackHost reports whether host is `localhost` or a loopback address.
 // A name other than `localhost` is not resolved: a container's service name

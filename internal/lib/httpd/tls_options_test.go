@@ -23,9 +23,9 @@ func tlsServer(t *testing.T, extra ...runtime.StructField) string {
 		field("certPem", runtime.BytesVal(certPEM)),
 		field("keyPem", runtime.BytesVal(keyPEM)),
 	}, extra...)
-	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optsVal(fields...)})
+	srv, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optsVal(fields...)})
 	if err != nil {
-		t.Fatalf("listenWith TLS: %v", err)
+		t.Fatalf("listen TLS: %v", err)
 	}
 	t.Cleanup(func() { shutdownFn(noCtx, []Value{srv}) })
 	addr, err := addressFn(noCtx, []Value{srv})
@@ -113,7 +113,7 @@ func TestTLSServerRefusesCBCSuites(t *testing.T) {
 
 // M30.45: a bad minVersion / keyExchange, "hybrid" with an explicit "1.2", a
 // non-string value, and either option on a plaintext server throw at
-// listenWith.
+// listen with options.
 func TestTLSServerOptionErrors(t *testing.T) {
 	certPEM, keyPEM := selfSignedPEM(t)
 	cases := []struct {
@@ -133,7 +133,7 @@ func TestTLSServerOptionErrors(t *testing.T) {
 			field("certPem", runtime.BytesVal(certPEM)),
 			field("keyPem", runtime.BytesVal(keyPEM)),
 		}, c.fields...)
-		srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optsVal(fields...)})
+		srv, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optsVal(fields...)})
 		if err == nil {
 			shutdownFn(noCtx, []Value{srv})
 			t.Errorf("%v: no error", c.fields)
@@ -149,7 +149,7 @@ func TestTLSServerOptionErrors(t *testing.T) {
 		if name == "keyExchange" {
 			val = "classical"
 		}
-		srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optsVal(field(name, str(val)))})
+		srv, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optsVal(field(name, str(val)))})
 		if err == nil {
 			shutdownFn(noCtx, []Value{srv})
 			t.Errorf("%s on a plaintext server: no error", name)

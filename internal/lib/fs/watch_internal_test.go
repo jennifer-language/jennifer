@@ -123,12 +123,12 @@ func TestWatchBuiltinSurface(t *testing.T) {
 	}
 	backdate(t, filepath.Join(dir, "a.txt"))
 
-	v, err := watchWithFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(dir), watchOpts(20)})
+	v, err := watchFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(dir), watchOpts(20)})
 	if err != nil {
-		t.Fatalf("fs.watchWith: %v", err)
+		t.Fatalf("fs.watch: %v", err)
 	}
 	if !isWatcher(v) {
-		t.Fatalf("fs.watchWith did not return an fs.Watcher: %+v", v)
+		t.Fatalf("fs.watch did not return an fs.Watcher: %+v", v)
 	}
 
 	// Make a change and wait for the poller to enqueue an event.
@@ -167,7 +167,7 @@ func TestWatchBuiltinSurface(t *testing.T) {
 }
 
 // TestWatchRefusesInterval: the positional interval removed in 0.29.0 is
-// refused, naming fs.watchWith, before any watcher starts.
+// refused as the wrong options type, before any watcher starts.
 func TestWatchRefusesInterval(t *testing.T) {
 	dir := t.TempDir()
 	watchMu.Lock()
@@ -176,8 +176,8 @@ func TestWatchRefusesInterval(t *testing.T) {
 	_, err := watchFn(runtime.BuiltinCtx{}, []runtime.Value{
 		runtime.StringVal(dir), runtime.IntVal(50),
 	})
-	if err == nil || !strings.Contains(err.Error(), "fs.watchWith(path, fs.WatchOptions{intervalMs: ...})") {
-		t.Fatalf("err = %v, want the fs.watchWith hint", err)
+	if err == nil || !strings.Contains(err.Error(), "fs.watch: options must be an fs.WatchOptions, got int") {
+		t.Fatalf("err = %v, want the options type error", err)
 	}
 	watchMu.Lock()
 	after := len(watchers)

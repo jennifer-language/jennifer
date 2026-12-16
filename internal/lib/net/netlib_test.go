@@ -604,7 +604,7 @@ func TestConnectWithTimeoutSucceeds(t *testing.T) {
 		use net;
 		use convert;
 use encoding;
-		def c as net.Conn init net.connectWith(%q, net.ConnectOptions{timeoutMs: 5000});
+		def c as net.Conn init net.connect(%q, net.ConnectOptions{timeoutMs: 5000});
 		net.writeBytes($c, encoding.encode("utf-8", "hi"));
 		def reply as bytes init net.readBytes($c, 2);
 		net.close($c);
@@ -621,7 +621,7 @@ use encoding;
 // TestConnectRejectsNegativeTimeout - a negative timeout is a catchable error,
 // not a silent block.
 func TestConnectRejectsNegativeTimeout(t *testing.T) {
-	_, err := runProg(t, `use net; def c as net.Conn init net.connectWith("127.0.0.1:1", net.ConnectOptions{timeoutMs: -1});`)
+	_, err := runProg(t, `use net; def c as net.Conn init net.connect("127.0.0.1:1", net.ConnectOptions{timeoutMs: -1});`)
 	if err == nil || !strings.Contains(err.Error(), "timeoutMs must be >= 0") {
 		t.Fatalf("expected negative-timeout error, got %v", err)
 	}
@@ -635,7 +635,7 @@ func TestConnectRejectsNegativeTimeout(t *testing.T) {
 // would block far past this bound.
 func TestConnectTimeoutDoesNotBlockForever(t *testing.T) {
 	start := time.Now()
-	_, err := runProg(t, `use net; def c as net.Conn init net.connectWith("192.0.2.1:80", net.ConnectOptions{timeoutMs: 400});`)
+	_, err := runProg(t, `use net; def c as net.Conn init net.connect("192.0.2.1:80", net.ConnectOptions{timeoutMs: 400});`)
 	elapsed := time.Since(start)
 	if err == nil {
 		t.Fatal("expected a dial error to a blackhole address")
@@ -698,7 +698,7 @@ func TestReadAllCapRejects(t *testing.T) {
 	_, runErr := runProg(t, fmt.Sprintf(`
 		use net;
 		def c as net.Conn init net.connect(%q);
-		def body as bytes init net.readAllWith($c, net.ReadOptions{maxBytes: 100});
+		def body as bytes init net.readAll($c, net.ReadOptions{maxBytes: 100});
 	`, addr))
 	if runErr == nil || !strings.Contains(runErr.Error(), "exceeds the 100-byte limit") {
 		t.Fatalf("expected cap error, got %v", runErr)
@@ -727,7 +727,7 @@ func TestReadAllWithUnlimited(t *testing.T) {
 	out, runErr := runProg(t, fmt.Sprintf(`
 		use io; use net; use convert;
 		def c as net.Conn init net.connect(%q);
-		def body as bytes init net.readAllWith($c, net.ReadOptions{maxBytes: 9223372036854775807});
+		def body as bytes init net.readAll($c, net.ReadOptions{maxBytes: 9223372036854775807});
 		net.close($c);
 		io.printf("%%d", len($body));
 	`, addr))

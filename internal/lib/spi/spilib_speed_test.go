@@ -27,7 +27,7 @@ func TestOpenWithSpeedRange(t *testing.T) {
 		opts := runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
 			{Name: "speedHz", Value: runtime.IntVal(speed)},
 		})
-		_, err := openWithFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(path), opts})
+		_, err := openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(path), opts})
 		if err == nil || !strings.Contains(err.Error(), "speedHz must be in 1..4294967295") {
 			t.Errorf("speed %d: err = %v", speed, err)
 		}

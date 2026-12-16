@@ -253,7 +253,7 @@ def x as list of list of float init [];
 def y as list of float init [];
 for (def i in 0..2000) { $x[] = [convert.toFloat($i % 7), convert.toFloat($i % 5)]; $y[] = convert.toFloat($i % 2); }
 def started as channel of bool init channel.make(1);
-def t as task of ml.Model init spawn { channel.send($started, true); return ml.logisticRegressionWith($x, $y, ml.LogisticOptions{learningRate: 0.01, epochs: 1000000}); };
+def t as task of ml.Model init spawn { channel.send($started, true); return ml.logisticRegression($x, $y, ml.LogisticOptions{learningRate: 0.01, epochs: 1000000}); };
 channel.recv($started);
 task.cancel($t);
 def kind as string init "";

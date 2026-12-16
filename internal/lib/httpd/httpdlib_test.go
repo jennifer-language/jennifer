@@ -66,11 +66,11 @@ func startServer(t *testing.T) (Value, string) {
 // startEtagServer is startServer with httpd.Options{etag: true}.
 func startEtagServer(t *testing.T) (Value, string) {
 	t.Helper()
-	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+	srv, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
 		{Name: "etag", Value: runtime.BoolVal(true)},
 	})})
 	if err != nil {
-		t.Fatalf("listenWith: %v", err)
+		t.Fatalf("listen: %v", err)
 	}
 	addrV, err := addressFn(noCtx, []Value{srv})
 	if err != nil {
@@ -524,7 +524,7 @@ func TestOversizeBodyRejectedNotTruncated(t *testing.T) {
 	}
 }
 
-// optionsVal builds a httpd.Options struct value for the listenWith tests.
+// optionsVal builds a httpd.Options struct value for the listen with options tests.
 func optionsVal(maxBody, inFlight int64) Value {
 	return optionsValRespond(maxBody, inFlight, 0)
 }
@@ -606,15 +606,15 @@ func TestResolveServerLimitsNoOverflowAtHighBudget(t *testing.T) {
 	}
 }
 
-// A server opened with httpd.listenWith enforces ITS OWN body cap, not the
+// A server opened with httpd.listen with options enforces ITS OWN body cap, not the
 // package default: here a cap lowered to 1 KiB rejects a 2 KiB body (which the
 // default 10 MiB server would accept) and admits a sub-cap body whole. Proves
 // the per-server limit threads all the way to the handler.
 func TestListenWithEnforcesPerServerBodyCap(t *testing.T) {
 	ResetForTest()
-	srvV, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(1024, 0)})
+	srvV, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(1024, 0)})
 	if err != nil {
-		t.Fatalf("listenWith: %v", err)
+		t.Fatalf("listen: %v", err)
 	}
 	defer shutdownFn(noCtx, []Value{srvV})
 	addrV, _ := addressFn(noCtx, []Value{srvV})
@@ -667,15 +667,35 @@ func TestListenWithGuardRejectsOverBudget(t *testing.T) {
 	before := serverCount()
 	// 3 GiB body at the default 256 concurrency = ~768 GiB worst case, far over
 	// the 4 GiB ceiling.
-	_, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(3<<30, 0)})
+	_, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(3<<30, 0)})
 	if err == nil {
-		t.Fatal("expected listenWith to reject an over-budget Options, got nil")
+		t.Fatal("expected listen to reject an over-budget Options, got nil")
 	}
 	if !strings.Contains(err.Error(), "worst-case buffered memory exceeds") {
 		t.Errorf("error %q should explain the memory-budget rejection", err.Error())
 	}
 	if got := serverCount(); got != before {
-		t.Errorf("a rejected listenWith leaked a server: count %d -> %d", before, got)
+		t.Errorf("a rejected listen leaked a server: count %d -> %d", before, got)
+	}
+}
+
+// httpd.listen without options is httpd.listen with a zero Options: a budget
+// lowered below the defaults' 256 x 10 MiB refuses both, with the same error.
+func TestListenWithoutOptionsHonoursBudget(t *testing.T) {
+	ResetForTest()
+	defer ResetForTest()
+	if _, err := setMaxBufferBudgetFn(noCtx, []Value{runtime.IntVal(defaultMaxBodyBytes)}); err != nil {
+		t.Fatalf("setMaxBufferBudget: %v", err)
+	}
+	before := serverCount()
+	_, bare := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0")})
+	_, zero := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(0, 0)})
+	if bare == nil || zero == nil || bare.Error() != zero.Error() ||
+		!strings.Contains(bare.Error(), "worst-case buffered memory exceeds") {
+		t.Fatalf("listen(addr) = %v, listen(addr, Options{}) = %v; want the same budget error", bare, zero)
+	}
+	if got := serverCount(); got != before {
+		t.Errorf("a rejected listen leaked a server: count %d -> %d", before, got)
 	}
 }
 
@@ -703,7 +723,7 @@ func TestSetMaxBufferBudget(t *testing.T) {
 		t.Fatalf("resolveServerLimits = (%d, %d), want (%d, 1)", gotBody, gotInFlt, int64(5<<30))
 	}
 
-	// A below-floor budget is refused (would reject every listenWith).
+	// A below-floor budget is refused (would reject every listen with options).
 	if _, err := setMaxBufferBudgetFn(noCtx, []Value{runtime.IntVal(1024)}); err == nil {
 		t.Fatal("setMaxBufferBudget below the floor should error")
 	}
@@ -855,9 +875,9 @@ func trickle(t *testing.T, addr string, contentLength int) net.Conn {
 // answered at once, because the body is read before a slot is taken.
 func TestSlowBodiesDoNotBlockOtherRequests(t *testing.T) {
 	ResetForTest()
-	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(0, 2)})
+	srv, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(0, 2)})
 	if err != nil {
-		t.Fatalf("listenWith: %v", err)
+		t.Fatalf("listen: %v", err)
 	}
 	defer shutdownFn(noCtx, []Value{srv})
 	addrV, _ := addressFn(noCtx, []Value{srv})
@@ -890,9 +910,9 @@ func TestSlowBodiesDoNotBlockOtherRequests(t *testing.T) {
 // httpd.Options.bodyTimeoutMs sets the whole-body deadline per server.
 func TestBodyTimeoutOption(t *testing.T) {
 	ResetForTest()
-	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsValBody(0, 0, 150)})
+	srv, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsValBody(0, 0, 150)})
 	if err != nil {
-		t.Fatalf("listenWith: %v", err)
+		t.Fatalf("listen: %v", err)
 	}
 	defer shutdownFn(noCtx, []Value{srv})
 	addrV, _ := addressFn(noCtx, []Value{srv})
@@ -909,7 +929,7 @@ func TestBodyTimeoutOption(t *testing.T) {
 	if resp.StatusCode != http.StatusRequestTimeout || took < 150*time.Millisecond || took > testslow.Scale(2*time.Second) {
 		t.Errorf("status = %d after %v, want 408 near 150 ms", resp.StatusCode, took)
 	}
-	if _, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsValBody(0, 0, -1)}); err == nil ||
+	if _, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsValBody(0, 0, -1)}); err == nil ||
 		!strings.Contains(err.Error(), "bodyTimeoutMs") {
 		t.Errorf("negative bodyTimeoutMs err = %v", err)
 	}
@@ -920,9 +940,9 @@ func TestBodyTimeoutOption(t *testing.T) {
 // little for a second body, which is answered 503 with Retry-After.
 func TestBodyBufferBudget(t *testing.T) {
 	ResetForTest()
-	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(1000, 1)})
+	srv, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(1000, 1)})
 	if err != nil {
-		t.Fatalf("listenWith: %v", err)
+		t.Fatalf("listen: %v", err)
 	}
 	defer shutdownFn(noCtx, []Value{srv})
 	addrV, _ := addressFn(noCtx, []Value{srv})
@@ -990,17 +1010,17 @@ func TestSlowReadResponseTimesOut(t *testing.T) {
 // 5 minute default.
 func TestWriteTimeoutOption(t *testing.T) {
 	ResetForTest()
-	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+	srv, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
 		{Name: "writeTimeoutMs", Value: runtime.IntVal(300)},
 	})})
 	if err != nil {
-		t.Fatalf("listenWith: %v", err)
+		t.Fatalf("listen: %v", err)
 	}
 	defer shutdownFn(noCtx, []Value{srv})
 	addrV, _ := addressFn(noCtx, []Value{srv})
 	assertStalledWriteAborted(t, srv, addrV.Str(), "writeTimeoutMs (300ms)")
 
-	_, err = listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+	_, err = listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
 		{Name: "writeTimeoutMs", Value: runtime.IntVal(-1)},
 	})})
 	if err == nil || !strings.Contains(err.Error(), "writeTimeoutMs") {
@@ -1315,9 +1335,9 @@ func TestRespondTimeoutOption(t *testing.T) {
 	ResetForTest()
 	// Long enough that the handler reads isOpen / timedOut before it passes.
 	respond := testslow.Scale(500 * time.Millisecond)
-	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsValRespond(0, 0, respond.Milliseconds())})
+	srv, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsValRespond(0, 0, respond.Milliseconds())})
 	if err != nil {
-		t.Fatalf("listenWith: %v", err)
+		t.Fatalf("listen: %v", err)
 	}
 	defer shutdownFn(noCtx, []Value{srv})
 	addrV, _ := addressFn(noCtx, []Value{srv})
@@ -1373,7 +1393,7 @@ func TestRespondTimeoutOption(t *testing.T) {
 	}
 
 	// A negative value is rejected (an unbounded wait would leak per request).
-	if _, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsValRespond(0, 0, -1)}); err == nil {
+	if _, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsValRespond(0, 0, -1)}); err == nil {
 		t.Error("respondTimeoutMs < 0 should be rejected")
 	}
 }
@@ -1413,9 +1433,9 @@ func serveLoop(srv Value, handler func(req Value)) {
 // uploads hold the whole budget (a health check must not get "server busy").
 func TestBodilessRequestServedWhenBudgetFull(t *testing.T) {
 	ResetForTest()
-	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(1000, 1)})
+	srv, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(1000, 1)})
 	if err != nil {
-		t.Fatalf("listenWith: %v", err)
+		t.Fatalf("listen: %v", err)
 	}
 	defer shutdownFn(noCtx, []Value{srv})
 	addrV, _ := addressFn(noCtx, []Value{srv})
@@ -1466,9 +1486,9 @@ func TestServeDirNoListingNoDotfiles(t *testing.T) {
 	write("site/index.html", "<h1>hi</h1>")
 	write(".well-known/acme-challenge/tok", "proof")
 	serve := func(opts Value) string {
-		srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), opts})
+		srv, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), opts})
 		if err != nil {
-			t.Fatalf("listenWith: %v", err)
+			t.Fatalf("listen: %v", err)
 		}
 		t.Cleanup(func() { shutdownFn(noCtx, []Value{srv}) })
 		serveLoop(srv, func(req Value) { _, _ = serveDirFn(noCtx, []Value{req, runtime.StringVal(dir)}) })
@@ -1620,17 +1640,17 @@ func selfSignedPEM(t *testing.T) ([]byte, []byte) {
 		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kder})
 }
 
-// listenWith with a certificate honours the unix: prefix like listen does.
+// listen with options with a certificate honours the unix: prefix like listen does.
 func TestListenTLSUnixSocket(t *testing.T) {
 	ResetForTest()
 	certPEM, keyPEM := selfSignedPEM(t)
 	sock := filepath.Join(t.TempDir(), "tls.sock")
-	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("unix:" + sock), runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+	srv, err := listenFn(noCtx, []Value{runtime.StringVal("unix:" + sock), runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
 		{Name: "certPem", Value: runtime.BytesVal(certPEM)},
 		{Name: "keyPem", Value: runtime.BytesVal(keyPEM)},
 	})})
 	if err != nil {
-		t.Fatalf("listenWith TLS unix: %v", err)
+		t.Fatalf("listen TLS unix: %v", err)
 	}
 	defer shutdownFn(noCtx, []Value{srv})
 	serveOnce(srv, func(req Value) {
@@ -1851,9 +1871,9 @@ func TestMaxHeaderBytes(t *testing.T) {
 			{Name: "maxHeaderBytes", Value: runtime.IntVal(n)},
 		})
 	}
-	big, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), opts(512 << 10)})
+	big, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), opts(512 << 10)})
 	if err != nil {
-		t.Fatalf("listenWith: %v", err)
+		t.Fatalf("listen: %v", err)
 	}
 	defer shutdownFn(noCtx, []Value{big})
 	bigAddr, _ := addressFn(noCtx, []Value{big})
@@ -1864,7 +1884,7 @@ func TestMaxHeaderBytes(t *testing.T) {
 		t.Errorf("200 KiB header under a 512 KiB cap: status %d, want 200", got)
 	}
 	for _, bad := range []int64{-1, 2 << 20} {
-		if _, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), opts(bad)}); err == nil || !strings.Contains(err.Error(), "maxHeaderBytes") {
+		if _, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), opts(bad)}); err == nil || !strings.Contains(err.Error(), "maxHeaderBytes") {
 			t.Errorf("maxHeaderBytes %d: err = %v", bad, err)
 		}
 	}

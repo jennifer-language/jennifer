@@ -28,7 +28,7 @@ func TestServerCapIsKindLimit(t *testing.T) {
 	if _, err := openServer("httpd.listen", "127.0.0.1:0", serverLimits{}); !errors.As(err, &ce) {
 		t.Errorf("httpd.listen at the cap: %T %v, want a limits.CapError", err, err)
 	}
-	if _, err := openServerTLS("httpd.listenWith", "127.0.0.1:0", nil, nil, serverLimits{}, tlsconf.Policy{}); !errors.As(err, &ce) {
-		t.Errorf("httpd.listenWith (TLS) at the cap: %T %v, want a limits.CapError", err, err)
+	if _, err := openServerTLS("httpd.listen", "127.0.0.1:0", nil, nil, serverLimits{}, tlsconf.Policy{}); !errors.As(err, &ce) {
+		t.Errorf("httpd.listen (TLS) at the cap: %T %v, want a limits.CapError", err, err)
 	}
 }

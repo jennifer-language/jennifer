@@ -99,7 +99,7 @@ func TestHostsFileDialOneDeadline(t *testing.T) {
 	defer dnsconf.SetHostsForTest(hosts)()
 	start := time.Now()
 	_, err := runProg(t, fmt.Sprintf(`use net;
-def c as net.Conn init net.connectWith("slow.jennifer-test:%s", net.ConnectOptions{timeoutMs: 400, tls: true});
+def c as net.Conn init net.connect("slow.jennifer-test:%s", net.ConnectOptions{timeoutMs: 400, tls: true});
 `, port))
 	elapsed := time.Since(start)
 	if err == nil {

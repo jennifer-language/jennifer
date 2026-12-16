@@ -421,7 +421,7 @@ func exchange(server string, msg []byte, tcp bool, deadline time.Time) ([]byte, 
 }
 
 // Query looks host up against the named servers only ("ip" or "ip:port"),
-// for net.lookupWith's dnsServers: no hosts file, no search list, the name taken as
+// for net.lookup's dnsServers option: no hosts file, no search list, the name taken as
 // absolute. The result is the IPv4 addresses, then the IPv6 ones, in the
 // servers' order. A failure is a *net.DNSError like the system resolver's.
 func Query(ctx context.Context, servers []string, host string) ([]string, error) {
@@ -516,7 +516,7 @@ func queryType(ctx context.Context, servers []string, name string, qtype, id uin
 	return nil, last
 }
 
-// ServerAddr normalises a lookupWith dnsServers entry: an IP address, optionally with a
+// ServerAddr normalises a net.LookupOptions dnsServers entry: an IP address, optionally with a
 // port ("192.0.2.1", "192.0.2.1:5353", "::1", "[::1]:5353"); port 53 by
 // default. A host name is refused: looking it up would need the resolver.
 func ServerAddr(s string) (string, error) {

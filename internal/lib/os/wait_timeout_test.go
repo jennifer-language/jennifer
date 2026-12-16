@@ -22,7 +22,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
-// M29.45: os.waitTimeout / waitBytesTimeout bound os.wait; os.spawnWith takes
+// M29.45: os.waitTimeout / waitBytesTimeout bound os.wait; os.spawn takes
 // the stream modes in an os.SpawnOptions struct.
 
 // kindOf is the kind of a builtin's error: a KindedError's Kind field, ""
@@ -194,7 +194,7 @@ func TestWaitTimeoutNoLeak(t *testing.T) {
 func TestSpawnWith(t *testing.T) {
 	skipIfNotLinux(t)
 	ctx := runtime.BuiltinCtx{}
-	p, err := spawnWithFn(ctx, []runtime.Value{
+	p, err := spawnFn(ctx, []runtime.Value{
 		stringList("sh", "-c", "echo out; echo err >&2"),
 		runtime.NamespacedStructVal(LibraryName, "SpawnOptions", nil),
 	})
@@ -206,7 +206,7 @@ func TestSpawnWith(t *testing.T) {
 		t.Fatalf("zero options: %v, %v", r, err)
 	}
 	log := filepath.Join(t.TempDir(), "x.log")
-	p, err = spawnWithFn(ctx, []runtime.Value{stringList("sh", "-c", "echo out; echo err >&2"), spawnOpts(log, "discard")})
+	p, err = spawnFn(ctx, []runtime.Value{stringList("sh", "-c", "echo out; echo err >&2"), spawnOpts(log, "discard")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,16 +221,20 @@ func TestSpawnWith(t *testing.T) {
 		opts runtime.Value
 		want string
 	}{
-		{spawnOpts("inhert", ""), `os.spawnWith: unknown stdout mode "inhert"`},
-		{spawnOpts("", "discrad"), `os.spawnWith: unknown stderr mode "discrad"`},
-		{optsMap("stdout", "discard"), "os.spawnWith: options must be an os.SpawnOptions"},
+		{spawnOpts("inhert", ""), `os.spawn: unknown stdout mode "inhert"`},
+		{spawnOpts("", "discrad"), `os.spawn: unknown stderr mode "discrad"`},
+		{optsMap("stdout", "discard"), "os.spawn: options must be an os.SpawnOptions"},
 	} {
-		_, err := spawnWithFn(ctx, []runtime.Value{stringList("true"), c.opts})
+		_, err := spawnFn(ctx, []runtime.Value{stringList("true"), c.opts})
 		if err == nil || !strings.HasPrefix(err.Error(), c.want) {
 			t.Errorf("err %v, want prefix %q", err, c.want)
 		}
 	}
-	if _, err := spawnWithFn(ctx, []runtime.Value{stringList("true")}); err == nil || !strings.Contains(err.Error(), "expects 2 arguments") {
-		t.Errorf("one argument: %v", err)
+	if _, err := spawnWithFn(ctx, []runtime.Value{stringList("true")}); err == nil || !strings.Contains(err.Error(), "os.spawnWith expects 2 arguments") {
+		t.Errorf("spawnWith with one argument: %v", err)
+	}
+	if _, err := spawnFn(ctx, []runtime.Value{stringList("true"), spawnOpts("", ""), spawnOpts("", "")}); err == nil ||
+		!strings.Contains(err.Error(), "os.spawn expects 1 or 2 arguments (argv list, os.SpawnOptions), got 3") {
+		t.Errorf("three arguments: %v", err)
 	}
 }

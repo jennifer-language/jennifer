@@ -3,9 +3,9 @@
 
 //go:build !tinygo
 
-// Tests for net.ConnectOptions (M29.37): connectWith, startTLSWith,
-// lookupWith / reverseLookupWith, the default deadline, and the refusal of
-// the trailing timeouts removed in 0.29.0.
+// Tests for net.ConnectOptions (M29.37): connect, startTLSWith, lookup /
+// reverseLookup with options, the default deadline, and the refusal of the
+// trailing timeouts removed in 0.29.0.
 
 package netlib_test
 
@@ -96,7 +96,7 @@ func within(t *testing.T, start time.Time, limit time.Duration) {
 // answers "unreachable" at once instead, which proves nothing here.
 func TestConnectWithUnroutableTimesOut(t *testing.T) {
 	start := time.Now()
-	got := kindOf(t, `def c as net.Conn init net.connectWith("10.255.255.1:9", net.ConnectOptions{timeoutMs: 200});`)
+	got := kindOf(t, `def c as net.Conn init net.connect("10.255.255.1:9", net.ConnectOptions{timeoutMs: 200});`)
 	if got == "net" {
 		t.Skip("no route to 10.255.255.1 here: the connect failed at once")
 	}
@@ -111,7 +111,7 @@ func TestConnectWithUnroutableTimesOut(t *testing.T) {
 func TestConnectWithStalledHandshakeTimesOut(t *testing.T) {
 	addr := stalledListener(t)
 	start := time.Now()
-	got := kindOf(t, fmt.Sprintf(`def c as net.Conn init net.connectWith(%q, net.ConnectOptions{timeoutMs: 200, tls: true});`, addr))
+	got := kindOf(t, fmt.Sprintf(`def c as net.Conn init net.connect(%q, net.ConnectOptions{timeoutMs: 200, tls: true});`, addr))
 	if got != "timeout" {
 		t.Fatalf("kind = %q, want timeout", got)
 	}
@@ -124,7 +124,7 @@ func TestDefaultDeadlineApplies(t *testing.T) {
 	netlib.SetDefaultTimeoutForTest(t, 200*time.Millisecond)
 	addr := stalledListener(t)
 	for _, body := range []string{
-		fmt.Sprintf(`def c as net.Conn init net.connectWith(%q, net.ConnectOptions{tls: true});`, addr),
+		fmt.Sprintf(`def c as net.Conn init net.connect(%q, net.ConnectOptions{tls: true});`, addr),
 		fmt.Sprintf(`def c as net.Conn init net.connectTLS(%q);`, addr),
 		fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.startTLS($c);`, strings.Replace(addr, "127.0.0.1", "localhost", 1)),
 		fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.startTLSWith($c, net.ConnectOptions{});`, strings.Replace(addr, "127.0.0.1", "localhost", 1)),
@@ -166,14 +166,14 @@ func TestDefaultDeadlineEndsWithHandshake(t *testing.T) {
 // TestConnectWithNegativeTimeoutThrows: a negative timeoutMs is "runtime".
 func TestConnectWithNegativeTimeoutThrows(t *testing.T) {
 	for _, body := range []string{
-		`def c as net.Conn init net.connectWith("127.0.0.1:1", net.ConnectOptions{timeoutMs: -1});`,
-		`def a as list of string init net.lookupWith("localhost", net.LookupOptions{timeoutMs: -5});`,
+		`def c as net.Conn init net.connect("127.0.0.1:1", net.ConnectOptions{timeoutMs: -1});`,
+		`def a as list of string init net.lookup("localhost", net.LookupOptions{timeoutMs: -5});`,
 	} {
 		if got := kindOf(t, body); got != "runtime" {
 			t.Errorf("%s: kind = %q, want runtime", body, got)
 		}
 	}
-	_, err := runProg(t, `use net; def c as net.Conn init net.connectWith("127.0.0.1:1", net.ConnectOptions{timeoutMs: -1});`)
+	_, err := runProg(t, `use net; def c as net.Conn init net.connect("127.0.0.1:1", net.ConnectOptions{timeoutMs: -1});`)
 	if err == nil || !strings.Contains(err.Error(), "timeoutMs must be >= 0") {
 		t.Fatalf("error = %v, want the timeoutMs rule", err)
 	}
@@ -187,7 +187,7 @@ func TestConnectWithMaxIntIsNoDeadline(t *testing.T) {
 		use io;
 		use net;
 		use encoding;
-		def c as net.Conn init net.connectWith(%q, net.ConnectOptions{timeoutMs: 9223372036854775807});
+		def c as net.Conn init net.connect(%q, net.ConnectOptions{timeoutMs: 9223372036854775807});
 		net.writeBytes($c, encoding.encode("utf-8", "hi"));
 		io.printf("%%s", encoding.decode("utf-8", net.readBytes($c, 2)));
 		net.close($c);
@@ -202,22 +202,22 @@ func TestConnectWithMaxIntIsNoDeadline(t *testing.T) {
 
 // TestConnectWithOptionsType: the second argument must be a ConnectOptions.
 func TestConnectWithOptionsType(t *testing.T) {
-	_, err := runProg(t, `use net; def o as net.TLSOptions; def c as net.Conn init net.connectWith("127.0.0.1:1", $o);`)
+	_, err := runProg(t, `use net; def o as net.TLSOptions; def c as net.Conn init net.connect("127.0.0.1:1", $o);`)
 	if err == nil || !strings.Contains(err.Error(), "must be a net.ConnectOptions, got net.TLSOptions") {
 		t.Fatalf("error = %v, want the options type", err)
 	}
 }
 
-// TestLookupWith: lookupWith and reverseLookupWith answer like lookup and
-// reverseLookup within their deadline.
+// TestLookupWith: lookup and reverseLookup with options answer as without,
+// within their deadline.
 func TestLookupWith(t *testing.T) {
 	out, err := runProg(t, `
 		use io;
 		use net;
 		def o as net.LookupOptions init net.LookupOptions{timeoutMs: 5000};
-		def a as list of string init net.lookupWith("localhost", $o);
+		def a as list of string init net.lookup("localhost", $o);
 		io.printf("%d;", len($a));
-		def b as list of string init net.lookupWith("localhost", net.LookupOptions{});
+		def b as list of string init net.lookup("localhost", net.LookupOptions{});
 		io.printf("%d", len($b));
 	`)
 	if err != nil {
@@ -226,8 +226,8 @@ func TestLookupWith(t *testing.T) {
 	if out == "" || strings.HasPrefix(out, "0;") || strings.HasSuffix(out, ";0") {
 		t.Fatalf("got %q, want two non-zero counts", out)
 	}
-	if got := kindOf(t, `def n as list of string init net.reverseLookupWith("127.0.0.1", net.LookupOptions{timeoutMs: 5000});`); got != "ok" && got != "net" {
-		t.Fatalf("reverseLookupWith kind = %q, want ok (or net without a PTR record)", got)
+	if got := kindOf(t, `def n as list of string init net.reverseLookup("127.0.0.1", net.LookupOptions{timeoutMs: 5000});`); got != "ok" && got != "net" {
+		t.Fatalf("reverseLookup kind = %q, want ok (or net without a PTR record)", got)
 	}
 }
 
@@ -237,7 +237,7 @@ func TestLookupTimesOut(t *testing.T) {
 	netlib.SetStalledResolverForTest(t)
 	netlib.SetDefaultTimeoutForTest(t, 200*time.Millisecond)
 	for _, body := range []string{
-		`def a as list of string init net.lookupWith("stalled.jennifer-lang.dev", net.LookupOptions{timeoutMs: 200});`,
+		`def a as list of string init net.lookup("stalled.jennifer-lang.dev", net.LookupOptions{timeoutMs: 200});`,
 		`def a as list of string init net.lookup("stalled.jennifer-lang.dev");`,
 		`def a as list of string init net.reverseLookup("192.0.2.7");`,
 	} {
@@ -251,18 +251,18 @@ func TestLookupTimesOut(t *testing.T) {
 
 // TestRemovedTimeoutShapesRefused: the trailing timeouts removed in 0.29.0
 // and readAll's positional cap removed in 0.30.0 are refused at once, naming
-// the replacement, before any I/O; net.eof is gone.
+// the replacement or the options type, before any I/O; net.eof is gone.
 func TestRemovedTimeoutShapesRefused(t *testing.T) {
 	addr := stalledListener(t)
 	for _, tc := range []struct{ body, want string }{
-		{fmt.Sprintf(`def c as net.Conn init net.connect(%q, 200);`, addr), "net.connectWith(address, net.ConnectOptions{timeoutMs: ...})"},
-		{fmt.Sprintf(`def c as net.Conn init net.connectTLS(%q, 200);`, addr), "net.connectWith(address, net.ConnectOptions{timeoutMs: ..., tls: true"},
-		{fmt.Sprintf(`def o as net.TLSOptions; def c as net.Conn init net.connectTLS(%q, $o, 200);`, addr), "net.connectWith(address"},
+		{fmt.Sprintf(`def c as net.Conn init net.connect(%q, 200);`, addr), "net.connect: options must be a net.ConnectOptions, got int"},
+		{fmt.Sprintf(`def c as net.Conn init net.connectTLS(%q, 200);`, addr), "net.connect(address, net.ConnectOptions{timeoutMs: ..., tls: true"},
+		{fmt.Sprintf(`def o as net.TLSOptions; def c as net.Conn init net.connectTLS(%q, $o, 200);`, addr), "net.connect(address"},
 		{fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.startTLS($c, 200);`, addr), "net.startTLSWith(conn, net.ConnectOptions{timeoutMs: ..."},
 		{fmt.Sprintf(`def o as net.TLSOptions; def c as net.Conn init net.connect(%q); net.startTLS($c, $o, 200);`, addr), "net.startTLSWith(conn"},
 		{fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.readN($c, 4, 200);`, addr), "net.setIdleTimeout(conn, ms)"},
 		{fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.readAll($c, 100, 200);`, addr), "net.setIdleTimeout(conn, ms)"},
-		{fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.readAll($c, 100);`, addr), "net.readAll expects 1 argument (net.Conn), got 2; for a byte cap, write net.readAllWith(conn, net.ReadOptions{maxBytes: n})"},
+		{fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.readAll($c, 100);`, addr), "net.readAll: options must be a net.ReadOptions, got int"},
 		{fmt.Sprintf(`def c as net.Conn init net.connect(%q); def b as bool init net.eof($c);`, addr), "eof"},
 	} {
 		start := time.Now()
@@ -392,4 +392,33 @@ func TestIdleTimeoutWithReadDeadline(t *testing.T) {
 		t.Fatalf("stall under idle 150 / deadline 5000: kind = %q, want timeout", got)
 	}
 	within(t, start, 2*time.Second)
+}
+
+// TestOptionalOptions (M32.13): connect, lookup and reverseLookup take their
+// options as an optional last argument; the With names stay as aliases, and
+// a third argument is refused naming the call.
+func TestOptionalOptions(t *testing.T) {
+	addr := echoListener(t)
+	for _, body := range []string{
+		fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.close($c);`, addr),
+		fmt.Sprintf(`def c as net.Conn init net.connect(%q, net.ConnectOptions{}); net.close($c);`, addr),
+		fmt.Sprintf(`def c as net.Conn init net.connectWith(%q, net.ConnectOptions{timeoutMs: 5000}); net.close($c);`, addr),
+		`def a as list of string init net.lookup("localhost", net.LookupOptions{});`,
+		`def a as list of string init net.lookupWith("localhost", net.LookupOptions{});`,
+	} {
+		if got := kindOf(t, body); got != "ok" {
+			t.Errorf("%s: kind = %q, want ok", body, got)
+		}
+	}
+	for _, tc := range []struct{ body, want string }{
+		{`def c as net.Conn init net.connect("127.0.0.1:1", net.ConnectOptions{}, net.ConnectOptions{});`, "net.connect expects 1 or 2 arguments (address, net.ConnectOptions), got 3"},
+		{`def a as list of string init net.lookup("localhost", 5);`, "net.lookup: options must be a net.LookupOptions, got int"},
+		{`def a as list of string init net.reverseLookup("127.0.0.1", net.LookupOptions{}, 1);`, "net.reverseLookup expects 1 or 2 arguments (ip, net.LookupOptions), got 3"},
+		{`def a as list of string init net.lookupWith("localhost");`, "net.lookupWith expects 2 arguments (host, net.LookupOptions), got 1"},
+		{`def c as net.Conn init net.connect("127.0.0.1:1", net.ConnectOptions{timeoutMs: -1});`, "net.connect: timeoutMs must be >= 0"},
+	} {
+		if _, err := runProg(t, "use net;\n"+tc.body); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", tc.body, err, tc.want)
+		}
+	}
 }

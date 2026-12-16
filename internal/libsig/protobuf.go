@@ -7,8 +7,8 @@ func init() {
 	addDataKind("protobuf", "protobuf")
 	addErrorStruct("protobuf", "ProtobufError")
 	add("protobuf", `
-owned decode(bytes) list of protobuf.Field -- Decodes one level of a protobuf message into its fields in wire order; malformed wire data throws kind "protobuf".
-owned decodeWith(bytes, protobuf.DecodeOptions) list of protobuf.Field -- Decodes one message level like decode under a lower field budget (maxFields).
+owned decode(bytes, protobuf.DecodeOptions?) list of protobuf.Field -- Decodes one message level into its fields in wire order under the options' lower maxFields; malformed wire data throws kind "protobuf".
+owned decodeWith(bytes, protobuf.DecodeOptions) list of protobuf.Field -- Deprecated alias of protobuf.decode with the options (removed in 0.32.0).
 owned encode(list of protobuf.Field) bytes -- Encodes the fields in order as protobuf wire bytes with minimal varints.
 find(list of protobuf.Field, int) list of protobuf.Field -- Returns every occurrence of the field number in order, or an empty list if none.
 first(list of protobuf.Field, int) protobuf.Field -- Returns the first occurrence of the field number; throws if there is none.

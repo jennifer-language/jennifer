@@ -5,7 +5,7 @@
 # Name resolution without the network, for the release smoke test of every
 # architecture (M29.5, M29.6). A task answers DNS queries on a loopback UDP
 # socket (example.test A 192.0.2.7, an empty AAAA answer) and
-# `net.lookupWith` with `dnsServers` asks it. With JENNIFER_HOSTS naming a
+# `net.lookup` with `dnsServers` asks it. With JENNIFER_HOSTS naming a
 # file that lists smoke.test, `net.lookup("smoke.test")` also goes through the
 # configured resolver's hosts answer. Prints one line per check; any failure throws.
 
@@ -57,7 +57,7 @@ def server as task of int init spawn {
     return 0;
 };
 
-def got as list of string init net.lookupWith(
+def got as list of string init net.lookup(
     "example.test",
     net.LookupOptions{dnsServers: [$addr], timeoutMs: 20000});
 task.wait($server);

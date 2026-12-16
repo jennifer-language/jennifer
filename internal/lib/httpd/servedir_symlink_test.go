@@ -51,9 +51,9 @@ func TestServeDirSymlinks(t *testing.T) {
 	link("missing.txt", "dangling.txt")                            // dangling
 
 	serve := func(opts Value) string {
-		srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), opts})
+		srv, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), opts})
 		if err != nil {
-			t.Fatalf("listenWith: %v", err)
+			t.Fatalf("listen: %v", err)
 		}
 		t.Cleanup(func() { shutdownFn(noCtx, []Value{srv}) })
 		serveLoop(srv, func(req Value) {

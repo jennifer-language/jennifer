@@ -83,8 +83,11 @@ func Install(in runtime.Registry) {
 	lib.Install(in)
 
 	in.RegisterNamespaced(LibraryName, "decode", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+		if len(args) == 2 {
+			return decodeOpts("yaml.decode", args)
+		}
 		if len(args) != 1 {
-			return runtime.Null(), fmt.Errorf("yaml.decode expects 1 argument (text), got %d", len(args))
+			return runtime.Null(), fmt.Errorf("yaml.decode expects 1 or 2 arguments (text, yaml.DecodeOptions?), got %d", len(args))
 		}
 		if args[0].Kind != runtime.KindString {
 			return runtime.Null(), fmt.Errorf("yaml.decode: argument must be string, got %s", args[0].Kind)
@@ -96,7 +99,7 @@ func Install(in runtime.Registry) {
 		return lib.Wrap(tree), nil
 	})
 
-	// Caps for decodeWith, each at most yaml.decode's and 0 for that default.
+	// Options of decode (and its deprecated alias decodeWith): caps, each at most yaml.decode's and 0 for that default.
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", doctree.DecodeOptionFields())
 	in.RegisterNamespaced(LibraryName, "decodeWith", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return decodeWithFn(args)
@@ -161,10 +164,15 @@ func asBytesFn(args []runtime.Value) (runtime.Value, error) {
 	return runtime.BytesVal([]byte(n.Str())), nil
 }
 
-// decodeWithFn implements `yaml.decodeWith(text, yaml.DecodeOptions)`: decode
-// one document under lower caps than yaml.decode's.
+// decodeWithFn implements `yaml.decodeWith`, the deprecated alias of
+// decode with options.
 func decodeWithFn(args []runtime.Value) (runtime.Value, error) {
-	const fn = "yaml.decodeWith"
+	return decodeOpts("yaml.decodeWith", args)
+}
+
+// decodeOpts implements `yaml.decode(text, yaml.DecodeOptions)` (fn names
+// the call): decode under lower caps than yaml.decode's.
+func decodeOpts(fn string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (string, yaml.DecodeOptions), got %d", fn, len(args))
 	}

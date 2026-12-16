@@ -123,7 +123,7 @@ testing.assertEqual($pinned.body, "ok");`,
 }
 
 // TestHttpdListenTLSRoundTrip proves the full Jennifer TLS stack: a program
-// spins a self-signed httpd.listenWith TLS loopback in a spawn and the http client
+// spins a self-signed httpd.listen TLS loopback in a spawn and the http client
 // (skipVerify) reaches it.
 func TestHttpdListenTLSRoundTrip(t *testing.T) {
 	certPEM, keyPEM := selfSignedPEM(t)
@@ -137,7 +137,7 @@ use task;
 import %q as http;
 def cert as bytes init encoding.encode("utf-8", %q);
 def key as bytes init encoding.encode("utf-8", %q);
-def srv as httpd.Server init httpd.listenWith("127.0.0.1:0", httpd.Options{certPem: $cert, keyPem: $key});
+def srv as httpd.Server init httpd.listen("127.0.0.1:0", httpd.Options{certPem: $cert, keyPem: $key});
 def addr as string init httpd.address($srv);
 def t as task of null init spawn {
     def req as httpd.Request init httpd.accept($srv);
@@ -158,6 +158,6 @@ task.wait($t);`,
 		t.Fatal(err)
 	}
 	if _, code := loadForTest(progPath); code != testExitPass {
-		t.Fatalf("httpd.listenWith TLS round-trip program failed with code %d", code)
+		t.Fatalf("httpd.listen TLS round-trip program failed with code %d", code)
 	}
 }

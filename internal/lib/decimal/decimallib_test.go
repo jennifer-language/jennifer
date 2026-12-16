@@ -173,12 +173,12 @@ func TestDivRound(t *testing.T) {
 		{"1", "8", 2, "half-up", "0.13"},
 		{"1", "8", 2, "", "0.12"}, // "" is half-even
 	} {
-		if got := s(call(t, divRoundWithFn, str(c.a), str(c.b), num(c.scale), roundOpts(c.mode))); got != c.want {
-			t.Errorf("divRoundWith(%s, %s, %d, %q) = %s, want %s", c.a, c.b, c.scale, c.mode, got, c.want)
+		if got := s(call(t, divRoundFn, str(c.a), str(c.b), num(c.scale), roundOpts(c.mode))); got != c.want {
+			t.Errorf("divRound(%s, %s, %d, %q) = %s, want %s", c.a, c.b, c.scale, c.mode, got, c.want)
 		}
 	}
 	fails(t, "decimal", "division by zero", divRoundFn, str("1"), str("0"), num(2))
-	fails(t, "runtime", "unknown rounding mode", divRoundWithFn, str("1"), str("3"), num(2), roundOpts("nearest"))
+	fails(t, "runtime", "unknown rounding mode", divRoundFn, str("1"), str("3"), num(2), roundOpts("nearest"))
 	fails(t, "runtime", "scale must be in", divRoundFn, str("1"), str("3"), num(-1))
 }
 
@@ -197,8 +197,8 @@ func TestRoundingModes(t *testing.T) {
 	}
 	for m, outs := range want {
 		for i, in := range inputs {
-			if got := s(call(t, roundWithFn, str(in), num(0), roundOpts(m))); got != outs[i] {
-				t.Errorf("roundWith(%s, 0, %s) = %s, want %s", in, m, got, outs[i])
+			if got := s(call(t, roundFn, str(in), num(0), roundOpts(m))); got != outs[i] {
+				t.Errorf("round(%s, 0, %s) = %s, want %s", in, m, got, outs[i])
 			}
 		}
 	}
@@ -270,4 +270,31 @@ func TestHelpers(t *testing.T) {
 		t.Errorf("toFloat = %v", got)
 	}
 	fails(t, "decimal", "out of float range", toFloatFn, str("1e400"))
+}
+
+// round and divRound take their decimal.RoundOptions as an optional last
+// argument: empty options are the plain call, another type and one argument
+// more are refused naming the function, and the roundWith / divRoundWith
+// aliases behave the same under their own names.
+func TestRoundOptionalOptions(t *testing.T) {
+	empty := runtime.NamespacedStructVal(LibraryName, "RoundOptions", nil)
+	if a, b := s(call(t, roundFn, str("2.675"), num(2), empty)), s(call(t, roundFn, str("2.675"), num(2))); a != b {
+		t.Errorf("round with empty options = %s, plain = %s", a, b)
+	}
+	if a, b := s(call(t, divRoundFn, str("1"), str("8"), num(2), empty)), s(call(t, divRoundFn, str("1"), str("8"), num(2))); a != b {
+		t.Errorf("divRound with empty options = %s, plain = %s", a, b)
+	}
+	if got := s(call(t, roundWithFn, str("2.5"), num(0), roundOpts("up"))); got != "3" {
+		t.Errorf("roundWith up = %s, want 3", got)
+	}
+	if got := s(call(t, divRoundWithFn, str("1"), str("8"), num(2), roundOpts("half-up"))); got != "0.13" {
+		t.Errorf("divRoundWith half-up = %s, want 0.13", got)
+	}
+	fails(t, "runtime", "decimal.round: options must be a decimal.RoundOptions, got string", roundFn, str("1.5"), num(0), str("up"))
+	fails(t, "runtime", "decimal.divRound: options must be a decimal.RoundOptions", divRoundFn, str("1"), str("3"), num(2), str("up"))
+	fails(t, "runtime", "decimal.round expects 2 or 3 arguments", roundFn, str("1.5"), num(0), empty, empty)
+	fails(t, "runtime", "decimal.divRound expects 3 or 4 arguments", divRoundFn, str("1"), str("3"), num(2), empty, empty)
+	fails(t, "runtime", "decimal.roundWith: options must be", roundWithFn, str("1.5"), num(0), str("up"))
+	fails(t, "runtime", "decimal.divRoundWith: unknown rounding mode", divRoundWithFn, str("1"), str("3"), num(2), roundOpts("nearest"))
+	fails(t, "runtime", "decimal.divRound(a, b, scale, decimal.RoundOptions{mode: \"up\"})", divFn, str("1"), str("3"), num(2), str("up"))
 }

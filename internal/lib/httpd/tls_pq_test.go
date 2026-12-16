@@ -27,12 +27,12 @@ import (
 func TestTLSServerNegotiatesX25519MLKEM768(t *testing.T) {
 	ResetForTest()
 	certPEM, keyPEM := selfSignedPEM(t)
-	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+	srv, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
 		{Name: "certPem", Value: runtime.BytesVal(certPEM)},
 		{Name: "keyPem", Value: runtime.BytesVal(keyPEM)},
 	})})
 	if err != nil {
-		t.Fatalf("listenWith TLS: %v", err)
+		t.Fatalf("listen TLS: %v", err)
 	}
 	defer shutdownFn(noCtx, []Value{srv})
 	addr, err := addressFn(noCtx, []Value{srv})
@@ -78,12 +78,12 @@ func TestTLSServerMLDSACertificate(t *testing.T) {
 	}
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pk8})
-	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+	srv, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
 		{Name: "certPem", Value: runtime.BytesVal(certPEM)},
 		{Name: "keyPem", Value: runtime.BytesVal(keyPEM)},
 	})})
 	if err != nil {
-		t.Fatalf("listenWith an ML-DSA certificate: %v", err)
+		t.Fatalf("listen an ML-DSA certificate: %v", err)
 	}
 	defer shutdownFn(noCtx, []Value{srv})
 	addr, err := addressFn(noCtx, []Value{srv})

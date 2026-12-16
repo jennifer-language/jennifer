@@ -30,11 +30,11 @@ move(json.Value, string, string) json.Value -- Returns a copy with the subtree a
 owned asFloats(json.Value, string?) list of float -- Returns the list at the optional JSON Pointer path as a list of float, each element read as asFloat reads it; the first bad element throws.
 owned asInts(json.Value, string?) list of int -- Returns the list at the optional JSON Pointer path as a list of int, each element read as asInt reads it; the first bad element throws.
 owned asStrings(json.Value, string?) list of string -- Returns the list at the optional JSON Pointer path as a list of string; the first element that is not a string throws.
-encode(any) string -- Encodes any encodable value, a json.Value included, as compact JSON text.
+encode(any, json.EncodeOptions?) string -- Encodes any encodable value, a json.Value included, as JSON text: compact, or shaped by the options (indent, sorted keys, raw HTML, RFC 8785 canonical).
 encodePretty(any) string -- Encodes any encodable value as JSON text indented by two spaces.
-encodeWith(any, json.EncodeOptions) string -- Encodes any encodable value as JSON text shaped by a json.EncodeOptions (indent, sorted keys, raw HTML, RFC 8785 canonical).
+encodeWith(any, json.EncodeOptions) string -- Deprecated alias of json.encode with the options (removed in 0.32.0).
 mergePatch(any, any) json.Value -- Returns the target with the RFC 7386 merge patch applied, a null member removing the key; either may be a json.Value or a native value.
-decode(string) json.Value -- Parses JSON text into a json.Value; malformed text, a repeated key or trailing content throws kind "json".
-decodeWith(string, json.DecodeOptions) json.Value -- Parses JSON text into a json.Value under the lower depth and node caps of a json.DecodeOptions.
+decode(string, json.DecodeOptions?) json.Value -- Parses JSON text into a json.Value under the options' lower depth and node caps; malformed text, a repeated key or trailing content throws kind "json".
+decodeWith(string, json.DecodeOptions) json.Value -- Deprecated alias of json.decode with the options (removed in 0.32.0).
 `)
 }

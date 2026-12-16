@@ -345,23 +345,26 @@ func TestOwnedResults(t *testing.T) {
 	ownedtest.Check(t, "delimited", ownedtest.Func(t, delimitedFn, b), b)
 }
 
-// TestDecodeWith: maxFields lowers the field budget for one call ("limit"
-// when reached); 0 keeps the default; a negative value or one above the
-// default is misuse ("runtime"). decode is decodeWith with zero options.
+// TestDecodeWith: decode's optional protobuf.DecodeOptions: maxFields lowers
+// the field budget for one call ("limit" when reached); 0 keeps the default;
+// a negative value or one above the default is misuse ("runtime"). The
+// deprecated alias decodeWith does the same under its own name.
 func TestDecodeWith(t *testing.T) {
 	out := runProg(t, prelude+`
 def msg as bytes init unhex("080108020803");
+io.printf("%d\n", len(protobuf.decode($msg, protobuf.DecodeOptions{maxFields: 3})));
+io.printf("%d\n", len(protobuf.decode($msg, protobuf.DecodeOptions{maxFields: 0})));
+io.printf("%d\n", len(protobuf.decode($msg, protobuf.DecodeOptions{})));
 io.printf("%d\n", len(protobuf.decodeWith($msg, protobuf.DecodeOptions{maxFields: 3})));
-io.printf("%d\n", len(protobuf.decodeWith($msg, protobuf.DecodeOptions{maxFields: 0})));
 try {
-    protobuf.decodeWith($msg, protobuf.DecodeOptions{maxFields: 2});
+    protobuf.decode($msg, protobuf.DecodeOptions{maxFields: 2});
 } catch (e) {
     def err as Error init $e;
     io.printf("%s %s\n", $err.kind, $err.message);
 }
 for (def n in [-1, 2000000000]) {
     try {
-        protobuf.decodeWith($msg, protobuf.DecodeOptions{maxFields: $n});
+        protobuf.decode($msg, protobuf.DecodeOptions{maxFields: $n});
     } catch (e) {
         def err as Error init $e;
         io.printf("%s %s\n", $err.kind, $err.message);
@@ -369,10 +372,10 @@ for (def n in [-1, 2000000000]) {
 }
 `)
 	max := strconv.Itoa(maxFields)
-	want := "3\n3\n" +
-		"limit protobuf.decodeWith: more than 2 fields (offset 4)\n" +
-		"runtime protobuf.decodeWith: maxFields must be 0 (the default) to " + max + ", got -1\n" +
-		"runtime protobuf.decodeWith: maxFields must be 0 (the default) to " + max + ", got 2000000000\n"
+	want := "3\n3\n3\n3\n" +
+		"limit protobuf.decode: more than 2 fields (offset 4)\n" +
+		"runtime protobuf.decode: maxFields must be 0 (the default) to " + max + ", got -1\n" +
+		"runtime protobuf.decode: maxFields must be 0 (the default) to " + max + ", got 2000000000\n"
 	if out != want {
 		t.Errorf("got:\n%s\nwant:\n%s", out, want)
 	}

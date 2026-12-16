@@ -59,7 +59,7 @@ func parseListenAddr(addr string) (string, string) {
 // defaultMaxBodyBytes caps how much request body the engine buffers per request
 // when a server is opened without explicit limits (httpd.listen).
 // The default keeps a runaway upload from exhausting memory; a server opened via
-// httpd.listenWith can raise it (bounded by the guard in
+// httpd.listen with options can raise it (bounded by the guard in
 // resolveServerLimits). Stored per-server on serverState.maxBody so the handler
 // enforces the value this server was opened with, not a package constant.
 const defaultMaxBodyBytes = 10 << 20 // 10 MiB
@@ -162,8 +162,8 @@ type serverState struct {
 	serverLimits
 }
 
-// serverLimits are a server's resolved per-server limits: the defaults for
-// httpd.listen, or httpd.Options for httpd.listenWith. inFlight equals cap(sem).
+// serverLimits are a server's resolved per-server limits, from its httpd.Options
+// (a zero one when left out). inFlight equals cap(sem).
 type serverLimits struct {
 	maxBody  int64
 	inFlight int
@@ -187,21 +187,9 @@ type serverLimits struct {
 	etag bool
 }
 
-// defaultLimits are httpd.listen's limits (read at call time, so tests that
-// lower a timeout var see it).
-func defaultLimits() serverLimits {
-	return serverLimits{
-		maxBody:        defaultMaxBodyBytes,
-		inFlight:       defaultMaxInFlight,
-		respondTimeout: respondTimeout,
-		bodyTimeout:    bodyReadTimeout,
-		writeTimeout:   writeTimeout,
-		maxHeader:      defaultMaxHeaderBytes,
-	}
-}
-
 // resolveLimits validates an httpd.Options into a server's limits; a 0 field
-// selects that limit's default.
+// selects that limit's default (read at call time, so tests that lower a
+// timeout var see it). httpd.listen without options resolves a zero Options.
 func resolveLimits(o serverOpts) (serverLimits, error) {
 	maxBody, inFlight, err := resolveServerLimits(o.maxBody, o.inFlight)
 	if err != nil {
@@ -240,29 +228,30 @@ const defaultMaxInFlight = 256
 
 // maxInFlightCeiling hard-caps the per-server concurrency knob. A slot is a
 // buffered-channel entry plus a potential concurrent handler goroutine, so an
-// unbounded value would let httpd.listenWith disable admission control entirely
+// unbounded value would let httpd.Options disable admission control entirely
 // (and size the sem channel absurdly); this ceiling keeps the goroutine / fd
 // fan-out and the channel allocation sane regardless of the configured value.
 const maxInFlightCeiling = 65536
 
 // defaultBufferBudget is the initial ceiling on worst-case body-buffer RSS
-// (inFlight * maxBody) that httpd.listenWith enforces. Set above the default
+// (inFlight * maxBody) that httpd.listen enforces. Set above the default
 // configuration's product (256 * 10 MiB = 2.56 GiB) so a modestly larger upload
 // cap is allowed out of the box, while a careless combination (a 1 GiB body at
 // the default concurrency would arm ~256 GiB) is still caught. It is a
 // typo-catcher, NOT a hardware limit: an operator who knows the host has the RAM
 // raises it with httpd.setMaxBufferBudget (an 8 GiB VPS), and one on a tiny
-// container lowers it to a tighter policy. Only listenWith is bounded by it;
-// httpd.listen keeps the fixed defaults.
+// container lowers it to a tighter policy. It bounds every httpd.listen, with
+// options or without (the defaults' 256 x 10 MiB), so a lowered budget holds
+// for a server that keeps the defaults too.
 const defaultBufferBudget = 4 << 30 // 4 GiB
 
 // bufferBudget is the live ceiling, settable via httpd.setMaxBufferBudget.
-// Atomic because listenWith / the setter may be called from spawned tasks.
+// Atomic because listen / the setter may be called from spawned tasks.
 var bufferBudget atomic.Int64
 
 // minBufferBudget floors the settable ceiling so it can never drop below one
-// default-sized body: a lower value would make every non-trivial listenWith
-// fail, which reads as a bug rather than a policy.
+// default-sized body: a lower value would make every listen fail, which reads
+// as a bug rather than a policy.
 const minBufferBudget = defaultMaxBodyBytes
 
 // maxBufferBudget caps the settable ceiling at 4 PiB - astronomically above any
@@ -903,13 +892,13 @@ func resolveServerLimits(maxBody, inFlight int64) (int64, int, error) {
 	return maxBody, int(inFlight), nil
 }
 
-// setMaxBufferBudgetFn sets the process-wide ceiling that httpd.listenWith's
+// setMaxBufferBudgetFn sets the process-wide ceiling that httpd.listen's
 // memory guard enforces (worst-case inFlight * maxBody). The default 4 GiB is a
 // typo-catcher sized for a general host; an operator who knows the box's RAM
 // raises it (an 8 GiB VPS) or lowers it (a small container). Process-wide, not
 // per-server: several servers in one process share that RAM, so size the budget
 // for their combined worst case. Floored at one default body so it can't be set
-// to a value that rejects every listenWith.
+// to a value that rejects every listen.
 func setMaxBufferBudgetFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
 		return runtime.Null(), fmt.Errorf("httpd.setMaxBufferBudget expects 1 argument (bytes), got %d", len(args))
@@ -997,49 +986,57 @@ func openServer(fnName, addr string, lim serverLimits) (Value, error) {
 	return makeServer(registerServer(st)), nil
 }
 
+// listenFn implements `httpd.listen(address[, httpd.Options])`: a server with
+// the options' limits (a 0 field, or no options, selects that limit's default,
+// checked against the memory budget either way), served over TLS when certPem
+// + keyPem are set.
 func listenFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) != 1 {
-		return runtime.Null(), fmt.Errorf("httpd.listen expects 1 argument (address), got %d", len(args))
+	if len(args) != 1 && len(args) != 2 {
+		return runtime.Null(), fmt.Errorf("httpd.listen expects 1 or 2 arguments (address, httpd.Options), got %d", len(args))
 	}
-	addr, err := takeStringArg("httpd.listen", args, 0, "address")
-	if err != nil {
-		return runtime.Null(), err
-	}
-	return openServer("httpd.listen", addr, defaultLimits())
+	return listenAs("httpd.listen", args)
 }
 
-// listenWithFn is httpd.listen with an explicit httpd.Options; a 0 field
-// selects that limit's default, and certPem + keyPem serve TLS.
+// listenWithFn implements `httpd.listenWith(address, httpd.Options)`, the
+// deprecated alias of httpd.listen with the options.
 func listenWithFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("httpd.listenWith expects 2 arguments (address, httpd.Options), got %d", len(args))
 	}
-	addr, err := takeStringArg("httpd.listenWith", args, 0, "address")
+	return listenAs("httpd.listenWith", args)
+}
+
+// listenAs is listen named fn: args holds the address and, optionally, an
+// httpd.Options.
+func listenAs(fn string, args []Value) (Value, error) {
+	addr, err := takeStringArg(fn, args, 0, "address")
 	if err != nil {
 		return runtime.Null(), err
 	}
-	o, err := takeOptionsArg("httpd.listenWith", args[1])
-	if err != nil {
-		return runtime.Null(), err
+	var o serverOpts
+	if len(args) == 2 {
+		if o, err = takeOptionsArg(fn, args[1]); err != nil {
+			return runtime.Null(), err
+		}
 	}
 	lim, err := resolveLimits(o)
 	if err != nil {
-		return runtime.Null(), fmt.Errorf("httpd.listenWith: %v", err)
+		return runtime.Null(), fmt.Errorf("%s: %v", fn, err)
 	}
 	if (len(o.certPem) > 0) != (len(o.keyPem) > 0) {
-		return runtime.Null(), fmt.Errorf("httpd.listenWith: set both httpd.Options.certPem and keyPem for TLS, or neither")
+		return runtime.Null(), fmt.Errorf("%s: set both httpd.Options.certPem and keyPem for TLS, or neither", fn)
 	}
 	pol, err := tlsconf.Parse(o.minVersion, o.keyExchange)
 	if err != nil {
-		return runtime.Null(), fmt.Errorf("httpd.listenWith: httpd.Options.%v", err)
+		return runtime.Null(), fmt.Errorf("%s: httpd.Options.%v", fn, err)
 	}
 	if len(o.certPem) > 0 {
-		return openServerTLS("httpd.listenWith", addr, o.certPem, o.keyPem, lim, pol)
+		return openServerTLS(fn, addr, o.certPem, o.keyPem, lim, pol)
 	}
 	if o.minVersion != "" || o.keyExchange != "" {
-		return runtime.Null(), fmt.Errorf("httpd.listenWith: httpd.Options.minVersion and keyExchange apply to TLS; set certPem and keyPem, or leave them empty")
+		return runtime.Null(), fmt.Errorf("%s: httpd.Options.minVersion and keyExchange apply to TLS; set certPem and keyPem, or leave them empty", fn)
 	}
-	return openServer("httpd.listenWith", addr, lim)
+	return openServer(fn, addr, lim)
 }
 
 // openServerTLS opens a TLS server on addr with the given cert/key and resolved

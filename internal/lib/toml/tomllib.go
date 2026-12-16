@@ -134,8 +134,15 @@ func Install(in runtime.Registry) {
 	})
 
 	in.RegisterNamespaced(LibraryName, "decode", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+		if len(args) == 2 {
+			tree, err := decodeOptsFn("toml.decode", args)
+			if err != nil {
+				return runtime.Null(), err
+			}
+			return lib.Wrap(tree), nil
+		}
 		if len(args) != 1 {
-			return runtime.Null(), fmt.Errorf("toml.decode expects 1 argument (text), got %d", len(args))
+			return runtime.Null(), fmt.Errorf("toml.decode expects 1 or 2 arguments (text, toml.DecodeOptions?), got %d", len(args))
 		}
 		if args[0].Kind != runtime.KindString {
 			return runtime.Null(), fmt.Errorf("toml.decode: argument must be string, got %s", args[0].Kind)
@@ -146,7 +153,7 @@ func Install(in runtime.Registry) {
 		}
 		return lib.Wrap(tree), nil
 	})
-	// Caps for decodeWith, each at most toml.decode's and 0 for that default.
+	// Options of decode (and its deprecated alias decodeWith): caps, each at most toml.decode's and 0 for that default.
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", doctree.DecodeOptionFields())
 	in.RegisterNamespaced(LibraryName, "decodeWith", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		tree, err := decodeWithFn(args)
@@ -164,10 +171,15 @@ func Install(in runtime.Registry) {
 	})
 }
 
-// decodeWithFn implements `toml.decodeWith(text, toml.DecodeOptions)`: decode
-// under lower caps than toml.decode's.
+// decodeWithFn implements `toml.decodeWith`, the deprecated alias of
+// decode with options.
 func decodeWithFn(args []runtime.Value) (node, error) {
-	const fn = "toml.decodeWith"
+	return decodeOptsFn("toml.decodeWith", args)
+}
+
+// decodeOptsFn implements `toml.decode(text, toml.DecodeOptions)` (fn names
+// the call): decode under lower caps than toml.decode's.
+func decodeOptsFn(fn string, args []runtime.Value) (node, error) {
 	if len(args) != 2 {
 		return node{}, fmt.Errorf("%s expects 2 arguments (string, toml.DecodeOptions), got %d", fn, len(args))
 	}

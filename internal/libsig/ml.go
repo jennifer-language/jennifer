@@ -12,19 +12,19 @@ lasso(list of list of any, list of any, int|float) ml.Model -- Fits an L1-regula
 kNN(list of list of any, list of any, int) ml.Model -- Fits a k-nearest-neighbours classifier that predicts by Euclidean majority vote of the k nearest labels.
 kNNRegressor(list of list of any, list of any, int) ml.Model -- Fits a k-nearest-neighbours regressor that predicts the mean of the k nearest targets.
 naiveBayes(list of list of any, list of any) ml.Model -- Fits a multiclass Gaussian naive Bayes classifier.
-logisticRegression(list of list of any, list of any) ml.Model -- Fits a binary or one-vs-rest multiclass logistic regression by gradient descent with default options.
-logisticRegressionWith(list of list of any, list of any, ml.LogisticOptions) ml.Model -- Fits a logistic regression with the learning rate and epochs from ml.LogisticOptions.
-kMeans(list of list of any, int) ml.Model -- Clusters the rows into k clusters by Lloyd's algorithm with k-means++ seeding from the math random source.
-kMeansWith(list of list of any, int, ml.KMeansOptions) ml.Model -- Clusters the rows into k clusters by k-means with the iteration cap from ml.KMeansOptions.
+logisticRegression(list of list of any, list of any, ml.LogisticOptions?) ml.Model -- Fits a binary or one-vs-rest multiclass logistic regression by gradient descent with the options' learning rate and epochs.
+logisticRegressionWith(list of list of any, list of any, ml.LogisticOptions) ml.Model -- Deprecated alias of ml.logisticRegression with the options (removed in 0.32.0).
+kMeans(list of list of any, int, ml.KMeansOptions?) ml.Model -- Clusters the rows into k clusters by Lloyd's algorithm with k-means++ seeding from the math random source, within the options' iteration cap.
+kMeansWith(list of list of any, int, ml.KMeansOptions) ml.Model -- Deprecated alias of ml.kMeans with the options (removed in 0.32.0).
 pca(list of list of any, int) ml.Model -- Fits a principal component analysis keeping the given number of components.
-decisionTree(list of list of any, list of any) ml.Model -- Fits a CART classification tree with Gini impurity and default options.
-decisionTreeRegressor(list of list of any, list of any) ml.Model -- Fits a CART regression tree with variance-reduction splits and mean-target leaves.
-randomForest(list of list of any, list of any) ml.Model -- Fits a random forest classifier of bagged Gini trees with random sqrt(features) split subsets.
-randomForestRegressor(list of list of any, list of any) ml.Model -- Fits a random forest regressor that averages bagged regression trees.
-decisionTreeWith(list of list of any, list of any, ml.TreeOptions) ml.Model -- Fits a CART classification tree with the depth limit from ml.TreeOptions.
-decisionTreeRegressorWith(list of list of any, list of any, ml.TreeOptions) ml.Model -- Fits a CART regression tree with the depth limit from ml.TreeOptions.
-randomForestWith(list of list of any, list of any, ml.ForestOptions) ml.Model -- Fits a random forest classifier with the tree count and depth from ml.ForestOptions.
-randomForestRegressorWith(list of list of any, list of any, ml.ForestOptions) ml.Model -- Fits a random forest regressor with the tree count and depth from ml.ForestOptions.
+decisionTree(list of list of any, list of any, ml.TreeOptions?) ml.Model -- Fits a CART classification tree with Gini impurity and the options' depth limit.
+decisionTreeRegressor(list of list of any, list of any, ml.TreeOptions?) ml.Model -- Fits a CART regression tree with variance-reduction splits, mean-target leaves and the options' depth limit.
+randomForest(list of list of any, list of any, ml.ForestOptions?) ml.Model -- Fits a random forest classifier of bagged Gini trees with random sqrt(features) split subsets, with the options' tree count and depth.
+randomForestRegressor(list of list of any, list of any, ml.ForestOptions?) ml.Model -- Fits a random forest regressor that averages bagged regression trees, with the options' tree count and depth.
+decisionTreeWith(list of list of any, list of any, ml.TreeOptions) ml.Model -- Deprecated alias of ml.decisionTree with the options (removed in 0.32.0).
+decisionTreeRegressorWith(list of list of any, list of any, ml.TreeOptions) ml.Model -- Deprecated alias of ml.decisionTreeRegressor with the options (removed in 0.32.0).
+randomForestWith(list of list of any, list of any, ml.ForestOptions) ml.Model -- Deprecated alias of ml.randomForest with the options (removed in 0.32.0).
+randomForestRegressorWith(list of list of any, list of any, ml.ForestOptions) ml.Model -- Deprecated alias of ml.randomForestRegressor with the options (removed in 0.32.0).
 standardScaler(list of list of any) ml.Model -- Fits a per-feature z-score scaler (mean and standard deviation) for ml.transform.
 minMaxScaler(list of list of any) ml.Model -- Fits a per-feature scaler to [0, 1] for ml.transform.
 predict(ml.Model, list of list of any) list of int|list of float -- Returns the predicted label, cluster or value for each row.

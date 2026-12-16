@@ -72,7 +72,7 @@ var (
 )
 
 func installWatch(in runtime.Registry) {
-	// Options of watchWith: intervalMs 0 is the default (300 ms); otherwise
+	// Options of watch: intervalMs 0 is the default (300 ms); otherwise
 	// at least 20.
 	in.RegisterNamespacedStruct(LibraryName, "WatchOptions", []types.Field{
 		{Name: "intervalMs", Type: types.PrimitiveType(types.TypeInt)},
@@ -133,34 +133,34 @@ func makeEvent(e watchEvent) Value {
 	})
 }
 
-// watchFn implements `fs.watch(path)`, polling at the default interval. A
-// positional interval is refused, naming fs.watchWith, which takes it in an
-// fs.WatchOptions.
+// watchFn implements `fs.watch(path[, fs.WatchOptions]) -> fs.Watcher`,
+// polling at the options' intervalMs (0, or no options: the default).
 func watchFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) == 2 {
-		return runtime.Null(), fmt.Errorf("fs.watch expects 1 argument (path), got 2; for a poll interval, write fs.watchWith(path, fs.WatchOptions{intervalMs: ...})")
+	if len(args) != 1 && len(args) != 2 {
+		return runtime.Null(), fmt.Errorf("fs.watch expects 1 or 2 arguments (path, fs.WatchOptions), got %d", len(args))
 	}
-	if len(args) != 1 {
-		return runtime.Null(), fmt.Errorf("fs.watch expects 1 argument (path), got %d", len(args))
-	}
-	path, err := takeStringArg("fs.watch", args, 0, "path")
-	if err != nil {
-		return runtime.Null(), err
-	}
-	return startWatcher(path, defaultWatchIntervalMs)
+	return watchAs("fs.watch", args)
 }
 
-// watchWithFn implements `fs.watchWith(path, fs.WatchOptions) -> fs.Watcher`:
-// fs.watch with its poll interval in an options struct; intervalMs 0 is the
-// default.
+// watchWithFn implements `fs.watchWith(path, fs.WatchOptions) -> fs.Watcher`,
+// the deprecated alias of fs.watch with the options.
 func watchWithFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "fs.watchWith"
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (path, fs.WatchOptions), got %d", fn, len(args))
 	}
+	return watchAs(fn, args)
+}
+
+// watchAs is watch named fn: args holds the path and, optionally, an
+// fs.WatchOptions.
+func watchAs(fn string, args []Value) (Value, error) {
 	path, err := takeStringArg(fn, args, 0, "path")
 	if err != nil {
 		return runtime.Null(), err
+	}
+	if len(args) == 1 {
+		return startWatcher(path, defaultWatchIntervalMs)
 	}
 	o := args[1]
 	if o.Kind != runtime.KindStruct || o.StructNS() != LibraryName || o.StructName() != "WatchOptions" {

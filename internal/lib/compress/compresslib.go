@@ -36,7 +36,7 @@ const dataKind = "compress"
 
 // maxDecompressed is unpack's default output cap, so a small "zip bomb" input
 // cannot expand to gigabytes in memory: limits.MaxAllocBytes (256 MiB, 32 MiB
-// on jennifer-tiny). A caller lowers (or raises) it with unpackWith's
+// on jennifer-tiny). A caller lowers (or raises) it with unpack's
 // UnpackOptions.maxBytes.
 const maxDecompressed = limits.MaxAllocBytes
 
@@ -144,14 +144,14 @@ func Install(in runtime.Registry) {
 	})
 	in.RegisterNamespacedOwned(LibraryName, "pack", packFn)
 	in.RegisterNamespacedOwned(LibraryName, "unpack", unpackFn)
-	// The output cap of unpackWith: 0 is the default, math.MAX_INT none.
+	// The output cap of unpack's options: 0 is the default, math.MAX_INT none.
 	// lateChange reads LZW without early change (PDF's /EarlyChange 0).
 	in.RegisterNamespacedStruct(LibraryName, "UnpackOptions", []types.Field{
 		{Name: "maxBytes", Type: types.PrimitiveType(types.TypeInt)},
 		{Name: "lateChange", Type: types.PrimitiveType(types.TypeBool)},
 	})
 	in.RegisterNamespacedOwned(LibraryName, "unpackWith", unpackWithFn)
-	// The level of packWith / streamWith: "fast", "default" or "best"; "" is
+	// The level of pack / stream options: "fast", "default" or "best"; "" is
 	// the default. lzw takes none.
 	in.RegisterNamespacedStruct(LibraryName, "PackOptions", []types.Field{
 		{Name: "level", Type: types.PrimitiveType(types.TypeString)},
@@ -234,15 +234,6 @@ func releaseReader(algo string, rc io.ReadCloser) {
 	}
 }
 
-// levelHint renders a removed positional level for the error that names
-// the options form.
-func levelHint(v runtime.Value) string {
-	if v.Kind == runtime.KindString {
-		return fmt.Sprintf("%q", v.Str())
-	}
-	return "..."
-}
-
 // levelNamed maps a level name to its flate level; "" is the default.
 func levelNamed(fnName, name string) (int, error) {
 	switch name {
@@ -276,15 +267,15 @@ func packOptions(fnName string, o runtime.Value) (level int, named bool, err err
 	return level, name != "", err
 }
 
-// packFn implements `compress.pack(algo, bytes) -> bytes` at the default
-// level; compress.packWith takes another.
+// packFn implements `compress.pack(algo, bytes[, compress.PackOptions]) ->
+// bytes`, at the default level without options.
 func packFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "compress.pack"
 	if len(args) == 3 {
-		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (algo, bytes), got 3; for a level, write compress.packWith(algo, bytes, compress.PackOptions{level: %s})", fn, levelHint(args[2]))
+		return packOptsFn(fn, args)
 	}
 	if len(args) != 2 {
-		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (algo, bytes), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 or 3 arguments (algo, bytes[, compress.PackOptions]), got %d", fn, len(args))
 	}
 	if args[0].Kind != runtime.KindString {
 		return runtime.Null(), fmt.Errorf("%s: algo must be string, got %s", fn, args[0].Kind)
@@ -295,9 +286,14 @@ func packFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return packBytes(fn, args[0].Str(), args[1].Bytes(), flate.DefaultCompression, false)
 }
 
-// packWithFn implements `compress.packWith(algo, bytes, compress.PackOptions)`.
+// packWithFn implements `compress.packWith`, the deprecated alias of
+// compress.pack with options (removed in 0.32.0).
 func packWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	const fn = "compress.packWith"
+	return packOptsFn("compress.packWith", args)
+}
+
+// packOptsFn is pack with a compress.PackOptions, errors naming fn.
+func packOptsFn(fn string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
 		return runtime.Null(), fmt.Errorf("%s expects 3 arguments (algo, bytes, compress.PackOptions), got %d", fn, len(args))
 	}
@@ -389,15 +385,16 @@ func releaseWriter(algo string, level int, rw resetWriter) {
 	}
 }
 
-// unpackFn implements `compress.unpack(algo, bytes) -> bytes` under the
-// default output cap; compress.unpackWith sets another.
+// unpackFn implements `compress.unpack(algo, bytes[,
+// compress.UnpackOptions]) -> bytes`, under the default output cap without
+// options.
 func unpackFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "compress.unpack"
 	if len(args) == 3 {
-		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (algo, bytes), got 3; for another output cap, write compress.unpackWith(algo, bytes, compress.UnpackOptions{maxBytes: n})", fn)
+		return unpackOptsFn(ctx, fn, args)
 	}
 	if len(args) != 2 {
-		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (algo, bytes), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 or 3 arguments (algo, bytes[, compress.UnpackOptions]), got %d", fn, len(args))
 	}
 	if err := unpackArgs(fn, args); err != nil {
 		return runtime.Null(), err
@@ -405,11 +402,16 @@ func unpackFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 	return unpackBytes(ctx, fn, args[0].Str(), args[1].Bytes(), int64(maxDecompressed), false)
 }
 
-// unpackWithFn implements `compress.unpackWith(algo, bytes,
-// compress.UnpackOptions) -> bytes`: maxBytes 0 is the default cap, a negative
-// value throws, math.MAX_INT reads without a cap.
+// unpackWithFn implements `compress.unpackWith`, the deprecated alias of
+// compress.unpack with options (removed in 0.32.0).
 func unpackWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	const fn = "compress.unpackWith"
+	return unpackOptsFn(ctx, "compress.unpackWith", args)
+}
+
+// unpackOptsFn is unpack with a compress.UnpackOptions, errors naming fn:
+// maxBytes 0 is the default cap, a negative value throws, math.MAX_INT reads
+// without a cap.
+func unpackOptsFn(ctx runtime.BuiltinCtx, fn string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
 		return runtime.Null(), fmt.Errorf("%s expects 3 arguments (algo, bytes, compress.UnpackOptions), got %d", fn, len(args))
 	}
@@ -418,7 +420,7 @@ func unpackWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, 
 	}
 	o := args[2]
 	if o.Kind != runtime.KindStruct || o.StructNS() != LibraryName || o.StructName() != "UnpackOptions" {
-		return runtime.Null(), fmt.Errorf("%s: argument 3 must be a compress.UnpackOptions, got %s", fn, o.Kind)
+		return runtime.Null(), fmt.Errorf("%s: options must be a compress.UnpackOptions, got %s", fn, o.Kind)
 	}
 	limit := int64(maxDecompressed)
 	late := false
@@ -449,7 +451,7 @@ func unpackWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, 
 	return unpackBytes(ctx, fn, args[0].Str(), args[1].Bytes(), limit, late)
 }
 
-// unpackArgs checks the (algo, bytes, ...) arguments unpack and unpackWith share.
+// unpackArgs checks the (algo, bytes, ...) arguments of pack and unpack.
 func unpackArgs(fn string, args []runtime.Value) error {
 	if args[0].Kind != runtime.KindString {
 		return fmt.Errorf("%s: algo must be string, got %s", fn, args[0].Kind)
@@ -531,15 +533,15 @@ func extractStreamID(fnName string, v runtime.Value) (int64, error) {
 	return 0, fmt.Errorf("%s: compress.Stream has no id field", fnName)
 }
 
-// streamFn implements `compress.stream(algo) -> compress.Stream` at the
-// default level; compress.streamWith takes another.
+// streamFn implements `compress.stream(algo[, compress.PackOptions]) ->
+// compress.Stream`, at the default level without options.
 func streamFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "compress.stream"
 	if len(args) == 2 {
-		return runtime.Null(), fmt.Errorf("%s expects 1 argument (algo), got 2; for a level, write compress.streamWith(algo, compress.PackOptions{level: %s})", fn, levelHint(args[1]))
+		return streamOptsFn(fn, args)
 	}
 	if len(args) != 1 {
-		return runtime.Null(), fmt.Errorf("%s expects 1 argument (algo), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 or 2 arguments (algo[, compress.PackOptions]), got %d", fn, len(args))
 	}
 	if args[0].Kind != runtime.KindString {
 		return runtime.Null(), fmt.Errorf("%s: algo must be string, got %s", fn, args[0].Kind)
@@ -547,9 +549,14 @@ func streamFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	return openStream(fn, args[0].Str(), flate.DefaultCompression)
 }
 
-// streamWithFn implements `compress.streamWith(algo, compress.PackOptions)`.
+// streamWithFn implements `compress.streamWith`, the deprecated alias of
+// compress.stream with options (removed in 0.32.0).
 func streamWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	const fn = "compress.streamWith"
+	return streamOptsFn("compress.streamWith", args)
+}
+
+// streamOptsFn is stream with a compress.PackOptions, errors naming fn.
+func streamOptsFn(fn string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (algo, compress.PackOptions), got %d", fn, len(args))
 	}

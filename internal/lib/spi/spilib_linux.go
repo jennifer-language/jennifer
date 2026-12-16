@@ -238,29 +238,32 @@ func openDevice(fn, path string, mode uint8, speedHz uint32, bits uint8) (Value,
 // maxDevices bounds the open-device registry.
 const maxDevices = 256
 
-// spi.open(path) -> spi.Device: spi.openWith with every option at its default
-// (mode 0, 500 kHz, 8 bits per word).
+// spi.open(path[, spi.Options]) -> spi.Device. A zero field (and no options)
+// takes the default: mode 0, speedHz 500000, bitsPerWord 8.
 func openFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
-	if err := devio.WantArgs("spi.open", args, 1); err != nil {
-		return runtime.Null(), err
+	if len(args) != 1 && len(args) != 2 {
+		return runtime.Null(), fmt.Errorf("spi.open expects 1 or 2 arguments (path, spi.Options), got %d", len(args))
 	}
-	path, err := devio.StringArg("spi.open", args, 0, "path")
-	if err != nil {
-		return runtime.Null(), err
-	}
-	return openDevice("spi.open", path, 0, defaultSpeedHz, 8)
+	return openAs("spi.open", args)
 }
 
-// spi.openWith(path, spi.Options) -> spi.Device. A zero field takes the
-// default: mode 0, speedHz 500000, bitsPerWord 8.
+// spi.openWith(path, spi.Options) -> spi.Device, the deprecated alias of
+// spi.open with the options.
 func openWithFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
-	const fn = "spi.openWith"
-	if err := devio.WantArgs(fn, args, 2); err != nil {
+	if err := devio.WantArgs("spi.openWith", args, 2); err != nil {
 		return runtime.Null(), err
 	}
+	return openAs("spi.openWith", args)
+}
+
+// openAs is open named fn: args holds the path and, optionally, a spi.Options.
+func openAs(fn string, args []Value) (Value, error) {
 	path, err := devio.StringArg(fn, args, 0, "path")
 	if err != nil {
 		return runtime.Null(), err
+	}
+	if len(args) == 1 {
+		return openDevice(fn, path, 0, defaultSpeedHz, 8)
 	}
 	opts := args[1]
 	if opts.Kind != runtime.KindStruct || opts.StructNS() != LibraryName || opts.StructName() != "Options" {

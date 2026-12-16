@@ -7,7 +7,7 @@
 # bind through placeholders - never string interpolation - so injection is not
 # expressible. A localhost DSN is used as written; a DSN naming another host gets
 # verified TLS (sslmode=verify-full / tls=true), and one that weakens it is
-# refused unless opened with sql.openWith(..., sql.Options{allowInsecure: true}).
+# refused unless opened with sql.open(..., sql.Options{allowInsecure: true}).
 use sql;
 use io;
 

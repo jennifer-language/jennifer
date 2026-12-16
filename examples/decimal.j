@@ -44,8 +44,8 @@ for (def mode in ["half-even", "half-up", "half-down", "up", "down", "ceiling", 
     io.printf(
         "%s|pad=9|align=left  2.5 -> %v   -2.5 -> %v\n",
         $mode,
-        decimal.roundWith("2.5", 0, decimal.RoundOptions{mode: $mode}),
-        decimal.roundWith("-2.5", 0, decimal.RoundOptions{mode: $mode}));
+        decimal.round("2.5", 0, decimal.RoundOptions{mode: $mode}),
+        decimal.round("-2.5", 0, decimal.RoundOptions{mode: $mode}));
 }
 
 # Big integers are decimals with scale 0.

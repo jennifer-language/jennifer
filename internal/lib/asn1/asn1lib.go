@@ -35,7 +35,7 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespacedObject(LibraryName, "Value", nil)
 
 	in.RegisterNamespaced(LibraryName, "decode", decodeFn)
-	// Caps for decodeWith, each at most asn1.decode's and 0 for that default.
+	// Options of decode (and its deprecated alias decodeWith): caps, each at most asn1.decode's and 0 for that default.
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", doctree.DecodeOptionFields())
 	in.RegisterNamespaced(LibraryName, "decodeWith", decodeWithFn)
 	in.RegisterNamespacedOwned(LibraryName, "encode", encodeFn)
@@ -147,9 +147,12 @@ func requireUniversal(fnName string, node *elem, tag int, want string) error {
 
 // ---- decode / encode ----
 
-func decodeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+func decodeFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	if len(args) == 2 {
+		return decodeOpts(ctx, "asn1.decode", args)
+	}
 	if len(args) != 1 {
-		return runtime.Null(), fmt.Errorf("asn1.decode expects 1 argument (bytes), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("asn1.decode expects 1 or 2 arguments (bytes, asn1.DecodeOptions?), got %d", len(args))
 	}
 	if args[0].Kind != runtime.KindBytes {
 		return runtime.Null(), fmt.Errorf("asn1.decode: argument must be bytes, got %s", args[0].Kind)
@@ -161,10 +164,15 @@ func decodeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	return wrap(elem), nil
 }
 
-// decodeWithFn implements `asn1.decodeWith(data, asn1.DecodeOptions)`: decode
-// under lower caps than asn1.decode's.
-func decodeWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	const fn = "asn1.decodeWith"
+// decodeWithFn is `asn1.decodeWith`, the deprecated alias of decode with
+// options.
+func decodeWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	return decodeOpts(ctx, "asn1.decodeWith", args)
+}
+
+// decodeOpts is `asn1.decode(bytes, asn1.DecodeOptions)` (fn names the call):
+// decode under lower caps than decode's.
+func decodeOpts(_ runtime.BuiltinCtx, fn string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (bytes, asn1.DecodeOptions), got %d", fn, len(args))
 	}

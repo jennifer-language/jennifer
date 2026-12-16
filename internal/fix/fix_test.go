@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/libsig"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // The rule table covers every deprecation L301 reports: each deprecated
@@ -72,7 +73,7 @@ func TestRulesCoverDeprecations(t *testing.T) {
 		}
 	}
 	for _, r := range Rules {
-		if r.plan == nil || r.Since != v029 || r.Removed != v030 || r.To == "" {
+		if r.plan == nil || r.Since == "" || r.Removed == "" || r.To == "" {
 			t.Errorf("rule %s is incomplete", r.ID())
 		}
 		if r.Shape && (r.Old == "" || r.Use == "") {
@@ -85,7 +86,8 @@ func TestRulesCoverDeprecations(t *testing.T) {
 // function is not exported, the struct has no such field, the builtin is not
 // in internal/libsig, the call shape fits none of its signatures. A rule not
 // Gone names a form that still exists. M31.27 removed what 0.29.0
-// deprecated, so every rule of the table is Gone.
+// deprecated, so every rule of rules030 is Gone; the 0.31.0 renames (M32.13)
+// are not.
 func TestGoneRulesAreRemoved(t *testing.T) {
 	read := func(stem string) string {
 		b, err := os.ReadFile("../../modules/" + stem + ".j")
@@ -108,7 +110,7 @@ func TestGoneRulesAreRemoved(t *testing.T) {
 			return regexp.MustCompile(`(?m)^export func ` + r.Name + `\(`).MatchString(read(r.Module))
 		case r.Shape:
 			for _, sig := range libsig.Lookup(r.Lib, r.Name) {
-				if sig.Accepts(r.Arity) {
+				if sig.Accepts(r.Arity) && !(r.Opts != "" && optionsSlot(sig, r.Arity, r.Lib, r.Opts)) {
 					return true
 				}
 			}
@@ -117,7 +119,7 @@ func TestGoneRulesAreRemoved(t *testing.T) {
 		return len(libsig.Lookup(r.Lib, r.Name)) > 0
 	}
 	for _, r := range Rules {
-		if !r.Gone() {
+		if r.Since == v029 && !r.Gone() {
 			t.Errorf("rule %s is not marked removed (M31.27 removed what 0.29.0 deprecated)", r.ID())
 		}
 		if got := exists(r); got == r.Gone() {
@@ -125,12 +127,69 @@ func TestGoneRulesAreRemoved(t *testing.T) {
 		}
 	}
 	r := CallRule("decimal", "", "div", 4)
-	if want := "`dec.div(a, b, scale, mode)` was removed in 0.30.0; use `dec.divRoundWith(a, b, scale, dec.RoundOptions{mode: ...})`"; r.Message("dec") != want {
+	if want := "`dec.div(a, b, scale, mode)` was removed in 0.30.0; use `dec.divRound(a, b, scale, dec.RoundOptions{mode: ...})`"; r.Message("dec") != want {
 		t.Errorf("message %q, want %q", r.Message("dec"), want)
 	}
 	if want := "`ws.Options.caCert` was removed in 0.30.0; use `tlsOptions.caCert`"; FieldRule("websocket", "Options", "caCert").Message("ws") != want {
 		t.Errorf("field message %q", FieldRule("websocket", "Options", "caCert").Message("ws"))
 	}
+}
+
+// optionsSlot reports whether argument n of sig is the optional options
+// struct lib.opts (M32.13), which a shape rule of that count leaves alone.
+func optionsSlot(sig libsig.Sig, n int, lib, opts string) bool {
+	p, ok := sig.ParamFor(n - 1)
+	if !ok || !p.Optional {
+		return false
+	}
+	for _, a := range p.Alts {
+		if a.Kind == types.TypeStruct && a.StructNS == lib && a.StructName == opts {
+			return true
+		}
+	}
+	return false
+}
+
+// Each 0.31.0 rename (M32.13) names a builtin xWith that is still there and
+// an x that takes the same arguments with xWith's options struct as its
+// optional last one.
+func TestLibWithRules(t *testing.T) {
+	if len(libWithRules) == 0 {
+		t.Fatal("no libWith rules")
+	}
+	for _, r := range libWithRules {
+		if r.Gone() || r.Shape || r.Since != v031 || r.Removed != v032 {
+			t.Errorf("%s: want a 0.31.0 rename removed in 0.32.0", r.ID())
+		}
+		old := libsig.Lookup(r.Lib, r.Name)
+		to := strings.TrimPrefix(r.To, "{p}.")
+		cur := libsig.Lookup(r.Lib, to)
+		if len(old) != 1 || len(cur) != 1 {
+			t.Errorf("%s: %d signature(s), %s: %d, want one each", r.ID(), len(old), to, len(cur))
+			continue
+		}
+		o, c := old[0], cur[0]
+		if len(o.Params) != len(c.Params) || !c.Params[len(c.Params)-1].Optional {
+			t.Errorf("%s(%d params) -> %s: want the same parameters, the last optional: %s", r.ID(), len(o.Params), to, c.Text)
+			continue
+		}
+		if o.Owned != c.Owned {
+			t.Errorf("%s and %s differ in `owned`", r.ID(), to)
+		}
+		for i := range o.Params {
+			if typesText(o.Params[i].Alts) != typesText(c.Params[i].Alts) {
+				t.Errorf("%s: parameter %d is %s, %s's is %s", r.ID(), i+1, typesText(o.Params[i].Alts), to, typesText(c.Params[i].Alts))
+			}
+		}
+	}
+}
+
+func typesText(ts []types.Type) string {
+	var parts []string
+	for _, t := range ts {
+		parts = append(parts, t.String())
+	}
+	return strings.Join(parts, "|")
 }
 
 func TestApply(t *testing.T) {

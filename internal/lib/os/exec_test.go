@@ -495,7 +495,7 @@ func TestRunReturnsPromptlyWhenChildBackgrounds(t *testing.T) {
 }
 
 // optsMap builds a `map of string to string` Value, the options shape
-// os.spawn and os.spawnWith refuse.
+// os.spawn refuses.
 func optsMap(kv ...string) runtime.Value {
 	var entries []runtime.MapEntry
 	for i := 0; i+1 < len(kv); i += 2 {
@@ -569,7 +569,7 @@ func TestSpawnStreamModes(t *testing.T) {
 	}
 
 	// discard: os.wait returns empty for the discarded streams.
-	p, _ = spawnWithFn(bctx, []runtime.Value{prog(), spawnOpts("discard", "discard")})
+	p, _ = spawnFn(bctx, []runtime.Value{prog(), spawnOpts("discard", "discard")})
 	r, _ = waitFn(bctx, []runtime.Value{p})
 	if resultField(r, "stdout") != "" || resultField(r, "stderr") != "" {
 		t.Errorf("discard should drop both: out=%q err=%q", resultField(r, "stdout"), resultField(r, "stderr"))
@@ -577,7 +577,7 @@ func TestSpawnStreamModes(t *testing.T) {
 
 	// file: the stream is written to the file; os.wait's field is empty.
 	logPath := t.TempDir() + "/err.log"
-	p, _ = spawnWithFn(bctx, []runtime.Value{prog(), spawnOpts("", logPath)})
+	p, _ = spawnFn(bctx, []runtime.Value{prog(), spawnOpts("", logPath)})
 	r, _ = waitFn(bctx, []runtime.Value{p})
 	if resultField(r, "stderr") != "" {
 		t.Errorf("file-redirected stderr should be empty in the Result, got %q", resultField(r, "stderr"))
@@ -593,11 +593,11 @@ func TestSpawnBadOptions(t *testing.T) {
 	skipIfNotLinux(t)
 	bctx := runtime.BuiltinCtx{}
 	// options that are not an os.SpawnOptions
-	if _, err := spawnWithFn(bctx, []runtime.Value{stringList("true"), runtime.IntVal(1)}); err == nil {
+	if _, err := spawnFn(bctx, []runtime.Value{stringList("true"), runtime.IntVal(1)}); err == nil {
 		t.Error("non-struct options should error")
 	}
 	// a redirect path that cannot be created
-	if _, err := spawnWithFn(bctx, []runtime.Value{stringList("true"), spawnOpts("/no/such/dir/xyz.log", "")}); err == nil {
+	if _, err := spawnFn(bctx, []runtime.Value{stringList("true"), spawnOpts("/no/such/dir/xyz.log", "")}); err == nil {
 		t.Error("an unwritable redirect path should error")
 	}
 }

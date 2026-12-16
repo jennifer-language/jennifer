@@ -6,11 +6,11 @@ package libsig
 func init() {
 	addDataKind("images", "images")
 	add("images", `
-decode(bytes) images.Image -- Decodes PNG, JPEG or GIF bytes (format detected, first GIF frame), refusing images over the default pixel cap.
-decodeWith(bytes, images.DecodeOptions) images.Image -- Decodes PNG, JPEG or GIF bytes with the pixel cap of the options.
+decode(bytes, images.DecodeOptions?) images.Image -- Decodes PNG, JPEG or GIF bytes (format detected, first GIF frame), refusing images over the pixel cap (default or the options').
+decodeWith(bytes, images.DecodeOptions) images.Image -- Deprecated alias of images.decode with options (removed in 0.32.0).
 owned info(bytes) images.Info -- Returns the format and size from the image header alone, without decoding the pixels.
-owned encode(string, images.Image) bytes -- Encodes the image as "png", "jpeg" (quality 90) or "gif".
-owned encodeWith(string, images.Image, images.EncodeOptions) bytes -- Encodes the image in the format with the quality of the options.
+owned encode(string, images.Image, images.EncodeOptions?) bytes -- Encodes the image as "png", "jpeg" (quality 90 or the options') or "gif".
+owned encodeWith(string, images.Image, images.EncodeOptions) bytes -- Deprecated alias of images.encode with options (removed in 0.32.0).
 create(int, int, images.Color?) images.Image -- Returns a new image of the width and height filled with the color, transparent by default.
 fromPixels(int, int, bytes) images.Image -- Builds an image of the width and height from raw RGBA bytes, 4 per pixel, row by row.
 owned pixels(images.Image) bytes -- Returns a copy of the raw RGBA bytes of the image, row by row from the top left.
@@ -22,10 +22,10 @@ owned pixel(images.Image, int, int) images.Color -- Returns the color of the pix
 owned rgb(int, int, int) images.Color -- Returns an opaque color from red, green and blue channels 0 to 255.
 owned hex(string) images.Color -- Parses a "#rgb", "#rrggbb" or "#rrggbbaa" color, opaque without alpha.
 crop(images.Image, int, int, int, int) images.Image -- Returns the rectangle at x, y of the width and height, which must lie inside the image.
-resize(images.Image, int, int) images.Image -- Scales the image to exactly the width and height; 0 for one keeps the aspect ratio.
-fit(images.Image, int, int) images.Image -- Scales the image down to fit the box keeping the aspect ratio, never enlarging it.
-resizeWith(images.Image, int, int, images.ResizeOptions) images.Image -- Scales the image as resize does, with the filter of the options.
-fitWith(images.Image, int, int, images.ResizeOptions) images.Image -- Scales the image down as fit does, with the filter of the options.
+resize(images.Image, int, int, images.ResizeOptions?) images.Image -- Scales the image to exactly the width and height (0 for one keeps the aspect ratio), with the options' filter.
+fit(images.Image, int, int, images.ResizeOptions?) images.Image -- Scales the image down to fit the box keeping the aspect ratio, never enlarging it, with the options' filter.
+resizeWith(images.Image, int, int, images.ResizeOptions) images.Image -- Deprecated alias of images.resize with options (removed in 0.32.0).
+fitWith(images.Image, int, int, images.ResizeOptions) images.Image -- Deprecated alias of images.fit with options (removed in 0.32.0).
 rotate(images.Image, int) images.Image -- Rotates the image clockwise by a multiple of 90 degrees, counter-clockwise when negative.
 flip(images.Image, string) images.Image -- Mirrors the image "horizontal" (left-right) or "vertical" (top-bottom).
 grayscale(images.Image) images.Image -- Converts the image to luminance (Rec. 601 weights), keeping alpha.
