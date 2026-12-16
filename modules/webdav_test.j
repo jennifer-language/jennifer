@@ -484,15 +484,24 @@ func testExists() {
 }
 
 # A file over get's maxBytes is the generic kind "limit", with the request in
-# the message, not a WebdavError.
+# the message, not a WebdavError; the deprecated getWith caps the same.
 func testGetOverMaxBytesIsLimit() {
-    def f as Fake init fake([reply(200, strings.replicate("x", 4096))]);
+    def f as Fake init fake([
+        reply(200, strings.replicate("x", 4096)),
+        reply(200, strings.replicate("x", 4096))
+    ]);
+    try {
+        get(connect($f.url), "/big.bin", GetOptions{maxBytes: 1024});
+        missed();
+    } catch (e) {
+        testing.assertEqual($e.kind, "limit");
+        testing.assertContains($e.message, "webdav: GET /big.bin: ");
+    }
     try {
         getWith(connect($f.url), "/big.bin", GetOptions{maxBytes: 1024});
         missed();
     } catch (e) {
         testing.assertEqual($e.kind, "limit");
-        testing.assertContains($e.message, "webdav: GET /big.bin: ");
     }
     finish($f);
 }
@@ -501,7 +510,7 @@ func testGetOverMaxBytesIsLimit() {
 func testGetNegativeMaxBytesThrows() {
     def f as Fake init fake([]);
     try {
-        getWith(connect($f.url), "/a.txt", GetOptions{maxBytes: -1});
+        get(connect($f.url), "/a.txt", GetOptions{maxBytes: -1});
         missed();
     } catch (e) {
         def we as WebdavError init $e;
@@ -581,7 +590,7 @@ func testGetAndPut() {
     def data as bytes init encoding.encode("utf-8", "hi");
     testing.assertEqual(put($c, "/a.txt", $data), "\"v1\"");
     try {
-        putWith(
+        put(
             $c,
             "/a.txt",
             $data,
@@ -590,16 +599,13 @@ func testGetAndPut() {
     } catch (e) {
         testing.assertContains(messageOf($e), "PUT /a.txt: HTTP 412");
     }
+    # the deprecated putWith still sends its options
     testing.assertEqual(
         putWith($c, "/n.txt", $data, PutOptions{contentType: "", ifMatch: "", onlyIfNew: true}),
         "");
     # A weak tag can never match If-Match: refused before anything is sent.
     try {
-        putWith(
-            $c,
-            "/a.txt",
-            $data,
-            PutOptions{contentType: "", ifMatch: 'W/"5-6"', onlyIfNew: false});
+        put($c, "/a.txt", $data, PutOptions{contentType: "", ifMatch: 'W/"5-6"', onlyIfNew: false});
         missed();
     } catch (e) {
         testing.assertContains(messageOf($e), "ifMatch needs a strong ETag");

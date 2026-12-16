@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 # The PDF layout engine and the HTML / ANSI renderers legitimately run past the
 # L201 statement-count limit in a few places. Every other lint check stays active.
@@ -832,9 +832,8 @@ func checkAttrs(n as Node, parent as string, at as string, version as int) {
                 "align must be left, right, center or justify, got \"" + $v + "\"");
         }
         def key as string init $n.kind + " " + $name;
-        if (attrRuleApplies($key, $version, ATTR_SINCE) and not regex.matches(
-            KNOWN_ATTRS[$key],
-            $v)) {
+        if (attrRuleApplies($key, $version, ATTR_SINCE) and
+            not regex.matches(KNOWN_ATTRS[$key], $v)) {
             jsonFail(
                 $parent + $at + $p,
                 "must be " + KNOWN_ATTR_RULE[$key] + ", got \"" + $v + "\"");
@@ -3681,16 +3680,16 @@ export func headingStyle(background as Fill) as HeadingStyle {
  * @field pdfa {string} claim PDF/A: "2b", or "" (the default) for none
  */
 export def struct PdfOptions {
-    pageWidth as int,
-    pageHeight as int,
-    margin as int,
-    bodyFont as string,
-    boldFont as string,
-    italicFont as string,
-    monoFont as string,
-    headingFont as string,
-    bodySize as int,
-    tablePad as int,
+    pageWidth as int init 612,
+    pageHeight as int init 792,
+    margin as int init 54,
+    bodyFont as string init "Helvetica",
+    boldFont as string init "Helvetica-Bold",
+    italicFont as string init "Helvetica-Oblique",
+    monoFont as string init "Courier",
+    headingFont as string init "Helvetica-Bold",
+    bodySize as int init 11,
+    tablePad as int init 4,
     tableHeaderFill as Fill,
     headingStyles as list of HeadingStyle,
     title as string,
@@ -3698,7 +3697,7 @@ export def struct PdfOptions {
     subject as string,
     keywords as string,
     bookmarkLevel as int,
-    unencodable as string,
+    unencodable as string init "?",
     codeFill as Fill,
     codeBorder as Fill,
     quoteFill as Fill,
@@ -3707,7 +3706,7 @@ export def struct PdfOptions {
     producer as string,
     admonitionLabels as map of string to string,
     images as map of string to pdf.Image,
-    imageDpi as int,
+    imageDpi as int init 96,
     bodyFace as pdf.LoadedFont,
     boldFace as pdf.LoadedFont,
     italicFace as pdf.LoadedFont,
@@ -3718,15 +3717,16 @@ export def struct PdfOptions {
     italicFallbacks as list of pdf.LoadedFont,
     monoFallbacks as list of pdf.LoadedFont,
     headingFallbacks as list of pdf.LoadedFont,
-    onLoss as string,
+    onLoss as string init "drop",
     tagged as bool,
     pdfa as string
 };
 
 /**
  * The default options: US Letter, 54-point margins, the Helvetica family for body /
- * bold / italic / headings, Courier for code, 11-point body. Copy and tweak fields
- * (value semantics) to customise.
+ * bold / italic / headings, Courier for code, 11-point body. They are the field
+ * defaults, so `PdfOptions{}` and a literal naming only the fields that differ
+ * start from them too. Copy and tweak fields (value semantics) to customise.
  *
  * `images` is empty by default, so `![alt](url)` renders as its `[alt]` text.
  * To draw pictures, load each with `pdf.loadImage(name, bytes)` and put

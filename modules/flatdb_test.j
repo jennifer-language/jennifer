@@ -247,7 +247,7 @@ func testUncreatableLockFailsFast() {
     fs.remove($plainFile);
 }
 
-# lockWith bounds the wait by the caller's waitMs: a held lock fails after about
+# lock bounds the wait by the caller's waitMs: a held lock fails after about
 # that long (not LOCK_WAIT_MS), naming the bound, and a negative bound is refused.
 func testLockWithUsesCallerBound() {
     def path as string init lockScratch();
@@ -255,7 +255,7 @@ func testLockWithUsesCallerBound() {
     def t0 as time.Time init time.now();
     def msg as string init "";
     try {
-        lockWith($path, Options{maxBytes: 0, waitMs: 60, skipDirSync: false});
+        lock($path, Options{maxBytes: 0, waitMs: 60, skipDirSync: false});
     } catch (e) {
         $msg = $e.message;
     }
@@ -265,20 +265,20 @@ func testLockWithUsesCallerBound() {
     $msg = "";
     try {
         # held: fails almost at once
-        lockWith($path, Options{maxBytes: 0, waitMs: 1, skipDirSync: false});
+        lock($path, Options{maxBytes: 0, waitMs: 1, skipDirSync: false});
     } catch (e) {
         $msg = $e.message;
     }
     testing.assertTrue(strings.contains($msg, "within 1ms"));
     unlock($lk);
     # free: taken on the first try
-    unlock(lockWith($path, Options{maxBytes: 0, waitMs: 1, skipDirSync: false}));
+    unlock(lock($path, Options{maxBytes: 0, waitMs: 1, skipDirSync: false}));
     testing.assertThrowsArgs(
-        "lockWith",
+        "lock",
         [$path, Options{maxBytes: 0, waitMs: -1, skipDirSync: false}],
         "flatdb");
     testing.assertThrowsArgs(
-        "lockWith",
+        "lock",
         [$path, Options{maxBytes: -1, waitMs: 0, skipDirSync: false}],
         "flatdb");
 }
@@ -455,19 +455,19 @@ func testUpdateWithTakesTheCallerBound() {
     def lk as Lock init lock($path);
     def threw as bool init false;
     try {
-        updateWith($path, incrementCount, Options{maxBytes: 0, waitMs: 1, skipDirSync: false});
+        update($path, incrementCount, Options{maxBytes: 0, waitMs: 1, skipDirSync: false});
     } catch (e) {
         $threw = true;
         testing.assertContains($e.message, "within 1ms");
     }
     testing.assertTrue($threw);
     unlock($lk);
-    updateWith($path, incrementCount, Options{maxBytes: 0, waitMs: 1, skipDirSync: false});
+    update($path, incrementCount, Options{maxBytes: 0, waitMs: 1, skipDirSync: false});
     testing.assertEqual(json.asInt(get(open($path), "/count")), 1);
     # the cap applies to the store opened under the lock
     def capped as bool init false;
     try {
-        updateWith($path, incrementCount, Options{maxBytes: 2, waitMs: 0, skipDirSync: false});
+        update($path, incrementCount, Options{maxBytes: 2, waitMs: 0, skipDirSync: false});
     } catch (e) {
         $capped = true;
         testing.assertEqual($e.kind, "limit");
@@ -477,7 +477,7 @@ func testUpdateWithTakesTheCallerBound() {
     fs.remove($path);
 }
 
-# --- saveWith / getOr / openWith ------------------------------------------------
+# --- save / getOr / open ------------------------------------------------
 
 func scratchStore(label as string) {
     return os.tempDir() + "/flatdb_" + $label + "_" + uuid.v4() + ".json";
@@ -487,7 +487,7 @@ func testSaveWithPrettyIndents() {
     def path as string init scratchStore("pretty");
     def opts as SaveOptions init saveDefaults();
     $opts.pretty = true;
-    def db as DB init saveWith(set(open($path), "/n", json.decode("1")), $opts);
+    def db as DB init save(set(open($path), "/n", json.decode("1")), $opts);
     testing.assertTrue(strings.contains(fs.readString($path), "\n"));
     # the returned handle saves again (its version matches the indented text)
     save(set($db, "/n", json.decode("2")));
@@ -500,11 +500,11 @@ func testSaveWithBackupKeepsThePreviousContent() {
     def opts as SaveOptions init saveDefaults();
     $opts.backup = true;
     # a first save has nothing to back up
-    def db as DB init saveWith(set(open($path), "/n", json.decode("1")), $opts);
+    def db as DB init save(set(open($path), "/n", json.decode("1")), $opts);
     testing.assertFalse(fs.exists($path + ".bak"));
-    $db = saveWith(set($db, "/n", json.decode("2")), $opts);
+    $db = save(set($db, "/n", json.decode("2")), $opts);
     testing.assertEqual(fs.readString($path + ".bak"), '{"n":1}');
-    saveWith(set($db, "/n", json.decode("3")), $opts);
+    save(set($db, "/n", json.decode("3")), $opts);
     testing.assertEqual(fs.readString($path + ".bak"), '{"n":2}');
     testing.assertEqual(fs.readString($path), '{"n":3}');
     fs.remove($path);
@@ -520,7 +520,7 @@ func testBackupTakesTheStoresMode() {
     fs.chmod($path + ".bak", 0o644);
     def opts as SaveOptions init saveDefaults();
     $opts.backup = true;
-    saveWith(set(open($path), "/n", json.decode("2")), $opts);
+    save(set(open($path), "/n", json.decode("2")), $opts);
     testing.assertEqual(fs.stat($path + ".bak").mode, 0o600);
     fs.remove($path);
     fs.remove($path + ".bak");
@@ -536,7 +536,7 @@ func testConflictWritesNoBackup() {
     $opts.backup = true;
     def threw as bool init false;
     try {
-        saveWith(set($db, "/n", json.decode("2")), $opts);
+        save(set($db, "/n", json.decode("2")), $opts);
     } catch (e) {
         $threw = true;
     }
@@ -563,10 +563,10 @@ func testOpenWithEnforcesTheCap() {
     def path as string init scratchStore("cap");
     fs.writeString($path, '{"n":12345}');
     def capped as Options init Options{maxBytes: 11, waitMs: 0, skipDirSync: false};
-    testing.assertEqual(json.asInt(get(openWith($path, $capped), "/n")), 12345);
+    testing.assertEqual(json.asInt(get(open($path, $capped), "/n")), 12345);
     def threw as bool init false;
     try {
-        openWith($path, Options{maxBytes: 10, waitMs: 0, skipDirSync: false});
+        open($path, Options{maxBytes: 10, waitMs: 0, skipDirSync: false});
     } catch (e) {
         $threw = true;
         # a reached cap is the generic kind "limit", not "flatdb"
@@ -576,15 +576,13 @@ func testOpenWithEnforcesTheCap() {
     testing.assertTrue($threw);
     # the version matches open's, so the store saves normally
     save(set(
-        openWith($path, Options{maxBytes: 100, waitMs: 0, skipDirSync: false}),
+        open($path, Options{maxBytes: 100, waitMs: 0, skipDirSync: false}),
         "/m",
         json.decode("1")));
     testing.assertEqual(json.asInt(get(open($path), "/m")), 1);
     testing.assertEqual(
         length(
-            openWith(
-                scratchStore("capmissing"),
-                Options{maxBytes: 1, waitMs: 0, skipDirSync: false}),
+            open(scratchStore("capmissing"), Options{maxBytes: 1, waitMs: 0, skipDirSync: false}),
             ""),
         0);
     fs.remove($path);
@@ -593,7 +591,7 @@ func testOpenWithEnforcesTheCap() {
 func testOpenWithRefusesANegativeCap() {
     def threw as bool init false;
     try {
-        openWith(scratchStore("capneg"), Options{maxBytes: -1, waitMs: 0, skipDirSync: false});
+        open(scratchStore("capneg"), Options{maxBytes: -1, waitMs: 0, skipDirSync: false});
     } catch (e) {
         $threw = true;
         testing.assertEqual($e.kind, "flatdb");
@@ -602,36 +600,36 @@ func testOpenWithRefusesANegativeCap() {
     testing.assertTrue($threw);
 }
 
-# A set Options field the call does not use is refused, not ignored: openWith
-# takes only maxBytes, lockWith only waitMs.
+# A set Options field the call does not use is refused, not ignored: open
+# takes only maxBytes, lock only waitMs.
 func testOptionsRefusesAFieldTheCallDoesNotUse() {
     def path as string init scratchStore("unused");
     testing.assertThrowsArgs(
-        "openWith",
+        "open",
         [$path, Options{maxBytes: 0, waitMs: 10, skipDirSync: false}],
         "flatdb");
     testing.assertThrowsArgs(
-        "openWith",
+        "open",
         [$path, Options{maxBytes: 0, waitMs: 0, skipDirSync: true}],
         "flatdb");
     testing.assertThrowsArgs(
-        "lockWith",
+        "lock",
         [$path, Options{maxBytes: 10, waitMs: 0, skipDirSync: false}],
         "flatdb");
     testing.assertThrowsArgs(
-        "lockWith",
+        "lock",
         [$path, Options{maxBytes: 0, waitMs: 0, skipDirSync: true}],
         "flatdb");
     testing.assertFalse(fs.exists($path + ".lock")); # refused before locking
     def msg as string init "";
     try {
-        openWith($path, Options{maxBytes: 0, waitMs: 10, skipDirSync: false});
+        open($path, Options{maxBytes: 0, waitMs: 10, skipDirSync: false});
     } catch (e) {
         $msg = $e.message;
     }
-    testing.assertContains($msg, "flatdb.openWith: Options.waitMs is not used here");
-    # updateWith uses all three
-    updateWith($path, incrementCount, Options{maxBytes: 100, waitMs: 10, skipDirSync: true});
+    testing.assertContains($msg, "flatdb.open: Options.waitMs is not used here");
+    # update uses all three
+    update($path, incrementCount, Options{maxBytes: 100, waitMs: 10, skipDirSync: true});
     testing.assertEqual(json.asInt(get(open($path), "/count")), 1);
     fs.remove($path);
 }
@@ -641,12 +639,12 @@ func testOpenWithZeroOptionsIsOpen() {
     def path as string init scratchStore("capzero");
     fs.writeString($path, '{"n":12345}');
     def o as Options;
-    def a as DB init openWith($path, $o);
+    def a as DB init open($path, $o);
     def b as DB init open($path);
     testing.assertEqual(json.asInt(get($a, "/n")), 12345);
     testing.assertEqual($a.version, $b.version);
     $o.maxBytes = math.MAX_INT;
-    testing.assertEqual(json.asInt(get(openWith($path, $o), "/n")), 12345);
+    testing.assertEqual(json.asInt(get(open($path, $o), "/n")), 12345);
     fs.remove($path);
 }
 
@@ -657,7 +655,7 @@ func testOpenWithZeroOptionsIsOpen() {
 func testSaveReleasesTheSaveLock() {
     def path as string init scratchStore("savelock");
     def db as DB init save(set(open($path), "/n", json.decode("1")));
-    $db = saveWith(
+    $db = save(
         set($db, "/n", json.decode("2")),
         SaveOptions{pretty: false, backup: true, skipDirSync: false});
     testing.assertFalse(fs.exists($path + ".savelock"));
@@ -756,21 +754,21 @@ func testSaveWithSkipDirSync() {
     testing.assertFalse($so.skipDirSync);
     $so.skipDirSync = true;
     $so.backup = true;
-    def db as DB init saveWith(set(open($path), "/n", json.decode("2")), $so);
-    $db = saveWith(set($db, "/n", json.decode("3")), $so);
+    def db as DB init save(set(open($path), "/n", json.decode("2")), $so);
+    $db = save(set($db, "/n", json.decode("3")), $so);
     testing.assertEqual(json.asInt(get(open($path), "/n")), 3);
     testing.assertEqual(json.asInt(get(open($path + ".bak"), "/n")), 2);
     dropDir($dir);
 }
 
-# Options.skipDirSync carries to updateWith's save.
+# Options.skipDirSync carries to update's save.
 func testUpdateWithSkipDirSync() {
     def dir as string init noDirSyncDir();
     def path as string init $dir + "/db.json";
     def o as Options;
     $o.skipDirSync = true;
     for (def k in 0..3) {
-        updateWith($path, bump, $o);
+        update($path, bump, $o);
     }
     testing.assertEqual(json.asInt(get(open($path), "/n")), 3);
     dropDir($dir);
@@ -784,7 +782,7 @@ func bump(db as DB) {
     return set($db, "/n", json.decode("{$n + 1}"));
 }
 
-# saveAsWith honours skipDirSync and pretty; saveAs is saveAsWith with the
+# saveAs honours skipDirSync and pretty; saveAs is saveAs with the
 # defaults, so it syncs.
 func testSaveAsWithSkipDirSync() {
     def dir as string init noDirSyncDir();
@@ -799,20 +797,20 @@ func testSaveAsWithSkipDirSync() {
     def so as SaveOptions init saveDefaults();
     $so.skipDirSync = true;
     $so.pretty = true;
-    def b as DB init saveAsWith($db, $dir + "/b.json", $so);
+    def b as DB init saveAs($db, $dir + "/b.json", $so);
     testing.assertEqual($b.path, $dir + "/b.json");
     testing.assertTrue(strings.contains(fs.readString($dir + "/b.json"), "\n"));
     testing.assertEqual(json.asInt(get(open($dir + "/b.json"), "/n")), 7);
     dropDir($dir);
 }
 
-# saveAsWith refuses backup: true (a new copy has no previous version), and
+# saveAs refuses backup: true (a new copy has no previous version), and
 # writes nothing.
 func testSaveAsWithRefusesBackup() {
     def path as string init scratchStore("asbackup");
     def so as SaveOptions init saveDefaults();
     $so.backup = true;
-    testing.assertThrowsArgs("saveAsWith", [openString('{}'), $path, $so], "flatdb");
+    testing.assertThrowsArgs("saveAs", [openString('{}'), $path, $so], "flatdb");
     testing.assertFalse(fs.exists($path));
 }
 
@@ -1143,7 +1141,7 @@ func testWriteFailureIsFlatdb() {
 func openBadUtf8Capped() {
     def o as Options;
     $o.maxBytes = 100;
-    openWith(os.tempDir() + "/flatdb_badutf8_overlay.json", $o);
+    open(os.tempDir() + "/flatdb_badutf8_overlay.json", $o);
 }
 func openBadUtf8Whole() {
     open(os.tempDir() + "/flatdb_badutf8_overlay.json");
@@ -1196,4 +1194,26 @@ func testToSqlManyColumnsLinear() {
         $tries[] = "500 in {$small} ms, 5000 in {$big} ms";
     }
     testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
+}
+
+# The deprecated xWith names still call the merged functions, and Options /
+# SaveOptions made without fields are the omitted argument.
+func testDeprecatedWithNames() {
+    def path as string init scratchStore("deprecated");
+    def o as Options;
+    def so as SaveOptions;
+    testing.assertEqual($so, saveDefaults());
+    def db as DB init saveWith(set(openWith($path, $o), "/n", json.decode("1")), $so);
+    testing.assertEqual(fs.readString($path), '{"n":1}');
+    $db = save(set($db, "/n", json.decode("2")), $so);
+    testing.assertEqual(fs.readString($path), '{"n":2}');
+    def copy as string init scratchStore("deprecatedcopy");
+    saveAsWith($db, $copy, $so);
+    testing.assertEqual(fs.readString($copy), '{"n":2}');
+    unlock(lockWith($path, $o));
+    updateWith($path, incrementCount, $o);
+    update($path, incrementCount, $o);
+    testing.assertEqual(json.asInt(get(open($path, $o), "/count")), 2);
+    fs.remove($path);
+    fs.remove($copy);
 }

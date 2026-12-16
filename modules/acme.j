@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 /**
  * An ACME (RFC 8555) client: obtain and renew TLS certificates from Let's
@@ -72,7 +72,7 @@ use time;
  * @field alg {string} the JWS algorithm for the key: `RS256` for RSA; `ES256` / `ES384` / `ES512`
  * for EC, by curve
  * @field kid {string} the account URL (empty until `register`)
- * @field allowInsecureHttp {bool} allow `http://` to a non-loopback host (set by `connectWith`)
+ * @field allowInsecureHttp {bool} allow `http://` to a non-loopback host (set from `Options`)
  */
 export def struct Client {
     directory as string,
@@ -86,7 +86,7 @@ export def struct Client {
 };
 
 /**
- * Options for `connectWith`.
+ * Options for `connect`.
  * @field allowInsecureHttp {bool} allow `http://` to a non-loopback test CA (default false)
  */
 export def struct Options {
@@ -446,37 +446,26 @@ func algForKey(accountKey as bytes) {
  * Build a client from a CA directory URL and an account private key (PEM
  * `bytes`, RSA or EC - the `private` half of `crypto.keypair("rsa2048")` or
  * `crypto.keypair("p256")`). Fetches the directory to learn the CA's endpoints.
- * Does not yet register.
+ * Does not yet register. `Options.allowInsecureHttp` lets the client talk
+ * plain `http://` to a non-loopback test CA (RFC 8555 requires https; never
+ * set it for a real CA - anyone on the path could then redirect the
+ * requests).
  * @param directoryUrl {string} the CA's ACME directory URL
  * @param accountKey {bytes} the account private key, PEM-encoded
+ * @param options? {Options} the connection options; left out, https only
  * @return {Client} the configured client (kid empty until `register`)
  * @throws {AcmeError} on a refused or malformed directory, or `http://` to a non-loopback host
  * (a socket failure is http's error, kind "net")
- */
-export func connect(directoryUrl as string, accountKey as bytes) as Client {
-    def opts as Options;
-    return connectWith($directoryUrl, $accountKey, $opts);
-}
-
-/**
- * `connect` with options: `allowInsecureHttp` lets the client talk plain
- * `http://` to a non-loopback test CA (RFC 8555 requires https; never set it
- * for a real CA - anyone on the path could then redirect the requests).
- * @param directoryUrl {string} the CA's ACME directory URL
- * @param accountKey {bytes} the account private key, PEM-encoded
- * @param options {Options} the connection options
- * @return {Client} the configured client (kid empty until `register`)
- * @throws {AcmeError} as `connect`
  * @example
  *   use crypto;
  *   import "acme.j" as acme;
  *
  *   def key as bytes init crypto.keypair("p256").private;
- *   def client as acme.Client init acme.connectWith(
+ *   def client as acme.Client init acme.connect(
  *       "http://ca.lab.internal:4001/directory", $key,
  *       acme.Options{allowInsecureHttp: true});
  */
-export func connectWith(directoryUrl as string, accountKey as bytes, options as Options) as Client {
+export func connect(directoryUrl as string, accountKey as bytes, options? as Options) as Client {
     requireHttps($directoryUrl, $options.allowInsecureHttp);
     def alg as string init algForKey($accountKey);
     def resp as http.Response init http.get($directoryUrl, {});
@@ -498,6 +487,19 @@ export func connectWith(directoryUrl as string, accountKey as bytes, options as 
         requireHttps($u, $out.allowInsecureHttp);
     }
     return $out;
+}
+
+/**
+ * `connect` with options.
+ * @param directoryUrl {string} the CA's ACME directory URL
+ * @param accountKey {bytes} the account private key, PEM-encoded
+ * @param options {Options} the connection options
+ * @return {Client} the configured client (kid empty until `register`)
+ * @throws {AcmeError} as `connect`
+ * @deprecated use `acme.connect`; removed in 0.32.0
+ */
+export func connectWith(directoryUrl as string, accountKey as bytes, options as Options) as Client {
+    return connect($directoryUrl, $accountKey, $options);
 }
 
 /**

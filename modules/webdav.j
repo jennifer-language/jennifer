@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 /**
  * A WebDAV client (RFC 4918): list, stat, read, write, create, move, copy and
@@ -125,7 +125,7 @@ export def struct Resource {
 };
 
 /**
- * How `getWith` reads a file. The zero value is what `get` does.
+ * How `get` reads a file. The zero value is what it does without it.
  *
  * @field maxBytes {int} the largest file accepted, in bytes (0 = the 64 MiB
  *   default; `math.MAX_INT` = unlimited; negative throws "webdav"); a larger
@@ -136,7 +136,7 @@ export def struct GetOptions {
 };
 
 /**
- * How `putWith` writes a file.
+ * How `put` writes a file. The zero value is what it does without it.
  *
  * @field contentType {string} the media type; "" for `application/octet-stream`
  * @field ifMatch {string} an entity tag the file must still have (from
@@ -186,7 +186,7 @@ export def struct Client {
  *   failed; "" otherwise
  * @example
  * try {
- *     webdav.putWith($c, "/notes.txt", $data,
+ *     webdav.put($c, "/notes.txt", $data,
  *         webdav.PutOptions{contentType: "text/plain", ifMatch: $etag, onlyIfNew: false});
  * } catch (e) {
  *     if ($e.kind == "webdav" and $e.status == 412) {
@@ -1262,35 +1262,20 @@ export func walk(c as Client, path as string) as list of Resource {
 }
 
 /**
- * Read a file of at most 64 MiB: `getWith` with the zero `GetOptions`.
+ * Read a file of at most 64 MiB, or `GetOptions.maxBytes`.
  *
  * @param c {Client} the client
  * @param path {string} e.g. `/Documents/a.txt`
- * @return {bytes} its content
- * @throws {WebdavError} kind `"webdav"` when it does not exist or the server
- *   refuses
- * @throws {Error} kind `"limit"` when it is larger than 64 MiB
- */
-export func get(c as Client, path as string) as bytes {
-    def o as GetOptions;
-    return getWith($c, $path, $o);
-}
-
-/**
- * Read a file, with `GetOptions`.
- *
- * @param c {Client} the client
- * @param path {string} e.g. `/Documents/a.txt`
- * @param opts {GetOptions} the size cap (the zero value: what `get` does)
+ * @param opts? {GetOptions} the size cap; left out, 64 MiB
  * @return {bytes} its content
  * @throws {WebdavError} kind `"webdav"` when it does not exist or the server
  *   refuses, or for a negative `maxBytes`
- * @throws {Error} kind `"limit"` when it is larger than `maxBytes`
+ * @throws {Error} kind `"limit"` when it is larger than the cap
  */
-export func getWith(c as Client, path as string, opts as GetOptions) as bytes {
+export func get(c as Client, path as string, opts? as GetOptions) as bytes {
     def maxBytes as int init $opts.maxBytes;
     if ($maxBytes < 0) {
-        fail("getWith: GetOptions.maxBytes must be >= 0 (0 = the 64 MiB default, " +
+        fail("get: GetOptions.maxBytes must be >= 0 (0 = the 64 MiB default, " +
             "math.MAX_INT = unlimited), got " + convert.toString($maxBytes));
     }
     def p as string init cleanPath($path);
@@ -1316,33 +1301,35 @@ export func getWith(c as Client, path as string, opts as GetOptions) as bytes {
 }
 
 /**
- * Write a file, replacing it when it exists.
+ * Read a file, with `GetOptions`.
+ *
+ * @param c {Client} the client
+ * @param path {string} e.g. `/Documents/a.txt`
+ * @param opts {GetOptions} the size cap
+ * @return {bytes} its content
+ * @throws {WebdavError} kind `"webdav"` as `get`
+ * @throws {Error} kind `"limit"` when it is larger than `maxBytes`
+ * @deprecated use `webdav.get`; removed in 0.32.0
+ */
+export func getWith(c as Client, path as string, opts as GetOptions) as bytes {
+    return get($c, $path, $opts);
+}
+
+/**
+ * Write a file, replacing it when it exists, as `application/octet-stream`;
+ * `PutOptions` sets a media type or a condition.
  *
  * @param c {Client} the client
  * @param path {string} e.g. `/Documents/a.txt`; its collection must exist
  * @param data {bytes} the content
+ * @param options? {PutOptions} the media type, and `ifMatch` / `onlyIfNew`; left out, none
  * @return {string} the new entity tag when the server sends one; ""
  *   otherwise
  * @throws {WebdavError} kind `"webdav"` when the collection does not exist (HTTP
- *   409), or the server refuses
+ *   409), a condition fails (HTTP 412), on a weak `ifMatch` tag, or the server
+ *   refuses
  */
-export func put(c as Client, path as string, data as bytes) as string {
-    return putWith($c, $path, $data, PutOptions{contentType: "", ifMatch: "", onlyIfNew: false});
-}
-
-/**
- * Write a file with a media type or a condition.
- *
- * @param c {Client} the client
- * @param path {string} e.g. `/Documents/a.txt`
- * @param data {bytes} the content
- * @param options {PutOptions} the media type, and `ifMatch` / `onlyIfNew`
- * @return {string} the new entity tag when the server sends one; ""
- *   otherwise
- * @throws {WebdavError} kind `"webdav"` when a condition fails (HTTP 412), on a
- *   weak `ifMatch` tag, or as `put`
- */
-export func putWith(c as Client, path as string, data as bytes, options as PutOptions) as string {
+export func put(c as Client, path as string, data as bytes, options? as PutOptions) as string {
     def p as string init cleanPath($path);
     if ($p == "/") {
         fail("PUT /: the root is a collection");
@@ -1380,6 +1367,22 @@ export func putWith(c as Client, path as string, data as bytes, options as PutOp
         return strings.trim($r.headers["etag"]);
     }
     return "";
+}
+
+/**
+ * Write a file with a media type or a condition.
+ *
+ * @param c {Client} the client
+ * @param path {string} e.g. `/Documents/a.txt`
+ * @param data {bytes} the content
+ * @param options {PutOptions} the media type, and `ifMatch` / `onlyIfNew`
+ * @return {string} the new entity tag when the server sends one; ""
+ *   otherwise
+ * @throws {WebdavError} kind `"webdav"` as `put`
+ * @deprecated use `webdav.put`; removed in 0.32.0
+ */
+export func putWith(c as Client, path as string, data as bytes, options as PutOptions) as string {
+    return put($c, $path, $data, $options);
 }
 
 /**

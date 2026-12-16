@@ -60,7 +60,7 @@ $setup.mode = "T,R0";
 $setup.orientation = "R";
 $setup.sensor = "l1";
 io.printf("=== cab JScript ===\n");
-io.printf("%s", label.render($l, label.cabWith($setup)));
+io.printf("%s", label.render($l, label.cab($setup)));
 
 # To print, emit the rendered stream to the printer's raw port:
 #   label.send("192.168.1.50", 9100, label.render($l, label.cab()));

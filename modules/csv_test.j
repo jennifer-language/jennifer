@@ -73,10 +73,10 @@ func testRoundTrip() {
 }
 
 func testTSVDelimiter() {
-    def rows as list of list of string init parseDialect("a\tb\tc", dialect("\t"));
+    def rows as list of list of string init parse("a\tb\tc", dialect("\t"));
     testing.assertEqual(len($rows[0]), 3);
     testing.assertEqual($rows[0][1], "b");
-    def out as string init formatDialect($rows, dialect("\t"));
+    def out as string init format($rows, dialect("\t"));
     testing.assertEqual($out, "a\tb\tc");
 }
 
@@ -214,7 +214,7 @@ func testFormatSafeNeutralises() {
 func testFormatSafeDialect() {
     def rows as list of list of string init [];
     $rows[] = ["=danger", "ok"];
-    def out as string init formatSafeDialect($rows, dialect("\t"));
+    def out as string init formatSafe($rows, dialect("\t"));
     testing.assertEqual($out, "'=danger\tok");
 }
 
@@ -229,10 +229,38 @@ func testDialectDefaults() {
     testing.assertEqual($d.width, 0);
 }
 
+# Dialect{} is standard CSV: the omitted dialect, dialect(",") and a Dialect
+# made without fields agree.
+func testEmptyDialectIsStandard() {
+    def empty as Dialect;
+    testing.assertEqual($empty, dialect(","));
+    def text as string init "a,\"b,c\"\n1,2";
+    testing.assertEqual(parse($text, $empty), parse($text));
+    def rows as list of list of string init [["a", "b;c"], ["=1", "2"]];
+    testing.assertEqual(format($rows, $empty), format($rows));
+    testing.assertEqual(formatSafe($rows, $empty), formatSafe($rows));
+}
+
+# The deprecated Dialect names still call the merged functions.
+func testDeprecatedDialectNames() {
+    def d as Dialect init dialect(";");
+    testing.assertEqual(parseDialect("a;b", $d), parse("a;b", $d));
+    testing.assertEqual(formatDialect([["a", "b"]], $d), "a;b");
+    testing.assertEqual(formatSafeDialect([["=a", "b"]], $d), "'=a;b");
+    def path as string init fs.makeTempFile("", "csv-", ".csv");
+    def w as Writer init writerDialect(fs.open($path, "write"), $d);
+    writeRow($w, ["x", "y"]);
+    closeWriter($w);
+    def r as Reader init readerDialect(fs.open($path, "read"), $d);
+    testing.assertEqual(readRow($r), ["x", "y"]);
+    closeReader($r);
+    fs.remove($path);
+}
+
 func testParseDialectSemicolonCommentTrim() {
     def d as Dialect init Dialect{delimiter: ";", quote: "\"", comment: "#", trim: true, width: 0};
     def text as string init "# a header comment\n a ; b ; c \nx;y;z\n# trailing comment";
-    def rows as list of list of string init parseDialect($text, $d);
+    def rows as list of list of string init parse($text, $d);
     testing.assertEqual(len($rows), 2);
     testing.assertEqual($rows[0][0], "a"); # unquoted field trimmed
     testing.assertEqual($rows[0][1], "b");
@@ -244,7 +272,7 @@ func testParseDialectSemicolonCommentTrim() {
 func testParseDialectQuotedKeepsWhitespace() {
     # A quoted field keeps its whitespace even under trim=true.
     def d as Dialect init Dialect{delimiter: ";", quote: "\"", comment: "", trim: true, width: 0};
-    def rows as list of list of string init parseDialect("\" keep \"; drop ", $d);
+    def rows as list of list of string init parse("\" keep \"; drop ", $d);
     testing.assertEqual($rows[0][0], " keep ");
     testing.assertEqual($rows[0][1], "drop");
 }
@@ -254,7 +282,7 @@ func testFormatDialect() {
     $rows[] = ["a;b", "plain"];
     def d as Dialect init dialect(";");
     # The field carrying the delimiter is quoted with the dialect quote char.
-    testing.assertEqual(formatDialect($rows, $d), "\"a;b\";plain");
+    testing.assertEqual(format($rows, $d), "\"a;b\";plain");
 }
 
 # --- streaming reader / writer round-trip ---------------------------
@@ -314,28 +342,28 @@ func testLineBreaks() {
 # A delimiter or quote that cannot delimit fields is an error, not a silent
 # one-field-per-line parse.
 func parseBadDelim() {
-    return parseDialect("a;;b", dialect(";;"));
+    return parse("a;;b", dialect(";;"));
 }
 func formatBadDelim() {
-    return formatDialect([["a"]], dialect(""));
+    return format([["a"]], dialect(""));
 }
 func formatSafeBadDelim() {
-    return formatSafeDialect([["a"]], dialect("\n"));
+    return formatSafe([["a"]], dialect("\n"));
 }
 func readerBadQuote() {
     def d as Dialect init dialect(",");
     $d.quote = "";
-    return readerDialect(fs.open(fs.makeTempFile("", "csv-", ".csv"), "read"), $d);
+    return reader(fs.open(fs.makeTempFile("", "csv-", ".csv"), "read"), $d);
 }
 func writerBadWidth() {
     def d as Dialect init dialect(",");
     $d.width = -2;
-    return writerDialect(fs.open(fs.makeTempFile("", "csv-", ".csv"), "write"), $d);
+    return writer(fs.open(fs.makeTempFile("", "csv-", ".csv"), "write"), $d);
 }
 func dialectQuoteIsDelim() {
     def d as Dialect init dialect(",");
     $d.quote = ",";
-    return parseDialect("a,b", $d);
+    return parse("a,b", $d);
 }
 func testBadDelimiterRejected() {
     testing.assertThrows("parseBadDelim", "csv");
@@ -403,7 +431,7 @@ func testErrorPositionsCountLinesInsideQuotes() {
 func testTrimAllowsSpacesAroundQuotedFields() {
     def d as Dialect init dialect(",");
     $d.trim = true;
-    testing.assertEqual(parseDialect("a, \"b, c\" ,d", $d), [["a", "b, c", "d"]]);
+    testing.assertEqual(parse("a, \"b, c\" ,d", $d), [["a", "b, c", "d"]]);
 }
 
 func spacesAroundQuotesUntrimmed() {
@@ -423,20 +451,20 @@ func testRaggedRecordsAreAnError() {
 func testDialectWidth() {
     def d as Dialect init dialect(",");
     $d.width = -1;
-    testing.assertEqual(parseDialect("a,b\nc", $d), [["a", "b"], ["c"]]);
+    testing.assertEqual(parse("a,b\nc", $d), [["a", "b"], ["c"]]);
     $d.width = 3;
-    testing.assertEqual(parseDialect("a,b,c", $d), [["a", "b", "c"]]);
+    testing.assertEqual(parse("a,b,c", $d), [["a", "b", "c"]]);
 }
 
 func dialectWidthMismatch() {
     def d as Dialect init dialect(",");
     $d.width = 3;
-    return parseDialect("a,b", $d);
+    return parse("a,b", $d);
 }
 func dialectWidthInvalid() {
     def d as Dialect init dialect(",");
     $d.width = -2;
-    return parseDialect("a", $d);
+    return parse("a", $d);
 }
 func testDialectWidthErrors() {
     testing.assertThrows("dialectWidthMismatch", "csv");
@@ -454,7 +482,7 @@ func testBlankLineIsOneEmptyField() {
 
 func testFormatUsesCRLF() {
     testing.assertEqual(format([["a", "b"], ["c", "d"]]), "a,b\r\nc,d");
-    testing.assertEqual(formatDialect([["a", "b"], ["c", "d"]], dialect(";")), "a;b\r\nc;d");
+    testing.assertEqual(format([["a", "b"], ["c", "d"]], dialect(";")), "a;b\r\nc;d");
 }
 
 func testFormatLoneEmptyFieldRoundTrips() {
@@ -499,8 +527,8 @@ func testFormatRecordQuotesWhatTheJoinHides() {
         $d.trim = $c[3] == "t";
         $d.width = -1;
         def row as list of string init strings.split($c[4], "|");
-        testing.assertEqual(formatDialect([$row], $d), $c[5]);
-        testing.assertEqual(parseDialect($c[5], $d), [$row]);
+        testing.assertEqual(format([$row], $d), $c[5]);
+        testing.assertEqual(parse($c[5], $d), [$row]);
     }
 }
 
@@ -520,9 +548,9 @@ func testFormatDialectRoundTripsTrimAndComments() {
     $d.trim = true;
     $d.comment = "#";
     def rows as list of list of string init [[" padded ", "#not a comment"], ["#x", "y"]];
-    testing.assertEqual(parseDialect(formatDialect($rows, $d), $d), $rows);
+    testing.assertEqual(parse(format($rows, $d), $d), $rows);
     $d.width = -1;
-    testing.assertEqual(formatDialect([["a", "b"], ["c"]], $d), "a,b\r\nc");
+    testing.assertEqual(format([["a", "b"], ["c"]], $d), "a,b\r\nc");
 }
 
 # --- streaming reader -----------------------------------------------
@@ -538,7 +566,7 @@ func streamedDialect(text as string, d as Dialect) {
     def path as string init fs.makeTempFile("", "csv-", ".csv");
     defer fs.remove($path);
     fs.writeString($path, $text);
-    def r as Reader init readerDialect(fs.open($path, "read"), $d);
+    def r as Reader init reader(fs.open($path, "read"), $d);
     defer closeReader($r);
     def rows as list of list of string init [];
     while (not readerEof($r)) {
@@ -562,7 +590,7 @@ func testReadRowMatchesParse() {
     }
 }
 
-# readerDialect honours every Dialect field as parseDialect does.
+# reader honours every Dialect field as parse does.
 func testReadRowDialectMatchesParseDialect() {
     def semi as Dialect init Dialect{
         delimiter: ";",
@@ -582,12 +610,12 @@ func testReadRowDialectMatchesParseDialect() {
         "#a\r#b\rx;y\r"
     ];
     for (def text in $cases) {
-        testing.assertEqual(streamedDialect($text, $semi), parseDialect($text, $semi));
+        testing.assertEqual(streamedDialect($text, $semi), parse($text, $semi));
     }
     def ragged as string init "a\tb\nc\n\td\te\n";
-    testing.assertEqual(streamedDialect($ragged, $any), parseDialect($ragged, $any));
+    testing.assertEqual(streamedDialect($ragged, $any), parse($ragged, $any));
     def slashes as string init "//x\n/,y\n//\n\"//\",z\n";
-    testing.assertEqual(streamedDialect($slashes, $multi), parseDialect($slashes, $multi));
+    testing.assertEqual(streamedDialect($slashes, $multi), parse($slashes, $multi));
     testing.assertEqual(streamedDialect("#only\n#comments", $semi), []);
 }
 
@@ -611,7 +639,7 @@ func testReadRowCommentLineNumbers() {
     def path as string init fs.makeTempFile("", "csv-", ".csv");
     defer fs.remove($path);
     fs.writeString($path, "#c\na,b\n#c\nc,d\"e\n");
-    def r as Reader init readerDialect(fs.open($path, "read"), $d);
+    def r as Reader init reader(fs.open($path, "read"), $d);
     defer closeReader($r);
     testing.assertEqual(readRow($r), ["a", "b"]);
     def message as string init "";
@@ -744,7 +772,7 @@ func writeEmptyRow() {
     defer closeWriter($w);
     writeRow($w, []);
 }
-# writerDialect writes what formatDialect writes, and readerDialect reads it
+# writer writes what format writes, and reader reads it
 # back: quote, trimming, comment prefix and width.
 func testWriteRowDialectRoundTrip() {
     def d as Dialect init Dialect{delimiter: ";", quote: "'", comment: "#", trim: true, width: -1};
@@ -755,12 +783,12 @@ func testWriteRowDialectRoundTrip() {
     ];
     def path as string init fs.makeTempFile("", "csv-", ".csv");
     defer fs.remove($path);
-    def w as Writer init writerDialect(fs.open($path, "write"), $d);
+    def w as Writer init writer(fs.open($path, "write"), $d);
     for (def row in $rows) {
         writeRow($w, $row);
     }
     closeWriter($w);
-    testing.assertEqual(fs.readString($path), formatDialect($rows, $d) + "\r\n");
+    testing.assertEqual(fs.readString($path), format($rows, $d) + "\r\n");
     testing.assertEqual(streamedDialect(fs.readString($path), $d), $rows);
 }
 
@@ -769,7 +797,7 @@ func writeFixedWidth() {
     defer fs.remove($path);
     def d as Dialect init dialect(",");
     $d.width = 3;
-    def w as Writer init writerDialect(fs.open($path, "write"), $d);
+    def w as Writer init writer(fs.open($path, "write"), $d);
     defer closeWriter($w);
     writeRow($w, ["a", "b"]);
 }
@@ -938,7 +966,7 @@ func testReadRowTrimFaultEndsRecord() {
     def path as string init fs.makeTempFile("", "csv-", ".csv");
     defer fs.remove($path);
     fs.writeString($path, "\"a\" \"b\nc,d\n");
-    def r as Reader init readerDialect(fs.open($path, "read"), $d);
+    def r as Reader init reader(fs.open($path, "read"), $d);
     defer closeReader($r);
     def kind as string init "";
     try {
@@ -957,22 +985,22 @@ func testReadRowTrimFaultEndsRecord() {
 func commentHoldsDelim() {
     def d as Dialect init dialect(",");
     $d.comment = ",";
-    return parseDialect("a,b", $d);
+    return parse("a,b", $d);
 }
 func commentHoldsQuote() {
     def d as Dialect init dialect(",");
     $d.comment = "#\"";
-    return formatDialect([["a"]], $d);
+    return format([["a"]], $d);
 }
 func commentHoldsLF() {
     def d as Dialect init dialect(",");
     $d.comment = "#\n";
-    return writerDialect(fs.open(fs.makeTempFile("", "csv-", ".csv"), "write"), $d);
+    return writer(fs.open(fs.makeTempFile("", "csv-", ".csv"), "write"), $d);
 }
 func commentHoldsCR() {
     def d as Dialect init dialect(";");
     $d.comment = "\r";
-    return readerDialect(fs.open(fs.makeTempFile("", "csv-", ".csv"), "read"), $d);
+    return reader(fs.open(fs.makeTempFile("", "csv-", ".csv"), "read"), $d);
 }
 func testCommentPrefixChecked() {
     testing.assertThrows("commentHoldsDelim", "csv");
@@ -986,19 +1014,19 @@ func testCommentPrefixChecked() {
 func safeQuoteEquals() {
     def d as Dialect init dialect(",");
     $d.quote = "=";
-    return formatSafeDialect([["a,b", "c"]], $d);
+    return formatSafe([["a,b", "c"]], $d);
 }
 func safeQuoteTab() {
     def d as Dialect init dialect(",");
     $d.quote = "\t";
-    return formatSafeDialect([["a"]], $d);
+    return formatSafe([["a"]], $d);
 }
 func testFormatSafeRefusesFormulaQuote() {
     testing.assertThrows("safeQuoteEquals", "csv");
     testing.assertThrows("safeQuoteTab", "csv");
     def d as Dialect init dialect(",");
     $d.quote = "'";
-    testing.assertEqual(formatSafeDialect([["=a,b", "c"]], $d), "'''=a,b',c");
+    testing.assertEqual(formatSafe([["=a,b", "c"]], $d), "'''=a,b',c");
 }
 
 # --- JSON edge cases ----------------------------------------------------
@@ -1034,7 +1062,7 @@ func writeSafeFormulaQuote() {
     $d.quote = "@";
     def path as string init fs.makeTempFile("", "csv-", ".csv");
     defer fs.remove($path);
-    def w as Writer init writerDialect(fs.open($path, "write"), $d);
+    def w as Writer init writer(fs.open($path, "write"), $d);
     defer closeWriter($w);
     writeRowSafe($w, ["a"]);
 }

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 /**
  * JSON Web Tokens (RFC 7519): sign, verify, and decode compact JWTs. Claims are
@@ -61,10 +61,11 @@ def const SUPPORTED as list of string init [
 ];
 
 /**
- * The application-level checks the `...With` verifiers enforce on top of the
- * cryptographic verification. `exp` is optional in RFC 7519, so plain `verify`
- * accepts a token without one; `requireExp: true` refuses such a token, so a
- * token minted by a bug or a leaked key cannot stay valid forever.
+ * The application-level checks `verify`, `verifyWithKeys` and `verifyJwks`
+ * enforce on top of the cryptographic verification when given one; `Policy{}`
+ * (the argument left out) checks none. `exp` is optional in RFC 7519, so a
+ * token without one passes unless `requireExp: true` refuses it, so a token
+ * minted by a bug or a leaked key cannot stay valid forever.
  * @field iss {string} the expected issuer ("" skips the check)
  * @field aud {string} the expected audience, in a string or array `aud` ("" skips the check)
  * @field requireExp {bool} refuse a token that has no `exp` claim
@@ -532,16 +533,26 @@ func signHeader(claims as json.Value, key as bytes, alg as string, headerJson as
  * Verify a JWT and return its claims. Checks that the token's header algorithm
  * equals `alg` (rejecting algorithm-confusion), that the signature is valid for
  * `key`, and - when present - that the `exp` (expiry) and `nbf` (not-before)
- * NumericDate claims allow the token now.
+ * NumericDate claims allow the token now. A `Policy` adds the
+ * application-level claim checks: when `policy.iss` is non-empty the token's
+ * `iss` must equal it, when `policy.aud` is non-empty the token's `aud` (a
+ * string or an array of strings) must include it, and when
+ * `policy.requireExp` is true the token must carry an `exp` claim; `exp` /
+ * `nbf` are checked as in `verifyLeeway` with `policy.leeway`. Issuer,
+ * audience, and a mandatory expiry are application policy the library cannot
+ * assume, hence the explicit opt-in.
  * @param alg {string} the algorithm the caller requires (e.g. "HS256", "RS256")
  * @param token {string} the compact JWT
  * @param key {bytes} the verification key (HMAC secret / PEM public / Ed25519 public)
+ * @param policy? {Policy} the expected issuer / audience, the `exp` requirement, and the
+ *   leeway; left out, none of them
  * @return {json.Value} the verified claims
- * @throws {Error} on a malformed token, an algorithm mismatch, a bad signature, or an expired /
- *   not-yet-valid token
+ * @throws {Error} on a malformed token, an algorithm mismatch, a bad signature, an expired /
+ *   not-yet-valid token, a mismatched issuer / audience, or a missing `exp` the policy requires
  */
-export func verify(alg as string, token as string, key as bytes) as json.Value {
-    return verifyLeeway($alg, $token, $key, 0);
+export func verify(alg as string, token as string, key as bytes, policy? as Policy) as json.Value {
+    def claims as json.Value init verifyLeeway($alg, $token, $key, $policy.leeway);
+    return applyPolicy("jwt.verify", $claims, $policy);
 }
 
 /**
@@ -639,35 +650,26 @@ func audienceMatches(claims as json.Value, want as string) {
 }
 
 /**
- * Verify a JWT like `verify`, then additionally enforce the application-level
- * claim policy: when `policy.iss` is non-empty the token's `iss` must equal it,
- * when `policy.aud` is non-empty the token's `aud` (a string or an array of
- * strings) must include it, and when `policy.requireExp` is true the token must
- * carry an `exp` claim. The signature is checked exactly as in `verify`, and
- * `exp` / `nbf` as in `verifyLeeway` with `policy.leeway`; issuer, audience, and
- * a mandatory expiry are application policy the library cannot assume, hence the
- * explicit opt-in.
+ * Verify a JWT and enforce a claim policy.
  * @param alg {string} the algorithm the caller requires (e.g. "HS256", "RS256")
  * @param token {string} the compact JWT
  * @param key {bytes} the verification key (HMAC secret / PEM public / Ed25519 public)
  * @param policy {Policy} the expected issuer / audience, the `exp` requirement, and the leeway
  * @return {json.Value} the verified claims
- * @throws {Error} on any `verify` failure, a mismatched issuer / audience, or a
- *   missing `exp` the policy requires
+ * @throws {Error} as `verify`
+ * @deprecated use `jwt.verify`; removed in 0.32.0
  */
 export func verifyWith(
     alg as string,
     token as string,
     key as bytes,
     policy as Policy) as json.Value {
-    def claims as json.Value init verifyLeeway($alg, $token, $key, $policy.leeway);
-    return applyPolicy("jwt.verifyWith", $claims, $policy);
+    return verify($alg, $token, $key, $policy);
 }
 
 # applyPolicy enforces a Policy on already-verified claims - a required `exp`,
-# the expected issuer, the expected audience - for every `...With` verifier, so
-# the key-set forms check exactly what verifyWith checks. fnName prefixes the
-# errors.
+# the expected issuer, the expected audience - for every verifier, so the
+# key-set forms check exactly what verify checks. fnName prefixes the errors.
 func applyPolicy(fnName as string, claims as json.Value, policy as Policy) {
     if ($policy.requireExp and not json.has($claims, "/exp")) {
         throw Error{
@@ -720,21 +722,31 @@ func applyPolicy(fnName as string, claims as json.Value, policy as Policy) {
  * `crypto.jwkToPem` - or convert the set once with `jwksKeys` and pass the
  * result here, so a verifier handling many tokens does not re-parse the set per
  * token. This `keysByKid` form is also the one for a `kid -> secret` (HMAC) map.
+ *
+ * A `Policy` adds the claim checks `verify` takes it for: a required `exp`,
+ * the expected issuer, the expected audience. Give one whenever the token
+ * comes from an issuer that serves more than one audience, or may omit `exp`.
  * @param alg {string} the algorithm the caller requires (e.g. "HS256", "RS256")
  * @param token {string} the compact JWT
  * @param keysByKid {map of string to string} `kid` -> HMAC secret, PEM key text, or a JWK (RS\* /
  *   PS\* / ES\*)
+ * @param policy? {Policy} the expected issuer / audience, the `exp` requirement, and the
+ *   leeway; left out, none of them
  * @return {json.Value} the verified claims
- * @throws {Error} on a missing / unknown `kid`, an unusable JWK, or any `verify` failure
+ * @throws {Error} on a missing / unknown `kid`, an unusable JWK, any `verify` failure, a
+ *   mismatched issuer / audience, or a missing `exp` the policy requires
  */
 export func verifyWithKeys(
     alg as string,
     token as string,
-    keysByKid as map of string to string) as json.Value {
-    return keysVerify("jwt.verifyWithKeys", $token, $keysByKid, $alg, 0);
+    keysByKid as map of string to string,
+    policy? as Policy) as json.Value {
+    def fnName as string init "jwt.verifyWithKeys";
+    def claims as json.Value init keysVerify($fnName, $token, $keysByKid, $alg, $policy.leeway);
+    return applyPolicy($fnName, $claims, $policy);
 }
 
-# keysVerify is verifyWithKeys with a leeway, shared with verifyWithKeysWith.
+# keysVerify is verifyWithKeys before its policy check.
 func keysVerify(
     fnName as string,
     token as string,
@@ -783,28 +795,22 @@ func keyMaterialFor(fnName as string, alg as string, value as string) {
 }
 
 /**
- * `verifyWithKeys` plus the claim policy `verifyWith` enforces: the key is chosen
- * by the header's `kid` from `keysByKid`, the signature and `exp` / `nbf` are
- * checked, then the `Policy` - a required `exp`, the expected issuer, the
- * expected audience. Use this whenever the token comes from an issuer that serves
- * more than one audience, or may omit `exp`.
+ * `verifyWithKeys` with a claim policy.
  * @param alg {string} the algorithm the caller requires (e.g. "HS256", "RS256")
  * @param token {string} the compact JWT
  * @param keysByKid {map of string to string} `kid` -> HMAC secret, PEM key text, or a JWK (RS\* /
  *   PS\* / ES\*)
  * @param policy {Policy} the expected issuer / audience, the `exp` requirement, and the leeway
  * @return {json.Value} the verified claims
- * @throws {Error} on anything `verifyWithKeys` rejects, a mismatched issuer /
- *   audience, or a missing `exp` the policy requires
+ * @throws {Error} as `verifyWithKeys`
+ * @deprecated use `jwt.verifyWithKeys`; removed in 0.32.0
  */
 export func verifyWithKeysWith(
     alg as string,
     token as string,
     keysByKid as map of string to string,
     policy as Policy) as json.Value {
-    def fnName as string init "jwt.verifyWithKeysWith";
-    def claims as json.Value init keysVerify($fnName, $token, $keysByKid, $alg, $policy.leeway);
-    return applyPolicy($fnName, $claims, $policy);
+    return verifyWithKeys($alg, $token, $keysByKid, $policy);
 }
 
 /**
@@ -825,18 +831,32 @@ export func verifyWithKeysWith(
  * convert it once with `jwksKeys` and use `verifyWithKeys`. Needs the default
  * `jennifer` binary (`crypto.jwkToPem` uses Go's `crypto/x509`, which is not in
  * the TinyGo build).
+ *
+ * A `Policy` adds the claim checks `verify` takes it for. Give one for an OIDC
+ * issuer's tokens (CI identity tokens, login ID tokens): it checks the issuer,
+ * the audience - without which a token minted for another service would be
+ * accepted by yours - and, with `requireExp`, that the token expires at all.
  * @param alg {string} the algorithm the caller requires (e.g. "RS256", "ES256")
  * @param token {string} the compact JWT
  * @param jwksJson {string} the JWKS JSON (`{"keys":[{...}, ...]}`)
+ * @param policy? {Policy} the expected issuer / audience, the `exp` requirement, and the
+ *   leeway; left out, none of them
  * @return {json.Value} the verified claims
  * @throws {Error} on a missing / unknown `kid`, an HMAC or EdDSA `alg`, an unusable or malformed
- *   JWK, or any verify failure
+ *   JWK, any verify failure, a mismatched issuer / audience, or a missing `exp` the policy
+ *   requires
  */
-export func verifyJwks(alg as string, token as string, jwksJson as string) as json.Value {
-    return jwksVerify("jwt.verifyJwks", $token, $jwksJson, $alg, 0);
+export func verifyJwks(
+    alg as string,
+    token as string,
+    jwksJson as string,
+    policy? as Policy) as json.Value {
+    def fnName as string init "jwt.verifyJwks";
+    def claims as json.Value init jwksVerify($fnName, $token, $jwksJson, $alg, $policy.leeway);
+    return applyPolicy($fnName, $claims, $policy);
 }
 
-# jwksVerify is verifyJwks with a leeway, shared with verifyJwksWith.
+# jwksVerify is verifyJwks before its policy check.
 func jwksVerify(
     fnName as string,
     token as string,
@@ -880,8 +900,8 @@ func jwkKid(jwk as json.Value) {
 }
 
 /**
- * Convert a JWKS once into the `kid -> PEM` map `verifyWithKeys` /
- * `verifyWithKeysWith` take, keeping only the keys usable for `alg`: a key with
+ * Convert a JWKS once into the `kid -> PEM` map `verifyWithKeys` takes,
+ * keeping only the keys usable for `alg`: a key with
  * a `kid`, a `use` of "sig" (or none), an `alg` of `alg` (or none), and the
  * `kty` of its family. Fetch and convert the set when it changes, then verify
  * each token against the map; this skips the per-token parse and conversion
@@ -919,27 +939,21 @@ func jwkUsable(fnName as string, jwk as json.Value, alg as string) {
 }
 
 /**
- * `verifyJwks` plus the claim policy `verifyWith` enforces. This is the form to
- * use for an OIDC issuer's tokens (CI identity tokens, login ID tokens): the key
- * comes from the issuer's JWKS by `kid`, then the `Policy` checks the issuer, the
- * audience - without which a token minted for another service would be accepted
- * by yours - and, with `requireExp`, that the token expires at all.
+ * `verifyJwks` with a claim policy.
  * @param alg {string} the algorithm the caller requires (e.g. "RS256", "ES256")
  * @param token {string} the compact JWT
  * @param jwksJson {string} the JWKS JSON (`{"keys":[{...}, ...]}`)
  * @param policy {Policy} the expected issuer / audience, the `exp` requirement, and the leeway
  * @return {json.Value} the verified claims
- * @throws {Error} on anything `verifyJwks` rejects, a mismatched issuer /
- *   audience, or a missing `exp` the policy requires
+ * @throws {Error} as `verifyJwks`
+ * @deprecated use `jwt.verifyJwks`; removed in 0.32.0
  */
 export func verifyJwksWith(
     alg as string,
     token as string,
     jwksJson as string,
     policy as Policy) as json.Value {
-    def fnName as string init "jwt.verifyJwksWith";
-    def claims as json.Value init jwksVerify($fnName, $token, $jwksJson, $alg, $policy.leeway);
-    return applyPolicy($fnName, $claims, $policy);
+    return verifyJwks($alg, $token, $jwksJson, $policy);
 }
 
 /**

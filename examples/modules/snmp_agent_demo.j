@@ -42,7 +42,7 @@ def server as task of null init spawn {
     snmp.serveOn($a, $sock, $stop);
 };
 
-def c as snmp.Client init snmp.clientWith(
+def c as snmp.Client init snmp.client(
     "127.0.0.1",
     "public",
     snmp.Options{port: $port, version1: false, timeoutMs: 2000, attempts: 4, maxWalkRows: 0});

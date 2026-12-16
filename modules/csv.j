@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 # A hand-rolled quoting-aware scanner: its record engine legitimately runs past
 # the L201 statement-count limit. Every other lint check stays active.
@@ -100,42 +100,49 @@ func checkDialect(d as Dialect) {
 # --- parse (exported) ----------------------------------------------
 
 /**
- * Parse standard comma-delimited CSV and return its rows, each a list of string
- * fields. A quoted field may hold the delimiter, line breaks and doubled
- * quotes; a blank line is a record with one empty field; an empty input yields
- * no rows. Every record must have as many fields as the first. For another
- * delimiter (TSV), use `parseDialect` with `dialect(delim)`.
+ * Parse CSV text and return its rows, each a list of string fields: standard
+ * comma-delimited CSV, or under a Dialect (delimiter and quote, comment-line
+ * skipping, trimming, the record width). A quoted field may hold the
+ * delimiter, line breaks and doubled quotes, and keeps its content verbatim; a
+ * blank line is a record with one empty field; an empty input yields no rows.
+ * By default every record must have as many fields as the first.
  * @param s {string} the CSV text to parse
+ * @param d? {Dialect} the dialect; left out, comma-delimited with the defaults
  * @return {list of list of string} the parsed rows of fields
- * @throws {Error} kind `"csv"` on malformed quoting (with its line and column)
- *   or a record of a different width
+ * @throws {Error} kind `"csv"` on a bad dialect, malformed quoting (with its
+ *   line and column) or a record of the wrong width
  * @example
  * def rows as list of list of string init csv.parse("a,b\n1,2");
+ * def tsv as list of list of string init csv.parse("a\tb", csv.dialect("\t"));
  */
-export func parse(s as string) as list of list of string {
-    return parseDialect($s, dialect(","));
+export func parse(s as string, d? as Dialect) as list of list of string {
+    return parseCore($s, $d);
 }
 
 # --- format (exported) ---------------------------------------------
 
 /**
- * Join rows into standard comma-delimited CSV, quoting each field as needed.
- * Records are separated by CRLF (RFC 4180) with no trailing line break. A
- * record that is one empty field is written `""`, so it reads back as a
- * record. Every row must have as many fields as the first, and at least one;
+ * Join rows into CSV text, quoting each field as needed: standard
+ * comma-delimited CSV, or under a Dialect (delimiter, quote, width). Records
+ * are separated by CRLF (RFC 4180) with no trailing line break. A record that
+ * is one empty field is written `""`, so it reads back as a record. A field
+ * that trimming would change and a first field starting with the comment
+ * prefix are quoted, so `parse` with the same dialect returns the rows. By
+ * default every row must have as many fields as the first, and at least one;
  * no rows give "".
  *
  * **Not safe for a spreadsheet target.** A field beginning `= + - @` (or a tab /
  * CR) is a formula that Excel / Google Sheets will execute on open (CWE-1236). If
- * the output is opened as a spreadsheet, use `formatSafe` / `formatSafeDialect`,
- * which neutralise such fields.
+ * the output is opened as a spreadsheet, use `formatSafe`, which neutralises
+ * such fields.
  * @param rows {list of list of string} the rows of fields to format
- * @return {string} the formatted comma-separated text
- * @throws {Error} kind `"csv"` on a row with no fields or rows of different
- *   widths
+ * @param d? {Dialect} the dialect; left out, comma-delimited with the defaults
+ * @return {string} the formatted text
+ * @throws {Error} kind `"csv"` on a bad dialect, a row with no fields, or a row
+ *   of the wrong width
  */
-export func format(rows as list of list of string) as string {
-    return formatDialect($rows, dialect(","));
+export func format(rows as list of list of string, d? as Dialect) as string {
+    return formatCore($rows, $d);
 }
 
 # --- header records (exported) -------------------------------------
@@ -411,20 +418,21 @@ func checkSafeQuote(d as Dialect) {
 }
 
 /**
- * Like formatDialect, but neutralises spreadsheet formula injection (CWE-1236)
+ * Like format, but neutralises spreadsheet formula injection (CWE-1236)
  * before quoting: any field whose first character is `=`, `+`, `-` (a negative
  * number too), `@`, a tab, or a CR is prefixed with a single apostrophe so
  * Excel / Google Sheets import it as literal text instead of executing it. Use
- * this - not formatDialect - for any CSV a spreadsheet will open.
+ * this - not format - for any CSV a spreadsheet will open.
  * @param rows {list of list of string} the rows of fields to format
- * @param d {Dialect} the dialect; its quote must not be `= + - @` or a tab
+ * @param d? {Dialect} the dialect, whose quote must not be `= + - @` or a tab;
+ *   left out, comma-delimited with the defaults
  * @return {string} the formatted, injection-neutralised text
  * @throws {Error} kind `"csv"` on a bad dialect, a quote a spreadsheet reads as
  *   a formula, a row with no fields, or a row of the wrong width
  * @example
- * def tsv as string init csv.formatSafeDialect($rows, csv.dialect("\t"));
+ * def tsv as string init csv.formatSafe($rows, csv.dialect("\t"));
  */
-export func formatSafeDialect(rows as list of list of string, d as Dialect) as string {
+export func formatSafe(rows as list of list of string, d? as Dialect) as string {
     checkSafeQuote($d);
     def safe as list of list of string init [];
     for (def row in $rows) {
@@ -434,15 +442,15 @@ export func formatSafeDialect(rows as list of list of string, d as Dialect) as s
 }
 
 /**
- * Injection-safe standard comma-delimited CSV (see formatSafeDialect). The
- * export-to-spreadsheet path; prefer it over format for spreadsheet targets.
+ * Injection-safe CSV under a Dialect.
  * @param rows {list of list of string} the rows of fields to format
- * @return {string} the formatted, injection-neutralised comma-separated text
- * @throws {Error} kind `"csv"` on a row with no fields or rows of different
- *   widths
+ * @param d {Dialect} the dialect
+ * @return {string} the formatted, injection-neutralised text
+ * @throws {Error} kind `"csv"` as formatSafe
+ * @deprecated use `csv.formatSafe`; removed in 0.32.0
  */
-export func formatSafe(rows as list of list of string) as string {
-    return formatSafeDialect($rows, dialect(","));
+export func formatSafeDialect(rows as list of list of string, d as Dialect) as string {
+    return formatSafe($rows, $d);
 }
 
 # --- dialects (exported) -------------------------------------------
@@ -451,9 +459,9 @@ export func formatSafe(rows as list of list of string) as string {
  * A CSV dialect: the field delimiter, the quote character, an optional
  * comment-line prefix (a physical line whose record starts with it is skipped
  * on parse; "" disables comments), whether whitespace around fields is trimmed
- * on parse, and the record width. Build one with `dialect(delimiter)` for the
- * defaults.
- * @field delimiter {string} the single-character field delimiter
+ * on parse, and the record width. `Dialect{}` is standard CSV; build one with
+ * `dialect(delimiter)`, or a literal naming the fields that differ.
+ * @field delimiter {string} the single-character field delimiter (default `,`)
  * @field quote {string} the quote character (default `"`)
  * @field comment {string} the comment-line prefix, or "" for none; it must not
  *   hold the delimiter, the quote, a CR or an LF
@@ -463,8 +471,8 @@ export func formatSafe(rows as list of list of string) as string {
  *   the first record, a count, or -1 for any number
  */
 export def struct Dialect {
-    delimiter as string,
-    quote as string,
+    delimiter as string init ",",
+    quote as string init '"',
     comment as string,
     trim as bool,
     width as int
@@ -483,7 +491,7 @@ export func dialect(delimiter as string) as Dialect {
 
 # --- the record engine ----------------------------------------------
 #
-# parseDialect and the streaming reader share one engine. Input arrives in
+# parse and the streaming reader share one engine. Input arrives in
 # blocks (feed). takeLine cuts the next physical line off the block with index
 # searches for LF and CR; nextRecord groups lines into records: a line break
 # ends a record unless it is inside a quoted field. A line with an even number
@@ -545,7 +553,7 @@ def const S_LIMIT as int init 3; # a record is over MAX_RECORD_BYTES
 def const S_FAIL as int init 4; # reading the file failed
 
 # The number of characters a reader takes from its file at a time, and the
-# size of the blocks parseDialect cuts a text into.
+# size of the blocks parse cuts a text into.
 def const READ_CHUNK as int init 4096;
 def const PARSE_BLOCK as int init 65536;
 
@@ -1033,7 +1041,7 @@ func lineBreaks(s as string) {
 
 # --- whole-text parsing ----------------------------------------------
 #
-# parseDialect groups lines into records by the rule nextRecord applies, over
+# parse groups lines into records by the rule nextRecord applies, over
 # local lists: the text is cut into blocks of about PARSE_BLOCK characters
 # that end after a line break, and each block into lines with two native
 # splits. Nothing caps the record size, and no step walks the text one
@@ -1241,17 +1249,15 @@ func parseCore(s as string, d as Dialect) as list of list of string {
 }
 
 /**
- * Parse CSV text under a Dialect: custom delimiter and quote, comment-line
- * skipping, optional trimming, and the record width. Quoted fields keep their
- * content (including whitespace and line breaks) verbatim.
+ * Parse CSV text under a Dialect.
  * @param text {string} the CSV text to parse
  * @param d {Dialect} the dialect
  * @return {list of list of string} the parsed rows of fields
- * @throws {Error} kind `"csv"` on a bad dialect, malformed quoting (with its
- *   line and column) or a record of the wrong width
+ * @throws {Error} kind `"csv"` as parse
+ * @deprecated use `csv.parse`; removed in 0.32.0
  */
 export func parseDialect(text as string, d as Dialect) as list of list of string {
-    return parseCore($text, $d);
+    return parse($text, $d);
 }
 
 # needsQuoteQ reports whether a field must be quoted to read back unchanged
@@ -1315,7 +1321,7 @@ func formatRecord(row as list of string, d as Dialect, want as int, n as int) {
     return strings.join($fields, $d.delimiter);
 }
 
-# formatCore formats rows under a dialect so that parseDialect with the same
+# formatCore formats rows under a dialect so that parse with the same
 # dialect returns them: CRLF between records, widths checked as parsing checks
 # them. Records are collected and joined once: an accumulating `+` over a large
 # table would be O(N^2) in the output size.
@@ -1335,18 +1341,15 @@ func formatCore(rows as list of list of string, d as Dialect) {
 }
 
 /**
- * Format rows under a Dialect (delimiter, quote, width), like format: CRLF
- * between records, no trailing line break. A field that trimming would change
- * and a first field starting with the comment prefix are quoted, so
- * parseDialect with the same dialect returns the rows.
+ * Format rows under a Dialect.
  * @param rows {list of list of string} the rows of fields to format
  * @param d {Dialect} the dialect
  * @return {string} the formatted text
- * @throws {Error} kind `"csv"` on a bad dialect, a row with no fields, or a row
- *   of the wrong width
+ * @throws {Error} kind `"csv"` as format
+ * @deprecated use `csv.format`; removed in 0.32.0
  */
 export func formatDialect(rows as list of list of string, d as Dialect) as string {
-    return formatCore($rows, $d);
+    return format($rows, $d);
 }
 
 # --- streaming handles (exported) ----------------------------------
@@ -1355,7 +1358,7 @@ export func formatDialect(rows as list of list of string, d as Dialect) as strin
  * A streaming CSV reader over an open `fs.File`, for tables too large to hold in
  * memory. The file and the read state are handles shared by every copy of the
  * reader, so successive `readRow` calls advance the same stream. Build it with
- * `reader` or `readerDialect`.
+ * `reader`.
  * @field file {fs.File} the underlying open file handle
  * @field delim {string} the single-character field delimiter (the dialect's)
  * @field state {channel of ReadState} the read buffer and position (internal)
@@ -1369,26 +1372,18 @@ export def struct Reader {
 };
 
 /**
- * Wrap an open, read-mode `fs.File` as a comma-delimited streaming reader.
+ * Wrap an open, read-mode `fs.File` as a streaming reader, comma-delimited or
+ * under a Dialect. The reader honours every field as `parse` does: the
+ * delimiter and quote, comment lines (skipped where a record starts),
+ * trimming, and the width.
  * @param file {fs.File} an open read-mode file handle
- * @return {Reader} the reader
- */
-export func reader(file as fs.File) as Reader {
-    return readerDialect($file, dialect(","));
-}
-
-/**
- * Wrap an open, read-mode `fs.File` as a streaming reader under a Dialect. The
- * reader honours every field as `parseDialect` does: the delimiter and quote,
- * comment lines (skipped where a record starts), trimming, and the width.
- * @param file {fs.File} an open read-mode file handle
- * @param d {Dialect} the dialect
+ * @param d? {Dialect} the dialect; left out, comma-delimited with the defaults
  * @return {Reader} the reader
  * @throws {Error} kind `"csv"` on a bad dialect
  * @example
- * def r as csv.Reader init csv.readerDialect($f, csv.dialect("\t"));
+ * def r as csv.Reader init csv.reader($f, csv.dialect("\t"));
  */
-export func readerDialect(file as fs.File, d as Dialect) as Reader {
+export func reader(file as fs.File, d? as Dialect) as Reader {
     checkDialect($d);
     def st as ReadState init newState();
     if ($d.width > 0) {
@@ -1397,6 +1392,18 @@ export func readerDialect(file as fs.File, d as Dialect) as Reader {
     def state as channel of ReadState init channel.make(1);
     channel.send($state, $st);
     return Reader{file: $file, delim: $d.delimiter, state: $state, dialect: $d};
+}
+
+/**
+ * Wrap an open, read-mode `fs.File` as a streaming reader under a Dialect.
+ * @param file {fs.File} an open read-mode file handle
+ * @param d {Dialect} the dialect
+ * @return {Reader} the reader
+ * @throws {Error} kind `"csv"` on a bad dialect
+ * @deprecated use `csv.reader`; removed in 0.32.0
+ */
+export func readerDialect(file as fs.File, d as Dialect) as Reader {
+    return reader($file, $d);
 }
 
 # Chunk is readChunk's result: the text read, whether the file ended, and the
@@ -1607,8 +1614,7 @@ def struct WriteState {
 /**
  * A streaming CSV writer over an open `fs.File`. Each `writeRow` call appends one
  * quoted-as-needed record terminated by CRLF, so a large table is written
- * without building the whole text in memory. Build it with `writer` or
- * `writerDialect`.
+ * without building the whole text in memory. Build it with `writer`.
  * @field file {fs.File} the underlying open write/append-mode file handle
  * @field delim {string} the single-character field delimiter (the dialect's)
  * @field state {channel of WriteState} the record width and count (internal)
@@ -1622,28 +1628,19 @@ export def struct Writer {
 };
 
 /**
- * Wrap an open write/append-mode `fs.File` as a comma-delimited streaming writer.
- * @param file {fs.File} an open write- or append-mode file handle
- * @return {Writer} the writer
- */
-export func writer(file as fs.File) as Writer {
-    return writerDialect($file, dialect(","));
-}
-
-/**
- * Wrap an open write/append-mode `fs.File` as a streaming writer under a
- * Dialect. Records are written as `formatDialect` writes them, so a
- * `readerDialect` with the same dialect reads them back: the delimiter and
+ * Wrap an open write/append-mode `fs.File` as a streaming writer,
+ * comma-delimited or under a Dialect. Records are written as `format` writes
+ * them, so a `reader` with the same dialect reads them back: the delimiter and
  * quote, a field that trimming would change and a first field starting with
  * the comment prefix quoted, and the width checked.
  * @param file {fs.File} an open write- or append-mode file handle
- * @param d {Dialect} the dialect
+ * @param d? {Dialect} the dialect; left out, comma-delimited with the defaults
  * @return {Writer} the writer
  * @throws {Error} kind `"csv"` on a bad dialect
  * @example
- * def w as csv.Writer init csv.writerDialect($f, csv.dialect("\t"));
+ * def w as csv.Writer init csv.writer($f, csv.dialect("\t"));
  */
-export func writerDialect(file as fs.File, d as Dialect) as Writer {
+export func writer(file as fs.File, d? as Dialect) as Writer {
     checkDialect($d);
     def width as int init 0;
     if ($d.width > 0) {
@@ -1652,6 +1649,19 @@ export func writerDialect(file as fs.File, d as Dialect) as Writer {
     def state as channel of WriteState init channel.make(1);
     channel.send($state, WriteState{width: $width, rows: 0});
     return Writer{file: $file, delim: $d.delimiter, state: $state, dialect: $d};
+}
+
+/**
+ * Wrap an open write/append-mode `fs.File` as a streaming writer under a
+ * Dialect.
+ * @param file {fs.File} an open write- or append-mode file handle
+ * @param d {Dialect} the dialect
+ * @return {Writer} the writer
+ * @throws {Error} kind `"csv"` on a bad dialect
+ * @deprecated use `csv.writer`; removed in 0.32.0
+ */
+export func writerDialect(file as fs.File, d as Dialect) as Writer {
+    return writer($file, $d);
 }
 
 /**
@@ -1685,7 +1695,7 @@ export func writeRow(writer as Writer, fields as list of string) as null {
 
 /**
  * Like writeRow, but neutralises spreadsheet formula injection as
- * `formatSafeDialect` does: a field whose first character is `=`, `+`, `-`,
+ * `formatSafe` does: a field whose first character is `=`, `+`, `-`,
  * `@`, a tab or a CR is written with an apostrophe in front. Use it for a file
  * a spreadsheet will open.
  * @param writer {Writer} the writer; its dialect's quote must not be

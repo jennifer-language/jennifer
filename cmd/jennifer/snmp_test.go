@@ -105,7 +105,7 @@ use testing;
 def const PORT as int init %d;
 
 func testGet() {
-    def c as snmp.Client init snmp.clientWith("127.0.0.1", "public", snmp.Options{port: PORT, version1: false, timeoutMs: 2000, attempts: 1, maxWalkRows: 0});
+    def c as snmp.Client init snmp.client("127.0.0.1", "public", snmp.Options{port: PORT, version1: false, timeoutMs: 2000, attempts: 1, maxWalkRows: 0});
     def vbs as list of snmp.Varbind init snmp.get($c, ["1.3.6.1.2.1.1.1.0"]);
     testing.assertEqual(len($vbs), 1);
     testing.assertEqual($vbs[0].oid, "1.3.6.1.2.1.1.1.0");
@@ -156,7 +156,7 @@ func testAgentRoundTrip() {
     def stop as channel of bool init channel.make(1);
     def server as task of null init spawn { snmp.serveOn($a, $sock, $stop); };
 
-    def c as snmp.Client init snmp.clientWith("127.0.0.1", "public", snmp.Options{port: $port, version1: false, timeoutMs: 2000, attempts: 4, maxWalkRows: 0});
+    def c as snmp.Client init snmp.client("127.0.0.1", "public", snmp.Options{port: $port, version1: false, timeoutMs: 2000, attempts: 4, maxWalkRows: 0});
     def vbs as list of snmp.Varbind init snmp.get($c, ["1.3.6.1.2.1.1.1.0"]);
     testing.assertEqual($vbs[0].value, "unit-test agent");
 
@@ -231,7 +231,7 @@ use testing;
 def const PORT as int init %d;
 
 func testWalkTerminates() {
-    def c as snmp.Client init snmp.clientWith("127.0.0.1", "public", snmp.Options{port: PORT, version1: false, timeoutMs: 2000, attempts: 3, maxWalkRows: 0});
+    def c as snmp.Client init snmp.client("127.0.0.1", "public", snmp.Options{port: PORT, version1: false, timeoutMs: 2000, attempts: 3, maxWalkRows: 0});
     try {
         snmp.walk($c, "1.3.6.1.2.1.1");
         testing.assertTrue(false);
@@ -277,7 +277,7 @@ func TestSnmpBadAddress(t *testing.T) {
 use testing;
 
 func testBadAddress() {
-    def c as snmp.Client init snmp.clientWith("nonexistent.invalid", "public", snmp.Options{port: 161, version1: false, timeoutMs: 500, attempts: 1, maxWalkRows: 0});
+    def c as snmp.Client init snmp.client("nonexistent.invalid", "public", snmp.Options{port: 161, version1: false, timeoutMs: 500, attempts: 1, maxWalkRows: 0});
     def kind as string init "none";
     try {
         snmp.get($c, ["1.3.6.1.2.1.1.1.0"]);
@@ -331,7 +331,7 @@ use testing;
 def const PORT as int init %d;
 
 func testTimeout() {
-    def c as snmp.Client init snmp.clientWith("127.0.0.1", "public", snmp.Options{port: PORT, version1: false, timeoutMs: 300, attempts: 2, maxWalkRows: 0});
+    def c as snmp.Client init snmp.client("127.0.0.1", "public", snmp.Options{port: PORT, version1: false, timeoutMs: 300, attempts: 2, maxWalkRows: 0});
     def kind as string init "";
     try {
         snmp.get($c, ["1.3.6.1.2.1.1.1.0"]);
@@ -392,7 +392,7 @@ func TestSnmpSkipsStrayDatagram(t *testing.T) {
 	}
 	prog := fmt.Sprintf(`import %q as snmp;
 use testing;
-def c as snmp.Client init snmp.clientWith("127.0.0.1", "public", snmp.Options{port: %d, version1: false, timeoutMs: 2000, attempts: 1, maxWalkRows: 0});
+def c as snmp.Client init snmp.client("127.0.0.1", "public", snmp.Options{port: %d, version1: false, timeoutMs: 2000, attempts: 1, maxWalkRows: 0});
 def vbs as list of snmp.Varbind init snmp.get($c, ["1.3.6.1.2.1.1.1.0"]);
 testing.assertEqual($vbs[0].value, "test agent");
 `, snmpMod, pc.LocalAddr().(*net.UDPAddr).Port)

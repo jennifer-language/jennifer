@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 # pragma-jennifer-capability: net
 
 /**
@@ -41,9 +41,9 @@ use maps;
 # --- types ------------------------------------------------------------------
 
 /**
- * Connection settings for `connectWith` / `listenWith`. `defaultOptions()`
- * gives the NULL mechanism, no identity, a 5 s timeout and a 64 MiB message cap;
- * a zero numeric field also takes its default.
+ * Connection settings for `connect` / `listen`. `defaultOptions()` gives the
+ * NULL mechanism, no identity, a 5 s timeout and a 64 MiB message cap; a zero
+ * field also takes its default, so `Options{}` is the same.
  * @field mechanism {string} the security mechanism: "NULL" (or "") or "PLAIN"; both peers must use
  *   the same one
  * @field username {string} PLAIN: the username a client sends, or the one a listener accepts
@@ -89,7 +89,7 @@ export def struct Socket {
 };
 
 /**
- * A listening socket from `listen` / `listenWith`; `accept` takes one peer from it.
+ * A listening socket from `listen`; `accept` takes one peer from it.
  * @field listener {net.Listener} the TCP listener
  * @field kind {string} the socket type every accepted socket gets
  * @field opts {Options} the options every accepted socket gets
@@ -605,35 +605,38 @@ export func defaultOptions() as Options {
 
 /**
  * Connect a socket of type `kind` to a peer listening at `address` and run the
- * handshake, with the default options.
+ * handshake, with the default options or the given ones (a PLAIN client, an
+ * identity, a timeout).
  * @param kind {string} the socket type: "PAIR", "PUB", "SUB", "REQ", "REP", "DEALER", "ROUTER",
  *   "PULL" or "PUSH"
  * @param address {string} the peer, "host:port" or "tcp://host:port" (another scheme throws "zmq")
+ * @param opts? {Options} the options; left out, `defaultOptions()`
  * @return {Socket} the connected socket
- * @throws {ZmqError} kind "zmq" for an unknown type, a handshake failure or an incompatible peer; a
- *   net error (kind "timeout", "closed", or a `net.NetError`, kind "net") if the connection fails
+ * @throws {ZmqError} kind "zmq" for an unknown type, bad options, a refused or failed handshake or
+ *   an incompatible peer; a net error (kind "timeout", "closed", or a `net.NetError`, kind "net")
+ *   if the connection fails
  */
-export func connect(kind as string, address as string) as Socket {
-    return connectWith($kind, $address, defaultOptions());
-}
-
-/**
- * Connect like `connect`, with options (a PLAIN client, an identity, a timeout).
- * @param kind {string} the socket type
- * @param address {string} the peer, "host:port" or "tcp://host:port"
- * @param opts {Options} the options
- * @return {Socket} the connected socket
- * @throws {ZmqError} kind "zmq" for an unknown type, bad options, a refused or failed handshake; a
- *   net error if the connection fails
- */
-export func connectWith(kind as string, address as string, opts as Options) as Socket {
+export func connect(kind as string, address as string, opts? as Options) as Socket {
     checkKind($kind);
     def o as Options init normalized($opts);
-    def conn as net.Conn init net.connectWith(
+    def conn as net.Conn init net.connect(
         stripScheme($address),
         net.ConnectOptions{timeoutMs: $o.timeoutMs});
     errdefer net.close($conn);
     return handshake($conn, $kind, $o, false);
+}
+
+/**
+ * Connect like `connect`, with options.
+ * @param kind {string} the socket type
+ * @param address {string} the peer, "host:port" or "tcp://host:port"
+ * @param opts {Options} the options
+ * @return {Socket} the connected socket
+ * @throws {ZmqError} as `connect`
+ * @deprecated use `zmq.connect`; removed in 0.32.0
+ */
+export func connectWith(kind as string, address as string, opts as Options) as Socket {
+    return connect($kind, $address, $opts);
 }
 
 # stripScheme accepts a libzmq-style "tcp://host:port" too.
@@ -648,29 +651,34 @@ func stripScheme(address as string) {
 }
 
 /**
- * Listen for peers at `address` with the default options. Each `accept` takes
- * one peer and returns a socket of type `kind` for it.
+ * Listen for peers at `address`, with the default options or the given ones.
+ * Each `accept` takes one peer and returns a socket of type `kind` for it. For
+ * PLAIN, the listener is the server: it accepts a peer only if it sends
+ * `opts.username` and `opts.password`.
  * @param kind {string} the socket type of every accepted socket
  * @param address {string} where to listen, "host:port" or "tcp://host:port" (":0" picks a free
  *   port)
+ * @param opts? {Options} the options every accepted socket gets; left out, `defaultOptions()`
  * @return {Listener} the listener
+ * @throws {ZmqError} kind "zmq" for an unknown type or bad options
  */
-export func listen(kind as string, address as string) as Listener {
-    return listenWith($kind, $address, defaultOptions());
+export func listen(kind as string, address as string, opts? as Options) as Listener {
+    checkKind($kind);
+    def o as Options init normalized($opts);
+    return Listener{listener: net.listen(stripScheme($address)), kind: $kind, opts: $o};
 }
 
 /**
- * Listen like `listen`, with options. For PLAIN, the listener is the server:
- * it accepts a peer only if it sends `opts.username` and `opts.password`.
+ * Listen like `listen`, with options.
  * @param kind {string} the socket type of every accepted socket
  * @param address {string} where to listen, "host:port" or "tcp://host:port"
  * @param opts {Options} the options every accepted socket gets
  * @return {Listener} the listener
+ * @throws {ZmqError} as `listen`
+ * @deprecated use `zmq.listen`; removed in 0.32.0
  */
 export func listenWith(kind as string, address as string, opts as Options) as Listener {
-    checkKind($kind);
-    def o as Options init normalized($opts);
-    return Listener{listener: net.listen(stripScheme($address)), kind: $kind, opts: $o};
+    return listen($kind, $address, $opts);
 }
 
 /**

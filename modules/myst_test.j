@@ -64,13 +64,13 @@ func testInlineMathRules() {
 func testDollarMathCanBeOff() {
     def o as Options init opts();
     $o.noDollarMath = true;
-    testing.assertEqual(toHtmlWith('a $x$ b', $o), "<p>a $x$ b</p>");
+    testing.assertEqual(toHtml('a $x$ b', $o), "<p>a $x$ b</p>");
 }
 
 func testColonFenceCanBeOff() {
     def o as Options init opts();
     $o.noColonFence = true;
-    testing.assertContains(toHtmlWith(':::{note}
+    testing.assertContains(toHtml(':::{note}
 x
 :::', $o), '<p>:::{note} x :::</p>');
 }
@@ -247,7 +247,7 @@ func testRawIsGated() {
     testing.assertEqual(h($src), "&lt;b&gt;hi&lt;/b&gt;");
     def o as Options init opts();
     $o.allowRawHtml = true;
-    testing.assertEqual(toHtmlWith($src, $o), "<b>hi</b>");
+    testing.assertEqual(toHtml($src, $o), "<b>hi</b>");
 }
 
 func testContents() {
@@ -376,7 +376,7 @@ func testDirectiveInsideListItem() {
 func strictFails() {
     def o as Options init opts();
     $o.strict = true;
-    parseWith('x {bogus}`y`', $o);
+    parse('x {bogus}`y`', $o);
 }
 
 func testStrictThrows() {
@@ -704,7 +704,7 @@ y
     testing.assertEqual($doc.children[2].attrs, {"id": "eq-two"});
     def o as Options init opts();
     $o.noDollarMath = true;
-    testing.assertEqual(kindsOf(parseWith('Let $a$ cost.', $o)), ["paragraph", "  text"]);
+    testing.assertEqual(kindsOf(parse('Let $a$ cost.', $o)), ["paragraph", "  text"]);
 }
 
 # --- toc and ref (M31.25) ---
@@ -897,7 +897,7 @@ func testFrontMatterMeta() {
 func strictParse(src as string) {
     def o as Options;
     $o.strict = true;
-    parseWith($src, $o);
+    parse($src, $o);
 }
 
 # Front matter of the wrong shape is a diagnostic on line 1 (strict: an
@@ -1671,4 +1671,20 @@ func twKinds(n as doctree.Node, into as map of string to bool) as map of string 
         $into = twKinds($c, $into);
     }
     return $into;
+}
+
+# Options made without fields is the omitted argument; the deprecated xWith
+# names still call the merged functions.
+func testOptionsOptionalAndDeprecatedNames() {
+    def src as string init "# T\n\n<b>raw</b> and $x$\n";
+    def none as Options;
+    testing.assertEqual(parse($src, $none), parse($src));
+    testing.assertEqual(toHtml($src, $none), toHtml($src));
+    def o as Options;
+    $o.allowRawHtml = true;
+    $o.noDollarMath = true;
+    testing.assertEqual(parseWith($src, $o), parse($src, $o));
+    testing.assertEqual(toHtmlWith($src, $o), toHtml($src, $o));
+    testing.assertContains(toHtml($src, $o), "<b>raw</b>");
+    testing.assertFalse(strings.contains(toHtml($src), "<b>raw</b>"));
 }

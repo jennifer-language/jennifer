@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 # pragma-jennifer-capability: net
 
 /**
@@ -616,9 +616,9 @@ func dial(opts as Options) {
     def host as string init idna.toAscii($opts.host);
     def addr as string init "{$host}:{$opts.port}";
     if ($opts.security == transport.Security.Tls) {
-        return net.connectWith($addr, net.ConnectOptions{timeoutMs: CONNECT_TIMEOUT_MS, tls: true});
+        return net.connect($addr, net.ConnectOptions{timeoutMs: CONNECT_TIMEOUT_MS, tls: true});
     }
-    return net.connectWith($addr, net.ConnectOptions{timeoutMs: CONNECT_TIMEOUT_MS});
+    return net.connect($addr, net.ConnectOptions{timeoutMs: CONNECT_TIMEOUT_MS});
 }
 
 # --- persistent session (exported) ---------------------------------
@@ -685,8 +685,8 @@ export func open(opts as Options) as Session {
  * @param from {string} the envelope sender address
  * @param recipients {list of string} the envelope recipient addresses
  * @param message {string} the full RFC 5322 message body
- * @throws {SmtpError} kind "smtp" when the server rejects a command or an address is not a
- *   valid ASCII RFC 5321 address (or `open` is false)
+ * @throws {SmtpError} kind "smtp" when the server rejects a command, an address is not a
+ *   valid ASCII RFC 5321 address, `recipients` is empty or `open` is false
  * @throws {Error} kind "closed" when the session was closed or the server closed the
  *   connection before a complete reply; kind "timeout" when the server sends no reply,
  *   or stops reading the message, for 30 s (a stalled write closes the connection)
@@ -710,6 +710,9 @@ func sendWithin(
     timeoutMs as int) {
     if (not $session.open) {
         throw localError("smtp: session is closed");
+    }
+    if (len($recipients) == 0) {
+        throw localError("smtp: no recipients");
     }
     # IDNA-encode envelope domains (and reject a non-ASCII local part) before
     # touching the wire.
@@ -764,8 +767,8 @@ export func close(session as Session) as null {
  * @param from {string} the envelope sender address
  * @param recipients {list of string} the envelope recipient addresses
  * @param message {string} the full RFC 5322 message body
- * @throws {SmtpError} kind "smtp" when the server rejects a command or an address is not a
- *   valid ASCII RFC 5321 address
+ * @throws {SmtpError} kind "smtp" when the server rejects a command, an address is not a
+ *   valid ASCII RFC 5321 address or `recipients` is empty
  * @throws {Error} kind "closed" when the server closes the connection before a complete reply;
  *   kind "timeout" when the server sends no reply, or stops reading the message, for 30 s
  */
@@ -777,6 +780,9 @@ export func send(
     # The envelope is checked before connecting, so a bad address is its own
     # error and costs no connection; sendOn checks it again for its callers.
     asciiEnvelope($from);
+    if (len($recipients) == 0) {
+        throw localError("smtp: no recipients");
+    }
     for (def r in $recipients) {
         asciiEnvelope($r);
     }

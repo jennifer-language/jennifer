@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 # A hand-rolled CommonMark parser: its line loop and inline scanner
 # legitimately run past the L201 statement-count limit. Every other lint check
@@ -949,26 +949,7 @@ func countNodes(n as doctree.Node) {
 }
 
 /**
- * Parse Markdown into a document tree, walked by the reader accessors (`typeOf` /
- * `children` / `text` / `level` / `attr` / `get` / `findAll` / `has`) - so a caller
- * can inspect or transform a document (pull the headings for a table of contents,
- * rewrite links, convert to another format) before `render`ing it. The returned node
- * is the document root (its `typeOf` is `"document"`); its children are the top-level
- * blocks. A source over 4194304 characters, a document whose blocks or inline
- * markup nest too deep, or one that holds over 200000 nodes (counted while it
- * is parsed) is a catchable `"limit"` error.
- * @param md {string} the Markdown source
- * @return {doctree.Node} the document root node
- * @throws {Error} kind "markdown" for an attribute list whose `align` is not
- *   left, right, center or justify (the message names the line)
- */
-export func parse(md as string) as doctree.Node {
-    def opts as ParseOptions;
-    return parseWith($md, $opts);
-}
-
-/**
- * Options for `parseWith`. The zero value is what `parse` reads.
+ * Options for `parse`. The zero value is what `parse` reads without them.
  * @field math {bool} read TeX maths: `$...$` as a `math_inline` node and a
  *   `$$` ... `$$` block as a `math` node. Off by default, since `$` is
  *   ordinary text in CommonMark. An inline `$` opens when a non-space follows
@@ -991,13 +972,22 @@ export def struct ParseOptions {
 };
 
 /**
- * Parse Markdown with explicit options; `parse` is this with the zero value.
+ * Parse Markdown into a document tree, walked by the reader accessors (`typeOf` /
+ * `children` / `text` / `level` / `attr` / `get` / `findAll` / `has`) - so a caller
+ * can inspect or transform a document (pull the headings for a table of contents,
+ * rewrite links, convert to another format) before `render`ing it. The returned node
+ * is the document root (its `typeOf` is `"document"`); its children are the top-level
+ * blocks. A source over 4194304 characters, a document whose blocks or inline
+ * markup nest too deep, or one that holds over 200000 nodes (counted while it
+ * is parsed) is a catchable `"limit"` error. `ParseOptions` turns on TeX maths
+ * and YAML front matter.
  * @param md {string} the Markdown source
- * @param opts {ParseOptions} the parse options
+ * @param opts? {ParseOptions} the parse options; left out, no maths and no front matter
  * @return {doctree.Node} the document root node
- * @throws {Error} as `parse`
+ * @throws {Error} kind "markdown" for an attribute list whose `align` is not
+ *   left, right, center or justify (the message names the line)
  */
-export func parseWith(md as string, opts as ParseOptions) as doctree.Node {
+export func parse(md as string, opts? as ParseOptions) as doctree.Node {
     if (len($md) > MAX_SOURCE) {
         mdLimit("document too large (over {MAX_SOURCE} characters)");
     }
@@ -1027,6 +1017,18 @@ export func parseWith(md as string, opts as ParseOptions) as doctree.Node {
         mdLimit("document too large (over {MAX_DOC_NODES} nodes)");
     }
     return $doc;
+}
+
+/**
+ * Parse Markdown with explicit options.
+ * @param md {string} the Markdown source
+ * @param opts {ParseOptions} the parse options
+ * @return {doctree.Node} the document root node
+ * @throws {Error} as `parse`
+ * @deprecated use `markdown.parse`; removed in 0.32.0
+ */
+export func parseWith(md as string, opts as ParseOptions) as doctree.Node {
+    return parse($md, $opts);
 }
 
 # --- front matter (M31.2) --------------------------------------------
@@ -1141,7 +1143,7 @@ func fmNames(v as yaml.Value, p as string, name as string, split as bool) as lis
 
 /**
  * The document metadata a YAML front-matter block gives (the YAML between
- * the `---` lines, without them), as `parseWith` with `frontMatter` and
+ * the `---` lines, without them), as `parse` with `frontMatter` and
  * `myst.parse` read it. `title`, `subtitle` and `date` are scalars (a date
  * kept as YAML writes it); `author` or `authors` one name or a list of names
  * (an item may be a map with a `name`, as MyST writes authors); `lang` or
@@ -1228,12 +1230,17 @@ export def struct HtmlOptions {
  * untrusted Markdown (a README, a user comment) cannot inject a `<script>` or an
  * event-handler attribute. Everything the renderer builds is already escaped
  * (text, link URLs via an allow-list, image attributes). To pass raw HTML through
- * for **trusted** input, use `toHtmlWith` with `allowRawHtml: true`.
+ * for **trusted** input, give `HtmlOptions` with `allowRawHtml: true`.
  * @param md {string} the Markdown source
+ * @param opts? {HtmlOptions} the render options; left out, raw HTML is escaped
  * @return {string} the rendered HTML
  */
-export func toHtml(md as string) as string {
-    return doctree.render("html", parse($md));
+export func toHtml(md as string, opts? as HtmlOptions) as string {
+    # A zero value, not a literal: a literal of another module's struct must name
+    # every field unless that module is installed in the system module dir.
+    def html as doctree.HtmlOptions;
+    $html.allowRawHtml = $opts.allowRawHtml;
+    return doctree.renderHtml(parse($md), $html);
 }
 
 /**
@@ -1249,19 +1256,14 @@ export func toXhtml(md as string) as string {
 }
 
 /**
- * Render Markdown to HTML with explicit options. The only option today is
- * `allowRawHtml`: set it true to emit raw HTML (blocks and inline tags) verbatim
- * for trusted Markdown, or false (the default `toHtml` behavior) to escape it.
+ * Render Markdown to HTML with explicit options.
  * @param md {string} the Markdown source
  * @param opts {HtmlOptions} the render options
  * @return {string} the rendered HTML
+ * @deprecated use `markdown.toHtml`; removed in 0.32.0
  */
 export func toHtmlWith(md as string, opts as HtmlOptions) as string {
-    # A zero value, not a literal: a literal of another module's struct must name
-    # every field unless that module is installed in the system module dir.
-    def html as doctree.HtmlOptions;
-    $html.allowRawHtml = $opts.allowRawHtml;
-    return doctree.renderHtml(parse($md), $html);
+    return toHtml($md, $opts);
 }
 
 /**
@@ -1276,22 +1278,25 @@ export func toAnsi(md as string) as string {
 # --- PDF (exported) -------------------------------------------------
 
 /**
- * Render a Markdown string to PDF bytes with the given options.
+ * Render a Markdown string to PDF bytes.
  * @param md {string} the Markdown source
- * @param opts {PdfOptions} the page geometry and fonts
+ * @param opts? {doctree.PdfOptions} the page geometry and fonts; left out,
+ *   `doctree.pdfDefaults()`
  * @return {bytes} the PDF document
  */
-export func toPdfWith(md as string, opts as doctree.PdfOptions) as bytes {
+export func toPdf(md as string, opts? as doctree.PdfOptions) as bytes {
     return doctree.renderPdf(parse($md), $opts);
 }
 
 /**
- * Render a Markdown string to PDF bytes with the default options.
+ * Render a Markdown string to PDF bytes with the given options.
  * @param md {string} the Markdown source
+ * @param opts {doctree.PdfOptions} the page geometry and fonts
  * @return {bytes} the PDF document
+ * @deprecated use `markdown.toPdf`; removed in 0.32.0
  */
-export func toPdf(md as string) as bytes {
-    return toPdfWith($md, doctree.pdfDefaults());
+export func toPdfWith(md as string, opts as doctree.PdfOptions) as bytes {
+    return toPdf($md, $opts);
 }
 
 # --- authoring: build Markdown source (exported) -------------------
@@ -1815,7 +1820,7 @@ export def struct WriteOptions {
 # mwReread reads written Markdown back for the check that ends a write.
 func mwReread(src as string, math as bool, meta as bool) as doctree.Node {
     try {
-        return parseWith($src, ParseOptions{math: $math, frontMatter: $meta});
+        return parse($src, ParseOptions{math: $math, frontMatter: $meta});
     } catch (e) {
         if ($e.kind != "markdown") {
             throw $e;
@@ -1828,7 +1833,7 @@ func mwReread(src as string, math as bool, meta as bool) as doctree.Node {
 }
 
 /**
- * Write a document tree (or a single block) as Markdown that `parseWith`
+ * Write a document tree (or a single block) as Markdown that `parse`
  * reads back as the same tree. What Markdown cannot express (`WRITE_CAPS`,
  * and shapes the table cannot say, such as an emphasis no delimiter can
  * open where it stands) is refused, or left out with `onLoss` "drop". Every

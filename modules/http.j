@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 # pragma-jennifer-capability: net
 
 /**
@@ -593,7 +593,7 @@ func dial(u as Url, tls as net.TLSOptions, timeoutMs as int) {
         $opts.tls = true;
         $opts.tlsOptions = $tls;
     }
-    return net.connectWith($addr, $opts);
+    return net.connect($addr, $opts);
 }
 
 # --- API (exported) ------------------------------------------------
@@ -2214,7 +2214,7 @@ func readToClose(conn as net.Conn, buf as bytes, bodyStart as int, limit as int,
     }
     armIdle($conn, $timeoutMs);
     try {
-        def tail as bytes init net.readAllWith($conn, net.ReadOptions{maxBytes: $readCap});
+        def tail as bytes init net.readAll($conn, net.ReadOptions{maxBytes: $readCap});
         if ($rest >= 0 and len($tail) > $rest) {
             throw Error{kind: "limit", message: "http: response body exceeds {$limit} bytes"};
         }

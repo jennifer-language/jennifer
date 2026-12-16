@@ -689,7 +689,7 @@ func testSearchBytesAreCapped() {
     task.wait($server);
 }
 
-# --- TLS options reach net (connectWith / startTlsWith) ---
+# --- TLS options reach net (connect / startTls) ---
 # net has no TLS listener for a .j test, so these prove the options are passed
 # on: a caCert that is not a PEM certificate makes net refuse the handshake setup,
 # which only happens when the options reach net.connectTLS / net.startTLS.
@@ -711,7 +711,7 @@ func testConnectWithPassesCaCert() {
     # Nothing listens: the invalid caCert is refused before any dial.
     def err as string init "";
     try {
-        connectWith("127.0.0.1:1", transport.Security.Tls, badCaOptions());
+        connect("127.0.0.1:1", transport.Security.Tls, badCaOptions());
     } catch (e) {
         $err = $e.message;
     }
@@ -732,6 +732,17 @@ func fakeStartTls(listener as net.Listener) {
     net.close($h);
 }
 
+# The deprecated connectWith still hands its options on.
+func testDeprecatedConnectWithPassesCaCert() {
+    def err as string init "";
+    try {
+        connectWith("127.0.0.1:1", transport.Security.Tls, badCaOptions());
+    } catch (e) {
+        $err = $e.message;
+    }
+    testing.assertTrue(tlsSetupFailed($err));
+}
+
 func testStartTlsWithPassesCaCert() {
     def listener as net.Listener init listen("127.0.0.1:0");
     def addr as string init net.address($listener);
@@ -740,7 +751,7 @@ func testStartTlsWithPassesCaCert() {
     };
     def err as string init "";
     try {
-        connectWith($addr, transport.Security.Starttls, badCaOptions());
+        connect($addr, transport.Security.Starttls, badCaOptions());
     } catch (e) {
         $err = $e.message;
     }
@@ -755,7 +766,31 @@ func testStartTlsWithPassesCaCert() {
     testing.assertTrue(tlsSetupFailed($err));
 }
 
-# A refused StartTLS in connectWith closes the plaintext socket: the server
+# The deprecated startTlsWith still hands its options on.
+func testDeprecatedStartTlsWithPassesCaCert() {
+    def listener as net.Listener init listen("127.0.0.1:0");
+    def addr as string init net.address($listener);
+    def server as task of null init spawn {
+        fakeStartTls($listener);
+    };
+    def err as string init "";
+    def c as Conn init connect($addr, transport.Security.None);
+    try {
+        startTlsWith($c, badCaOptions());
+    } catch (e) {
+        $err = $e.message;
+    }
+    net.close($c.handle);
+    net.close($listener);
+    try {
+        task.wait($server);
+    } catch (e) { # lint-disable: L103
+        # the server's own failure is not under test
+    }
+    testing.assertTrue(tlsSetupFailed($err));
+}
+
+# A refused StartTLS in connect closes the plaintext socket: the server
 # sees the client hang up instead of waiting for its read timeout.
 func testStartTlsRefusedClosesConn() {
     def listener as net.Listener init listen("127.0.0.1:0");
@@ -782,7 +817,7 @@ func testStartTlsRefusedClosesConn() {
     };
     def kind as string init "";
     try {
-        connectWith($addr, transport.Security.Starttls, badCaOptions());
+        connect($addr, transport.Security.Starttls, badCaOptions());
     } catch (e) {
         $kind = $e.kind;
     }

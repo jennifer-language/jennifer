@@ -75,7 +75,7 @@ func testNoTitlePromotionOption() {
     def opts as Options init defaultOptions();
     $opts.noTitlePromotion = true;
     testing.assertEqual(
-        toHtmlWith("Title\n=====\n\nSub\n---\n", $opts),
+        toHtml("Title\n=====\n\nSub\n---\n", $opts),
         "<h1 id=\"title\">Title</h1><h2 id=\"sub\">Sub</h2>");
 }
 
@@ -83,9 +83,7 @@ func testInitialHeadingLevel() {
     def opts as Options init defaultOptions();
     $opts.initialHeadingLevel = 3;
     $opts.noTitlePromotion = true;
-    testing.assertEqual(
-        toHtmlWith("A\n=\n\nB\n-\n", $opts),
-        "<h3 id=\"a\">A</h3><h4 id=\"b\">B</h4>");
+    testing.assertEqual(toHtml("A\n=\n\nB\n-\n", $opts), "<h3 id=\"a\">A</h3><h4 id=\"b\">B</h4>");
 }
 
 func testHeadingLevelsCapAtSix() {
@@ -94,7 +92,7 @@ func testHeadingLevelsCapAtSix() {
     def src as string init "a\n=\n\nb\n-\n\nc\n~\n\nd\n^\n\ne\n+\n\nf\n*\n\ng\n#\n\nh\n:\n";
     def opts as Options init defaultOptions();
     $opts.noTitlePromotion = true;
-    def doc as doctree.Node init parseWith($src, $opts);
+    def doc as doctree.Node init parse($src, $opts);
     testing.assertEqual($doc.children[6].level, 6);
     testing.assertContains(strings.join(diagsOf($src), "\n"), "deeper than 6");
 }
@@ -466,7 +464,7 @@ func testDiagnosticsLeaveTheTree() {
 func strictFails() {
     def opts as Options init defaultOptions();
     $opts.strict = true;
-    return parseWith("- a\nb\n", $opts);
+    return parse("- a\nb\n", $opts);
 }
 
 func testStrictThrows() {
@@ -1111,7 +1109,7 @@ func testRawDirectiveIsGated() {
     testing.assertEqual(h($src), "&lt;b&gt;hi&lt;/b&gt;");
     def o as Options;
     $o.allowRawHtml = true;
-    testing.assertEqual(toHtmlWith($src, $o), "<b>hi</b>");
+    testing.assertEqual(toHtml($src, $o), "<b>hi</b>");
     testing.assertEqual(
         diagsOf(".. raw:: html\n   :file: x.html\n"),
         [
@@ -1737,7 +1735,7 @@ func testMetaFromTitleAndDocinfo() {
     testing.assertEqual(len($late.meta.authors), 0);
     def o as Options;
     $o.noTitlePromotion = true;
-    testing.assertEqual(parseWith("Title\n=====\n\nText.\n", $o).meta.title, "");
+    testing.assertEqual(parse("Title\n=====\n\nText.\n", $o).meta.title, "");
     def top as doctree.Node init parse("Title\n=====\n\n:Authors: - Ada\n          - Bob\n" +
         ":Keywords: x, y\n");
     testing.assertEqual($top.meta.authors, ["Ada", "Bob"]);
@@ -2765,4 +2763,20 @@ func twCollect(n as doctree.Node, into as map of string to bool) as map of strin
         $into = twCollect($c, $into);
     }
     return $into;
+}
+
+# Options made without fields is the omitted argument; the deprecated xWith
+# names still call the merged functions.
+func testOptionsOptionalAndDeprecatedNames() {
+    def src as string init "Title\n=====\n\n.. raw:: html\n\n   <b>raw</b>\n";
+    def none as Options;
+    testing.assertEqual(parse($src, $none), parse($src));
+    testing.assertEqual(toHtml($src, $none), toHtml($src));
+    def o as Options;
+    $o.allowRawHtml = true;
+    $o.noTitlePromotion = true;
+    testing.assertEqual(parseWith($src, $o), parse($src, $o));
+    testing.assertEqual(toHtmlWith($src, $o), toHtml($src, $o));
+    testing.assertContains(toHtml($src, $o), "<b>raw</b>");
+    testing.assertFalse(strings.contains(toHtml($src), "<b>raw</b>"));
 }

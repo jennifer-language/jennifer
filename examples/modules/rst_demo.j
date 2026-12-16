@@ -78,7 +78,7 @@ for (def d in rst.check($broken)) {
 try {
     def strict as rst.Options;
     $strict.strict = true;
-    rst.parseWith($broken, $strict);
+    rst.parse($broken, $strict);
 } catch (e) {
     io.printf("strict: %s\n", $e.message);
 }

@@ -292,9 +292,20 @@ func testCabSetupPreamble() {
     $s.columns = 4;
     def l as Label init text(new(20.0, 15.0), 2.2, 10.0, plainPt(8), "U260322");
     testing.assertEqual(
-        render($l, cabWith($s)),
+        render($l, cab($s)),
         "m m\nJ Barcode1\nH 100,5,T,R0\nO R\nS l1;0.0,0.0,12.0,15.0,17.0,20.0,4\n" +
             "T 2.2,10.0,0,5,pt8;U260322\nA 1\n");
+}
+
+# CabSetup made without fields is cab()'s default; cabWith still builds the
+# same device.
+func testCabSetupOptional() {
+    def none as CabSetup;
+    testing.assertEqual(cab($none), cab());
+    def s as CabSetup;
+    $s.jobName = "J1";
+    testing.assertEqual(cabWith($s), cab($s));
+    testing.assertEqual(cab($s).cab.jobName, "J1");
 }
 
 func testItfRatioOption() {
@@ -319,7 +330,7 @@ func testCabSizeSingleUp() {
     $s.width = 17.0;
     def l as Label init text(new(20.0, 15.0), 2.0, 2.0, plainMm(3.0), "X");
     testing.assertEqual(
-        render($l, cabWith($s)),
+        render($l, cab($s)),
         "m m\nJ\nS l1;0.0,0.0,12.0,15.0,17.0\nT 2.0,2.0,0,3,3.0;X\nA 1\n");
 }
 

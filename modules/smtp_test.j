@@ -297,6 +297,7 @@ func testSendChecksEnvelopeBeforeConnecting() {
     };
     testing.assertEqual(sendKind($opts, "no-at-sign", ["ok@example.com"]), "smtp");
     testing.assertEqual(sendKind($opts, "ok@example.com", ["x@y>\r\nRSET"]), "smtp");
+    testing.assertEqual(sendKind($opts, "ok@example.com", []), "smtp");
 }
 
 # sendKind is the error kind `send` raises ("" when none).

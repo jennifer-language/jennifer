@@ -261,7 +261,7 @@ func testCritHeaderRejected() {
     testing.assertThrows("verifyCritToken", "value");
 }
 
-# ---- verifyWith: issuer / audience policy ----
+# ---- verify: issuer / audience policy ----
 
 func claimsWithIss() {
     return json.decode('{"sub":"ada","iss":"good-iss","aud":"good-aud"}');
@@ -272,7 +272,7 @@ func claimsWithAudList() {
 
 func testVerifyWithMatchingIssAndAud() {
     def tok as string init sign("HS256", claimsWithIss(), secret());
-    def back as json.Value init verifyWith(
+    def back as json.Value init verify(
         "HS256",
         $tok,
         secret(),
@@ -282,7 +282,7 @@ func testVerifyWithMatchingIssAndAud() {
 
 func testVerifyWithEmptyPolicyActsLikeVerify() {
     def tok as string init sign("HS256", claimsWithIss(), secret());
-    def back as json.Value init verifyWith(
+    def back as json.Value init verify(
         "HS256",
         $tok,
         secret(),
@@ -292,7 +292,7 @@ func testVerifyWithEmptyPolicyActsLikeVerify() {
 
 func testVerifyWithAudienceArrayMatch() {
     def tok as string init sign("HS256", claimsWithAudList(), secret());
-    def back as json.Value init verifyWith(
+    def back as json.Value init verify(
         "HS256",
         $tok,
         secret(),
@@ -305,7 +305,7 @@ func testVerifyWithWrongIssuerRejected() {
 }
 func verifyBadIss() {
     def tok as string init sign("HS256", claimsWithIss(), secret());
-    verifyWith(
+    verify(
         "HS256",
         $tok,
         secret(),
@@ -317,7 +317,7 @@ func testVerifyWithWrongAudienceRejected() {
 }
 func verifyBadAud() {
     def tok as string init sign("HS256", claimsWithIss(), secret());
-    verifyWith(
+    verify(
         "HS256",
         $tok,
         secret(),
@@ -530,16 +530,12 @@ func testVerifyWithRequireExpRejectsTokenWithoutExp() {
 }
 func verifyNoExpRequired() {
     def tok as string init sign("HS256", json.set(json.map(), "/sub", "1"), secret());
-    return verifyWith(
-        "HS256",
-        $tok,
-        secret(),
-        Policy{iss: "", aud: "", requireExp: true, leeway: 0});
+    return verify("HS256", $tok, secret(), Policy{iss: "", aud: "", requireExp: true, leeway: 0});
 }
 func testVerifyWithRequireExpAcceptsTokenWithExp() {
     def claims as json.Value init json.set(json.map(), "/exp", time.unix(time.now()) + 600);
     def tok as string init sign("HS256", $claims, secret());
-    def back as json.Value init verifyWith(
+    def back as json.Value init verify(
         "HS256",
         $tok,
         secret(),
@@ -548,7 +544,7 @@ func testVerifyWithRequireExpAcceptsTokenWithExp() {
 }
 func testVerifyWithoutRequireExpStillAcceptsNoExp() {
     def tok as string init sign("HS256", json.set(json.map(), "/sub", "1"), secret());
-    def back as json.Value init verifyWith(
+    def back as json.Value init verify(
         "HS256",
         $tok,
         secret(),
@@ -556,7 +552,7 @@ func testVerifyWithoutRequireExpStillAcceptsNoExp() {
     testing.assertFalse(json.has($back, "/exp"));
 }
 
-# ---- verifyWithKeysWith / verifyJwksWith: key sets with a claim policy ----
+# ---- verifyWithKeys / verifyJwks: key sets with a claim policy ----
 
 func strictPolicy() {
     return Policy{iss: "good-iss", aud: "good-aud", requireExp: true, leeway: 0};
@@ -573,7 +569,7 @@ func claimsFor(aud as string, withExp as bool) {
 
 func testVerifyWithKeysWithAcceptsMatchingToken() {
     def tok as string init signWithKid("HS256", claimsFor("good-aud", true), secret(), "k2");
-    def back as json.Value init verifyWithKeysWith("HS256", $tok, keyRing(), strictPolicy());
+    def back as json.Value init verifyWithKeys("HS256", $tok, keyRing(), strictPolicy());
     testing.assertEqual(json.asString($back, "/sub"), "ci");
 }
 func testVerifyWithKeysWithRejectsMissingExp() {
@@ -581,14 +577,14 @@ func testVerifyWithKeysWithRejectsMissingExp() {
 }
 func keysNoExp() {
     def tok as string init signWithKid("HS256", claimsFor("good-aud", false), secret(), "k2");
-    verifyWithKeysWith("HS256", $tok, keyRing(), strictPolicy());
+    verifyWithKeys("HS256", $tok, keyRing(), strictPolicy());
 }
 func testVerifyWithKeysWithRejectsForeignAudience() {
     testing.assertThrows("keysForeignAud", "value");
 }
 func keysForeignAud() {
     def tok as string init signWithKid("HS256", claimsFor("other-service", true), secret(), "k2");
-    verifyWithKeysWith("HS256", $tok, keyRing(), strictPolicy());
+    verifyWithKeys("HS256", $tok, keyRing(), strictPolicy());
 }
 # A failure is reported under the verifier's own name.
 func testVerifyWithKeysWithNamesItself() {
@@ -598,17 +594,13 @@ func testVerifyWithKeysWithNamesItself() {
     } catch (e) {
         $msg = $e.message;
     }
-    testing.assertTrue(strings.startsWith($msg, "jwt.verifyWithKeysWith:"));
+    testing.assertTrue(strings.startsWith($msg, "jwt.verifyWithKeys:"));
 }
 
 func testVerifyJwksWithAcceptsMatchingToken() {
     def priv as bytes init crypto.keypair("p256").private;
     def tok as string init signWithKid("ES256", claimsFor("good-aud", true), $priv, "ec1");
-    def back as json.Value init verifyJwksWith(
-        "ES256",
-        $tok,
-        jwksFor($priv, "ec1"),
-        strictPolicy());
+    def back as json.Value init verifyJwks("ES256", $tok, jwksFor($priv, "ec1"), strictPolicy());
     testing.assertEqual(json.asString($back, "/iss"), "good-iss");
 }
 func testVerifyJwksWithRejectsMissingExp() {
@@ -617,7 +609,7 @@ func testVerifyJwksWithRejectsMissingExp() {
 func jwksNoExp() {
     def priv as bytes init crypto.keypair("p256").private;
     def tok as string init signWithKid("ES256", claimsFor("good-aud", false), $priv, "ec1");
-    verifyJwksWith("ES256", $tok, jwksFor($priv, "ec1"), strictPolicy());
+    verifyJwks("ES256", $tok, jwksFor($priv, "ec1"), strictPolicy());
 }
 func testVerifyJwksWithRejectsForeignAudience() {
     testing.assertThrows("jwksForeignAud", "value");
@@ -625,14 +617,49 @@ func testVerifyJwksWithRejectsForeignAudience() {
 func jwksForeignAud() {
     def priv as bytes init crypto.keypair("p256").private;
     def tok as string init signWithKid("ES256", claimsFor("other-service", true), $priv, "ec1");
-    verifyJwksWith("ES256", $tok, jwksFor($priv, "ec1"), strictPolicy());
+    verifyJwks("ES256", $tok, jwksFor($priv, "ec1"), strictPolicy());
 }
+# Policy made without fields is the omitted argument: no claim checks, so a
+# token without exp, iss or aud verifies by every verifier.
+func testEmptyPolicyIsOmitted() {
+    def none as Policy;
+    def c as json.Value init claimsFor("any", false);
+    def tok as string init sign("HS256", $c, secret());
+    testing.assertEqual(verify("HS256", $tok, secret(), $none), verify("HS256", $tok, secret()));
+    def kidTok as string init signWithKid("HS256", $c, secret(), "k2");
+    testing.assertEqual(
+        verifyWithKeys("HS256", $kidTok, keyRing(), $none),
+        verifyWithKeys("HS256", $kidTok, keyRing()));
+    def priv as bytes init crypto.keypair("p256").private;
+    def ecTok as string init signWithKid("ES256", $c, $priv, "ec1");
+    testing.assertEqual(
+        verifyJwks("ES256", $ecTok, jwksFor($priv, "ec1"), $none),
+        verifyJwks("ES256", $ecTok, jwksFor($priv, "ec1")));
+}
+
+# The deprecated xWith names still verify, with the policy applied.
+func testDeprecatedWithNames() {
+    def priv as bytes init crypto.keypair("p256").private;
+    def c as json.Value init claimsFor("good-aud", true);
+    def hs as string init sign("HS256", $c, secret());
+    testing.assertEqual(verifyWith("HS256", $hs, secret(), strictPolicy()), $c);
+    def kidTok as string init signWithKid("HS256", $c, secret(), "k2");
+    testing.assertEqual(verifyWithKeysWith("HS256", $kidTok, keyRing(), strictPolicy()), $c);
+    def ecTok as string init signWithKid("ES256", $c, $priv, "ec1");
+    testing.assertEqual(verifyJwksWith("ES256", $ecTok, jwksFor($priv, "ec1"), strictPolicy()), $c);
+    testing.assertThrows("deprecatedForeignAud", "value");
+}
+func deprecatedForeignAud() {
+    def tok as string init sign("HS256", claimsFor("other-service", true), secret());
+    verifyWith("HS256", $tok, secret(), strictPolicy());
+}
+
 # A non-string iss is a policy mismatch, not a json accessor error.
 func testPolicyNonStringIssuerRejectedCleanly() {
     def msg as string init "";
     try {
         def c as json.Value init json.set(claimsFor("good-aud", true), "/iss", 7);
-        verifyWith("HS256", sign("HS256", $c, secret()), secret(), strictPolicy());
+        verify("HS256", sign("HS256", $c, secret()), secret(), strictPolicy());
     } catch (e) {
         $msg = $e.message;
     }
@@ -740,11 +767,11 @@ func testFractionalTimeClaimsAccepted() {
 func testAudienceArraySkipsNonStrings() {
     def p as Policy init Policy{iss: "", aud: "svc", requireExp: false, leeway: 0};
     def tok as string init sign("HS256", json.decode('{"aud":[1,"svc"]}'), secret());
-    testing.assertEqual(json.typeOf(verifyWith("HS256", $tok, secret(), $p), "/aud"), "list");
+    testing.assertEqual(json.typeOf(verify("HS256", $tok, secret(), $p), "/aud"), "list");
 }
 func audOnlyNumbers() {
     def p as Policy init Policy{iss: "", aud: "svc", requireExp: false, leeway: 0};
-    verifyWith("HS256", sign("HS256", json.decode('{"aud":[1,2]}'), secret()), secret(), $p);
+    verify("HS256", sign("HS256", json.decode('{"aud":[1,2]}'), secret()), secret(), $p);
 }
 func testAudienceArrayOfNumbersIsMismatch() {
     testing.assertThrows("audOnlyNumbers", "value");
@@ -759,18 +786,18 @@ func recentlyExpiredToken() {
 func testPolicyLeewayAcceptsRecentlyExpired() {
     def p as Policy init Policy{iss: "", aud: "", requireExp: true, leeway: 60};
     testing.assertEqual(
-        json.asString(verifyWith("HS256", recentlyExpiredToken(), secret(), $p), "/sub"),
+        json.asString(verify("HS256", recentlyExpiredToken(), secret(), $p), "/sub"),
         "ada");
-    def back as json.Value init verifyWithKeysWith("HS256", recentlyExpiredToken(), keyRing(), $p);
+    def back as json.Value init verifyWithKeys("HS256", recentlyExpiredToken(), keyRing(), $p);
     testing.assertEqual(json.asString($back, "/sub"), "ada");
 }
 func policyNoLeeway() {
     def p as Policy init Policy{iss: "", aud: "", requireExp: true, leeway: 0};
-    verifyWith("HS256", recentlyExpiredToken(), secret(), $p);
+    verify("HS256", recentlyExpiredToken(), secret(), $p);
 }
 func policyNegativeLeeway() {
     def p as Policy init Policy{iss: "", aud: "", requireExp: false, leeway: -1};
-    verifyWith("HS256", sign("HS256", sampleClaims(), secret()), secret(), $p);
+    verify("HS256", sign("HS256", sampleClaims(), secret()), secret(), $p);
 }
 func testPolicyLeewayBounds() {
     testing.assertThrows("policyNoLeeway", "value");
@@ -862,11 +889,7 @@ func testVerifyWithMissingIssRejected() {
 }
 func verifyNoIss() {
     def tok as string init sign("HS256", json.decode('{"sub":"ada"}'), secret());
-    verifyWith(
-        "HS256",
-        $tok,
-        secret(),
-        Policy{iss: "good-iss", aud: "", requireExp: false, leeway: 0});
+    verify("HS256", $tok, secret(), Policy{iss: "good-iss", aud: "", requireExp: false, leeway: 0});
 }
 
 # A JWK without a kid is never selected; a JWKS without keys is rejected.

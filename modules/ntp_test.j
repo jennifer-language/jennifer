@@ -104,7 +104,7 @@ func zeroReceive() {
 # A kiss-of-death and an unsynchronised server (leap indicator 3, or stratum
 # 16) are refused, as is a reply with no receive timestamp; a well-formed reply
 # passes. A reply that does not answer this request never reaches checkReply:
-# queryWith discards it (testStrayDatagramsAreSkipped).
+# query discards it (testStrayDatagramsAreSkipped).
 func testReplyChecks() {
     testing.assertThrows("kissOfDeath", "ntp");
     testing.assertThrows("unsynchronised", "ntp");
@@ -129,7 +129,7 @@ func testServerAddressBracketsIpv6() {
 func testHostWithPortIsRefused() {
     for (def h in ["127.0.0.1:123", "[::1]:123", "[127.0.0.1]", "", "[]", "a]b"]) {
         try {
-            queryWith($h, Options{port: 0, timeoutMs: 50});
+            query($h, Options{port: 0, timeoutMs: 50});
             throw Error{kind: "missed", message: "host " + $h};
         } catch (e) {
             testing.assertEqual($e.kind, "ntp");
@@ -138,7 +138,7 @@ func testHostWithPortIsRefused() {
     }
     for (def p in [-1, 65536]) {
         try {
-            queryWith("127.0.0.1", Options{port: $p, timeoutMs: 50});
+            query("127.0.0.1", Options{port: $p, timeoutMs: 50});
             throw Error{kind: "missed", message: "port {$p}"};
         } catch (e) {
             testing.assertEqual($e.kind, "ntp");
@@ -220,7 +220,7 @@ func testStrayDatagramsAreSkipped() {
         fakeServer($srv, 3);
         return;
     };
-    def r as Result init queryWith("127.0.0.1", Options{port: portOf($srv), timeoutMs: 2000});
+    def r as Result init query("127.0.0.1", Options{port: portOf($srv), timeoutMs: 2000});
     testing.assertTrue(time.unix($r.serverTime) > 0);
     task.wait($t);
     def flood as task of null init spawn {
@@ -228,7 +228,7 @@ func testStrayDatagramsAreSkipped() {
         return;
     };
     try {
-        queryWith("127.0.0.1", Options{port: portOf($srv), timeoutMs: 2000});
+        query("127.0.0.1", Options{port: portOf($srv), timeoutMs: 2000});
         throw Error{kind: "missed", message: "a stray flood"};
     } catch (e) {
         testing.assertEqual($e.kind, "limit");
@@ -238,11 +238,24 @@ func testStrayDatagramsAreSkipped() {
     net.close($srv);
 }
 
+# The deprecated queryWith still queries with its options.
+func testDeprecatedQueryWith() {
+    def srv as net.UDPSocket init net.listenUDP("127.0.0.1:0");
+    def t as task of null init spawn {
+        fakeServer($srv, 0);
+        return;
+    };
+    def r as Result init queryWith("127.0.0.1", Options{port: portOf($srv), timeoutMs: 2000});
+    testing.assertTrue(time.unix($r.serverTime) > 0);
+    task.wait($t);
+    net.close($srv);
+}
+
 # A server that never answers is the generic kind "timeout" (not "ntp").
 func testNoReplyIsTimeout() {
     def silent as net.UDPSocket init net.listenUDP("127.0.0.1:0");
     try {
-        queryWith("127.0.0.1", Options{port: portOf($silent), timeoutMs: 50});
+        query("127.0.0.1", Options{port: portOf($silent), timeoutMs: 50});
         throw Error{kind: "missed", message: "a silent server"};
     } catch (e) {
         testing.assertEqual($e.kind, "timeout");
@@ -253,7 +266,7 @@ func testNoReplyIsTimeout() {
 # A negative timeout throws "ntp" before any packet is sent.
 func testNegativeTimeoutThrows() {
     try {
-        queryWith("127.0.0.1", Options{port: 0, timeoutMs: -1});
+        query("127.0.0.1", Options{port: 0, timeoutMs: -1});
         throw Error{kind: "missed", message: "a negative timeout"};
     } catch (e) {
         testing.assertEqual($e.kind, "ntp");

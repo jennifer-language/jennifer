@@ -653,10 +653,10 @@ func csvTableNodes(d as Directive, opts as Options, depth as int) {
     def headN as int init 0;
     try {
         if (opt($d, "header") != "") {
-            $all = csv.parseDialect(opt($d, "header"), $dia);
+            $all = csv.parse(opt($d, "header"), $dia);
             $headN = len($all);
         }
-        for (def r in csv.parseDialect(strings.join(trimmedContent($d.content), "\n"), $dia)) {
+        for (def r in csv.parse(strings.join(trimmedContent($d.content), "\n"), $dia)) {
             $all[] = $r;
         }
     } catch (e) {

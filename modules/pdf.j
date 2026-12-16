@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 # A hand-rolled PDF writer: its render and PNG-decode functions legitimately run
 # past the L201 statement-count limit. Every other lint check stays active.
@@ -1472,7 +1472,7 @@ func parsePng(name as string, data as bytes) {
     def expected as int init (($width * $channels * $bitDepth + 7) // 8 + 1) * $height;
     def inflated as int init 0;
     try {
-        $inflated = len(compress.unpackWith(
+        $inflated = len(compress.unpack(
             "zlib",
             $idat,
             compress.UnpackOptions{maxBytes: $expected + 1}));

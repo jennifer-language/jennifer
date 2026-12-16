@@ -92,7 +92,7 @@ def imgDoc as string init "# Report\n\nProse before the figure.\n\n" +
     "![a small green rectangle](figure.png)\n\nProse after.\n";
 def opts as doctree.PdfOptions init doctree.pdfDefaults();
 $opts.images["figure.png"] = pdf.loadImage("Figure", encoding.fromText("base64", $pngB64));
-def withPic as bytes init markdown.toPdfWith($imgDoc, $opts);
+def withPic as bytes init markdown.toPdf($imgDoc, $opts);
 def picPath as string init path.join(os.tempDir(), "markdown_image_demo.pdf");
 fs.writeBytes($picPath, $withPic);
 io.printf(

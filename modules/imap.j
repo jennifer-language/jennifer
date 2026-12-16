@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 # pragma-jennifer-capability: net
 
 /**
@@ -906,9 +906,9 @@ func readGreeting(session as Session) {
 func dial(opts as Options) {
     def addr as string init idna.toAscii($opts.host) + ":{$opts.port}";
     if ($opts.security == transport.Security.Tls) {
-        return net.connectWith($addr, net.ConnectOptions{timeoutMs: TIMEOUT_MS, tls: true});
+        return net.connect($addr, net.ConnectOptions{timeoutMs: TIMEOUT_MS, tls: true});
     }
-    return net.connectWith($addr, net.ConnectOptions{timeoutMs: TIMEOUT_MS});
+    return net.connect($addr, net.ConnectOptions{timeoutMs: TIMEOUT_MS});
 }
 
 # --- session (exported) --------------------------------------------

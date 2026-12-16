@@ -1230,11 +1230,24 @@ def const IMPORTED_WSDL as string init '<w:definitions xmlns:w="http://schemas.x
 # does not.
 func wsdlFailure(text as string, imports as map of string to string) {
     try {
-        parseWsdlWith($text, WsdlOptions{imports: $imports, maxDocuments: 0});
+        parseWsdl($text, WsdlOptions{imports: $imports, maxDocuments: 0});
     } catch (e) {
         return $e.kind + ": " + $e.message;
     }
     return "ok";
+}
+
+# WsdlOptions made without fields is the omitted argument; the deprecated
+# parseWsdlWith still reads imports.
+func testParseWsdlOptionsOptional() {
+    def none as WsdlOptions;
+    testing.assertEqual(parseWsdl(CALC_WSDL, $none), parseWsdl(CALC_WSDL));
+    def imports as map of string to string init {
+        "vboxweb.wsdl": IMPORTED_WSDL,
+        "vboxwebService.wsdl": IMPORTING_WSDL
+    };
+    def o as WsdlOptions init WsdlOptions{imports: $imports, maxDocuments: 0};
+    testing.assertEqual(parseWsdlWith(IMPORTING_WSDL, $o), parseWsdl(IMPORTING_WSDL, $o));
 }
 
 func testParseWsdlDocumentLiteral() {
@@ -1330,9 +1343,7 @@ func testParseWsdlWithImports() {
         "vboxweb.wsdl": IMPORTED_WSDL,
         "vboxwebService.wsdl": IMPORTING_WSDL
     };
-    def w as Wsdl init parseWsdlWith(
-        IMPORTING_WSDL,
-        WsdlOptions{imports: $imports, maxDocuments: 0});
+    def w as Wsdl init parseWsdl(IMPORTING_WSDL, WsdlOptions{imports: $imports, maxDocuments: 0});
     testing.assertEqual($w.targetNamespace, "urn:vbox:service");
     def target as WsdlCall init wsdlCall($w, "IWebsessionManager_logon");
     testing.assertEqual($target.address, "http://localhost:18083/");
@@ -1441,7 +1452,7 @@ func testParseWsdlImportCap() {
     def kinds as list of string init [];
     for (def m in [2, -1, MAX_WSDL_DOCUMENTS + 1]) {
         try {
-            parseWsdlWith($imports["d0"], WsdlOptions{imports: $three, maxDocuments: $m});
+            parseWsdl($imports["d0"], WsdlOptions{imports: $three, maxDocuments: $m});
             $kinds[] = "ok";
         } catch (e) {
             $kinds[] = $e.kind;
@@ -1785,7 +1796,7 @@ func testWsdlImportBackToRoot() {
         '<import namespace="urn:u" location="b.wsdl"/><message name="In">');
     def b as string init '<definitions xmlns="' + WSDL_NS + '" targetNamespace="urn:u">' +
         '<import namespace="urn:t" location="root.wsdl"/></definitions>';
-    def w as Wsdl init parseWsdlWith(
+    def w as Wsdl init parseWsdl(
         $root,
         WsdlOptions{imports: {"b.wsdl": $b, "root.wsdl": $root}, maxDocuments: 0});
     testing.assertEqual(len($w.ports), 1);

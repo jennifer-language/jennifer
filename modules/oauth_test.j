@@ -1089,7 +1089,7 @@ func serveTls(srv as httpd.Server, count as int) {
 }
 
 func testTlsOptionsReachTheTokenEndpoint() {
-    def srv as httpd.Server init httpd.listenWith(
+    def srv as httpd.Server init httpd.listen(
         "127.0.0.1:0",
         httpd.Options{
             certPem: encoding.encode("utf-8", TEST_LEAF),
@@ -1097,7 +1097,7 @@ func testTlsOptionsReachTheTokenEndpoint() {
         });
     defer httpd.shutdown($srv);
     def server as task of null init spawn {
-        return serveTls($srv, 3);
+        return serveTls($srv, 4);
     };
     def c as Config init Config{
         tokenUrl: "https://" + httpd.address($srv) + "/token",
@@ -1122,7 +1122,7 @@ func testTlsOptionsReachTheTokenEndpoint() {
     $c.tlsOptions = net.TLSOptions{skipVerify: false, caCert: encoding.encode("utf-8", TEST_CA)};
     testing.assertEqual(clientCredentials($c).accessToken, "tok");
     # discovery fetches with the options and hands them on in the Config
-    def found as Config init discoverTls(
+    def found as Config init discover(
         "https://" + httpd.address($srv),
         "id",
         "s",
@@ -1130,6 +1130,14 @@ func testTlsOptionsReachTheTokenEndpoint() {
         $c.tlsOptions);
     testing.assertEqual(len($found.tlsOptions.caCert), len(TEST_CA));
     testing.assertEqual(clientCredentials($found).accessToken, "tok");
+    # the deprecated name still fetches with the options
+    def old as Config init discoverTls(
+        "https://" + httpd.address($srv),
+        "id",
+        "s",
+        "openid",
+        $c.tlsOptions);
+    testing.assertEqual($old, $found);
     task.wait($server);
 }
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 # pragma-jennifer-capability: net
 
 /**
@@ -81,7 +81,7 @@ export def struct Client {
 };
 
 /**
- * Settings for `clientWith`. The zero value is what `client` uses.
+ * Settings for `client`. The zero value is what it uses without them.
  * @field port {int} the agent's UDP port (0 = 161; 1 to 65535)
  * @field version1 {bool} speak SNMP v1 (false: v2c, the default)
  * @field timeoutMs {int} the per-attempt receive timeout in milliseconds (0 = the 2000 default;
@@ -92,7 +92,7 @@ export def struct Client {
  *   unlimited); one more throws "limit"
  * @example
  * import "snmp.j" as snmp;
- * def c as snmp.Client init snmp.clientWith("192.0.2.10", "public",
+ * def c as snmp.Client init snmp.client("192.0.2.10", "public",
  *     snmp.Options{port: 1161, version1: true, timeoutMs: 500, attempts: 3, maxWalkRows: 1000});
  */
 export def struct Options {
@@ -249,22 +249,9 @@ func agentError(status as int, index as int) {
 
 # --- clients + varbind builders (exported) ---
 
-/**
- * Construct a client for an agent, using UDP port 161, SNMP v2c, a 2s timeout,
- * and one retry: `clientWith` with the zero `Options`.
- * @param host {string} the agent host name or IP address (e.g. "192.0.2.10", "::1")
- * @param community {string} the community string
- * @return {Client} the configured client
- * @throws {SnmpError} kind "snmp" for a host that carries a port
- */
-export func client(host as string, community as string) as Client {
-    def o as Options;
-    return clientWith($host, $community, $o);
-}
-
 # optionFail throws the error for an Options field out of range.
 func optionFail(field as string, value as int, meaning as string) {
-    fail("snmp.clientWith: Options.{$field} must be {$meaning}, got {$value}");
+    fail("snmp.client: Options.{$field} must be {$meaning}, got {$value}");
 }
 
 # agentAddress joins host and port into the address net.sendTo takes, with an
@@ -286,7 +273,7 @@ func agentAddress(host as string, port as int) as string {
     }
     if ($inner == "" or strings.contains($inner, "[") or strings.contains($inner, "]") or
         ($bracketed and $colons < 2) or $colons == 1) {
-        fail("snmp.clientWith: host \"" + $host + "\" is not a host name or IP address" +
+        fail("snmp.client: host \"" + $host + "\" is not a host name or IP address" +
             " (a port goes in Options.port)");
     }
     if ($colons >= 2) {
@@ -296,16 +283,18 @@ func agentAddress(host as string, port as int) as string {
 }
 
 /**
- * Construct a client for an agent with `Options` (port, version, timing, walk cap).
+ * Construct a client for an agent: by default UDP port 161, SNMP v2c, a 2s
+ * timeout and one retry; `Options` sets the port, version, timing and walk
+ * cap.
  * @param host {string} the agent host name or IP address, without a port (an
- *   IPv6 literal bare or in brackets)
+ *   IPv6 literal bare or in brackets; e.g. "192.0.2.10", "::1")
  * @param community {string} the community string
- * @param o {Options} the port, version, timing and walk cap (the zero value: what `client` uses)
+ * @param o? {Options} the port, version, timing and walk cap; left out, the defaults
  * @return {Client} the configured client
  * @throws {SnmpError} kind "snmp" for a negative field, a `port` above 65535
  *   or a host that carries a port
  */
-export func clientWith(host as string, community as string, o as Options) as Client {
+export func client(host as string, community as string, o? as Options) as Client {
     def address as string init agentAddress($host, $o.port);
     if ($o.timeoutMs < 0) {
         optionFail("timeoutMs", $o.timeoutMs, ">= 0 (0 = the 2000 default, math.MAX_INT = none)");
@@ -343,6 +332,19 @@ export func clientWith(host as string, community as string, o as Options) as Cli
         $c.maxWalkRows = MAX_WALK;
     }
     return $c;
+}
+
+/**
+ * Construct a client for an agent with `Options`.
+ * @param host {string} the agent host name or IP address, without a port
+ * @param community {string} the community string
+ * @param o {Options} the port, version, timing and walk cap
+ * @return {Client} the configured client
+ * @throws {SnmpError} kind "snmp" as `client`
+ * @deprecated use `snmp.client`; removed in 0.32.0
+ */
+export func clientWith(host as string, community as string, o as Options) as Client {
+    return client($host, $community, $o);
 }
 
 /**
@@ -444,7 +446,7 @@ export func walk(c as Client, rootOid as string) as list of Varbind {
     def results as list of Varbind;
     def current as string init $rootOid;
     # A Client literal written before maxWalkRows existed leaves it 0, which
-    # clientWith also reads as the default.
+    # client also reads as the default.
     def maxRows as int init $c.maxWalkRows;
     if ($maxRows <= 0) {
         $maxRows = MAX_WALK;

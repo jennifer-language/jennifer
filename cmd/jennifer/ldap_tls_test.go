@@ -109,7 +109,7 @@ func ldapServeFake(ln net.Listener, cfg *tls.Config, starttls bool) {
 	}
 }
 
-// TestLdapPrivateCA proves connectWith and startTlsWith hand their TLS options
+// TestLdapPrivateCA proves connect and startTls hand their TLS options
 // to a real handshake: against a server whose certificate a private CA signed,
 // LDAPS and StartTLS refuse by default (system roots) and with an unrelated CA,
 // and bind over TLS once `caCert` names the server's CA.
@@ -160,7 +160,7 @@ def none as net.TLSOptions;
 # "net" here is the certificate check.
 func refused(address as string, security as transport.Security, tls as net.TLSOptions) {
     try {
-        def c as ldap.Conn init ldap.connectWith($address, $security, $tls);
+        def c as ldap.Conn init ldap.connect($address, $security, $tls);
         ldap.close($c);
     } catch (e) {
         return $e.kind;
@@ -179,16 +179,16 @@ func testPrivateCA() {
     # LDAPS
     testing.assertEqual(refused($ldaps, transport.Security.Tls, $none), "net");
     testing.assertEqual(refused($ldaps, transport.Security.Tls, $other), "net");
-    testing.assertEqual(binds(ldap.connectWith($ldaps, transport.Security.Tls, $ca)), 0);
-    # StartTLS through connectWith
+    testing.assertEqual(binds(ldap.connect($ldaps, transport.Security.Tls, $ca)), 0);
+    # StartTLS through connect
     testing.assertEqual(refused($plain, transport.Security.Starttls, $none), "net");
     testing.assertEqual(refused($plain, transport.Security.Starttls, $other), "net");
-    def s as ldap.Conn init ldap.connectWith($plain, transport.Security.Starttls, $ca);
+    def s as ldap.Conn init ldap.connect($plain, transport.Security.Starttls, $ca);
     testing.assertEqual($s.security, transport.Security.Starttls);
     testing.assertEqual(binds($s), 0);
     # StartTLS on an open plaintext Conn
     def p as ldap.Conn init ldap.connect($plain, transport.Security.None);
-    testing.assertEqual(binds(ldap.startTlsWith($p, $ca)), 0);
+    testing.assertEqual(binds(ldap.startTls($p, $ca)), 0);
 }
 `, ldapMod, transportMod, ldaps.Addr().String(), plain.Addr().String(), string(caPEM), string(otherPEM))
 	progPath := filepath.Join(t.TempDir(), "prog.j")

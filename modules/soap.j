@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 /**
  * SOAP 1.1 and 1.2 over HTTP: a client that calls an operation and returns its
@@ -1512,11 +1512,11 @@ def const HTTP_TRANSPORTS as list of string init [
     "http://www.w3.org/2003/05/soap/bindings/HTTP/"
 ];
 
-/** How many documents one `parseWsdlWith` reads: the WSDL and its imports. */
+/** How many documents one `parseWsdl` reads: the WSDL and its imports. */
 export def const MAX_WSDL_DOCUMENTS as int init 32;
 
 /**
- * What `parseWsdlWith` reads besides the WSDL. The zero value reads no import
+ * What `parseWsdl` reads besides the WSDL. The zero value reads no import
  * and keeps the default document cap.
  * @field imports {map of string to string} `wsdl:import` location to that document's text, read by
  *   the caller
@@ -2275,19 +2275,6 @@ func assemble(docs as list of WsdlDoc) {
 }
 
 /**
- * Read a WSDL 1.1 description that imports no other WSDL document.
- *
- * @param text {string} the WSDL document
- * @return {Wsdl} its SOAP ports and bindings
- * @throws {SoapError} kind `"soap"` as `parseWsdlWith`, and for any `wsdl:import`
- * @throws {Error} kind `"limit"` for a document past `xml`'s decoding caps
- */
-export func parseWsdl(text as string) as Wsdl {
-    def o as WsdlOptions;
-    return parseWsdlWith($text, $o);
-}
-
-/**
  * Read a WSDL 1.1 description and the WSDL documents it imports. Nothing is
  * fetched: `o.imports` maps each `wsdl:import` `location` to that document's
  * text, read by the caller. An import of an import is looked up in the same
@@ -2295,8 +2282,11 @@ export func parseWsdl(text as string) as Wsdl {
  * to the importing document is no error. XML Schema imports (`xs:import`) are not
  * followed: the parts name their elements and types, not their contents.
  *
+ * Without `o`, no document is imported: any `wsdl:import` throws.
+ *
  * @param text {string} the WSDL document
- * @param o {WsdlOptions} the imported documents and the document cap
+ * @param o? {WsdlOptions} the imported documents and the document cap; left out, none and
+ *   `MAX_WSDL_DOCUMENTS`
  * @return {Wsdl} the SOAP ports and bindings of all the documents
  * @throws {SoapError} kind `"soap"` on malformed XML, a DOCTYPE, a root that is
  *   not WSDL 1.1 `definitions` (WSDL 2.0 is refused by name), a missing or
@@ -2307,10 +2297,10 @@ export func parseWsdl(text as string) as Wsdl {
  * @throws {Error} kind `"limit"` past `maxDocuments` documents or `xml`'s
  *   decoding caps
  */
-export func parseWsdlWith(text as string, o as WsdlOptions) as Wsdl {
+export func parseWsdl(text as string, o? as WsdlOptions) as Wsdl {
     def maxDocs as int init $o.maxDocuments;
     if ($maxDocs < 0 or $maxDocs > MAX_WSDL_DOCUMENTS) {
-        fail("parseWsdlWith: maxDocuments must be 0 to " + convert.toString(MAX_WSDL_DOCUMENTS) +
+        fail("parseWsdl: maxDocuments must be 0 to " + convert.toString(MAX_WSDL_DOCUMENTS) +
             " (0 = " + convert.toString(MAX_WSDL_DOCUMENTS) + "), got " +
             convert.toString($maxDocs));
     }
@@ -2351,6 +2341,20 @@ export func parseWsdlWith(text as string, o as WsdlOptions) as Wsdl {
         $i = $i + 1;
     }
     return assemble($docs);
+}
+
+/**
+ * Read a WSDL 1.1 description and the WSDL documents it imports.
+ *
+ * @param text {string} the WSDL document
+ * @param o {WsdlOptions} the imported documents and the document cap
+ * @return {Wsdl} the SOAP ports and bindings of all the documents
+ * @throws {SoapError} kind `"soap"` as `parseWsdl`
+ * @throws {Error} kind `"limit"` as `parseWsdl`
+ * @deprecated use `soap.parseWsdl`; removed in 0.32.0
+ */
+export func parseWsdlWith(text as string, o as WsdlOptions) as Wsdl {
+    return parseWsdl($text, $o);
 }
 
 /**

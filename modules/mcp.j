@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 # pragma-jennifer-capability: exec
 
 /**
@@ -1414,7 +1414,7 @@ func stdioCall(argv as list of string, method as string, params as json.Value, t
     }
     def p as os.Process;
     try {
-        $p = os.spawnWith($cmd, os.SpawnOptions{stdout: $outPath, stderr: "discard"});
+        $p = os.spawn($cmd, os.SpawnOptions{stdout: $outPath, stderr: "discard"});
     } catch (e) {
         if ($e.kind == "cancelled" or $e.kind == "limit") {
             throw $e;

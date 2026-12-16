@@ -33,7 +33,7 @@ func wireWithin(payload as bytes, timeoutMs as int) as ReadValue {
     def server as task of null init spawn {
         serveBytes($listener, $payload);
     };
-    def conn as net.Conn init net.connectWith(
+    def conn as net.Conn init net.connect(
         net.address($listener),
         net.ConnectOptions{timeoutMs: 2000});
     def rv as ReadValue;
@@ -279,7 +279,7 @@ func testReadOneValueLargeArrayFast() {
         net.writeBytes($srv, encoding.encode("utf-8", strings.join($parts, "")));
         net.close($srv);
     };
-    def conn as net.Conn init net.connectWith($addr, net.ConnectOptions{timeoutMs: 2000});
+    def conn as net.Conn init net.connect($addr, net.ConnectOptions{timeoutMs: 2000});
     def rv as ReadValue init readOneValue($conn, emptyBytes(), 2000);
     testing.assertEqual($rv.reply.kind, "array");
     testing.assertEqual(len($rv.reply.items), $n);
@@ -360,7 +360,7 @@ func testZeroTimeoutClearsAnEarlierDeadline() {
         serveSlowly($listener, ["+OK\r\n", ":7\r\n", "$3\r\nabc\r\n"]);
     };
     def s as Session init newSession(
-        net.connectWith(net.address($listener), net.ConnectOptions{timeoutMs: 2000}),
+        net.connect(net.address($listener), net.ConnectOptions{timeoutMs: 2000}),
         1000);
     testing.assertEqual(command($s, ["PING"]).str, "OK"); # arms a 1 s deadline
     time.sleep(time.fromMilliseconds(800)); # with the 300 ms reply, it has passed
@@ -399,7 +399,7 @@ func testReadOneValueLargeBulk() {
     def server as task of null init spawn {
         serveBytes($listener, $wire);
     };
-    def conn as net.Conn init net.connectWith(
+    def conn as net.Conn init net.connect(
         net.address($listener),
         net.ConnectOptions{timeoutMs: 2000});
     def rv as ReadValue init readOneValue($conn, emptyBytes(), 5000);
@@ -421,7 +421,7 @@ func testOversizedBulkFailsAtItsHeader() {
     def server as task of null init spawn {
         serveBytes($listener, b("*2\r\n$1\r\na\r\n$70000000\r\nabc"));
     };
-    def conn as net.Conn init net.connectWith(
+    def conn as net.Conn init net.connect(
         net.address($listener),
         net.ConnectOptions{timeoutMs: 2000});
     try {
@@ -484,7 +484,7 @@ func testSubscribeWaitsForConfirmation() {
         serveSubscribe($listener, $answered);
     };
     def s as Session init newSession(
-        net.connectWith(net.address($listener), net.ConnectOptions{timeoutMs: 2000}),
+        net.connect(net.address($listener), net.ConnectOptions{timeoutMs: 2000}),
         5000);
     subscribe($s, ["news"]);
     testing.assertEqual(channel.size($answered), 1);
@@ -512,7 +512,7 @@ func testSubscribeErrorReplyThrows() {
         net.close($srv);
     };
     def s as Session init newSession(
-        net.connectWith(net.address($listener), net.ConnectOptions{timeoutMs: 2000}),
+        net.connect(net.address($listener), net.ConnectOptions{timeoutMs: 2000}),
         5000);
     try {
         subscribe($s, []);
@@ -560,7 +560,7 @@ func testSubscribeWhileAnotherTaskReceives() {
         net.close($srv);
     };
     def s as Session init newSession(
-        net.connectWith(net.address($listener), net.ConnectOptions{timeoutMs: 2000}),
+        net.connect(net.address($listener), net.ConnectOptions{timeoutMs: 2000}),
         5000);
     def receiver as task of string init spawn {
         def m as Message init receiveMessage($s);
@@ -622,7 +622,7 @@ func serveLate(
 # scripted opens a session to a serveEach or serveLate server.
 func scripted(listener as net.Listener, timeoutMs as int) as Session {
     return newSession(
-        net.connectWith(net.address($listener), net.ConnectOptions{timeoutMs: 2000}),
+        net.connect(net.address($listener), net.ConnectOptions{timeoutMs: 2000}),
         $timeoutMs);
 }
 

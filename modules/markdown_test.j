@@ -384,15 +384,13 @@ func testHtmlRawBlock() {
 func testHtmlRawBlockOptIn() {
     # A trusted caller opts back in to verbatim passthrough.
     testing.assertEqual(
-        toHtmlWith("<div class=\"x\">\nraw\n</div>", HtmlOptions{allowRawHtml: true}),
+        toHtml("<div class=\"x\">\nraw\n</div>", HtmlOptions{allowRawHtml: true}),
         "<div class=\"x\">\nraw\n</div>");
     testing.assertEqual(
-        toHtmlWith("<script>ok()</script>", HtmlOptions{allowRawHtml: true}),
+        toHtml("<script>ok()</script>", HtmlOptions{allowRawHtml: true}),
         "<script>ok()</script>");
     # allowRawHtml false is identical to the default toHtml (escaped).
-    testing.assertEqual(
-        toHtmlWith("<b>x</b>", HtmlOptions{allowRawHtml: false}),
-        toHtml("<b>x</b>"));
+    testing.assertEqual(toHtml("<b>x</b>", HtmlOptions{allowRawHtml: false}), toHtml("<b>x</b>"));
 }
 func testHtmlIndentedCode() {
     testing.assertEqual(
@@ -886,7 +884,7 @@ func testAdmonitionAnsi() {
 func testAdmonitionPdfRenders() {
     def o as doctree.PdfOptions init doctree.pdfDefaults();
     $o.quoteFill = doctree.gray(94);
-    def out as bytes init toPdfWith("> [!NOTE]\n> body\n", $o);
+    def out as bytes init toPdf("> [!NOTE]\n> body\n", $o);
     testing.assertTrue(binary.startsWith($out, pdfMarker()));
 }
 
@@ -992,7 +990,7 @@ func testUnencodableSkipOption() {
     def o as doctree.PdfOptions init doctree.pdfDefaults();
     $o.unencodable = "";
     def md as string init "text " + mdArrow() + " end\n";
-    def out as bytes init toPdfWith($md, $o);
+    def out as bytes init toPdf($md, $o);
     testing.assertTrue(binary.startsWith($out, pdfMarker()));
 }
 func testPageBreakNodeAddsPage() {
@@ -1020,7 +1018,7 @@ func testCodeFillEnlargesOutput() {
     def o as doctree.PdfOptions init doctree.pdfDefaults();
     $o.codeFill = doctree.gray(240);
     $o.codeBorder = doctree.gray(150);
-    def filled as bytes init toPdfWith("```\ncode line\n```\n", $o);
+    def filled as bytes init toPdf("```\ncode line\n```\n", $o);
     def plain as bytes init toPdf("```\ncode line\n```\n");
     testing.assertTrue(binary.startsWith($filled, pdfMarker()));
     testing.assertTrue(len($filled) > len($plain));
@@ -1031,7 +1029,7 @@ func testQuoteFillAndRule() {
     def o as doctree.PdfOptions init doctree.pdfDefaults();
     $o.quoteFill = doctree.gray(240);
     $o.quoteRule = doctree.gray(120);
-    def filled as bytes init toPdfWith($md, $o);
+    def filled as bytes init toPdf($md, $o);
     def plain as bytes init toPdf($md);
     testing.assertTrue(binary.startsWith($filled, pdfMarker()));
     testing.assertTrue(len($filled) > len($plain));
@@ -1041,7 +1039,7 @@ func testPdfCreatorProducerMetadata() {
     def o as doctree.PdfOptions init doctree.pdfDefaults();
     $o.creator = "Grimoire";
     $o.producer = "Grimoire 1.0";
-    def out as bytes init toPdfWith("# Hi\n", $o);
+    def out as bytes init toPdf("# Hi\n", $o);
     testing.assertTrue(pdfContains($out, "/Creator (Grimoire)"));
     testing.assertTrue(pdfContains($out, "/Producer (Grimoire 1.0)"));
 }
@@ -1069,9 +1067,35 @@ func testRenderWithA4Options() {
     def o as doctree.PdfOptions init doctree.pdfDefaults();
     $o.pageWidth = 595;
     $o.pageHeight = 842;
-    def out as bytes init toPdfWith("# A4\n\nbody text\n", $o);
+    def out as bytes init toPdf("# A4\n\nbody text\n", $o);
     testing.assertTrue(binary.startsWith($out, pdfMarker()));
 }
+# Options made without fields are the omitted argument: doctree.PdfOptions
+# declares pdfDefaults() as its field defaults.
+func testEmptyOptionsAreOmitted() {
+    def src as string init "# T\n\n$x$ and <b>raw</b>\n";
+    def po as ParseOptions;
+    testing.assertEqual(parse($src, $po), parse($src));
+    def ho as HtmlOptions;
+    testing.assertEqual(toHtml($src, $ho), toHtml($src));
+    def pdfo as doctree.PdfOptions;
+    testing.assertEqual($pdfo, doctree.pdfDefaults());
+    testing.assertEqual(toPdf($src, $pdfo), toPdf($src));
+}
+
+# The deprecated xWith names still call the merged functions.
+func testDeprecatedWithNames() {
+    def src as string init "$x$ and <b>raw</b>\n";
+    def po as ParseOptions init ParseOptions{math: true, frontMatter: false};
+    testing.assertEqual(parseWith($src, $po), parse($src, $po));
+    def ho as HtmlOptions init HtmlOptions{allowRawHtml: true};
+    testing.assertEqual(toHtmlWith($src, $ho), toHtml($src, $ho));
+    testing.assertContains(toHtml($src, $ho), "<b>raw</b>");
+    def pdfo as doctree.PdfOptions;
+    $pdfo.pageWidth = 595;
+    testing.assertEqual(toPdfWith($src, $pdfo), toPdf($src, $pdfo));
+}
+
 # A long document overflows onto more pages, so it renders more bytes than a short
 # one (a proxy for pagination without decoding the PDF).
 func testLongDocumentPaginates() {
@@ -1092,7 +1116,7 @@ func testHeadingAndTableFillRender() {
         doctree.headingStyle(doctree.gray(205)),
         doctree.headingStyle(doctree.gray(225))
     ];
-    def out as bytes init toPdfWith("# H1\n\n## H2\n\n| A | B |\n|--|--|\n| 1 | 2 |\n", $o);
+    def out as bytes init toPdf("# H1\n\n## H2\n\n| A | B |\n|--|--|\n| 1 | 2 |\n", $o);
     testing.assertTrue(binary.startsWith($out, pdfMarker()));
 }
 
@@ -1104,14 +1128,14 @@ func testPdfMetadata() {
     def o as doctree.PdfOptions init doctree.pdfDefaults();
     $o.title = "My Report";
     $o.author = "Ada";
-    def out as bytes init toPdfWith("# H\n\ntext\n", $o);
+    def out as bytes init toPdf("# H\n\ntext\n", $o);
     testing.assertTrue(pdfHas($out, "/Title (My Report)"));
     testing.assertTrue(pdfHas($out, "/Author (Ada)"));
 }
 func testPdfBookmarks() {
     def o as doctree.PdfOptions init doctree.pdfDefaults();
     $o.bookmarkLevel = 2;
-    def out as bytes init toPdfWith("# Intro\n\ntext\n\n## Sub\n\ntext\n", $o);
+    def out as bytes init toPdf("# Intro\n\ntext\n\n## Sub\n\ntext\n", $o);
     testing.assertTrue(pdfHas($out, "/Type /Outlines"));
     testing.assertTrue(pdfHas($out, "/PageMode /UseOutlines"));
     testing.assertTrue(pdfHas($out, "/Title (Intro)"));
@@ -1124,7 +1148,7 @@ func testPdfBookmarks() {
 func testPdfBookmarksKeepWhatThePageCannotDraw() {
     def o as doctree.PdfOptions init doctree.pdfDefaults();
     $o.bookmarkLevel = 1;
-    def out as bytes init toPdfWith("# \u0413\u043b\u0430\u0432\u0430\n\ntext\n", $o);
+    def out as bytes init toPdf("# \u0413\u043b\u0430\u0432\u0430\n\ntext\n", $o);
     testing.assertTrue(pdfHas($out, "/Title <feff0413043b043004320430>"));
 }
 # The umlaut is inside WinAnsi, so the page draws it - and the bookmark, being
@@ -1133,7 +1157,7 @@ func testPdfBookmarksKeepWhatThePageCannotDraw() {
 func testPdfBookmarksAreNotRawUtfEight() {
     def o as doctree.PdfOptions init doctree.pdfDefaults();
     $o.bookmarkLevel = 1;
-    def out as bytes init toPdfWith("# \u00dcbersicht\n\ntext\n", $o);
+    def out as bytes init toPdf("# \u00dcbersicht\n\ntext\n", $o);
     testing.assertTrue(pdfHas($out, "/Title <feff00dc00620065007200730069006300680074>"));
     testing.assertFalse(pdfHas($out, "/Title (\u00dcbersicht)"));
 }
@@ -1144,7 +1168,7 @@ func testPdfBookmarkLevelDefaultsToNone() {
 func testPdfBookmarkLevelExcludesDeeper() {
     def o as doctree.PdfOptions init doctree.pdfDefaults();
     $o.bookmarkLevel = 1;
-    def out as bytes init toPdfWith("# Top\n\ntext\n\n## Deep\n\ntext\n", $o);
+    def out as bytes init toPdf("# Top\n\ntext\n\n## Deep\n\ntext\n", $o);
     testing.assertTrue(pdfHas($out, "/Title (Top)"));
     testing.assertFalse(pdfHas($out, "/Title (Deep)"));
 }
@@ -1171,7 +1195,7 @@ func mdStripBytes(img as pdf.Image) {
 func testPdfImageEmbeddedWhenSupplied() {
     def o as doctree.PdfOptions init doctree.pdfDefaults();
     $o.images["shot.png"] = pdf.loadImage("Shot", mdImgFixture());
-    def withImg as bytes init toPdfWith("# T\n\n![a green box](shot.png)\n", $o);
+    def withImg as bytes init toPdf("# T\n\n![a green box](shot.png)\n", $o);
     def fallback as bytes init toPdf("# T\n\n![a green box](shot.png)\n");
     testing.assertTrue(binary.startsWith($withImg, pdfMarker()));
     # Embedded as an image XObject, referenced from a page's resources.
@@ -1193,7 +1217,7 @@ func dupImageNames() {
     def o as doctree.PdfOptions init doctree.pdfDefaults();
     $o.images["a.png"] = pdf.loadImage("Same", mdImgFixture());
     $o.images["b.png"] = pdf.loadImage("Same", mdImgFixture());
-    return toPdfWith("![x](a.png)\n\n![y](b.png)\n", $o);
+    return toPdf("![x](a.png)\n\n![y](b.png)\n", $o);
 }
 func testPdfImageDuplicateNameThrows() {
     testing.assertThrows("dupImageNames", "doctree");
@@ -1499,9 +1523,9 @@ func testInlineHtmlIsEscapedUnlessAllowed() {
     testing.assertEqual(toHtml($src), "<p>a &lt;span class=\"x\"&gt;<em>b</em>&lt;/span&gt; c</p>");
     def o as HtmlOptions;
     $o.allowRawHtml = true;
-    testing.assertEqual(toHtmlWith($src, $o), "<p>a <span class=\"x\"><em>b</em></span> c</p>");
+    testing.assertEqual(toHtml($src, $o), "<p>a <span class=\"x\"><em>b</em></span> c</p>");
     # Markup inside a tag is not parsed.
-    testing.assertEqual(toHtmlWith("x <a title=\"*y*\"> z\n", $o), "<p>x <a title=\"*y*\"> z</p>");
+    testing.assertEqual(toHtml("x <a title=\"*y*\"> z\n", $o), "<p>x <a title=\"*y*\"> z</p>");
 }
 
 func testEntitiesHtml4AndNumeric() {
@@ -1574,7 +1598,7 @@ func testPdfStandard14Golden() {
     $o.tableHeaderFill = doctree.gray(232);
     $o.headingStyles = [doctree.headingStyle(doctree.gray(205))];
     $o.images["p.png"] = pdf.loadImage("Pic", encoding.fromText("base64", MDIMGPNG));
-    def out as bytes init toPdfWith($md, $o);
+    def out as bytes init toPdf($md, $o);
     testing.assertEqual(
         encoding.toText("hex", hash.compute("sha256", pdfCanonical($out))),
         "8c7f6b032c17631c520483e3cb7bc67c2c762c5bde45dbb1a9854432ae3a3b4d");
@@ -2081,7 +2105,7 @@ func mathOn() as ParseOptions {
 # mathKinds lists each inline node of a one-paragraph document as kind:text.
 func mathKinds(src as string) as list of string {
     def out as list of string init [];
-    for (def c in parseWith($src, mathOn()).children[0].children) {
+    for (def c in parse($src, mathOn()).children[0].children) {
         $out[] = $c.kind + ":" + doctree.text($c);
     }
     return $out;
@@ -2113,7 +2137,7 @@ func testInlineMathRules() {
 # Block: `$$` opens a fence that a `$$` line closes; text after the opener is
 # the first line, and `$$x$$` alone is one line.
 func testDisplayMath() {
-    def doc as doctree.Node init parseWith(
+    def doc as doctree.Node init parse(
         "$$\n\\frac\{1\}\{2\}\n  x\n$$\n\n  $$ a\nb\n$$\n\n$$c$$\n",
         mathOn());
     testing.assertEqual(len($doc.children), 3);
@@ -2122,10 +2146,10 @@ func testDisplayMath() {
     testing.assertEqual($doc.children[1].text, "a\nb");
     testing.assertEqual($doc.children[2].text, "c");
     testing.assertEqual(
-        doctree.render("html", parseWith("Text\n$$\nx<y\n$$\n", mathOn())),
+        doctree.render("html", parse("Text\n$$\nx<y\n$$\n", mathOn())),
         "<p>Text</p><div class=\"math\">\\[x&lt;y\\]</div>");
     # Unclosed, it runs to the end of its container, as a code fence does.
-    def open as doctree.Node init parseWith("> $$\n> x\n\nafter\n", mathOn());
+    def open as doctree.Node init parse("> $$\n> x\n\nafter\n", mathOn());
     testing.assertEqual($open.children[0].children[0].kind, "math");
     testing.assertEqual($open.children[1].kind, "paragraph");
 }
@@ -2276,7 +2300,7 @@ func testTabsStayInCodeAndHtml() {
         toHtml("> -\t\tfoo\n"),
         "<blockquote><ul><li><pre><code>foo</code></pre></li></ul></blockquote>");
     testing.assertEqual(
-        parseWith("$$\n\tx\n$$\n", ParseOptions{math: true, frontMatter: false}).children[0].text,
+        parse("$$\n\tx\n$$\n", ParseOptions{math: true, frontMatter: false}).children[0].text,
         "\tx");
 }
 
@@ -2331,7 +2355,7 @@ func fmOn() as ParseOptions {
 }
 
 func fmParse(src as string) {
-    parseWith($src, fmOn());
+    parse($src, fmOn());
 }
 
 # With frontMatter, an opening YAML block fills the root's meta and its lines
@@ -2340,7 +2364,7 @@ func testFrontMatterOption() {
     def src as string init "---\ntitle: Notes\nsubtitle: On things\nauthors:\n  - name: Ada\n" +
         "  - Bob\ndate: 2026-12-09\nlanguage: de\nkeywords: a, b\nversion: 2\n" +
         "draft: true\nnested: [1, 2]\n---\n# Head\n";
-    def doc as doctree.Node init parseWith($src, fmOn());
+    def doc as doctree.Node init parse($src, fmOn());
     testing.assertEqual($doc.meta.title, "Notes");
     testing.assertEqual($doc.meta.subtitle, "On things");
     testing.assertEqual($doc.meta.authors, ["Ada", "Bob"]);
@@ -2353,9 +2377,9 @@ func testFrontMatterOption() {
     testing.assertEqual($plain.children[0].kind, "thematic_break");
     testing.assertEqual(len($plain.meta.authors), 0);
     # No closing line: Markdown as usual. `...` closes too.
-    testing.assertEqual(parseWith("---\ntitle: x\n", fmOn()).children[0].kind, "thematic_break");
-    testing.assertEqual(parseWith("---\ntitle: x\n...\nText\n", fmOn()).meta.title, "x");
-    testing.assertEqual(parseWith("---\n---\nText\n", fmOn()).children[0].line, 3);
+    testing.assertEqual(parse("---\ntitle: x\n", fmOn()).children[0].kind, "thematic_break");
+    testing.assertEqual(parse("---\ntitle: x\n...\nText\n", fmOn()).meta.title, "x");
+    testing.assertEqual(parse("---\n---\nText\n", fmOn()).children[0].line, 3);
 }
 
 # Front matter is read strictly: YAML that does not decode, a top level that is
@@ -2381,7 +2405,7 @@ func testFrontMatterIsChecked() {
 # The metadata reaches a standalone HTML page's head and the PDF Info
 # dictionary, and the JSON form.
 func testFrontMatterReachesHtmlAndPdf() {
-    def doc as doctree.Node init parseWith(
+    def doc as doctree.Node init parse(
         "---\ntitle: A & B\nauthor: Ada\nlang: en\n---\nText\n",
         fmOn());
     def h as doctree.HtmlOptions;
@@ -2439,7 +2463,7 @@ def const TW_SAMPLES as list of string init [
 # twTree is a sample's tree in normal form, read with maths and front matter
 # when it holds them.
 func twTree(src as string, math as bool, fm as bool) as doctree.Node {
-    return doctree.normalize(parseWith($src, ParseOptions{math: $math, frontMatter: $fm}));
+    return doctree.normalize(parse($src, ParseOptions{math: $math, frontMatter: $fm}));
 }
 
 # twBack is `write` of a tree read back in normal form.

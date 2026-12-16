@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 # pragma-jennifer-capability: net
 
 /**
@@ -770,38 +770,26 @@ func resultText(r as Result) {
  * transport.Security.None is plaintext (port defaults to 389),
  * transport.Security.Tls is LDAPS / implicit TLS (port defaults to 636), and
  * transport.Security.Starttls connects in plaintext then upgrades in-band via
- * the StartTLS extended operation.
- * @param address {string} the server "host:port" (port defaults to 389, or 636 for Tls)
- * @param security {transport.Security} the transport: None, Tls, or Starttls
- * @return {Conn} the open connection
+ * the StartTLS extended operation. The TLS options for LDAPS and StartTLS are
+ * the `net.TLSOptions` of `net.connectTLS` / `net.startTLS`: set `caCert` to a
+ * PEM certificate to trust a private CA or a self-signed server (it is trusted
+ * in place of the system roots, and the server is still authenticated), or
+ * `skipVerify` to accept any certificate (insecure: no server
+ * authentication). Left out (or zero), the server is verified against the
+ * system roots. The options are ignored for transport.Security.None.
  * A password is refused over transport.Security.None unless the returned Conn's
  * `allowInsecureAuth` is set (see bind).
- * @throws {LdapError} on a connection or StartTLS failure
- */
-export func connect(address as string, security as transport.Security) as Conn {
-    def defaults as net.TLSOptions;
-    return connectWith($address, $security, $defaults);
-}
-
-/**
- * connectWith is `connect` with TLS options for LDAPS and StartTLS, the
- * `net.TLSOptions` of `net.connectTLS` / `net.startTLS`: set `caCert` to a PEM
- * certificate to trust a private CA or a self-signed server (it is trusted in
- * place of the system roots, and the server is still authenticated), or
- * `skipVerify` to accept any certificate (insecure: no server authentication). A
- * zero `net.TLSOptions` is `connect`: full verification against the system roots.
- * The options are ignored for transport.Security.None.
  * @param address {string} the server "host:port" (port defaults to 389, or 636 for Tls)
  * @param security {transport.Security} the transport: None, Tls, or Starttls
- * @param tls {net.TLSOptions} the TLS verification options (`caCert`, `skipVerify`)
+ * @param tls? {net.TLSOptions} the TLS verification options (`caCert`, `skipVerify`)
  * @return {Conn} the open connection
  * @throws {LdapError} on a refused StartTLS; a connection or TLS handshake
  * failure (an untrusted certificate, an invalid `caCert`) throws net's error
  */
-export func connectWith(
+export func connect(
     address as string,
     security as transport.Security,
-    tls as net.TLSOptions) as Conn {
+    tls? as net.TLSOptions) as Conn {
     if ($security == transport.Security.Tls) {
         return Conn{
             handle: net.connectTLS(ensurePort($address, DEFAULT_TLS_PORT), $tls),
@@ -819,7 +807,7 @@ export func connectWith(
     if ($security == transport.Security.Starttls) {
         # A refused or failed upgrade must not leak the plaintext socket.
         try {
-            return startTlsWith($c, $tls);
+            return startTls($c, $tls);
         } catch (e) {
             net.close($c.handle);
             throw $e;
@@ -829,26 +817,33 @@ export func connectWith(
 }
 
 /**
- * startTls upgrades a plaintext connection to TLS via the StartTLS extended
- * operation, then hands the same handle back (now encrypted).
- * @param conn {Conn} an open plaintext connection from connect
- * @return {Conn} the same connection, now encrypted (use it: its `security` is Starttls)
- * @throws {LdapError} if the server refuses StartTLS
+ * connectWith is `connect` with TLS options.
+ * @param address {string} the server "host:port" (port defaults to 389, or 636 for Tls)
+ * @param security {transport.Security} the transport: None, Tls, or Starttls
+ * @param tls {net.TLSOptions} the TLS verification options (`caCert`, `skipVerify`)
+ * @return {Conn} the open connection
+ * @throws {LdapError} as `connect`
+ * @deprecated use `ldap.connect`; removed in 0.32.0
  */
-export func startTls(conn as Conn) as Conn {
-    def defaults as net.TLSOptions;
-    return startTlsWith($conn, $defaults);
+export func connectWith(
+    address as string,
+    security as transport.Security,
+    tls as net.TLSOptions) as Conn {
+    return connect($address, $security, $tls);
 }
 
 /**
- * startTlsWith is `startTls` with TLS options (`caCert` to trust a private CA,
- * `skipVerify` to accept any certificate); see `connectWith`.
+ * startTls upgrades a plaintext connection to TLS via the StartTLS extended
+ * operation, then hands the same handle back (now encrypted). The TLS options
+ * (`caCert` to trust a private CA, `skipVerify` to accept any certificate) are
+ * those of `connect`.
  * @param conn {Conn} an open plaintext connection from connect
- * @param tls {net.TLSOptions} the TLS verification options (`caCert`, `skipVerify`)
+ * @param tls? {net.TLSOptions} the TLS verification options (`caCert`, `skipVerify`); left out,
+ *     verified against the system roots
  * @return {Conn} the same connection, now encrypted (use it: its `security` is Starttls)
  * @throws {LdapError} if the server refuses StartTLS
  */
-export func startTlsWith(conn as Conn, tls as net.TLSOptions) as Conn {
+export func startTls(conn as Conn, tls? as net.TLSOptions) as Conn {
     def id as int init nextId();
     def op as asn1.Value init asn1.retag(
         "application",
@@ -878,6 +873,18 @@ export func startTlsWith(conn as Conn, tls as net.TLSOptions) as Conn {
     net.startTLS($conn.handle, $tls);
     $conn.security = transport.Security.Starttls;
     return $conn;
+}
+
+/**
+ * startTlsWith is `startTls` with TLS options.
+ * @param conn {Conn} an open plaintext connection from connect
+ * @param tls {net.TLSOptions} the TLS verification options (`caCert`, `skipVerify`)
+ * @return {Conn} the same connection, now encrypted (use it: its `security` is Starttls)
+ * @throws {LdapError} as `startTls`
+ * @deprecated use `ldap.startTls`; removed in 0.32.0
+ */
+export func startTlsWith(conn as Conn, tls as net.TLSOptions) as Conn {
+    return startTls($conn, $tls);
 }
 
 /**

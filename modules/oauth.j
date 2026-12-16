@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 /**
  * A generic OAuth2 client: the get-a-token half of OAuth2 (the use-a-token half
@@ -1051,28 +1051,37 @@ func metadataEndpoint(node as json.Value, name as string, required as bool) {
  * Discovery, then RFC 8414) and return a Config for them. The document must
  * name exactly this `issuer`, and every endpoint must be https (plain http
  * only on this machine, for a test server). `deviceUrl` / `authorizeUrl` are
- * "" when the provider offers no such endpoint.
+ * "" when the provider offers no such endpoint. With TLS options the metadata
+ * is fetched with them, and the Config carries them to every later request,
+ * as for a provider whose certificate a private CA signed.
  * @param issuer {string} the issuer URL, e.g. "https://accounts.google.com"
  * @param clientId {string} the OAuth2 client identifier
  * @param clientSecret {string} the client secret ("" for a public client)
  * @param scope {string} the space-separated requested scopes
- * @return {Config} the client settings
+ * @param tls? {net.TLSOptions} how the certificates are checked; left out, against the system roots
+ * @return {Config} the client settings, `tlsOptions` included
  * @throws {OAuthError} kind "oauth" if the issuer is not https, no metadata is found, or it is
  *   malformed or names another issuer
+ * @example
+ *   use fs;
+ *   use net;
+ *   import "oauth.j" as oauth;
+ *
+ *   def tls as net.TLSOptions init net.TLSOptions{caCert: fs.readBytes("ca.pem")};
+ *   def cfg as oauth.Config init oauth.discover("https://sso.lan/realms/main",
+ *       "id", "secret", "openid", $tls);
  */
 export func discover(
     issuer as string,
     clientId as string,
     clientSecret as string,
-    scope as string) as Config {
-    def tls as net.TLSOptions;
-    return discoverMetadataTls($issuer, $clientId, $clientSecret, $scope, $tls).config;
+    scope as string,
+    tls? as net.TLSOptions) as Config {
+    return discoverMetadata($issuer, $clientId, $clientSecret, $scope, $tls).config;
 }
 
 /**
- * `discover` with TLS options: the metadata is fetched with them, and the
- * Config carries them to every later request, as for a provider whose
- * certificate a private CA signed.
+ * `discover` with TLS options.
  * @param issuer {string} the issuer URL
  * @param clientId {string} the OAuth2 client identifier
  * @param clientSecret {string} the client secret ("" for a public client)
@@ -1080,14 +1089,7 @@ export func discover(
  * @param tls {net.TLSOptions} how the certificates are checked
  * @return {Config} the client settings, `tlsOptions` included
  * @throws {OAuthError} kind "oauth" as `discover`
- * @example
- *   use fs;
- *   use net;
- *   import "oauth.j" as oauth;
- *
- *   def tls as net.TLSOptions init net.TLSOptions{caCert: fs.readBytes("ca.pem")};
- *   def cfg as oauth.Config init oauth.discoverTls("https://sso.lan/realms/main",
- *       "id", "secret", "openid", $tls);
+ * @deprecated use `oauth.discover`; removed in 0.32.0
  */
 export func discoverTls(
     issuer as string,
@@ -1095,7 +1097,28 @@ export func discoverTls(
     clientSecret as string,
     scope as string,
     tls as net.TLSOptions) as Config {
-    return discoverMetadataTls($issuer, $clientId, $clientSecret, $scope, $tls).config;
+    return discover($issuer, $clientId, $clientSecret, $scope, $tls);
+}
+
+/**
+ * `discoverMetadata` with TLS options.
+ * @param issuer {string} the issuer URL
+ * @param clientId {string} the OAuth2 client identifier
+ * @param clientSecret {string} the client secret ("" for a public client)
+ * @param scope {string} the space-separated requested scopes
+ * @param tls {net.TLSOptions} how the certificates are checked
+ * @return {Discovery} the client settings (`tlsOptions` included), the UserInfo URL and the
+ *   document
+ * @throws {OAuthError} kind "oauth" as `discover`
+ * @deprecated use `oauth.discoverMetadata`; removed in 0.32.0
+ */
+export func discoverMetadataTls(
+    issuer as string,
+    clientId as string,
+    clientSecret as string,
+    scope as string,
+    tls as net.TLSOptions) as Discovery {
+    return discoverMetadata($issuer, $clientId, $clientSecret, $scope, $tls);
 }
 
 /**
@@ -1107,35 +1130,17 @@ export func discoverTls(
  * @param clientId {string} the OAuth2 client identifier
  * @param clientSecret {string} the client secret ("" for a public client)
  * @param scope {string} the space-separated requested scopes
- * @return {Discovery} the client settings, the UserInfo URL and the document
+ * @param tls? {net.TLSOptions} how the certificates are checked; left out, against the system roots
+ * @return {Discovery} the client settings (`tlsOptions` included), the UserInfo URL and the
+ *   document
  * @throws {OAuthError} kind "oauth" as `discover`
  */
 export func discoverMetadata(
     issuer as string,
     clientId as string,
     clientSecret as string,
-    scope as string) as Discovery {
-    def tls as net.TLSOptions;
-    return discoverMetadataTls($issuer, $clientId, $clientSecret, $scope, $tls);
-}
-
-/**
- * `discoverMetadata` with TLS options, as `discoverTls`.
- * @param issuer {string} the issuer URL
- * @param clientId {string} the OAuth2 client identifier
- * @param clientSecret {string} the client secret ("" for a public client)
- * @param scope {string} the space-separated requested scopes
- * @param tls {net.TLSOptions} how the certificates are checked
- * @return {Discovery} the client settings (`tlsOptions` included), the UserInfo URL and the
- *   document
- * @throws {OAuthError} kind "oauth" as `discover`
- */
-export func discoverMetadataTls(
-    issuer as string,
-    clientId as string,
-    clientSecret as string,
     scope as string,
-    tls as net.TLSOptions) as Discovery {
+    tls? as net.TLSOptions) as Discovery {
     if (not endpointOk($issuer) or strings.contains($issuer, "?")) {
         fail("discover: the issuer must be an https URL without a query, got " + shown($issuer));
     }

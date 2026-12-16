@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 /**
  * Describe and print labels for industrial label printers. One module, one way
@@ -169,8 +169,8 @@ export def struct CabSetup {
 
 /**
  * The render target: which dialect to emit and, for raster dialects, the
- * printer resolution. Build one with `label.zpl(dpi)`, `label.cab()`, or
- * `label.cabWith(setup)` rather than a raw literal.
+ * printer resolution. Build one with `label.zpl(dpi)` or `label.cab(setup?)`
+ * rather than a raw literal.
  * @field dialect {string} "zpl" or "cab"
  * @field dpi {int} the printer dots-per-inch (used by "zpl"; ignored by "cab")
  * @field cab {CabSetup} cab-only print-setup (ignored by "zpl")
@@ -210,20 +210,23 @@ export func zpl(dpi as int) as Device {
 }
 
 /**
- * Build a cab JScript render target with default print-setup.
+ * Build a cab JScript render target, carrying cab print-setup when given.
+ * @param setup? {CabSetup} the cab-only print-setup (job name, heat, orientation, sensor,
+ *     geometry); left out, the default print-setup
  * @return {Device} a cab device
  */
-export func cab() as Device {
-    return Device{dialect: "cab", dpi: 0, cab: noCab()};
+export func cab(setup? as CabSetup) as Device {
+    return Device{dialect: "cab", dpi: 0, cab: $setup};
 }
 
 /**
  * Build a cab JScript render target carrying explicit cab print-setup.
  * @param setup {CabSetup} the cab-only print-setup (job name, heat, orientation, sensor, geometry)
  * @return {Device} a cab device
+ * @deprecated use `label.cab`; removed in 0.32.0
  */
 export func cabWith(setup as CabSetup) as Device {
-    return Device{dialect: "cab", dpi: 0, cab: $setup};
+    return cab($setup);
 }
 
 /**
@@ -679,7 +682,7 @@ include "label_cab.inc.j";
  * @throws {Error} on a network failure (a positioned `net` error)
  */
 export func send(host as string, port as int, rendered as string) as null {
-    def conn as net.Conn init net.connectWith(
+    def conn as net.Conn init net.connect(
         printerAddress($host, $port),
         net.ConnectOptions{timeoutMs: CONNECT_TIMEOUT_MS});
     defer net.close($conn); # closed even when the write throws

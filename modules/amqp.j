@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 # pragma-jennifer-capability: net
 
 /**
@@ -1011,7 +1011,7 @@ func readMessageBody(c as Conn) {
 # writeContentAndBody writes a Basic content-header frame (class, weight,
 # body-size, property section) then the body split into frames no larger than the
 # negotiated frame-max. `propBytes` is the encoded property-flags + property list
-# (a two-byte "0000" for no properties). Shared by publish / publishWith.
+# (a two-byte "0000" for no properties). Shared by publish and publishMandatory.
 func writeContentAndBody(c as Conn, body as bytes, propBytes as bytes) {
     def hdr as bytes;
     $hdr = putShort($hdr, CLS_BASIC);
@@ -1116,8 +1116,8 @@ func connectOptions(tls as bool) {
 func dial(opts as Options) {
     def addr as string init "{$opts.host}:{$opts.port}";
     match ($opts.security) {
-        when Tls { return net.connectWith($addr, connectOptions(true)); }
-        when None { return net.connectWith($addr, connectOptions(false)); }
+        when Tls { return net.connect($addr, connectOptions(true)); }
+        when None { return net.connect($addr, connectOptions(false)); }
         when Starttls {
             fail("STARTTLS is not supported; use transport.Security.Tls (AMQPS) or .None");
         }
@@ -1231,30 +1231,36 @@ export func bindQueue(c as Conn, queue as string, exchange as string, pattern as
 }
 
 /**
- * Publish a message body to an exchange with a routing key. Use exchange "" for
- * the default exchange (routing key = queue name).
+ * Publish a message body to an exchange with a routing key, optionally
+ * carrying message properties (content-type, persistence, correlation-id,
+ * reply-to). Use exchange "" for the default exchange (routing key = queue
+ * name). Build the property set with `Properties{...}`; an unset field ("" /
+ * false) is omitted from the wire.
  * @param c {Conn} the connection
  * @param exchange {string} the exchange name ("" for the default)
  * @param routingKey {string} the routing key
  * @param body {bytes} the message body
+ * @param props? {Properties} the message properties; left out, none
  * @throws {AmqpError} kind "amqp" on failure
  */
-export func publish(c as Conn, exchange as string, routingKey as string, body as bytes) as null {
-    def zero as Properties;
-    publishWith($c, $exchange, $routingKey, $body, $zero);
+export func publish(
+    c as Conn,
+    exchange as string,
+    routingKey as string,
+    body as bytes,
+    props? as Properties) as null {
+    publishImpl($c, $exchange, $routingKey, $body, $props, false);
 }
 
 /**
- * Publish a message body carrying message properties (content-type, persistence,
- * correlation-id, reply-to). Otherwise identical to publish. Build the property
- * set with `Properties{...}`; an unset field ("" / false) is omitted from the
- * wire.
+ * Publish a message body carrying message properties.
  * @param c {Conn} the connection
  * @param exchange {string} the exchange name ("" for the default)
  * @param routingKey {string} the routing key
  * @param body {bytes} the message body
  * @param props {Properties} the message properties
  * @throws {AmqpError} kind "amqp" on failure
+ * @deprecated use `amqp.publish`; removed in 0.32.0
  */
 export func publishWith(
     c as Conn,
@@ -1262,7 +1268,7 @@ export func publishWith(
     routingKey as string,
     body as bytes,
     props as Properties) as null {
-    publishImpl($c, $exchange, $routingKey, $body, $props, false);
+    publish($c, $exchange, $routingKey, $body, $props);
 }
 
 /**

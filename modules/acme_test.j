@@ -325,7 +325,7 @@ func testConnectRefusesAMalformedDirectory() {
     def srv as httpd.Server init httpd.listen("127.0.0.1:0");
     defer httpd.shutdown($srv);
     def server as task of null init spawn {
-        return fakeCa($srv, 4, "");
+        return fakeCa($srv, 7, "");
     };
     def base as string init "http://" + httpd.address($srv);
     testing.assertEqual(connectKind($base + "/baddir"), "acme");
@@ -333,6 +333,21 @@ func testConnectRefusesAMalformedDirectory() {
     testing.assertEqual(connectKind($base + "/remotedir"), "acme");
     # loopback http is allowed
     testing.assertEqual(connectKind($base + "/dir"), "");
+    # Options made without fields is the omitted argument: still refused
+    def key as bytes init crypto.keypair("p256").private;
+    def none as Options;
+    try {
+        connect($base + "/remotedir", $key, $none);
+        throw Error{kind: "missed", message: "plain http to a remote CA"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "acme");
+    }
+    # the opt-in, by the merged name and the deprecated one
+    def insecure as Options init Options{allowInsecureHttp: true};
+    testing.assertEqual(
+        connect($base + "/remotedir", $key, $insecure).newNonce,
+        "http://192.0.2.1/n");
+    testing.assertTrue(connectWith($base + "/remotedir", $key, $insecure).allowInsecureHttp);
     task.wait($server);
 }
 

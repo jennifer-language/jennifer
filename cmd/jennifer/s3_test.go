@@ -68,7 +68,7 @@ func sigV4Expected(r *http.Request, region, secret string) string {
 }
 
 // TestS3Requests drives the s3 module's get / put / delete / listObjects plus the
-// The byte, metadata and copy verbs (putBytes / getBytes / putWith metadata / head / copy /
+// The byte, metadata and copy verbs (putBytes / getBytes / put metadata / head / copy /
 // multipart) against an S3-shaped server that re-derives and checks the SigV4
 // signature over the wire (a 403 on mismatch), also confirming
 // x-amz-content-sha256 equals the body's hash. A signing or transport bug throws
@@ -123,7 +123,7 @@ func TestS3Requests(t *testing.T) {
 		}
 		switch r.Method {
 		case http.MethodPut:
-			// putBytes is putBytesWith with the zero PutOptions: the default
+			// putBytes without PutOptions sends the default
 			// content type, signed.
 			if r.Header.Get("Content-Type") != "application/octet-stream" {
 				http.Error(w, "content-type", http.StatusBadRequest)
@@ -223,15 +223,15 @@ testing.assertEqual($d.status, 204);
 def l as http.Response init s3.listObjects($c, "mybucket");
 testing.assertEqual($l.status, 200);
 testing.assertEqual(len(s3.objectKeys($l.body)), 2);
-def lw as http.Response init s3.listObjectsWith($c, "mybucket",
+def lw as http.Response init s3.listObjects($c, "mybucket",
     s3.ListOptions{prefix: "docs and more/", delimiter: "/", continuationToken: ""});
 testing.assertEqual($lw.status, 200);
 testing.assertEqual(s3.objectKeys($lw.body), ["docs and more/readme.md"]);
 testing.assertEqual(s3.commonPrefixes($lw.body), ["docs and more/img/"]);
 
-# putWith (content type + metadata, both signed; the value has internal double
+# put with options (content type + metadata, both signed; the value has internal double
 # spaces to exercise the SigV4 canonical space-collapse rule)
-def pw as http.Response init s3.putWith($c, "mybucket", "hello.txt", "hi",
+def pw as http.Response init s3.put($c, "mybucket", "hello.txt", "hi",
     s3.PutOptions{contentType: "text/plain", metadata: {"team": "eng  west"}});
 testing.assertEqual($pw.status, 200);
 

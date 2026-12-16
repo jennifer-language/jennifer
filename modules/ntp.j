@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 # pragma-jennifer-capability: net
 
 /**
@@ -137,7 +137,7 @@ func answers(resp as bytes, req as bytes) {
 }
 
 # checkReply applies the RFC 4330 section 5 sanity checks to a reply that
-# `answers` the request (queryWith discards any other datagram first): the mode
+# `answers` the request (query discards any other datagram first): the mode
 # must be server (4) or broadcast (5), a stratum of 0 is a Kiss-o'-Death whose
 # code is in the reference id, the server must be synchronised (leap indicator
 # not 3, stratum below 16), and the receive and transmit timestamps must be set.
@@ -184,14 +184,14 @@ func checkReply(resp as bytes, address as string) {
 # --- query (exported) -------------------------------------------------------
 
 /**
- * Settings for `queryWith`. The zero value is `query`'s.
+ * Settings for `query`. The zero value is what it does without them.
  * @field port {int} the server's UDP port (0 = 123; 1 to 65535)
  * @field timeoutMs {int} how long to wait for the reply, in milliseconds (0 = the 5000 default;
  *   `math.MAX_INT` = no deadline; negative throws "ntp")
  * @example
  * import "ntp.j" as ntp;
  * def o as ntp.Options init ntp.Options{port: 1123, timeoutMs: 2000};
- * def r as ntp.Result init ntp.queryWith("time.example.net", $o);
+ * def r as ntp.Result init ntp.query("time.example.net", $o);
  */
 export def struct Options {
     port as int,
@@ -204,7 +204,7 @@ export def struct Options {
 # "[::1]:123") is refused: the port goes in Options.port.
 func serverAddress(host as string, port as int) as string {
     if ($port < 0 or $port > 65535) {
-        fail("ntp.queryWith: Options.port must be 0 (the default 123) or 1-65535, got " +
+        fail("ntp.query: Options.port must be 0 (the default 123) or 1-65535, got " +
             convert.toString($port));
     }
     if ($port == 0) {
@@ -218,7 +218,7 @@ func serverAddress(host as string, port as int) as string {
     }
     if ($inner == "" or strings.contains($inner, "[") or strings.contains($inner, "]") or
         ($bracketed and $colons < 2) or $colons == 1) {
-        fail("ntp.queryWith: host \"" + $host + "\" is not a host name or IP address" +
+        fail("ntp.query: host \"" + $host + "\" is not a host name or IP address" +
             " (a port goes in Options.port)");
     }
     if ($colons >= 2) {
@@ -228,25 +228,11 @@ func serverAddress(host as string, port as int) as string {
 }
 
 /**
- * Query an NTP server (port 123, a 5-second timeout): `queryWith` with the
- * zero `Options`.
- * @param host {string} the server host name or IP address (e.g. "pool.ntp.org", "::1")
- * @return {Result} the server time, clock offset, and round-trip delay
- * @throws {NtpError} kind "ntp" on a malformed reply, an unsynchronised server,
- *   a Kiss-o'-Death or a host that carries a port; no reply in time is an
- *   `Error` of kind "timeout", 64 discarded datagrams one of kind "limit", a
- *   socket failure a `net.NetError` (kind "net")
- */
-export func query(host as string) as Result {
-    def o as Options;
-    return queryWith($host, $o);
-}
-
-/**
- * Query an NTP server with `Options` (port, timeout).
+ * Query an NTP server, by default on port 123 with a 5-second timeout;
+ * `Options` sets the port and the timeout.
  * @param host {string} the server host name or IP address, without a port
- *   (an IPv6 literal bare or in brackets)
- * @param o {Options} the settings (the zero value: port 123, a 5-second timeout)
+ *   (an IPv6 literal bare or in brackets; e.g. "pool.ntp.org", "::1")
+ * @param o? {Options} the settings; left out, port 123 and a 5-second timeout
  * @return {Result} the server time, clock offset, and round-trip delay
  * @throws {NtpError} kind "ntp" on a malformed reply, an unsynchronised server
  *   (leap indicator 3, stratum 16 or above), a zero receive or transmit
@@ -255,10 +241,10 @@ export func query(host as string) as Result {
  *   kind "timeout", 64 discarded datagrams one of kind "limit", a socket
  *   failure a `net.NetError` (kind "net")
  */
-export func queryWith(host as string, o as Options) as Result {
+export func query(host as string, o? as Options) as Result {
     def address as string init serverAddress($host, $o.port);
     if ($o.timeoutMs < 0) {
-        fail("ntp.queryWith: Options.timeoutMs must be >= 0 " +
+        fail("ntp.query: Options.timeoutMs must be >= 0 " +
             "(0 = the 5000 default, math.MAX_INT = none), got " + convert.toString($o.timeoutMs));
     }
     def timeoutMs as int init $o.timeoutMs;
@@ -329,4 +315,16 @@ export func queryWith(host as string, o as Options) as Result {
         time.fromUnixNanos($delayNanos),
         time.fromUnixNanos(0));
     return Result{serverTime: $xmt, offset: $offset, delay: $delay};
+}
+
+/**
+ * Query an NTP server with `Options` (port, timeout).
+ * @param host {string} the server host name or IP address, without a port
+ * @param o {Options} the settings
+ * @return {Result} the server time, clock offset, and round-trip delay
+ * @throws {NtpError} as `query`
+ * @deprecated use `ntp.query`; removed in 0.32.0
+ */
+export func queryWith(host as string, o as Options) as Result {
+    return query($host, $o);
 }

@@ -2047,13 +2047,13 @@ func decodeUnderCost() {
     def doc as Node init tEveryKind();
     def o as json.DecodeOptions;
     $o.maxNodes = 2 + jsonCost($doc, 1, 1000) - 1;
-    json.decodeWith(json.encode(toJson($doc)), $o);
+    json.decode(json.encode(toJson($doc)), $o);
 }
 func testJsonCostMatchesDecode() {
     def doc as Node init tEveryKind();
     def o as json.DecodeOptions;
     $o.maxNodes = 2 + jsonCost($doc, 1, 1000);
-    testing.assertEqual(json.typeOf(json.decodeWith(json.encode(toJson($doc)), $o)), "map");
+    testing.assertEqual(json.typeOf(json.decode(json.encode(toJson($doc)), $o)), "map");
     testing.assertThrows("decodeUnderCost", "limit");
 }
 func costTooDeep() {
@@ -3065,13 +3065,13 @@ func testJsonCostCountsPositions() {
     def doc as Node init tDoc([ptPara("a", 1, 1), ptPara("b", 3, 2)]);
     def o as json.DecodeOptions;
     $o.maxNodes = 2 + jsonCost($doc, 1, 1000);
-    testing.assertEqual(json.typeOf(json.decodeWith(json.encode(toJson($doc)), $o)), "map");
+    testing.assertEqual(json.typeOf(json.decode(json.encode(toJson($doc)), $o)), "map");
     $o.maxNodes = $o.maxNodes - 1;
     testing.assertThrowsArgs("decodeWithOpts", [json.encode(toJson($doc)), $o], "limit");
 }
 
 func decodeWithOpts(s as string, o as json.DecodeOptions) {
-    json.decodeWith($s, $o);
+    json.decode($s, $o);
 }
 
 # --- metadata (M31.2) ---
@@ -3175,7 +3175,7 @@ func testJsonCostCountsMeta() {
     def doc as Node init mtDoc(mtFull());
     def o as json.DecodeOptions;
     $o.maxNodes = 2 + jsonCost($doc, 1, 1000);
-    testing.assertEqual(json.typeOf(json.decodeWith(json.encode(toJson($doc)), $o)), "map");
+    testing.assertEqual(json.typeOf(json.decode(json.encode(toJson($doc)), $o)), "map");
     $o.maxNodes = $o.maxNodes - 1;
     testing.assertThrowsArgs("decodeWithOpts", [json.encode(toJson($doc)), $o], "limit");
     # A document with no children: its object is at level 2, the meta object

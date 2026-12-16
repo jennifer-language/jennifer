@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 # A MyST reader: its line pre-pass and directive dispatcher legitimately run
 # past the L201 statement-count limit. Every other lint check stays active.
@@ -50,7 +50,7 @@ use lists;
 use maps;
 
 /**
- * Options for `parseWith` and `toHtmlWith`. The zero value is the default.
+ * Options for `parse` and `toHtml`. The zero value is what they do without it.
  * @field strict {bool} throw the first warning or error as a `"myst"` error
  *   instead of recovering from it
  * @field allowRawHtml {bool} pass raw HTML through when rendering (trusted
@@ -1120,10 +1120,13 @@ func defaultOptions() {
  * markdown's node budget and directives nested too deep are a catchable kind
  * `"limit"` error.
  * @param src {string} the MyST source
+ * @param opts? {Options} the parse options; left out, the defaults (recovering, `$` maths and
+ *   `:::` fences read)
  * @return {doctree.Node} the document root node
+ * @throws {Error} kind `"myst"` on the first problem when `opts.strict` is set
  */
-export func parse(src as string) as doctree.Node {
-    return run($src, defaultOptions()).doc;
+export func parse(src as string, opts? as Options) as doctree.Node {
+    return run($src, $opts).doc;
 }
 
 /**
@@ -1132,9 +1135,10 @@ export func parse(src as string) as doctree.Node {
  * @param opts {Options} the parse options
  * @return {doctree.Node} the document root node
  * @throws {Error} kind `"myst"` on the first problem when `opts.strict` is set
+ * @deprecated use `myst.parse`; removed in 0.32.0
  */
 export func parseWith(src as string, opts as Options) as doctree.Node {
-    return run($src, $opts).doc;
+    return parse($src, $opts);
 }
 
 /**
@@ -1149,13 +1153,17 @@ export func check(src as string) as list of Diagnostic {
 }
 
 /**
- * Render MyST to HTML. Safe by default: raw HTML is escaped and link targets go
- * through `doctree`'s URL filter.
+ * Render MyST to HTML. Safe by default: raw HTML is escaped (unless
+ * `opts.allowRawHtml`) and link targets go through `doctree`'s URL filter.
  * @param src {string} the MyST source
+ * @param opts? {Options} the parse and render options; left out, the defaults
  * @return {string} the rendered HTML
+ * @throws {Error} kind `"myst"` on the first problem when `opts.strict` is set
  */
-export func toHtml(src as string) as string {
-    return doctree.render("html", parse($src));
+export func toHtml(src as string, opts? as Options) as string {
+    def html as doctree.HtmlOptions;
+    $html.allowRawHtml = $opts.allowRawHtml;
+    return doctree.renderHtml(parse($src, $opts), $html);
 }
 
 /**
@@ -1173,11 +1181,10 @@ export func toXhtml(src as string) as string {
  * @param opts {Options} the parse and render options
  * @return {string} the rendered HTML
  * @throws {Error} kind `"myst"` on the first problem when `opts.strict` is set
+ * @deprecated use `myst.toHtml`; removed in 0.32.0
  */
 export func toHtmlWith(src as string, opts as Options) as string {
-    def html as doctree.HtmlOptions;
-    $html.allowRawHtml = $opts.allowRawHtml;
-    return doctree.renderHtml(parseWith($src, $opts), $html);
+    return toHtml($src, $opts);
 }
 
 /**

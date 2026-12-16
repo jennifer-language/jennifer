@@ -583,6 +583,44 @@ func testBadCredentialsAreAccessRefused() {
     net.close($listener);
 }
 
+# publish sends no properties when they are left out or made without fields,
+# and the given ones otherwise; the deprecated publishWith sends the same.
+func testPublishProperties() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of list of string init spawn {
+        def conn as net.Conn init net.accept($listener);
+        def seen as list of string init [];
+        for (def i in 0..4) {
+            readMethod($conn, 5000, 0);
+            def hf as Frame init readFrame($conn, 5000, 0);
+            $seen[] = hex($hf.payload[12..len($hf.payload)]);
+            readFrame($conn, 5000, 0);
+        }
+        net.close($conn);
+        return $seen;
+    };
+    def c as Conn init newConn(net.connect(net.address($listener)), 0);
+    def body as bytes init encoding.encode("utf-8", "hi");
+    def none as Properties;
+    def p as Properties init Properties{
+        contentType: "text/plain",
+        persistent: true,
+        correlationId: "",
+        replyTo: ""
+    };
+    publish($c, "", "q", $body);
+    publish($c, "", "q", $body, $none);
+    publish($c, "", "q", $body, $p);
+    publishWith($c, "", "q", $body, $p);
+    def seen as list of string init task.wait($server);
+    net.close($c.socket);
+    net.close($listener);
+    testing.assertEqual($seen[0], "0000");
+    testing.assertEqual($seen[1], "0000");
+    testing.assertEqual($seen[2], hex(encodeProperties($p)));
+    testing.assertEqual($seen[3], $seen[2]);
+}
+
 # A mandatory publish no queue takes comes back as Basic.Return before its
 # confirm; waitConfirm reads both and throws the return as an AmqpError with
 # scope "return", leaving the channel in step for the next publish.

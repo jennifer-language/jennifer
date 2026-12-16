@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 # A hand-rolled reStructuredText parser: its block dispatcher and inline scanner
 # legitimately run past the L201 statement-count limit. Every other lint check
@@ -64,7 +64,8 @@ use lists;
 use maps;
 
 /**
- * Options for `parseWith` and `toHtmlWith`. The zero value is the default.
+ * Options for `parse`, `parseChecked` and `toHtml`. The zero value is what
+ * `parse` and `toHtml` do without it.
  * @field strict {bool} throw the first warning or error as an `"rst"` error
  *   instead of recovering from it
  * @field allowRawHtml {bool} pass raw HTML through when rendering (trusted
@@ -210,7 +211,7 @@ def struct DirectiveBody {
 /**
  * A parsed document and the problems found on the way, as `parseChecked`
  * returns them.
- * @field doc {doctree.Node} the document root node, as `parseWith` returns it
+ * @field doc {doctree.Node} the document root node, as `parse` returns it
  * @field diags {list of Diagnostic} the problems, as `check` lists them
  */
 export def struct Result {
@@ -2167,10 +2168,13 @@ func run(src as string, opts as Options) {
  * markup are recovered from (see `check`); a document that nests too deep or is
  * too large is a catchable kind `"limit"` error.
  * @param src {string} the rST source
+ * @param opts? {Options} the parse options; left out, the defaults (recovering, title
+ *   promotion on)
  * @return {doctree.Node} the document root node
+ * @throws {Error} kind `"rst"` on the first problem when `opts.strict` is set
  */
-export func parse(src as string) as doctree.Node {
-    return run($src, defaultOptions()).doc;
+export func parse(src as string, opts? as Options) as doctree.Node {
+    return run($src, $opts).doc;
 }
 
 /**
@@ -2179,14 +2183,15 @@ export func parse(src as string) as doctree.Node {
  * @param opts {Options} the parse options
  * @return {doctree.Node} the document root node
  * @throws {Error} kind `"rst"` on the first problem when `opts.strict` is set
+ * @deprecated use `rst.parse`; removed in 0.32.0
  */
 export func parseWith(src as string, opts as Options) as doctree.Node {
-    return run($src, $opts).doc;
+    return parse($src, $opts);
 }
 
 /**
  * Parse reStructuredText with explicit options and keep its problems: the
- * document `parseWith` returns and the diagnostics `check` would list for the
+ * document `parse` returns and the diagnostics `check` would list for the
  * same options, from one parse.
  * @param src {string} the rST source
  * @param opts {Options} the parse options
@@ -2209,13 +2214,18 @@ export func check(src as string) as list of Diagnostic {
 }
 
 /**
- * Render reStructuredText to HTML. Safe by default: everything is escaped and
- * link targets go through `doctree`'s URL filter.
+ * Render reStructuredText to HTML. Safe by default: everything is escaped
+ * (raw HTML passes only with `opts.allowRawHtml`) and link targets go through
+ * `doctree`'s URL filter.
  * @param src {string} the rST source
+ * @param opts? {Options} the parse and render options; left out, the defaults
  * @return {string} the rendered HTML
+ * @throws {Error} kind `"rst"` on the first problem when `opts.strict` is set
  */
-export func toHtml(src as string) as string {
-    return doctree.render("html", parse($src));
+export func toHtml(src as string, opts? as Options) as string {
+    def html as doctree.HtmlOptions;
+    $html.allowRawHtml = $opts.allowRawHtml;
+    return doctree.renderHtml(parse($src, $opts), $html);
 }
 
 /**
@@ -2233,11 +2243,10 @@ export func toXhtml(src as string) as string {
  * @param opts {Options} the parse and render options
  * @return {string} the rendered HTML
  * @throws {Error} kind `"rst"` on the first problem when `opts.strict` is set
+ * @deprecated use `rst.toHtml`; removed in 0.32.0
  */
 export func toHtmlWith(src as string, opts as Options) as string {
-    def html as doctree.HtmlOptions;
-    $html.allowRawHtml = $opts.allowRawHtml;
-    return doctree.renderHtml(parseWith($src, $opts), $html);
+    return toHtml($src, $opts);
 }
 
 /**

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 # pragma-jennifer-capability: net
 
 /**
@@ -700,8 +700,8 @@ export func connect(opts as Options) as Client {
     def addr as string init "{$opts.host}:{$opts.port}";
     def conn as net.Conn;
     match ($opts.security) {
-        when Tls { $conn = net.connectWith($addr, connectOptions(true)); }
-        when None { $conn = net.connectWith($addr, connectOptions(false)); }
+        when Tls { $conn = net.connect($addr, connectOptions(true)); }
+        when None { $conn = net.connect($addr, connectOptions(false)); }
         when Starttls {
             throw mqttError("mqtt: STARTTLS is not supported; use transport.Security.Tls " +
                 "(mqtts) or .None");

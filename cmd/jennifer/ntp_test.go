@@ -23,7 +23,7 @@ func ntpTimestamp(unixSec int64) []byte {
 	return b
 }
 
-// TestNtpQuery drives ntp.queryWith against a fake UDP NTP server that answers
+// TestNtpQuery drives ntp.query against a fake UDP NTP server that answers
 // one request with a fixed transmit time, and checks the module decodes it.
 func TestNtpQuery(t *testing.T) {
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
@@ -60,7 +60,7 @@ use testing;
 def const PORT as int init %d;
 
 func testQuery() {
-    def r as ntp.Result init ntp.queryWith("127.0.0.1", ntp.Options{port: PORT, timeoutMs: 2000});
+    def r as ntp.Result init ntp.query("127.0.0.1", ntp.Options{port: PORT, timeoutMs: 2000});
     testing.assertEqual(time.unix($r.serverTime), 1700000000);
 }
 `, ntpMod, port)
@@ -101,7 +101,7 @@ def const PORT as int init %d;
 func testTimeout() {
     def kind as string init "";
     try {
-        ntp.queryWith("127.0.0.1", ntp.Options{port: PORT, timeoutMs: 300});
+        ntp.query("127.0.0.1", ntp.Options{port: PORT, timeoutMs: 300});
     } catch (e) {
         $kind = $e.kind;
     }
@@ -128,6 +128,6 @@ func testTimeout() {
 	select {
 	case <-done:
 	case <-time.After(testslow.Scale(10 * time.Second)):
-		t.Fatal("ntp.queryWith did not time out (UDP receive deadline not honoured)")
+		t.Fatal("ntp.query did not time out (UDP receive deadline not honoured)")
 	}
 }

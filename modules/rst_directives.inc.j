@@ -1018,7 +1018,7 @@ func csvRows(text as string, d as Directive) {
     $dia.width = -1;
     $dia.trim = not $keep;
     def out as list of list of string init [];
-    for (def row in csv.parseDialect($text, $dia)) {
+    for (def row in csv.parse($text, $dia)) {
         def r as list of string init [];
         for (def f in $row) {
             if ($keep) {

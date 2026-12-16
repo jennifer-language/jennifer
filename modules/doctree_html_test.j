@@ -119,7 +119,7 @@ func testStableMarkdown() {
     }
     def o as markdown.ParseOptions;
     $o.math = true;
-    stable(markdown.parseWith("Inline $x^2$ and\n\n$$\n\\sum_i i\n$$\n", $o));
+    stable(markdown.parse("Inline $x^2$ and\n\n$$\n\\sum_i i\n$$\n", $o));
 }
 
 func testStableRst() {

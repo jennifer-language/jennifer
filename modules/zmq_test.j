@@ -78,7 +78,7 @@ func ipcAddress() {
 func zeroIdentity() {
     def o as Options init defaultOptions();
     $o.identity = binary.make(3, 0);
-    connectWith("DEALER", "127.0.0.1:1", $o);
+    connect("DEALER", "127.0.0.1:1", $o);
 }
 
 # A handshake name or value that is not UTF-8 is the peer's protocol
@@ -211,7 +211,7 @@ func testDealerRouter() {
     def client as task of string init spawn {
         def o as Options init defaultOptions();
         $o.identity = b("worker-1");
-        def s as Socket init connectWith("DEALER", $addr, $o);
+        def s as Socket init connect("DEALER", $addr, $o);
         send($s, [b("job"), b("42")]);
         def m as Message init receive($s);
         close($s);
@@ -282,6 +282,19 @@ func plainOpts(user as string, pass as string) {
     return $o;
 }
 
+# Options made without fields normalises to defaultOptions(), so it is the
+# omitted argument.
+func testEmptyOptionsAreTheDefaults() {
+    def none as Options;
+    testing.assertEqual(normalized($none), normalized(defaultOptions()));
+    def l as Listener init listen("PAIR", "127.0.0.1:0", $none);
+    def plain as Listener init listen("PAIR", "127.0.0.1:0");
+    testing.assertEqual($l.opts, $plain.opts);
+    closeListener($l);
+    closeListener($plain);
+}
+
+# The deprecated listenWith / connectWith still pass their options on.
 func testPlainAccepts() {
     def l as Listener init listenWith("PAIR", "127.0.0.1:0", plainOpts("admin", "s3cret"));
     def addr as string init address($l);
@@ -299,12 +312,12 @@ func testPlainAccepts() {
 }
 
 func testPlainRejectsBadPassword() {
-    def l as Listener init listenWith("PAIR", "127.0.0.1:0", plainOpts("admin", "s3cret"));
+    def l as Listener init listen("PAIR", "127.0.0.1:0", plainOpts("admin", "s3cret"));
     def addr as string init address($l);
     def client as task of string init spawn {
         def why as string init "";
         try {
-            connectWith("PAIR", $addr, plainOpts("admin", "guess"));
+            connect("PAIR", $addr, plainOpts("admin", "guess"));
         } catch (e) {
             $why = $e.kind + ": " + $e.message;
         }
@@ -347,7 +360,7 @@ func testIncompatibleTypes() {
 }
 
 func testMechanismMismatch() {
-    def l as Listener init listenWith("PAIR", "127.0.0.1:0", plainOpts("u", "p"));
+    def l as Listener init listen("PAIR", "127.0.0.1:0", plainOpts("u", "p"));
     def addr as string init address($l);
     def client as task of string init spawn {
         def why as string init "";
@@ -374,7 +387,7 @@ func testMechanismMismatch() {
 func testMessageLimit() {
     def o as Options init defaultOptions();
     $o.maxMessageBytes = 1000;
-    def l as Listener init listenWith("PULL", "127.0.0.1:0", $o);
+    def l as Listener init listen("PULL", "127.0.0.1:0", $o);
     def addr as string init address($l);
     def client as task of null init spawn {
         def s as Socket init connect("PUSH", $addr);

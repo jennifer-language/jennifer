@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 # pragma-jennifer-capability: net
 
 /**
@@ -794,8 +794,8 @@ func connectOptions(tls as bool) {
 func dial(opts as Options) {
     def addr as string init $opts.host + ":{$opts.port}";
     match ($opts.security) {
-        when Tls { return net.connectWith($addr, connectOptions(true)); }
-        when None { return net.connectWith($addr, connectOptions(false)); }
+        when Tls { return net.connect($addr, connectOptions(true)); }
+        when None { return net.connect($addr, connectOptions(false)); }
         when Starttls {
             throw redisError("redis: STARTTLS is not supported; use transport.Security.Tls " +
                 "(rediss) or .None");

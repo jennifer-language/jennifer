@@ -1489,12 +1489,10 @@ func staleExchange(method as string, headers as map of string to string, accepts
         if ($accepts > 1) {
             # No resend reached the server: feed it the connection it waits
             # for, so a regression fails the assertion instead of hanging.
-            def unblock as net.Conn init net.connectWith(
-                $addr,
-                net.ConnectOptions{timeoutMs: 1000});
+            def unblock as net.Conn init net.connect($addr, net.ConnectOptions{timeoutMs: 1000});
             net.writeBytes($unblock, encoding.encode("utf-8", "NONE / HTTP/1.1\r\n\r\n"));
             net.setReadDeadline($unblock, 1000);
-            net.readAllWith($unblock, net.ReadOptions{maxBytes: 4096});
+            net.readAll($unblock, net.ReadOptions{maxBytes: 4096});
             net.close($unblock);
         }
     }
@@ -1740,7 +1738,7 @@ func testTlsOptionsCaCert() {
     def opts as httpd.Options;
     $opts.certPem = encoding.encode("utf-8", TEST_LEAF);
     $opts.keyPem = encoding.encode("utf-8", TEST_LEAF_KEY);
-    def srv as httpd.Server init httpd.listenWith("127.0.0.1:0", $opts);
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0", $opts);
     defer httpd.shutdown($srv);
     def server as task of null init spawn {
         return serveTlsOk($srv, 2);

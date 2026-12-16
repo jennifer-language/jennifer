@@ -500,7 +500,7 @@ func testV1WalkEndsAtNoSuchName() {
     def server as task of null init spawn {
         serveOn($ag, $socket, $stop);
     };
-    def c as Client init clientWith(
+    def c as Client init client(
         "127.0.0.1",
         "public",
         Options{
@@ -545,7 +545,7 @@ func testClientAgentRoundTrip() {
         serveOn($ag, $socket, $stop);
     };
 
-    def c as Client init clientWith(
+    def c as Client init client(
         "127.0.0.1",
         "public",
         Options{
@@ -566,7 +566,7 @@ func testClientAgentRoundTrip() {
     testing.assertEqual(len($all), 3);
 
     # A walk of exactly maxWalkRows rows passes; one row more is "limit".
-    def capped as Client init clientWith(
+    def capped as Client init client(
         "127.0.0.1",
         "public",
         Options{port: portOf($socket), version1: false, timeoutMs: 0, attempts: 0, maxWalkRows: 3});
@@ -589,7 +589,7 @@ func testClientAgentRoundTrip() {
 }
 
 # A Client literal without maxWalkRows walks with the
-# default cap, as clientWith reads 0, instead of refusing the first row. Inside
+# default cap, as client reads 0, instead of refusing the first row. Inside
 # the module a literal must name every field; outside it the omitted field is
 # 0, which the literal here spells out.
 func testWalkLiteralWithoutMaxWalkRows() {
@@ -647,7 +647,7 @@ func testAgentErrorsAreSnmpErrors() {
 # An unresolvable agent address is a net.NetError (kind "net"), passed on as
 # it is, not an SnmpError.
 func testASocketFailureIsANetError() {
-    def c as Client init clientWith(
+    def c as Client init client(
         "no-such-host.invalid",
         "public",
         Options{port: 161, version1: false, timeoutMs: 200, attempts: 1, maxWalkRows: 0});
@@ -664,7 +664,7 @@ func testASocketFailureIsANetError() {
 # SnmpError, and the retries do not swallow it.
 func testCancelledWaitIsCancelled() {
     def silent as net.UDPSocket init net.listenUDP("127.0.0.1:0");
-    def c as Client init clientWith(
+    def c as Client init client(
         "127.0.0.1",
         "public",
         Options{
@@ -701,7 +701,7 @@ func testNoAnswerIsTimeout() {
         attempts: 2,
         maxWalkRows: 0
     };
-    def c as Client init clientWith("127.0.0.1", "public", $o);
+    def c as Client init client("127.0.0.1", "public", $o);
     try {
         get($c, ["1.3.6.1.2.1.1.1.0"]);
         throw Error{kind: "missed", message: "a silent agent"};
@@ -721,7 +721,7 @@ func testWalkCap() {
 # and math.MAX_INT to none.
 func testClientWithZeroOptionsIsClient() {
     def o as Options;
-    def c as Client init clientWith("127.0.0.1", "public", $o);
+    def c as Client init client("127.0.0.1", "public", $o);
     testing.assertEqual($c, client("127.0.0.1", "public"));
     testing.assertEqual($c.version, VERSION2C);
     testing.assertEqual($c.timeoutMs, 2000);
@@ -731,7 +731,7 @@ func testClientWithZeroOptionsIsClient() {
     $o.timeoutMs = math.MAX_INT;
     $o.attempts = 1;
     $o.maxWalkRows = math.MAX_INT;
-    $c = clientWith("127.0.0.1", "public", $o);
+    $c = client("127.0.0.1", "public", $o);
     testing.assertEqual($c.version, VERSION1);
     testing.assertEqual($c.timeoutMs, 0);
     testing.assertEqual($c.retries, 0);
@@ -739,21 +739,21 @@ func testClientWithZeroOptionsIsClient() {
 }
 
 func negativeTimeout() {
-    clientWith(
+    client(
         "127.0.0.1",
         "public",
         Options{port: 0, version1: false, timeoutMs: -1, attempts: 0, maxWalkRows: 0});
 }
 
 func negativeAttempts() {
-    clientWith(
+    client(
         "127.0.0.1",
         "public",
         Options{port: 0, version1: false, timeoutMs: 0, attempts: -1, maxWalkRows: 0});
 }
 
 func negativeMaxWalkRows() {
-    clientWith(
+    client(
         "127.0.0.1",
         "public",
         Options{port: 0, version1: false, timeoutMs: 0, attempts: 0, maxWalkRows: -1});
@@ -781,17 +781,19 @@ func portOf(sock as net.UDPSocket) {
     return convert.toInt($parts[len($parts) - 1]);
 }
 
-# client and clientWith take the same host; Options.port sets the port (0 =
-# 161), and an IPv6 literal is bracketed before it.
+# client and the deprecated clientWith take the same host; Options.port sets
+# the port (0 = 161), and an IPv6 literal is bracketed before it. Options made
+# without fields is the omitted argument.
 func testClientWithTakesAHostAndOptionsPort() {
     def o as Options;
+    testing.assertEqual(client("192.0.2.10", "public", $o), client("192.0.2.10", "public"));
     testing.assertEqual(client("192.0.2.10", "public").address, "192.0.2.10:161");
     testing.assertEqual(client("::1", "public").address, "[::1]:161");
     testing.assertEqual(clientWith("[::1]", "public", $o).address, "[::1]:161");
     testing.assertEqual(clientWith("agent.example", "public", $o).address, "agent.example:161");
     $o.port = 1161;
-    testing.assertEqual(clientWith("192.0.2.10", "public", $o).address, "192.0.2.10:1161");
-    testing.assertEqual(clientWith("fe80::1", "public", $o).address, "[fe80::1]:1161");
+    testing.assertEqual(client("192.0.2.10", "public", $o).address, "192.0.2.10:1161");
+    testing.assertEqual(client("fe80::1", "public", $o).address, "[fe80::1]:1161");
 }
 
 # A host that carries a port, an empty host and a port outside 0-65535 are
@@ -800,7 +802,7 @@ func testHostWithPortIsRefused() {
     def o as Options;
     for (def h in ["127.0.0.1:161", "[::1]:161", "[127.0.0.1]", "", "[]", "a]b"]) {
         try {
-            clientWith($h, "public", $o);
+            client($h, "public", $o);
             throw Error{kind: "missed", message: "host " + $h};
         } catch (e) {
             testing.assertEqual($e.kind, "snmp");
@@ -810,7 +812,7 @@ func testHostWithPortIsRefused() {
     for (def p in [-1, 65536]) {
         $o.port = $p;
         try {
-            clientWith("127.0.0.1", "public", $o);
+            client("127.0.0.1", "public", $o);
             throw Error{kind: "missed", message: "port {$p}"};
         } catch (e) {
             testing.assertEqual($e.kind, "snmp");
@@ -841,7 +843,7 @@ func testWalkRefusesNonAdvancingAgent() {
                     false));
         }
     };
-    def c as Client init clientWith(
+    def c as Client init client(
         "127.0.0.1",
         "public",
         Options{
@@ -888,7 +890,7 @@ func replyError(op as string, community as string, vbs as list of Varbind) as st
         answerOnce($socket, $community, $vbs);
         return;
     };
-    def c as Client init clientWith(
+    def c as Client init client(
         "127.0.0.1",
         "public",
         Options{
@@ -986,7 +988,7 @@ func testAgentWalkIsLinear() {
     def server as task of null init spawn {
         serveOn($ag, $socket, $stop);
     };
-    def c as Client init clientWith(
+    def c as Client init client(
         "127.0.0.1",
         "public",
         Options{

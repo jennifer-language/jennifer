@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 /**
  * A file-backed JSON document store. Load a JSON file once into a
@@ -92,8 +92,9 @@ export def struct DB {
 };
 
 /**
- * How `saveWith` writes. Start from `saveDefaults()` and change the fields you
- * need, so a field added later does not break your code.
+ * How `save` and `saveAs` write. `SaveOptions{}` (or `saveDefaults()`) is
+ * what they do when it is left out: compact JSON, no backup, the directory
+ * fsynced.
  * @field pretty {bool} indent the JSON (`json.encodePretty`) for a file people
  *   read or edit by hand; false writes it compact
  * @field backup {bool} before replacing the file, keep its previous content as
@@ -110,19 +111,19 @@ export def struct SaveOptions {
 };
 
 /**
- * How `openWith`, `lockWith` and `updateWith` read, lock and save a store. The
- * zero value is what `open`, `lock` and `update` do. `openWith` reads only
- * `maxBytes`, `lockWith` only `waitMs`, `updateWith` all three (its open is
- * under the lock, then it saves). A negative field, or a non-zero one the call
- * does not use, throws "flatdb": refused, not ignored.
+ * How `open`, `lock` and `update` read, lock and save a store. The zero value
+ * is what they do when it is left out. `open` reads only `maxBytes`, `lock`
+ * only `waitMs`, `update` all three (its open is under the lock, then it
+ * saves). A negative field, or a non-zero one the call does not use, throws
+ * "flatdb": refused, not ignored.
  * @field maxBytes {int} the largest file accepted, in bytes (0 = no cap of the store's own, only
  *   `fs`'s whole-file limit as for `open`; `math.MAX_INT` the same)
  * @field waitMs {int} how long to wait for a held lock, in milliseconds (0 = the 5000 default;
  *   `math.MAX_INT` = wait as long as it takes)
- * @field skipDirSync {bool} `updateWith`'s save skips the directory fsync, as
+ * @field skipDirSync {bool} `update`'s save skips the directory fsync, as
  *   `SaveOptions.skipDirSync`
  * @example
- * def db as flatdb.DB init flatdb.openWith(
+ * def db as flatdb.DB init flatdb.open(
  *     "upload.json", flatdb.Options{maxBytes: 1048576, waitMs: 0});
  */
 export def struct Options {
@@ -132,29 +133,29 @@ export def struct Options {
 };
 
 # checkOptions refuses a negative Options field, and a set field the function
-# does not use (`usesWait` false: waitMs and skipDirSync are lockWith's and
-# updateWith's; `usesCap` false: maxBytes is openWith's and updateWith's),
-# naming the function.
+# does not use (`usesWait` false: waitMs and skipDirSync are lock's and
+# update's; `usesCap` false: maxBytes is open's and update's), naming the
+# function.
 func checkOptions(fn as string, o as Options, usesCap as bool, usesWait as bool) {
     if (not $usesCap and $o.maxBytes != 0) {
         throw Error{
             kind: "flatdb",
             message: "flatdb.{$fn}: Options.maxBytes is not used here " +
-                "(openWith and updateWith take it); leave it 0, got {$o.maxBytes}"
+                "(open and update take it); leave it 0, got {$o.maxBytes}"
         };
     }
     if (not $usesWait and $o.waitMs != 0) {
         throw Error{
             kind: "flatdb",
             message: "flatdb.{$fn}: Options.waitMs is not used here " +
-                "(lockWith and updateWith take it); leave it 0, got {$o.waitMs}"
+                "(lock and update take it); leave it 0, got {$o.waitMs}"
         };
     }
     if (not ($usesCap and $usesWait) and $o.skipDirSync) {
         throw Error{
             kind: "flatdb",
             message: "flatdb.{$fn}: Options.skipDirSync is not used here " +
-                "(updateWith takes it, saveWith SaveOptions.skipDirSync); leave it false"
+                "(update takes it, save SaveOptions.skipDirSync); leave it false"
         };
     }
     if ($o.maxBytes < 0) {
@@ -191,14 +192,34 @@ export func saveDefaults() as SaveOptions {
 
 /**
  * Load the JSON document at path into a DB. A missing file yields an empty
- * document (an empty object), so open never fails on a first run. It is
- * `openWith` with the zero `Options`.
+ * document (an empty object), so open never fails on a first run.
+ * `Options.maxBytes` caps the size: a file larger than the cap is refused
+ * before it is decoded, for a store whose size another party controls (an
+ * upload directory, a shared volume). At most `maxBytes + 1` bytes are ever
+ * read, however large the file is or grows while being read.
+ * `Options.waitMs` and `skipDirSync` are not used: set, they throw.
  * @param path {string} the backing file path
+ * @param o? {Options} the cap; left out, the whole file as `fs` caps it
  * @return {DB} the loaded store
+ * @throws {Error} kind "limit" if the file is larger than `maxBytes`; kind
+ *   "flatdb" for a negative field or a set `waitMs` / `skipDirSync`; the `fs`
+ *   / `json` errors of reading and decoding the file
  */
-export func open(path as string) as DB {
-    def o as Options;
-    return openWith($path, $o);
+export func open(path as string, o? as Options) as DB {
+    checkOptions("open", $o, true, false);
+    return openCapped($path, $o.maxBytes);
+}
+
+/**
+ * `open` with a size cap.
+ * @param path {string} the backing file path
+ * @param o {Options} the cap
+ * @return {DB} the loaded store
+ * @throws {Error} as `open`
+ * @deprecated use `flatdb.open`; removed in 0.32.0
+ */
+export func openWith(path as string, o as Options) as DB {
+    return open($path, $o);
 }
 
 # openWhole reads the whole file, as `fs.readString` caps it.
@@ -211,26 +232,7 @@ func openWhole(path as string) {
     return loaded($path, $found, $text);
 }
 
-/**
- * `open` with a size cap (`Options.maxBytes`): refuse a file larger than the
- * cap before decoding it, for a store whose size another party controls (an
- * upload directory, a shared volume). At most `maxBytes + 1` bytes are ever
- * read, however large the file is or grows while being read. A missing file is
- * an empty store, as for `open`. `Options.waitMs` and `skipDirSync` are not
- * used: set, they throw.
- * @param path {string} the backing file path
- * @param o {Options} the cap (the zero value: what `open` does)
- * @return {DB} the loaded store
- * @throws {Error} kind "limit" if the file is larger than `maxBytes`; kind
- *   "flatdb" for a negative field or a set `waitMs` / `skipDirSync`; the `fs`
- *   / `json` errors `open` throws
- */
-export func openWith(path as string, o as Options) as DB {
-    checkOptions("openWith", $o, true, false);
-    return openCapped($path, $o.maxBytes);
-}
-
-# openCapped is openWith after its Options check: maxBytes 0 or math.MAX_INT
+# openCapped is open after its Options check: maxBytes 0 or math.MAX_INT
 # reads the whole file.
 func openCapped(path as string, maxBytes as int) as DB {
     if ($maxBytes == 0 or $maxBytes == math.MAX_INT) {
@@ -249,7 +251,7 @@ func openCapped(path as string, maxBytes as int) as DB {
         # larger than this caller accepts.
         throw Error{
             kind: "limit",
-            message: "flatdb.openWith: " + $path + " is larger than {$maxBytes} bytes"
+            message: "flatdb.open: " + $path + " is larger than {$maxBytes} bytes"
         };
     }
     return loaded($path, true, decodeUtf8($path, $data));
@@ -261,7 +263,7 @@ func decodeUtf8(path as string, data as bytes) as string {
     try {
         return encoding.decode("utf-8", $data);
     } catch (e) {
-        throw Error{kind: "fs", message: "flatdb.openWith: " + $path + ": " + $e.message};
+        throw Error{kind: "fs", message: "flatdb.open: " + $path + ": " + $e.message};
     }
 }
 
@@ -514,33 +516,37 @@ func removeQuietly(path as string) {
  * returns the rebound DB, a program that saves the same handle repeatedly should
  * thread it through (`$db = flatdb.save($db);`) so the next save checks against
  * the file it wrote.
+ *
+ * `SaveOptions` asks for indented JSON (`pretty`), a backup of the previous
+ * content (`backup`, kept as `<path>.bak`) and no directory fsync
+ * (`skipDirSync`, for a VirtualBox shared folder). The backup is exactly the
+ * content the conflict check saw, written before the store is replaced; a
+ * first save, with no previous file, writes none.
  * @param db {DB} the store to persist
+ * @param opts? {SaveOptions} how to write; left out, compact JSON, no backup
  * @return {DB} a fresh DB bound to the written file (its version is the new file's)
  * @throws {Error} kind "flatdb" if the DB is read-only, if the document changed
  *   since it was opened, if the save lock stays held past SAVE_LOCK_WAIT_MS, or
  *   on a filesystem write / rename failure
  */
-export func save(db as DB) as DB {
-    return saveWith($db, saveDefaults());
-}
-
-/**
- * `save` with options: indented JSON (`pretty`), a backup of the previous
- * content (`backup`, kept as `<path>.bak`) and no directory fsync
- * (`skipDirSync`, for a VirtualBox shared folder). The conflict check is the same as
- * `save`'s, and the backup is exactly the content it checked, written before the
- * store is replaced; a first save, with no previous file, writes none.
- * @param db {DB} the store to persist
- * @param opts {SaveOptions} how to write (from `saveDefaults()`)
- * @return {DB} a fresh DB bound to the written file
- * @throws {Error} kind "flatdb" as `save`
- */
-export func saveWith(db as DB, opts as SaveOptions) as DB {
+export func save(db as DB, opts? as SaveOptions) as DB {
     try {
         return saveChecked($db, $opts);
     } catch (e) {
         throw asFlatdb("flatdb.save", $e);
     }
+}
+
+/**
+ * `save` with options.
+ * @param db {DB} the store to persist
+ * @param opts {SaveOptions} how to write
+ * @return {DB} a fresh DB bound to the written file
+ * @throws {Error} kind "flatdb" as `save`
+ * @deprecated use `flatdb.save`; removed in 0.32.0
+ */
+export func saveWith(db as DB, opts as SaveOptions) as DB {
+    return save($db, $opts);
 }
 
 # asFlatdb turns a filesystem failure (kind "fs", or "runtime" from a write)
@@ -643,35 +649,26 @@ func removeStaged(path as string) {
  * snapshot or a new version). Which store is "current" for the next `save` is
  * whichever handle you keep - reassign (`$db = flatdb.saveAs($db, path);`) to
  * make the new file current, or hold both to keep the original too. Same
- * crash-atomic temp+rename as `save`.
+ * crash-atomic temp+rename as `save`. `SaveOptions` asks for indented JSON
+ * (`pretty`) and no directory fsync (`skipDirSync`). `backup` is not used:
+ * `saveAs` writes a new copy, not the store's next version, so `backup: true`
+ * throws.
  * @param db {DB} the store whose data to write
  * @param path {string} the destination file path
+ * @param opts? {SaveOptions} how to write; left out, compact JSON
  * @return {DB} a new DB bound to `path` (its data equals `db`'s)
- * @throws {Error} kind "flatdb" if `path` is empty, or on a filesystem failure
+ * @throws {Error} kind "flatdb" if `path` is empty, for `backup: true`, or on a
+ *   filesystem failure
  */
-export func saveAs(db as DB, path as string) as DB {
-    return saveAsWith($db, $path, saveDefaults());
-}
-
-/**
- * `saveAs` with options: indented JSON (`pretty`) and no directory fsync
- * (`skipDirSync`). `backup` is not used: `saveAs` writes a new copy, not the
- * store's next version, so `backup: true` throws.
- * @param db {DB} the store whose data to write
- * @param path {string} the destination file path
- * @param opts {SaveOptions} how to write (from `saveDefaults()`)
- * @return {DB} a new DB bound to `path` (its data equals `db`'s)
- * @throws {Error} kind "flatdb" as `saveAs`, and for `backup: true`
- */
-export func saveAsWith(db as DB, path as string, opts as SaveOptions) as DB {
+export func saveAs(db as DB, path as string, opts? as SaveOptions) as DB {
     if (len($path) == 0) {
         throw Error{kind: "flatdb", message: "flatdb.saveAs: path must not be empty"};
     }
     if ($opts.backup) {
         throw Error{
             kind: "flatdb",
-            message: "flatdb.saveAsWith: SaveOptions.backup is not used here " +
-                "(saveAs writes a new copy; saveWith takes it); leave it false"
+            message: "flatdb.saveAs: SaveOptions.backup is not used here " +
+                "(saveAs writes a new copy; save takes it); leave it false"
         };
     }
     def text as string init encodeFor($db.data, $opts);
@@ -681,6 +678,19 @@ export func saveAsWith(db as DB, path as string, opts as SaveOptions) as DB {
         throw asFlatdb("flatdb.saveAs", $e);
     }
     return DB{path: $path, data: $db.data, version: tokenOf($text)};
+}
+
+/**
+ * `saveAs` with options.
+ * @param db {DB} the store whose data to write
+ * @param path {string} the destination file path
+ * @param opts {SaveOptions} how to write
+ * @return {DB} a new DB bound to `path` (its data equals `db`'s)
+ * @throws {Error} kind "flatdb" as `saveAs`
+ * @deprecated use `flatdb.saveAs`; removed in 0.32.0
+ */
+export func saveAsWith(db as DB, path as string, opts as SaveOptions) as DB {
+    return saveAs($db, $path, $opts);
 }
 
 # --- advisory locking ------------------------------------------------------
@@ -888,35 +898,34 @@ func createWithoutHolder(lockPath as string, holder as string, who as string) {
  * `spawn`ed tasks. A lock leaked by a crashed writer is broken after
  * `LOCK_STALE_SECONDS`. Pair with `unlock` - or, better, use `update`, which
  * brackets the whole read-modify-write and releases on every path.
- * `LOCK_WAIT_MS` is 5000 (5 s); `lockWith` takes a different bound. It is
- * `lockWith` with the zero `Options`.
+ * `LOCK_WAIT_MS` is 5000 (5 s). `Options.waitMs` sets the caller's own bound
+ * in milliseconds (0 = the 5000 default, `math.MAX_INT` = until it is free):
+ * `1` tries about once and fails almost at once if the lock is held; a long
+ * bound lets a writer queue behind a slow one. `Options.maxBytes` and
+ * `skipDirSync` are not used: set, they throw.
  * @param dbPath {string} the store's backing file path
+ * @param o? {Options} the wait bound; left out, LOCK_WAIT_MS
  * @return {Lock} the held lock (pass to unlock)
- * @throws {Error} kind "flatdb" if the lock cannot be taken within LOCK_WAIT_MS, or
- *   at once if the lock file cannot be created at all (no holder exists: a
- *   missing directory, a read-only mount, no write permission)
+ * @throws {Error} kind "flatdb" for a negative field or a set `maxBytes` /
+ *   `skipDirSync`, if the lock cannot be taken within the bound, or at once if
+ *   the lock file cannot be created at all (no holder exists: a missing
+ *   directory, a read-only mount, no write permission)
  */
-export func lock(dbPath as string) as Lock {
-    def o as Options;
-    return lockWith($dbPath, $o);
+export func lock(dbPath as string, o? as Options) as Lock {
+    checkOptions("lock", $o, false, true);
+    return acquire($dbPath + ".lock", waitOf($o), LOCK_STALE_SECONDS, "flatdb.lock");
 }
 
 /**
- * `lock` with the caller's own wait bound: block (with a short poll) for at most
- * `Options.waitMs` milliseconds for a contended lock (0 = the 5000 default,
- * `math.MAX_INT` = until it is free). `1` tries about once and fails almost at
- * once if the lock is held; a long bound lets a writer queue behind a slow one.
- * `Options.maxBytes` and `skipDirSync` are not used: set, they throw.
+ * `lock` with the caller's own wait bound.
  * @param dbPath {string} the store's backing file path
- * @param o {Options} the wait bound (the zero value: what `lock` does)
+ * @param o {Options} the wait bound
  * @return {Lock} the held lock (pass to unlock)
- * @throws {Error} kind "flatdb" for a negative field or a set `maxBytes` /
- *   `skipDirSync`, if the lock cannot be taken within `waitMs`, or at once if
- *   the lock file cannot be created at all
+ * @throws {Error} as `lock`
+ * @deprecated use `flatdb.lock`; removed in 0.32.0
  */
 export func lockWith(dbPath as string, o as Options) as Lock {
-    checkOptions("lockWith", $o, false, true);
-    return acquire($dbPath + ".lock", waitOf($o), LOCK_STALE_SECONDS, "flatdb.lock");
+    return lock($dbPath, $o);
 }
 
 # acquire takes the lock file at lockPath, polling for at most waitMs, and breaks
@@ -991,31 +1000,21 @@ export func unlock(lk as Lock) as null {
  * The lock is advisory and has no lease renewal: a lock older than
  * `LOCK_STALE_SECONDS` (120 s) is taken for a crashed writer's and broken, so
  * `transform` must finish well inside that, and should not do slow I/O.
+ *
+ * `Options` sets the lock wait bound (`waitMs`, as `lock` takes it), the size
+ * cap on the store opened under the lock (`maxBytes`, as `open` takes it) and
+ * the directory fsync opt-out for the save (`skipDirSync`, as
+ * `SaveOptions.skipDirSync`).
  * @param path {string} the store's backing file path
  * @param transform {func} func(db as DB) -> DB, the edit to apply under the lock
+ * @param o? {Options} the wait bound, size cap and fsync opt-out; left out, the defaults
  * @return {DB} the saved DB (its version is the freshly-written file's)
  * @throws {Error} kind "flatdb" if the lock cannot be taken, if `transform`
- *   returns a DB bound to another file, or on a write failure
+ *   returns a DB bound to another file, for a negative field, or on a write
+ *   failure; kind "limit" for a store over `maxBytes`
  */
-export func update(path as string, transform as func) as DB {
-    def o as Options;
-    return updateWith($path, $transform, $o);
-}
-
-/**
- * `update` with the caller's own lock wait bound (`Options.waitMs`, as
- * `lockWith` takes it), size cap on the store it opens under the lock
- * (`Options.maxBytes`, as `openWith` takes it) and directory fsync opt-out for
- * its save (`Options.skipDirSync`, as `SaveOptions.skipDirSync`).
- * @param path {string} the store's backing file path
- * @param transform {func} func(db as DB) -> DB, the edit to apply under the lock
- * @param o {Options} the wait bound and size cap (the zero value: what `update` does)
- * @return {DB} the saved DB (its version is the freshly-written file's)
- * @throws {Error} kind "flatdb" as `update`, and for a negative field; kind
- *   "limit" for a store over `maxBytes`
- */
-export func updateWith(path as string, transform as func, o as Options) as DB {
-    checkOptions("updateWith", $o, true, true);
+export func update(path as string, transform as func, o? as Options) as DB {
+    checkOptions("update", $o, true, true);
     def lk as Lock init acquire($path + ".lock", waitOf($o), LOCK_STALE_SECONDS, "flatdb.lock");
     defer unlock($lk);
     def db as DB init openCapped($path, $o.maxBytes);
@@ -1031,7 +1030,20 @@ export func updateWith(path as string, transform as func, o as Options) as DB {
     }
     def so as SaveOptions init saveDefaults();
     $so.skipDirSync = $o.skipDirSync;
-    return saveWith($edited, $so);
+    return save($edited, $so);
+}
+
+/**
+ * `update` with options.
+ * @param path {string} the store's backing file path
+ * @param transform {func} func(db as DB) -> DB, the edit to apply under the lock
+ * @param o {Options} the wait bound, size cap and fsync opt-out
+ * @return {DB} the saved DB (its version is the freshly-written file's)
+ * @throws {Error} as `update`
+ * @deprecated use `flatdb.update`; removed in 0.32.0
+ */
+export func updateWith(path as string, transform as func, o as Options) as DB {
+    return update($path, $transform, $o);
 }
 
 # --- SQL dump (toSql) -------------------------------------------------

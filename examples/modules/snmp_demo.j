@@ -28,7 +28,7 @@ if (len(os.ARGS) > 3 and os.ARGS[3] == "v1") {
     $version1 = true;
 }
 
-def c as snmp.Client init snmp.clientWith(
+def c as snmp.Client init snmp.client(
     $host,
     $community,
     snmp.Options{port: 0, version1: $version1, timeoutMs: 3000, attempts: 2, maxWalkRows: 0});
