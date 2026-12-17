@@ -24,7 +24,8 @@ func watchOpts(ms int64) Value {
 }
 
 // TestWatchWithDeliversEvents: a 20 ms interval reports a change, and the
-// zero options (the 300 ms default) and the alias start a watcher too.
+// options made without the field (the 300 ms default) and the alias start a
+// watcher too.
 func TestWatchWithDeliversEvents(t *testing.T) {
 	ResetWatchersForTest()
 	defer ResetWatchersForTest()
@@ -60,12 +61,9 @@ func TestWatchWithDeliversEvents(t *testing.T) {
 	zero := runtime.NamespacedStructVal(LibraryName, "WatchOptions", nil)
 	w, err := watchFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(dir), zero})
 	if err != nil || !isWatcher(w) {
-		t.Fatalf("zero options: %v, %v", w, err)
+		t.Fatalf("options without the field: %v, %v", w, err)
 	}
-	if _, err := watchFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(dir), watchOpts(0)}); err != nil {
-		t.Fatalf("intervalMs 0: %v", err)
-	}
-	if w, err := watchWithFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(dir), watchOpts(0)}); err != nil || !isWatcher(w) {
+	if w, err := watchWithFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(dir), watchOpts(300)}); err != nil || !isWatcher(w) {
 		t.Fatalf("fs.watchWith: %v, %v", w, err)
 	}
 }
@@ -82,6 +80,9 @@ func TestWatchWithRejects(t *testing.T) {
 		frag string
 	}{
 		{[]Value{dir, watchOpts(19)}, "fs.watch: intervalMs must be >= 20, got 19"},
+		// intervalMs declares the default 300 (M32.12): an explicit 0 is
+		// below the minimum.
+		{[]Value{dir, watchOpts(0)}, "fs.watch: intervalMs must be >= 20, got 0"},
 		{[]Value{dir, watchOpts(-1)}, "fs.watch: intervalMs must be >= 20, got -1"},
 		{[]Value{dir, watchOpts(18014398509481984)}, "fs.watch: intervalMs 18014398509481984 is too large"},
 		{[]Value{dir, runtime.IntVal(100)}, "fs.watch: options must be an fs.WatchOptions, got int"},

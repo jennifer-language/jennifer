@@ -92,6 +92,10 @@ func TestOpenWith(t *testing.T) {
 		{"mode", 4, "mode must be 0..3"},
 		{"speedHz", -1, "speedHz must be in"},
 		{"bitsPerWord", 33, "bitsPerWord must be 1..32"},
+		// speedHz and bitsPerWord declare their defaults (M32.12): an
+		// explicit 0 is out of range.
+		{"speedHz", 0, "speedHz must be in 1..4294967295, got 0"},
+		{"bitsPerWord", 0, "bitsPerWord must be 1..32, got 0"},
 	} {
 		_, err := openFn(ctx, []Value{runtime.StringVal(path), opts(runtime.StructField{Name: c.field, Value: iv(c.v)})})
 		if err == nil || !strings.Contains(err.Error(), c.want) {

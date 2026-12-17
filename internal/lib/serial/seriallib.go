@@ -35,14 +35,15 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "Port", []types.Field{
 		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
-	// Full line configuration for openWith; open() is the 8N1 shorthand. A
-	// zero field takes the default (9600 8N1, no flow control, exclusive).
+	// Full line configuration for openWith; open() is the 8N1 shorthand. The
+	// defaults are 9600 8N1, no flow control, exclusive; an explicit 0 or ""
+	// is an invalid setting.
 	in.RegisterNamespacedStruct(LibraryName, "Options", []types.Field{
-		{Name: "baud", Type: types.PrimitiveType(types.TypeInt)},
-		{Name: "dataBits", Type: types.PrimitiveType(types.TypeInt)},
-		{Name: "parity", Type: types.PrimitiveType(types.TypeString)},
-		{Name: "stopBits", Type: types.PrimitiveType(types.TypeInt)},
-		{Name: "flowControl", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "baud", Type: types.PrimitiveType(types.TypeInt), Default: "9600"},
+		{Name: "dataBits", Type: types.PrimitiveType(types.TypeInt), Default: "8"},
+		{Name: "parity", Type: types.PrimitiveType(types.TypeString), Default: `"none"`},
+		{Name: "stopBits", Type: types.PrimitiveType(types.TypeInt), Default: "1"},
+		{Name: "flowControl", Type: types.PrimitiveType(types.TypeString), Default: `"none"`},
 		{Name: "shared", Type: types.PrimitiveType(types.TypeBool)},
 	})
 	in.RegisterNamespaced(LibraryName, "open", openFn)

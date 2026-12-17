@@ -43,11 +43,17 @@ func kindOf(err error) string {
 	return ""
 }
 
+// spawnOpts builds an os.SpawnOptions; "" leaves the stream's field out (its
+// default, "capture").
 func spawnOpts(stdout, stderr string) runtime.Value {
-	return runtime.NamespacedStructVal(LibraryName, "SpawnOptions", []runtime.StructField{
-		{Name: "stdout", Value: runtime.StringVal(stdout)},
-		{Name: "stderr", Value: runtime.StringVal(stderr)},
-	})
+	var fields []runtime.StructField
+	if stdout != "" {
+		fields = append(fields, runtime.StructField{Name: "stdout", Value: runtime.StringVal(stdout)})
+	}
+	if stderr != "" {
+		fields = append(fields, runtime.StructField{Name: "stderr", Value: runtime.StringVal(stderr)})
+	}
+	return runtime.NamespacedStructVal(LibraryName, "SpawnOptions", fields)
 }
 
 // TestWaitTimeoutLeavesProcessRunning: a process still running at the
@@ -223,6 +229,10 @@ func TestSpawnWith(t *testing.T) {
 	}{
 		{spawnOpts("inhert", ""), `os.spawn: unknown stdout mode "inhert"`},
 		{spawnOpts("", "discrad"), `os.spawn: unknown stderr mode "discrad"`},
+		// stdout and stderr declare the default "capture" (M32.12): an
+		// explicit "" is an unknown mode.
+		{spawnOptsWith(runtime.StructField{Name: "stdout", Value: runtime.StringVal("")}), `os.spawn: unknown stdout mode ""`},
+		{spawnOptsWith(runtime.StructField{Name: "stderr", Value: runtime.StringVal("")}), `os.spawn: unknown stderr mode ""`},
 		{optsMap("stdout", "discard"), "os.spawn: options must be an os.SpawnOptions"},
 	} {
 		_, err := spawnFn(ctx, []runtime.Value{stringList("true"), c.opts})

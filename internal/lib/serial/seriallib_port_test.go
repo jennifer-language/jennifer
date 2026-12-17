@@ -45,18 +45,13 @@ func options(fields ...runtime.StructField) Value {
 	return runtime.NamespacedStructVal(LibraryName, "Options", fields)
 }
 
-// TestOpenWithDefaults: fields left out of a serial.Options literal arrive as
-// 0 / "" and take the 9600 8N1 default instead of failing ("data bits must be
-// 5, 6, 7, or 8, got 0").
+// TestOpenWithDefaults: a serial.Options built without a field takes the
+// 9600 8N1 default for it (a literal leaving one out gets the declared
+// default, M32.12).
 func TestOpenWithDefaults(t *testing.T) {
 	ResetForTest()
 	_, slave := ptyPair(t)
-	opts := options(
-		runtime.StructField{Name: "baud", Value: runtime.IntVal(19200)},
-		runtime.StructField{Name: "dataBits", Value: runtime.IntVal(0)},
-		runtime.StructField{Name: "parity", Value: runtime.StringVal("")},
-		runtime.StructField{Name: "stopBits", Value: runtime.IntVal(0)},
-	)
+	opts := options(runtime.StructField{Name: "baud", Value: runtime.IntVal(19200)})
 	p, err := openWithFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(slave), opts})
 	if err != nil {
 		t.Fatal(err)

@@ -27,12 +27,13 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "Device", []types.Field{
 		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
-	// The options of open; every field zero is open without options (mode
-	// 0, 500 kHz, 8 bits per word).
+	// The options of open; spi.Options{} is open without options (mode 0,
+	// 500 kHz, 8 bits per word). An explicit speedHz or bitsPerWord 0 is out
+	// of range.
 	in.RegisterNamespacedStruct(LibraryName, "Options", []types.Field{
 		{Name: "mode", Type: types.PrimitiveType(types.TypeInt)},
-		{Name: "speedHz", Type: types.PrimitiveType(types.TypeInt)},
-		{Name: "bitsPerWord", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "speedHz", Type: types.PrimitiveType(types.TypeInt), Default: "500000"},
+		{Name: "bitsPerWord", Type: types.PrimitiveType(types.TypeInt), Default: "8"},
 	})
 	in.RegisterNamespaced(LibraryName, "open", openFn)
 	in.RegisterNamespaced(LibraryName, "openWith", openWithFn)

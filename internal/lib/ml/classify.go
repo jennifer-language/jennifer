@@ -357,7 +357,7 @@ func logisticRegressionOpts(ctx runtime.BuiltinCtx, name string, args []runtime.
 	if err != nil {
 		return runtime.Null(), err
 	}
-	lr, err := o.float("learningRate", defaultLearningRate)
+	lr, err := o.rate("learningRate", defaultLearningRate)
 	if err != nil {
 		return runtime.Null(), err
 	}

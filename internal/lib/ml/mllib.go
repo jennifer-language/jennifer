@@ -215,7 +215,7 @@ func Install(in runtime.Registry) {
 func registerStructs(in runtime.Registry) {
 	intT := types.PrimitiveType(types.TypeInt)
 	in.RegisterNamespacedStruct(LibraryName, "LogisticOptions", []types.Field{
-		{Name: "learningRate", Type: types.PrimitiveType(types.TypeFloat)},
+		{Name: "learningRate", Type: types.PrimitiveType(types.TypeFloat), Default: "0.1"},
 		{Name: "epochs", Type: intT},
 	})
 	in.RegisterNamespacedStruct(LibraryName, "TreeOptions", []types.Field{
@@ -325,9 +325,10 @@ func fitData(name string, args []runtime.Value) ([][]float64, []float64, error) 
 
 // --- options structs ---
 
-// fitOptions is a fit function's options struct (ml.LogisticOptions, ...):
-// a zero field means the default, a negative one throws, and a count past its
-// cap throws "limit".
+// fitOptions is a fit function's options struct (ml.LogisticOptions, ...).
+// A count is a cost cap (epochs, nTrees, maxDepth, maxIter: conventions.md)
+// and reads 0 as its default; learningRate declares its default and must be
+// positive. A negative field throws, and a count past its cap throws "limit".
 type fitOptions struct {
 	fn     string
 	fields []runtime.StructField
@@ -342,12 +343,35 @@ func options(fn string, v runtime.Value, typ string) (fitOptions, error) {
 }
 
 func (o fitOptions) field(name string) runtime.Value {
+	v, _ := o.lookup(name)
+	return v
+}
+
+// lookup returns the field and whether the struct has it.
+func (o fitOptions) lookup(name string) (runtime.Value, bool) {
 	for _, f := range o.fields {
 		if f.Name == name {
-			return f.Value
+			return f.Value, true
 		}
 	}
-	return runtime.IntVal(0)
+	return runtime.IntVal(0), false
+}
+
+// rate reads a float field with a declared default (def, for a struct built
+// without the field): not positive or not finite -> error.
+func (o fitOptions) rate(name string, def float64) (float64, error) {
+	v, ok := o.lookup(name)
+	if !ok {
+		return def, nil
+	}
+	f, isF := v.AsFloat()
+	switch {
+	case !isF:
+		return 0, fmt.Errorf("ml.%s: %s must be float", o.fn, name)
+	case !(f > 0) || !isFinite(f):
+		return 0, fmt.Errorf("ml.%s: %s must be a positive finite number, got %g", o.fn, name, f)
+	}
+	return f, nil
 }
 
 // count reads an int field: 0 -> def, negative -> error, past max -> "limit".
@@ -365,20 +389,6 @@ func (o fitOptions) count(name string, def, max int) (int, error) {
 		return 0, limits.Capf("ml.%s: %s %d exceeds the limit of %d", o.fn, name, v.Int(), max)
 	}
 	return int(v.Int()), nil
-}
-
-// float reads a float field: 0 -> def, negative or not finite -> error.
-func (o fitOptions) float(name string, def float64) (float64, error) {
-	f, ok := o.field(name).AsFloat()
-	switch {
-	case !ok:
-		return 0, fmt.Errorf("ml.%s: %s must be float", o.fn, name)
-	case f == 0:
-		return def, nil
-	case f < 0 || !isFinite(f):
-		return 0, fmt.Errorf("ml.%s: %s must be a positive finite number, got %g", o.fn, name, f)
-	}
-	return f, nil
 }
 
 // --- Value builders ---

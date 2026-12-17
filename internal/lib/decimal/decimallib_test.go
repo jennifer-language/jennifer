@@ -171,7 +171,7 @@ func TestDivRound(t *testing.T) {
 	}{
 		{"2", "3", 0, "down", "0"},
 		{"1", "8", 2, "half-up", "0.13"},
-		{"1", "8", 2, "", "0.12"}, // "" is half-even
+		{"1", "8", 2, "half-even", "0.12"},
 	} {
 		if got := s(call(t, divRoundFn, str(c.a), str(c.b), num(c.scale), roundOpts(c.mode))); got != c.want {
 			t.Errorf("divRound(%s, %s, %d, %q) = %s, want %s", c.a, c.b, c.scale, c.mode, got, c.want)
@@ -179,6 +179,9 @@ func TestDivRound(t *testing.T) {
 	}
 	fails(t, "decimal", "division by zero", divRoundFn, str("1"), str("0"), num(2))
 	fails(t, "runtime", "unknown rounding mode", divRoundFn, str("1"), str("3"), num(2), roundOpts("nearest"))
+	// mode declares the default "half-even" (M32.12): an explicit "" is an
+	// unknown mode.
+	fails(t, "runtime", `unknown rounding mode ""`, divRoundFn, str("1"), str("3"), num(2), roundOpts(""))
 	fails(t, "runtime", "scale must be in", divRoundFn, str("1"), str("3"), num(-1))
 }
 

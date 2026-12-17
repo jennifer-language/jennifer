@@ -62,7 +62,7 @@ func TestDecodeWithAlias(t *testing.T) {
 // deprecated xWith aliases.
 func TestOptionalOptions(t *testing.T) {
 	m := checker(8, 6)
-	// An options struct made without fields is the plain call.
+	// The default options are the plain call.
 	same := func(name string, a, b Value) {
 		t.Helper()
 		if !payload(t, a).EqualNative(payload(t, b)) {
@@ -76,8 +76,8 @@ func TestOptionalOptions(t *testing.T) {
 		}
 	}
 	sameBytes("encode", call(t, encodeFn, str("jpeg"), m, encodeOpts(num(0))), call(t, encodeFn, str("jpeg"), m))
-	same("resize", call(t, resizeFn, m, num(4), num(3), resizeOpts(str(""))), call(t, resizeFn, m, num(4), num(3)))
-	same("fit", call(t, fitFn, m, num(4), num(4), resizeOpts(str(""))), call(t, fitFn, m, num(4), num(4)))
+	same("resize", call(t, resizeFn, m, num(4), num(3), resizeOpts(str("catmullrom"))), call(t, resizeFn, m, num(4), num(3)))
+	same("fit", call(t, fitFn, m, num(4), num(4), resizeOpts(str("catmullrom"))), call(t, fitFn, m, num(4), num(4)))
 	same("resizeWith", call(t, resizeWithFn, m, num(4), num(3), resizeOpts(str("nearest"))), call(t, resizeFn, m, num(4), num(3), resizeOpts(str("nearest"))))
 	same("fitWith", call(t, fitWithFn, m, num(4), num(4), resizeOpts(str("bilinear"))), call(t, fitFn, m, num(4), num(4), resizeOpts(str("bilinear"))))
 	sameBytes("encodeWith", call(t, encodeWithFn, str("jpeg"), m, encodeOpts(num(50))), call(t, encodeFn, str("jpeg"), m, encodeOpts(num(50))))
@@ -90,4 +90,8 @@ func TestOptionalOptions(t *testing.T) {
 	fails(t, fitFn, "images.fit expects 3 or 4 arguments", m, num(4), num(4), resizeOpts(str("")), num(1))
 	fails(t, resizeFn, "images.resize: unknown filter", m, num(4), num(3), resizeOpts(str("lanczos")))
 	fails(t, resizeWithFn, "images.resizeWith: unknown filter", m, num(4), num(3), resizeOpts(str("lanczos")))
+	// filter declares the default "catmullrom" (M32.12): an explicit "" is an
+	// unknown filter.
+	fails(t, resizeFn, `images.resize: unknown filter ""`, m, num(4), num(3), resizeOpts(str("")))
+	fails(t, fitFn, `images.fit: unknown filter ""`, m, num(4), num(4), resizeOpts(str("")))
 }

@@ -92,10 +92,21 @@ func TestModeAndMtimePreserved(t *testing.T) {
 	}
 }
 
+// TestDefaultMode: Entry.mode declares the default 0o644 (M32.12), which an
+// Entry built without the field gets; an explicit mode 0 is mode 0.
 func TestDefaultMode(t *testing.T) {
-	out := roundtrip(t, "tar", []entry{{name: "x", data: []byte("d"), mode: 0}})
-	if out[0].mode&0o777 != defaultMode {
-		t.Errorf("default mode = %o, want %o", out[0].mode&0o777, defaultMode)
+	bare := runtime.NamespacedStructVal(LibraryName, "Entry", []runtime.StructField{
+		{Name: "name", Value: str("x")}, {Name: "data", Value: runtime.BytesVal([]byte("d"))},
+	})
+	e, err := extractEntry(0, bare)
+	if err != nil || e.mode != defaultMode {
+		t.Fatalf("entry without mode: %o, %v, want %o", e.mode, err, defaultMode)
+	}
+	for _, format := range []string{"tar", "zip"} {
+		out := roundtrip(t, format, []entry{{name: "x", data: []byte("d"), mode: 0}})
+		if out[0].mode&0o777 != 0 {
+			t.Errorf("%s: mode 0 = %o, want 0", format, out[0].mode&0o777)
+		}
 	}
 }
 

@@ -129,9 +129,9 @@ func Install(in runtime.Registry) {
 	reg("resize", resizeFn)
 	reg("fit", fitFn)
 	// The resampling filter of resize / fit options: "nearest", "bilinear",
-	// "catmullrom"; "" is the default (catmullrom).
+	// "catmullrom" (the default).
 	in.RegisterNamespacedStruct(LibraryName, "ResizeOptions", []types.Field{
-		{Name: "filter", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "filter", Type: types.PrimitiveType(types.TypeString), Default: `"catmullrom"`},
 	})
 	reg("resizeWith", resizeWithFn)
 	reg("fitWith", fitWithFn)
@@ -854,8 +854,8 @@ func fitOptsFn(ctx runtime.BuiltinCtx, fn string, args []Value) (Value, error) {
 	return fitImage(ctx, fn, args, k)
 }
 
-// resizeOptions reads an images.ResizeOptions: the filter, "" the default
-// ("catmullrom").
+// resizeOptions reads an images.ResizeOptions: the filter, declared default
+// "catmullrom"; "" is an unknown filter.
 func resizeOptions(fn string, o Value) (kernel, error) {
 	if o.Kind != runtime.KindStruct || o.StructNS() != LibraryName || o.StructName() != "ResizeOptions" {
 		return kernel{}, fmt.Errorf("%s: options must be an images.ResizeOptions, got %s", fn, o.Kind)
@@ -864,9 +864,6 @@ func resizeOptions(fn string, o Value) (kernel, error) {
 		if f.Name == "filter" {
 			if f.Value.Kind != runtime.KindString {
 				return kernel{}, fmt.Errorf("%s: images.ResizeOptions.filter must be string, got %s", fn, f.Value.Kind)
-			}
-			if f.Value.Str() == "" {
-				return catmullRom, nil
 			}
 			return filterNamed(fn, f.Value.Str())
 		}

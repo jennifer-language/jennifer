@@ -269,8 +269,19 @@ func TestOptionalOptions(t *testing.T) {
 	}
 	data := b(strings.Repeat("abc", 100))
 	plain := must(packFn(ctx, []runtime.Value{str("gzip"), data}))
-	if got := must(packFn(ctx, []runtime.Value{str("gzip"), data, packOpts("")})); string(got.Bytes()) != string(plain.Bytes()) {
-		t.Error("pack with empty options differs from pack")
+	if got := must(packFn(ctx, []runtime.Value{str("gzip"), data, packOpts("default")})); string(got.Bytes()) != string(plain.Bytes()) {
+		t.Error("pack with the default level differs from pack")
+	}
+	bare := runtime.NamespacedStructVal(LibraryName, "PackOptions", nil)
+	if got := must(packFn(ctx, []runtime.Value{str("gzip"), data, bare})); string(got.Bytes()) != string(plain.Bytes()) {
+		t.Error("pack with options built without level differs from pack")
+	}
+	// lzw has the one level "default", which its options may name.
+	lzwPlain := must(packFn(ctx, []runtime.Value{str("lzw"), data}))
+	for _, o := range []runtime.Value{packOpts("default"), bare} {
+		if got := must(packFn(ctx, []runtime.Value{str("lzw"), data, o})); string(got.Bytes()) != string(lzwPlain.Bytes()) {
+			t.Error("lzw with the default level differs from pack")
+		}
 	}
 	if got := must(packWithFn(ctx, []runtime.Value{str("gzip"), data, packOpts("best")})); string(got.Bytes()) != string(must(packFn(ctx, []runtime.Value{str("gzip"), data, packOpts("best")})).Bytes()) {
 		t.Error("packWith differs from pack with options")
@@ -302,6 +313,12 @@ func TestOptionalOptions(t *testing.T) {
 		{packFn, []runtime.Value{str("gzip"), data, packOpts("turbo")}, "compress.pack: unknown level"},
 		{packWithFn, []runtime.Value{str("gzip"), data, packOpts("turbo")}, "compress.packWith: unknown level"},
 		{streamWithFn, []runtime.Value{str("gzip"), str("fast")}, "compress.streamWith: options must be a compress.PackOptions"},
+		// level declares the default "default" (M32.12): an explicit "" is
+		// an unknown level.
+		{packFn, []runtime.Value{str("gzip"), data, packOpts("")}, `compress.pack: unknown level ""`},
+		{packFn, []runtime.Value{str("lzw"), data, packOpts("")}, `compress.pack: unknown level ""`},
+		{streamFn, []runtime.Value{str("gzip"), packOpts("")}, `compress.stream: unknown level ""`},
+		{packFn, []runtime.Value{str("lzw"), data, packOpts("best")}, `compress.pack: lzw has only the level "default", got "best"`},
 	} {
 		if _, err := c.fn(ctx, c.args); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("got %v, want %q", err, c.want)

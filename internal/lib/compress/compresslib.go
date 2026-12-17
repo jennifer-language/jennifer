@@ -151,10 +151,10 @@ func Install(in runtime.Registry) {
 		{Name: "lateChange", Type: types.PrimitiveType(types.TypeBool)},
 	})
 	in.RegisterNamespacedOwned(LibraryName, "unpackWith", unpackWithFn)
-	// The level of pack / stream options: "fast", "default" or "best"; "" is
-	// the default. lzw takes none.
+	// The level of pack / stream options: "fast", "default" (the default) or
+	// "best"; lzw has only "default".
 	in.RegisterNamespacedStruct(LibraryName, "PackOptions", []types.Field{
-		{Name: "level", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "level", Type: types.PrimitiveType(types.TypeString), Default: `"default"`},
 	})
 	in.RegisterNamespacedOwned(LibraryName, "packWith", packWithFn)
 	in.RegisterNamespaced(LibraryName, "stream", streamFn)
@@ -234,12 +234,12 @@ func releaseReader(algo string, rc io.ReadCloser) {
 	}
 }
 
-// levelNamed maps a level name to its flate level; "" is the default.
+// levelNamed maps a level name to its flate level.
 func levelNamed(fnName, name string) (int, error) {
 	switch name {
 	case "fast":
 		return flate.BestSpeed, nil
-	case "", "default":
+	case "default":
 		return flate.DefaultCompression, nil
 	case "best":
 		return flate.BestCompression, nil
@@ -247,24 +247,25 @@ func levelNamed(fnName, name string) (int, error) {
 	return 0, fmt.Errorf("%s: unknown level %q; known: %s", fnName, name, levelList)
 }
 
-// packOptions reads a compress.PackOptions argument: the level ("" is the
-// default) and whether one was named (lzw takes none).
-func packOptions(fnName string, o runtime.Value) (level int, named bool, err error) {
+// packOptions reads a compress.PackOptions argument: the level and its name
+// (lzw has only "default"). A struct built without the field takes the
+// declared default, "default"; "" is an unknown level.
+func packOptions(fnName string, o runtime.Value) (level int, name string, err error) {
 	if o.Kind != runtime.KindStruct || o.StructNS() != LibraryName || o.StructName() != "PackOptions" {
-		return 0, false, fmt.Errorf("%s: options must be a compress.PackOptions, got %s", fnName, o.Kind)
+		return 0, "", fmt.Errorf("%s: options must be a compress.PackOptions, got %s", fnName, o.Kind)
 	}
-	name := ""
+	name = "default"
 	for _, f := range o.Fields() {
 		if f.Name != "level" {
 			continue
 		}
 		if f.Value.Kind != runtime.KindString {
-			return 0, false, fmt.Errorf("%s: compress.PackOptions.level must be string, got %s", fnName, f.Value.Kind)
+			return 0, "", fmt.Errorf("%s: compress.PackOptions.level must be string, got %s", fnName, f.Value.Kind)
 		}
 		name = f.Value.Str()
 	}
 	level, err = levelNamed(fnName, name)
-	return level, name != "", err
+	return level, name, err
 }
 
 // packFn implements `compress.pack(algo, bytes[, compress.PackOptions]) ->
@@ -283,7 +284,7 @@ func packFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if args[1].Kind != runtime.KindBytes {
 		return runtime.Null(), fmt.Errorf("%s: second argument must be bytes, got %s", fn, args[1].Kind)
 	}
-	return packBytes(fn, args[0].Str(), args[1].Bytes(), flate.DefaultCompression, false)
+	return packBytes(fn, args[0].Str(), args[1].Bytes(), flate.DefaultCompression, "default")
 }
 
 // packWithFn implements `compress.packWith`, the deprecated alias of
@@ -300,20 +301,20 @@ func packOptsFn(fn string, args []runtime.Value) (runtime.Value, error) {
 	if err := unpackArgs(fn, args); err != nil {
 		return runtime.Null(), err
 	}
-	level, named, err := packOptions(fn, args[2])
+	level, name, err := packOptions(fn, args[2])
 	if err != nil {
 		return runtime.Null(), err
 	}
-	return packBytes(fn, args[0].Str(), args[1].Bytes(), level, named)
+	return packBytes(fn, args[0].Str(), args[1].Bytes(), level, name)
 }
 
-// packBytes compresses data; named reports a level the caller chose, which lzw
-// refuses.
-func packBytes(fn, algo string, data []byte, level int, named bool) (runtime.Value, error) {
+// packBytes compresses data at level; name is the level's name, of which lzw
+// has only "default".
+func packBytes(fn, algo string, data []byte, level int, name string) (runtime.Value, error) {
 	var buf bytes.Buffer
 	if algo == "lzw" {
-		if named {
-			return runtime.Null(), lzwOptionsError(fn, "level")
+		if name != "default" {
+			return runtime.Null(), fmt.Errorf("%s: lzw has only the level \"default\", got %q", fn, name)
 		}
 		return runtime.BytesVal(lzwEncode(data)), nil
 	}

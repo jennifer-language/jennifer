@@ -80,11 +80,15 @@ func TestRawModeClearsLeftoverFlags(t *testing.T) {
 			_, slave := ptyPair(t)
 			fd := openSlave(t, slave)
 			dirtyTermios(t, fd)
-			openWith(t, slave,
-				field("baud", runtime.IntVal(115200)),
-				field("parity", runtime.StringVal(c.parity)),
-				field("flowControl", runtime.StringVal(c.flow)),
-				field("shared", runtime.BoolVal(true)))
+			// "" leaves the field out (its default, "none").
+			fields := []runtime.StructField{field("baud", runtime.IntVal(115200)), field("shared", runtime.BoolVal(true))}
+			if c.parity != "" {
+				fields = append(fields, field("parity", runtime.StringVal(c.parity)))
+			}
+			if c.flow != "" {
+				fields = append(fields, field("flowControl", runtime.StringVal(c.flow)))
+			}
+			openWith(t, slave, fields...)
 			tio, err := unix.IoctlGetTermios(fd, unix.TCGETS)
 			if err != nil {
 				t.Fatal(err)
@@ -170,6 +174,18 @@ func TestOpenErrors(t *testing.T) {
 			`serial.openWith: flowControl must be "none", "rtscts", or "xonxoff", got "dtrdsr"`},
 		{openWithFn, []Value{runtime.StringVal("/no/such/tty"), options(field("parity", runtime.StringVal("mark")))},
 			`serial.openWith: parity must be`},
+		// The fields declare their defaults (M32.12): an explicit 0 or "" is
+		// an invalid setting.
+		{openWithFn, []Value{runtime.StringVal("/no/such/tty"), options(field("baud", runtime.IntVal(0)))},
+			"serial.openWith: unsupported baud rate 0"},
+		{openWithFn, []Value{runtime.StringVal("/no/such/tty"), options(field("dataBits", runtime.IntVal(0)))},
+			"serial.openWith: data bits must be 5, 6, 7, or 8, got 0"},
+		{openWithFn, []Value{runtime.StringVal("/no/such/tty"), options(field("parity", runtime.StringVal("")))},
+			`serial.openWith: parity must be "none", "even", or "odd", got ""`},
+		{openWithFn, []Value{runtime.StringVal("/no/such/tty"), options(field("stopBits", runtime.IntVal(0)))},
+			"serial.openWith: stop bits must be 1 or 2, got 0"},
+		{openWithFn, []Value{runtime.StringVal("/no/such/tty"), options(field("flowControl", runtime.StringVal("")))},
+			`serial.openWith: flowControl must be "none", "rtscts", or "xonxoff", got ""`},
 	}
 	for _, c := range cases {
 		_, err := c.fn(runtime.BuiltinCtx{}, c.args)

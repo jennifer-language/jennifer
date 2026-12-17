@@ -363,32 +363,24 @@ func openWithFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if opts.Kind != runtime.KindStruct || opts.StructNS() != LibraryName || opts.StructName() != "Options" {
 		return runtime.Null(), fmt.Errorf("serial.openWith: second argument must be a serial.Options, got %s", opts.Kind)
 	}
-	// An omitted field is its zero value in the struct literal: 0 / "" / false
-	// take the 9600 8N1 default, no flow control, exclusive.
+	// The fields declare their defaults (9600 8N1, no flow control,
+	// exclusive), which a literal leaving one out gets; an explicit 0 or ""
+	// is an invalid setting. The values here stand in for a struct built
+	// without a field.
 	baud, dataBits, stopBits := int64(9600), int64(8), int64(1)
 	parity, flow, shared := "none", "none", false
 	for _, f := range opts.Fields() {
 		switch f.Name {
 		case "baud":
-			if f.Value.Int() != 0 {
-				baud = f.Value.Int()
-			}
+			baud = f.Value.Int()
 		case "dataBits":
-			if f.Value.Int() != 0 {
-				dataBits = f.Value.Int()
-			}
+			dataBits = f.Value.Int()
 		case "parity":
-			if f.Value.Str() != "" {
-				parity = f.Value.Str()
-			}
+			parity = f.Value.Str()
 		case "stopBits":
-			if f.Value.Int() != 0 {
-				stopBits = f.Value.Int()
-			}
+			stopBits = f.Value.Int()
 		case "flowControl":
-			if f.Value.Str() != "" {
-				flow = f.Value.Str()
-			}
+			flow = f.Value.Str()
 		case "shared":
 			shared = f.Value.Bool()
 		}

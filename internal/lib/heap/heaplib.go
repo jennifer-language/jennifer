@@ -41,9 +41,9 @@ var maxElements = limits.MaxRangeElements
 // function, and every call refuses it.
 func Install(in runtime.Registry) {
 	in.RegisterNamespacedObject(LibraryName, typeName, nil)
-	// order: "" or "min" (the smallest key first, as heap.new), "max".
+	// order: "min" (the smallest key first, as heap.new; the default) or "max".
 	in.RegisterNamespacedStruct(LibraryName, "Options", []types.Field{
-		{Name: "order", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "order", Type: types.PrimitiveType(types.TypeString), Default: `"min"`},
 	})
 	in.RegisterNamespaced(LibraryName, "new", newFn)
 	in.RegisterNamespaced(LibraryName, "newWith", newWithFn)
@@ -274,8 +274,8 @@ func newWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error
 }
 
 // newOpts is heap.new with a heap.Options, errors naming heap.<fn>.
-// Options.order is "" or "min" (the default) or "max"; anything else is an
-// error.
+// Options.order is "min" (the declared default) or "max"; anything else,
+// "" included, is an error.
 func newOpts(fn string, args []runtime.Value) (runtime.Value, error) {
 	if err := arity(fn, args, 2); err != nil {
 		return runtime.Null(), err
@@ -293,7 +293,7 @@ func newOpts(fn string, args []runtime.Value) (runtime.Value, error) {
 			continue
 		}
 		switch f.Value.Str() {
-		case "", "min":
+		case "min":
 		case "max":
 			h.max = true
 		default:

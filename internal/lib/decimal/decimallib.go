@@ -55,9 +55,9 @@ func Install(in runtime.Registry) {
 	reg("abs", unary("abs", func(d dec) (dec, error) { return dec{coef: new(big.Int).Abs(d.coef), scale: d.scale}, nil }))
 	reg("normalize", unary("normalize", func(d dec) (dec, error) { return normalize(d), nil }))
 	reg("round", roundFn)
-	// The rounding of round / divRound options: mode "" is "half-even".
+	// The rounding of round / divRound options: mode defaults to "half-even".
 	in.RegisterNamespacedStruct(LibraryName, "RoundOptions", []types.Field{
-		{Name: "mode", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "mode", Type: types.PrimitiveType(types.TypeString), Default: `"half-even"`},
 	})
 	reg("roundWith", roundWithFn)
 	reg("divRound", divRoundFn)
@@ -270,13 +270,14 @@ func roundFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	return wrap(r), nil
 }
 
-// roundOptions reads a decimal.RoundOptions: the mode, "" is "half-even".
+// roundOptions reads a decimal.RoundOptions: the mode, declared default
+// "half-even"; "" is an unknown mode.
 func roundOptions(fn string, o Value) (mode, error) {
 	if o.Kind != runtime.KindStruct || o.StructNS() != LibraryName || o.StructName() != "RoundOptions" {
 		return 0, fmt.Errorf("decimal.%s: options must be a decimal.RoundOptions, got %s", fn, describe(o))
 	}
 	for _, f := range o.Fields() {
-		if f.Name == "mode" && !(f.Value.Kind == runtime.KindString && f.Value.Str() == "") {
+		if f.Name == "mode" {
 			return modeArg(fn, f.Value)
 		}
 	}

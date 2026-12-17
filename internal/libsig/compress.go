@@ -6,7 +6,7 @@ package libsig
 func init() {
 	addDataKind("compress", "compress")
 	add("compress", `
-owned pack(string, bytes, compress.PackOptions?) bytes -- Compresses the data with "gzip", "zlib", "deflate" (raw) or "lzw" (PDF / TIFF form), at the options' level ("fast", "default", "best"; not for "lzw").
+owned pack(string, bytes, compress.PackOptions?) bytes -- Compresses the data with "gzip", "zlib", "deflate" (raw) or "lzw" (PDF / TIFF), at the options' level ("fast", "default", "best"; lzw only "default").
 owned packWith(string, bytes, compress.PackOptions) bytes -- Deprecated alias of compress.pack with options (removed in 0.32.0).
 owned unpack(string, bytes, compress.UnpackOptions?) bytes -- Decompresses the data with the named algorithm; throws kind "limit" past the output cap (256 MiB, 32 MiB on jennifer-tiny, or the options' maxBytes).
 owned unpackWith(string, bytes, compress.UnpackOptions) bytes -- Deprecated alias of compress.unpack with options (removed in 0.32.0).

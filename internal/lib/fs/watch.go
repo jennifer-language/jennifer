@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
@@ -72,10 +73,9 @@ var (
 )
 
 func installWatch(in runtime.Registry) {
-	// Options of watch: intervalMs 0 is the default (300 ms); otherwise
-	// at least 20.
+	// Options of watch: intervalMs defaults to 300 and is at least 20.
 	in.RegisterNamespacedStruct(LibraryName, "WatchOptions", []types.Field{
-		{Name: "intervalMs", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "intervalMs", Type: types.PrimitiveType(types.TypeInt), Default: strconv.Itoa(defaultWatchIntervalMs)},
 	})
 	in.RegisterNamespaced(LibraryName, "watch", watchFn)
 	in.RegisterNamespaced(LibraryName, "watchWith", watchWithFn)
@@ -134,7 +134,7 @@ func makeEvent(e watchEvent) Value {
 }
 
 // watchFn implements `fs.watch(path[, fs.WatchOptions]) -> fs.Watcher`,
-// polling at the options' intervalMs (0, or no options: the default).
+// polling at the options' intervalMs (no options: the default).
 func watchFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 && len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("fs.watch expects 1 or 2 arguments (path, fs.WatchOptions), got %d", len(args))
@@ -174,11 +174,9 @@ func watchAs(fn string, args []Value) (Value, error) {
 		if f.Value.Kind != runtime.KindInt {
 			return runtime.Null(), fmt.Errorf("%s: fs.WatchOptions.intervalMs must be int, got %s", fn, f.Value.Kind)
 		}
-		if f.Value.Int() != 0 {
-			intervalMs, err = checkWatchInterval(fn, f.Value.Int())
-			if err != nil {
-				return runtime.Null(), err
-			}
+		intervalMs, err = checkWatchInterval(fn, f.Value.Int())
+		if err != nil {
+			return runtime.Null(), err
 		}
 	}
 	return startWatcher(path, intervalMs)

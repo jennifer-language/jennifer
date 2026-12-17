@@ -324,7 +324,7 @@ func runCommand(fnName string, args []runtime.Value, asBytes bool) (runtime.Valu
 // checkSpawnMode accepts the stream keywords and a file path (isSpawnPath).
 func checkSpawnMode(fn, which, mode string) error {
 	switch mode {
-	case "", "capture", "inherit", "discard":
+	case "capture", "inherit", "discard":
 		return nil
 	}
 	if !isSpawnPath(mode) {
@@ -340,7 +340,7 @@ func isSpawnPath(mode string) bool {
 	return strings.ContainsRune(mode, '/') || strings.ContainsRune(mode, filepath.Separator)
 }
 
-// resolveSpawnStream wires one child stream per its mode: "" / "capture" -> an
+// resolveSpawnStream wires one child stream per its mode: "capture" -> an
 // in-memory capture buffer (returned later by os.wait), "inherit" -> the parent's
 // own stream (live on the terminal / the parent's redirect), "discard" ->
 // dropped, a file path (checked by checkSpawnMode) -> that file (created,
@@ -349,7 +349,7 @@ func isSpawnPath(mode string) bool {
 // of the two is non-nil).
 func resolveSpawnStream(fn, which, mode string, inherit *stdos.File) (io.Writer, *capBuffer, *stdos.File, error) {
 	switch mode {
-	case "", "capture":
+	case "capture":
 		b := &capBuffer{}
 		return b, b, nil, nil
 	case "inherit":
@@ -395,15 +395,21 @@ func spawnFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 
 // spawnConfig is what os.spawn hands spawnProcess: each stream's mode
 // (checked by checkSpawnMode) and, from os.SpawnOptions only, the working
-// directory, the environment and the process-group flag. The zero value is
-// os.spawn(argv) without options: capture both streams, inherit the parent's directory and
-// environment, no new group.
+// directory, the environment and the process-group flag. defaultSpawnConfig
+// is os.spawn(argv) without options: capture both streams, inherit the
+// parent's directory and environment, no new group.
 type spawnConfig struct {
 	outMode, errMode string
 	dir              string
 	env              []string // "KEY=value" pairs set on top of the base environment
 	cleanEnv         bool     // the base environment is empty instead of the parent's
 	group            bool     // the child leads a new process group (Unix)
+}
+
+// defaultSpawnConfig is os.SpawnOptions' defaults: stdout and stderr declare
+// "capture", every other field is its zero value.
+func defaultSpawnConfig() spawnConfig {
+	return spawnConfig{outMode: "capture", errMode: "capture"}
 }
 
 // spawnWithFn implements `os.spawnWith(argv, os.SpawnOptions) -> os.Process`,
@@ -421,7 +427,7 @@ func spawnWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, err
 
 // spawnAs is spawn named fn: args holds the argv list and, optionally, an
 // os.SpawnOptions: each stream's mode, the working directory, the environment
-// and the process group. Its zero value captures both streams and inherits
+// and the process group. os.SpawnOptions{} captures both streams and inherits
 // the rest, as no options do.
 func spawnAs(fn string, args []runtime.Value) (runtime.Value, error) {
 	argv, err := argvFromList(fn, args[0])
@@ -429,7 +435,7 @@ func spawnAs(fn string, args []runtime.Value) (runtime.Value, error) {
 		return runtime.Null(), err
 	}
 	if len(args) == 1 {
-		return spawnProcess(fn, argv, spawnConfig{})
+		return spawnProcess(fn, argv, defaultSpawnConfig())
 	}
 	o := args[1]
 	if o.Kind != runtime.KindStruct || o.StructNS() != LibraryName || o.StructName() != "SpawnOptions" {
@@ -443,9 +449,11 @@ func spawnAs(fn string, args []runtime.Value) (runtime.Value, error) {
 }
 
 // spawnConfigFrom reads and validates an os.SpawnOptions value. A field left
-// out of the literal holds its zero value, which keeps os.spawn's behaviour.
+// out of the literal holds its declared default ("capture" for stdout and
+// stderr) or zero value, which keeps os.spawn's behaviour; an explicit ""
+// stream mode is unknown.
 func spawnConfigFrom(fn string, o runtime.Value) (spawnConfig, error) {
-	var cfg spawnConfig
+	cfg := defaultSpawnConfig()
 	for _, f := range o.Fields() {
 		switch f.Name {
 		case "stdout", "stderr", "dir":

@@ -13,7 +13,7 @@ import (
 )
 
 // Each fit function takes its options struct as an optional third argument
-// (M32.13): without it the defaults, with the zero options the same, with a
+// (M32.13): without it the defaults, with the options T{} gives the same, with a
 // cap past the limit "limit" naming the call, as the deprecated xWith alias
 // does under its own name; a non-struct third argument and a fourth are
 // refused naming the plain function.
@@ -27,12 +27,12 @@ func TestFitOptionalOptions(t *testing.T) {
 		second    runtime.Value
 		zero, big runtime.Value
 	}{
-		{"logisticRegression", y, logisticOpt(0, 0), logisticOpt(0.1, maxLogisticEpochs+1)},
+		{"logisticRegression", y, logisticOpt(0.1, 1000), logisticOpt(0.1, maxLogisticEpochs+1)},
 		{"kMeans", iv(2), kMeansOpt(0), kMeansOpt(maxKMeansIter + 1)},
 		{"decisionTree", y, treeOpt(0), treeOpt(maxTreeDepth + 1)},
 		{"decisionTreeRegressor", y, treeOpt(0), treeOpt(maxTreeDepth + 1)},
-		{"randomForest", y, forestOpt(0, 0), forestOpt(maxForestTrees+1, 0)},
-		{"randomForestRegressor", y, forestOpt(0, 0), forestOpt(maxForestTrees+1, 0)},
+		{"randomForest", y, forestOpt(10, 0), forestOpt(maxForestTrees+1, 0)},
+		{"randomForestRegressor", y, forestOpt(10, 0), forestOpt(maxForestTrees+1, 0)},
 	} {
 		x := in.LookupNamespacedBuiltin(LibraryName, c.name)
 		w := in.LookupNamespacedBuiltin(LibraryName, c.name+"With")

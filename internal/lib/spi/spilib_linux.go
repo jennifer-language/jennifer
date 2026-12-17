@@ -269,7 +269,10 @@ func openAs(fn string, args []Value) (Value, error) {
 	if opts.Kind != runtime.KindStruct || opts.StructNS() != LibraryName || opts.StructName() != "Options" {
 		return runtime.Null(), fmt.Errorf("%s: second argument must be a spi.Options, got %s", fn, opts.Kind)
 	}
-	var mode, speed, bits int64
+	// speedHz and bitsPerWord declare their defaults, which a literal
+	// leaving one out gets; the values here stand in for a struct built
+	// without a field. An explicit 0 is out of range.
+	mode, speed, bits := int64(0), int64(defaultSpeedHz), int64(8)
 	for _, f := range opts.Fields() {
 		if f.Value.Kind != runtime.KindInt {
 			continue
@@ -283,17 +286,11 @@ func openAs(fn string, args []Value) (Value, error) {
 			bits = f.Value.Int()
 		}
 	}
-	if speed == 0 {
-		speed = defaultSpeedHz
-	}
-	if bits == 0 {
-		bits = 8
-	}
 	if err := checkModeSpeed(fn, mode, speed); err != nil {
 		return runtime.Null(), err
 	}
 	if bits < 1 || bits > 32 {
-		return runtime.Null(), fmt.Errorf("%s: bitsPerWord must be 1..32 (0 for the default 8), got %d", fn, bits)
+		return runtime.Null(), fmt.Errorf("%s: bitsPerWord must be 1..32, got %d", fn, bits)
 	}
 	return openDevice(fn, path, uint8(mode), uint32(speed), uint8(bits))
 }

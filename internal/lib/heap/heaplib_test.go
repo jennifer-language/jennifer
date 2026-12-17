@@ -241,7 +241,8 @@ io.printf("%d\n", heap.peek($q));
 }
 
 // TestMaxOrder: order "max" takes the largest key first, for string keys
-// too; equal keys still leave in push order; "min" and "" are heap.new.
+// too; equal keys still leave in push order; "min" and heap.Options{} are
+// heap.new.
 func TestMaxOrder(t *testing.T) {
 	got := run(t, jobDecl+`
 func word(s as string) as string {
@@ -258,8 +259,8 @@ for (def s in ["fig", "pear", "apple"]) {
     $w = heap.push($w, $s);
 }
 io.printf("%s", heap.peek($w));
-for (def order in ["", "min"]) {
-    def m as heap.Heap init heap.new(word, heap.Options{order: $order});
+for (def o in [heap.Options{}, heap.Options{order: "min"}]) {
+    def m as heap.Heap init heap.new(word, $o);
     for (def s in ["fig", "pear", "apple"]) {
         $m = heap.push($m, $s);
     }
@@ -268,6 +269,28 @@ for (def order in ["", "min"]) {
 io.printf("\n");
 `)
 	expect(t, got, "e1 e2 c a \npear | apple | apple\n")
+}
+
+// TestOrderDefault: heap.Options.order declares the default "min" (M32.12),
+// which `def o as heap.Options;` and a literal leaving it out get; an
+// explicit "" is refused like any unknown order.
+func TestOrderDefault(t *testing.T) {
+	got := run(t, `
+use io;
+use heap;
+func id(x as int) as int {
+    return $x;
+}
+def o as heap.Options;
+io.printf("%s %s\n", $o.order, heap.Options{}.order);
+try {
+    heap.new(id, heap.Options{order: ""});
+    io.printf("accepted\n");
+} catch (e) {
+    io.printf("%s\n", $e.message);
+}
+`)
+	expect(t, got, "min min\nheap.new: order \"\" is not \"min\" or \"max\"\n")
 }
 
 // TestErrors: each misuse is a catchable error of the expected kind; a failed

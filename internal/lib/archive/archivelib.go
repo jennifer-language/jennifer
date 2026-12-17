@@ -159,7 +159,8 @@ func unknownFormat(format string) string {
 	return fmt.Sprintf("unknown format %q; known: %s", format, formatList)
 }
 
-// defaultMode is applied to an entry whose mode field is 0.
+// defaultMode is Entry.mode's declared default (0o644); an explicit 0 is
+// mode 0.
 const defaultMode = 0o644
 
 // entry is the Go-side view of one archive member.
@@ -179,7 +180,7 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "Entry", []types.Field{
 		{Name: "name", Type: types.PrimitiveType(types.TypeString)},
 		{Name: "data", Type: types.PrimitiveType(types.TypeBytes)},
-		{Name: "mode", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "mode", Type: types.PrimitiveType(types.TypeInt), Default: "0o644"},
 		{Name: "mtime", Type: types.PrimitiveType(types.TypeInt)},
 		{Name: "stored", Type: types.PrimitiveType(types.TypeBool)},
 	})
@@ -214,7 +215,8 @@ func extractEntry(idx int, v runtime.Value) (entry, error) {
 	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Entry" {
 		return entry{}, fmt.Errorf("archive.pack: entry %d must be an archive.Entry, got %s", idx, v.Kind)
 	}
-	var e entry
+	// A struct built without the mode field takes the declared default.
+	e := entry{mode: defaultMode}
 	for _, f := range v.Fields() {
 		switch f.Name {
 		case "name":
@@ -451,21 +453,13 @@ func capFromOpt(fn, name string, v, def int64) (int64, error) {
 	}
 }
 
-// modeOf returns the entry's mode, or the default when unset.
-func modeOf(e entry) int64 {
-	if e.mode == 0 {
-		return defaultMode
-	}
-	return e.mode
-}
-
 func packTar(entries []entry) ([]byte, error) {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
 	for _, e := range entries {
 		hdr := &tar.Header{
 			Name:     e.name,
-			Mode:     modeOf(e),
+			Mode:     e.mode,
 			Size:     int64(len(e.data)),
 			ModTime:  stdtime.Unix(e.mtime, 0).UTC(),
 			Typeflag: tar.TypeReg,
@@ -744,7 +738,7 @@ func packZip(entries []entry) ([]byte, error) {
 			hdr.ModifiedDate, hdr.ModifiedTime = dosTime(e.mtime)
 			hdr.Extra = extTime(e.mtime)
 		}
-		hdr.SetMode(fs.FileMode(modeOf(e)))
+		hdr.SetMode(fs.FileMode(e.mode))
 		w, err := zw.CreateHeader(hdr)
 		if err != nil {
 			return nil, err
@@ -786,7 +780,7 @@ func packStored(zw *zip.Writer, e entry) error {
 		}
 		hdr.ModifiedDate, hdr.ModifiedTime = dosTime(e.mtime)
 	}
-	hdr.SetMode(fs.FileMode(modeOf(e)))
+	hdr.SetMode(fs.FileMode(e.mode))
 	if !isASCII(e.name) {
 		hdr.Flags |= 0x800 // the name is UTF-8 (checkEntryName ensured it)
 	}

@@ -97,7 +97,7 @@ func TestOptionsDefaults(t *testing.T) {
 	}
 
 	lOld := modelOf(ok(t, logisticRegressionFn, X, y)).(*logisticModel)
-	lNew := modelOf(ok(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(0)), f("epochs", iv(0))))).(*logisticModel)
+	lNew := modelOf(ok(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(0.1)), f("epochs", iv(1000))))).(*logisticModel)
 	if lOld.b != lNew.b || lOld.w[0] != lNew.w[0] || lOld.w[1] != lNew.w[1] {
 		t.Errorf("logistic defaults differ: %v %v / %v %v", lOld.w, lOld.b, lNew.w, lNew.b)
 	}
@@ -107,7 +107,7 @@ func TestOptionsDefaults(t *testing.T) {
 		t.Errorf("tree defaults differ")
 	}
 	fOld := modelOf(ok(t, randomForestFn, X, y)).(*forestModel)
-	fNew := modelOf(ok(t, randomForestWithFn, X, y, opt("ForestOptions", f("nTrees", iv(0)), f("maxDepth", iv(0))))).(*forestModel)
+	fNew := modelOf(ok(t, randomForestWithFn, X, y, opt("ForestOptions", f("nTrees", iv(10)), f("maxDepth", iv(0))))).(*forestModel)
 	if len(fOld.trees) != 10 || len(fNew.trees) != 10 {
 		t.Errorf("forest defaults: %d / %d trees", len(fOld.trees), len(fNew.trees))
 	}
@@ -118,8 +118,13 @@ func TestOptionsDefaults(t *testing.T) {
 	}
 
 	// Negative throws; past the cap is "limit"; a set value is used.
-	fails(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(-0.1)), f("epochs", iv(0))))
-	fails(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(0)), f("epochs", iv(-1))))
+	fails(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(-0.1)), f("epochs", iv(1000))))
+	fails(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(0.1)), f("epochs", iv(-1))))
+	// learningRate declares its default and refuses an explicit 0 (M32.12);
+	// the counts are cost caps, where 0 is the default.
+	fails(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(0)), f("epochs", iv(1000))))
+	ok(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(0.1)), f("epochs", iv(0))))
+	ok(t, randomForestWithFn, X, y, opt("ForestOptions", f("nTrees", iv(0)), f("maxDepth", iv(0))))
 	fails(t, decisionTreeWithFn, X, y, opt("TreeOptions", f("maxDepth", iv(-1))))
 	fails(t, randomForestWithFn, X, y, opt("ForestOptions", f("nTrees", iv(-1)), f("maxDepth", iv(0))))
 	fails(t, kMeansWithFn, X, iv(2), opt("KMeansOptions", f("maxIter", iv(-5))))
