@@ -489,6 +489,7 @@ one, `level as int init 6`, and a literal may then leave it out:
 | Rule | Why |
 |---|---|
 | A default is per field and optional | the zero value (`false`, `""`, empty, the first variant) is the right default for most fields |
+| `init` with the zero value is not redundant | it makes the field optional in a literal, where a field without `init` must be named: `level as int init 0` says the zero is the intended default. A lint check that flagged it as redundant (`L206`), with a `jennifer fix` rewrite dropping it, was removed before release, since dropping it turns a literal that leaves the field out into a load error |
 | It is a constant: a literal, a `def const`, an enum variant, or a list, map or struct literal of those, checked at load | it is fixed before the program runs and the same in every module that builds the value; a call or variable would run at an unknown time, in an unknown scope |
 | `def x as T;`, a literal leaving the field out, and an omitted options argument all use it | one value for "made without the field" |
 | It is evaluated in the module that declares the type | a `def const` it names means what its author wrote, whatever the importer defines |
@@ -712,6 +713,66 @@ one a task spawned by the entry program gets, was rejected: the snapshot is
 taken at spawn, when nothing knows which globals a handler will read, so
 every request would deep-copy every global. State a handler changes goes into
 a `kv` store or over a channel.
+
+## A func literal copies its locals and reads globals live (M32.4)
+
+A func literal copies the enclosing locals and parameters its body reads
+when the literal is evaluated, read-only in the body, and reads top-level
+globals live, as a named function does. The same `$x` is therefore a
+snapshot when `x` is a local and a live read when it is a global.
+
+| Why | |
+| --- | --- |
+| Locals are copied | Value semantics: no binding is shared between two scopes. A live capture of a local is the reference-capturing closure [rejected.md](rejected.md#reference-capturing-mutable-capture-closures) refuses. |
+| Globals are read live | They are the program's shared state, read live by every function; a literal handed to `web` or `args.dispatch` sees the configuration the program set, as a named handler does. |
+| Not a snapshot of globals too | One model for both kinds of name, but a literal would then differ from a named function reading the same global, and a long-lived handler would keep a stale configuration. |
+| Not refused | Reading a `def` global from a literal is the common case for handlers; refusing it would push every such handler back to a named function. |
+
+A literal writes neither: a captured name is read-only, and a module task
+cannot change the entry program's globals (M30.17).
+
+## The optional last parameter is one struct (M32.13)
+
+A function may end in `opts? as T`: left out, the parameter is `T` made
+without fields, its declared defaults else zero values, the same value as
+`def o as T;`. The slot is the one place optional arguments are allowed.
+
+| Why | |
+| --- | --- |
+| A struct only | Left out, it has one meaning (the struct made without fields); an optional `int` or `string` would need a sentinel and turn tuning back into positional arguments, which conventions.md moves into the options struct. |
+| Last, and one | The call's argument count then says which form it is; two optional slots, or one before a required parameter, would make a call ambiguous. |
+| Not named parameters | One more call syntax ([rejected](rejected.md#named-parameters-fa-maxdepth-10)); a struct literal already names each setting at the call site, and a struct can be kept and passed on. |
+| Replaces `xWith` | One name per operation: `x(a)` and `x(a, T{})` are one function, and the old `xWith` names are deprecated aliases. |
+
+## What an explicit zero means (M32.12)
+
+A field's zero (`0`, `""`, `false`, empty) means one of three things, and
+the struct says which:
+
+| Field | Explicit zero | How the struct shows it |
+| --- | --- | --- |
+| A setting with a declared default (`heap.Options.order` `"min"`, `serial.Options.baud` 9600) | refused: an invalid value | `init` on the field (hover, `jennifer doc`, `symbols.json`) |
+| A cap or deadline (`maxBytes`, `timeoutMs`) | the default; `math.MAX_INT` lifts it, a negative throws | no `init`; its docs give the default |
+| A value whose zero is meaningful or means "omitted" (`archive.Entry.mode` 0, `CookieOptions.domain` `""`) | itself | no `init` |
+
+Caps keep "0 is the default" because modules pass a caller's 0 down to the
+built-ins (`http` to `net`) and because a cap's default can differ between
+the binaries (`jennifer-tiny` caps lower); a literal 0 cap would refuse
+everything. The rule is in [conventions.md](conventions.md#arguments-and-values).
+
+## No shadowing, without exception (M32.25)
+
+Stance 6 had one exception: a named function's parameter could share a
+global's name. It is deprecated in 0.31.0 (lint L301, `jennifer fix` renames
+the parameter to `<name>Arg`) and removed in 0.32.0, where it is the load
+error every other shadowing gets.
+
+| Why | |
+| --- | --- |
+| One rule | "A name binds once in any visible scope" holds with no footnote, for every binder; M32.4's literal parameters, which never had the exception, no longer disagree with named functions'. |
+| Value semantics with live reads | A literal reads globals live; inside any body, `$app` can only be the global or the parameter, never both in reach. |
+| The cost was measured | Lint over the workspace (2026-12-16) found 187 such parameters in 90 files, none in a library or a deck's `src/`: scripts, examples, demos, talks and Rosetta solutions with top-level state, often a global defined below the function. `jennifer fix` renames them mechanically. |
+| The argument for the exception was weak | It protected a parameter from a global added later, but a function's own `def` of that name breaks the same way, and the reach is one program and its `include`s: an imported module is resolved on its own. |
 
 ## Kept as they are: the 2026-11-21 stance review
 

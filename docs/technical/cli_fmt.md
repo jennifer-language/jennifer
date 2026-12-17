@@ -127,7 +127,7 @@ func add(a as int, b as int) {
 | `for` header    | the two `;` stay on the header line (`for (init; cond; step)`), not split across lines.                                    |
 | Calls / params  | arguments and parameters get one space after each comma (`add(a as int, b as int)`, `f(a, b)`).                           |
 | Literals        | string and number literals keep their exact source spelling (the token's `Raw`): quote style, escapes, interpolation slots, digit separators, base prefixes. `quoteJenniferString` is only the fallback for a token with no `Raw`. |
-| Line length     | soft 100-column limit (`maxLineLength`): a long expression breaks after a binary joiner with a hanging indent; a struct / enum / map / list literal that would pass the limit (or has more than `maxInlineElements` members) wraps to one element per line; a too-long `for` header breaks one clause per line. |
+| Line length     | soft 100-column limit (`maxLineLength`): a long expression breaks after a binary joiner with a hanging indent; a struct / enum / map / list literal that would pass the limit (or has more than `maxInlineElements` members) wraps to one element per line; a too-long `for` header breaks one clause per line; a call that would pass it puts one argument per line, except that a func literal as the last argument hugs the call when the line up to its body's `{` fits (`web.get($app, "/x", func(ctx as web.Context) {` ... `});`), its body always being a block. |
 | Blank lines     | a run of blank lines collapses to a single one.                                                                           |
 
 ## What `fmt` deliberately preserves

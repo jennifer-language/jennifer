@@ -14,7 +14,7 @@ def ev as ical.Event init ical.event(
     time.fromIso("2024-06-20T14:00:00Z"),
     time.fromIso("2024-06-20T15:30:00Z"),
     "Product launch");
-def cal as ical.Calendar init ical.add(ical.calendar(), $ev);
+def cal as ical.Calendar init ical.add(ical.Calendar{}, $ev);
 def text as string init ical.encode($cal);   # BEGIN:VCALENDAR ... END:VCALENDAR
 ```
 
@@ -26,7 +26,10 @@ The structs have public fields (`$cal.events`, `$ev.summary`); construct them
 with the builder functions, or a `Calendar` with a literal.
 
 ```text
-def struct ical.Calendar { prodid as string, events as list of Event, todos as list of Todo };
+def struct ical.Calendar {
+    prodid as string init "-//Jennifer//ical//EN",
+    events as list of Event, todos as list of Todo
+};
 def struct ical.Event {
     uid as string, stamp as time.Time,    # UID / DTSTAMP
     start as time.Time, end as time.Time, # DTSTART / DTEND
@@ -53,7 +56,7 @@ def struct ical.IcalError { kind as string, message as string, line as int };
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `ical.calendar()` | `Calendar` | an empty calendar with the default `PRODID` |
+| `ical.Calendar{}` | `Calendar` | an empty calendar with the default `PRODID` `-//Jennifer//ical//EN` (`ical.calendar()` returns it; deprecated, removed in 0.32.0) |
 | `ical.Calendar{prodid: "-//Acme//Cal//EN"}` | `Calendar` | an empty calendar with your own `PRODID` (the lists left out start empty) |
 | `ical.event(uid, start, end, summary)` | `Event` | an event; `DTSTAMP` defaults to `start` |
 | `ical.describe(ev, description)` / `locate(ev, location)` | `Event` | set the description / location |
@@ -79,7 +82,7 @@ def end as time.Time init time.add($start, time.fromHours(1));
 def ev as ical.Event init ical.event("id", $start, $end, "Meeting");
 $ev = ical.describe($ev, "agenda...");
 $ev = ical.locate($ev, "Room 5");
-def cal as ical.Calendar init ical.add(ical.calendar(), $ev);
+def cal as ical.Calendar init ical.add(ical.Calendar{}, $ev);
 ```
 
 ## Encoding and parsing

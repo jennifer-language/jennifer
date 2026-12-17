@@ -394,7 +394,7 @@ other work (a dev server rebuilding on save, a live reloader).
 
 | Call                     | Returns      | Notes                                                                        |
 | ------------------------ | ------------ | ---------------------------------------------------------------------------- |
-| `fs.watch(path, opts?)`  | `fs.Watcher` | Watch a file, or a directory recursively, polling every `fs.WatchOptions.intervalMs`: `0` (or no options) is the ~300 ms default, otherwise at least 20 and small enough to fit a duration (a smaller, negative or larger value is a catchable error). `watchWith(path, opts)` is a deprecated alias (removed in 0.32.0). |
+| `fs.watch(path, opts?)`  | `fs.Watcher` | Watch a file, or a directory recursively, polling every `fs.WatchOptions.intervalMs` (default 300, also without options): at least 20 and small enough to fit a duration (a smaller value, `0` and negative included, or a larger one is a catchable error). `watchWith(path, opts)` is a deprecated alias (removed in 0.32.0). |
 | `fs.next($w)`            | `fs.Event`   | Block until the next change; throws kind `"closed"` if the watcher is closed (which is how a blocked loop is released). A changed path that is not valid UTF-8 throws kind `"fs"` (the event is consumed). The baseline the changes are measured against is taken before `fs.watch` returns. |
 | `fs.hasEvent($w)`        | `bool`       | Whether an event is queued (non-blocking peek).                              |
 | `fs.close($w)`           | `null`       | Stop the watcher. `fs.close` is polymorphic over `fs.File` and `fs.Watcher`. |

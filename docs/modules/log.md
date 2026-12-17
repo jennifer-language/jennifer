@@ -35,6 +35,21 @@ sink:
 framing and takes no format). Any other level or format is an
 `Error{kind: "log"}` from the constructor.
 
+A literal works too; `log.Logger{}` equals `log.new("text", "info")`:
+
+| Field | Default | Values |
+| ----- | ------- | ------ |
+| `level` | `"info"` | `"debug"`, `"info"`, `"warn"`, `"error"` |
+| `format` | `"text"` | `"text"`, `"logfmt"`, `"json"`; `"syslog"` (set by `toSyslog`) only with sink `"syslog"` |
+| `sink` | `"stdout"` | `"stdout"`, `"stderr"`, `"file"`, `"syslog"` |
+| `target` | `""` | the file path (file sink) or `"host:port"` (syslog sink) |
+| `app` | `""` | the syslog APP-NAME; `""` is none (the line carries `-`) |
+| `fields` | `{}` | persistent context fields (see `with`) |
+
+Every record checks the logger, also one below its level: a level, format
+or sink outside the column above, `""` included, is an `Error{kind: "log"}`. `app` takes any
+string; `toSyslog(level, address, "")` logs without an APP-NAME.
+
 ## Levels
 
 Each level has a function taking the logger, a message, and a

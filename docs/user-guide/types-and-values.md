@@ -291,10 +291,11 @@ def evens as list of int init lists.filter([1, 2, 3, 4, 5], isEven);   # [2, 4]
 - Inner scopes can **read** outer bindings but **cannot redefine** a name
   already in scope (no shadowing). Shadowing is rejected when the
   program is parsed, before anything runs.
-- The one exception is a function **parameter**: it may have the name of a
-  global, and inside the function that name is the parameter (`func
-  f(token as string)` next to a global `token`). Every other binder in the
-  body (`def`, a `for` variable, a `catch` or `match` binding) is refused.
+- A function **parameter** sharing a global's name (`func f(token as
+  string)` next to a global `token`) still loads, but is deprecated: lint
+  reports it (L301), `jennifer fix` renames it to `tokenArg`, and 0.32.0
+  refuses it like any other shadowing. Every other binder in the body
+  (`def`, a `for` variable, a `catch` or `match` binding) is refused already.
 - A `for` loop opens a private scope wrapping `init`/`cond`/`step`/body, so
   the loop variable does not leak out.
 - Constants follow the same scoping rules and reject any later assignment.
@@ -655,9 +656,11 @@ def n as Options init Options{level: 0, quiet: false};   # an explicit 0 stays 0
 | Enum variants | a payload field takes a default the same way: `Circle { r as float init 1.0 }`, `Shape.Circle{}`; `def s as Shape;` fills the first variant's defaults |
 | Modules | the default is evaluated in the module that declares the type, so a `def const` it names is that module's |
 
-A field without `init` keeps its zero value, the right default for most
-fields. `jennifer lint` flags `init false`, `init 0`, `init ""`, `init []`
-and `init {}` as redundant (`L206`).
+A field without `init` keeps its zero value in `def x as T;`, but a literal
+must name it. `init 0` (or `init ""`, `init false`, `init []`) gives the
+same value and makes the field optional in a literal: write it when the
+zero is the intended default, leave it out when every literal should state
+the field.
 
 ### Nested structs and chained access
 

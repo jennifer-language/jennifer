@@ -42,7 +42,7 @@ in `Options.port`.
 
 | `Options` field | Default | |
 | --------------- | ------- | - |
-| `port` | `0`: 123 | the server's UDP port, 1 to 65535 |
+| `port` | 123 | the server's UDP port, 1 to 65535; `0` throws `"ntp"` |
 | `timeoutMs` | `0`: 5000 | the receive timeout in milliseconds; `math.MAX_INT` = no deadline, negative throws `"ntp"` |
 
 The receive timeout is a deadline on the UDP socket, so a lost reply fails fast
@@ -51,7 +51,7 @@ instead of hanging.
 | Failure | Thrown |
 | ------- | ------ |
 | no reply within the timeout | `Error`, generic kind `"timeout"` |
-| an unsound or unsynchronised reply, a Kiss-o'-Death; a host carrying a port, a `port` outside 0 to 65535, a negative `timeoutMs` | `ntp.NtpError`, kind `"ntp"` |
+| an unsound or unsynchronised reply, a Kiss-o'-Death; a host carrying a port, a `port` outside 1 to 65535, a negative `timeoutMs` | `ntp.NtpError`, kind `"ntp"` |
 | 64 stray datagrams | `Error`, generic kind `"limit"` |
 | a socket failure (an unresolvable host) | `net.NetError`, kind `"net"` |
 | the task was cancelled | kind `"cancelled"` |

@@ -34,7 +34,7 @@ dots.
 
 | Call / type                                       | Notes                                             |
 | ------------------------------------------------- | ------------------------------------------------- |
-| `label.Label`                                     | `width`, `height` (mm), `quantity`, `fields`.     |
+| `label.Label`                                     | `width`, `height` (mm), `quantity` (default 1; `0` is refused at render), `fields`. |
 | `label.Field`                                     | one placed field (`kind` "text"/"barcode"/"box"/"image"; `barcodeType` the symbology of a barcode). |
 | `label.TextOptions`                               | `height` (mm), `points` (pt, wins over height), `rotation` (0/90/180/270), `bold`. |
 | `label.new(width, height)`                        | A new empty label of that size in mm (quantity 1); both must be positive. |
@@ -68,7 +68,7 @@ stored on the printer (cab: the `images/` folder; ZPL: a stored graphic);
 | ----- | ------ |
 | `height` (float, mm) | Bar height (linear) or module size (2D); `0` uses the default (15 mm / 1 mm). |
 | `checkDigit` (string) | Append an auto-computed check digit: `"mod10"`, `"mod11"`, `"mod16"`, `"mod36"`, `"mod43"` (`""` = none). On cab this is `+MODxx`; on ZPL it toggles a symbology's native check (Code 39 / ITF) - Code 128 / EAN / GS1 carry the check digit in the data. |
-| `errorLevel` (string) | 2D error-correction level `"L"`/`"M"`/`"Q"`/`"H"` (`""` = default); only for `qr` / `datamatrix`. |
+| `errorLevel` (string) | 2D error-correction level `"L"`/`"M"`/`"Q"`/`"H"`; only for `qr` / `datamatrix`. `""` states none: a cab job sends no level and the printer uses its own default, a zpl job writes `M`, the default ZPL documents. Not a declared default, since cab leaves the choice to the printer. |
 | `hideText` (bool) | `true` suppresses a linear code's human-readable line. |
 | `moduleWidth` (float, mm) | A linear code's narrow-element width; `0` uses the dialect default (cab writes it as `ne`; ZPL uses its default `^BY` module width). |
 | `ratio` (float) | The wide:narrow bar ratio for a ratio-based code (Interleaved 2 of 5 / Code 39); `0` uses the default (3). |

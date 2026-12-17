@@ -30,11 +30,15 @@ spi.close($dev);
 
 `spi.Options { mode as int, speedHz as int, bitsPerWord as int }`
 
-| Field | Values | Zero means |
+| Field | Values | Default |
 |---|---|---|
-| `mode` | 0..3 (CPOL / CPHA) | mode 0 |
-| `speedHz` | 1..4294967295, the maximum clock | 500000 |
-| `bitsPerWord` | 1..32, as the controller supports | 8 |
+| `mode` | 0..3 (CPOL / CPHA) | `0` |
+| `speedHz` | 1..4294967295, the maximum clock | `500000` |
+| `bitsPerWord` | 1..32, as the controller supports | `8` |
+
+A field left out of the literal takes its default, so `spi.Options{}` is
+`spi.open(path)`. An explicit `speedHz` or `bitsPerWord` of `0` is out of
+range.
 
 A value out of range throws before the device is opened; one the controller
 does not support throws from the open (`... (the controller does not support

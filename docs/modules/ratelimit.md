@@ -28,10 +28,12 @@ if (not $r.allowed) {
 | `ratelimit.slidingWindow(store, limit, window)` | `Limiter` | a sliding-window limiter (smooths the boundary burst) |
 | `ratelimit.check(limiter, key)` | `Result` | **record** a hit and report the decision + metadata |
 | `ratelimit.peek(limiter, key)` | `Result` | report the current state **without** recording a hit |
+| `ratelimit.Limiter` | | `store` (`kvstore.Store`), `limit` (int), `window` (seconds), `algorithm`: `"fixed"` (default) or `"sliding"` |
 | `ratelimit.Result` | | `allowed` (bool), `remaining` (int), `retryAfter` (seconds, `0` when allowed), `resetSeconds` (seconds to the window roll) |
 
 A `limit` or `window` below 1, or a `window` over 2147483647 seconds, throws
-`Error{kind: "ratelimit"}`.
+`Error{kind: "ratelimit"}`, and so does `check` / `peek` with any other
+`algorithm` (`""` included).
 
 ## Fixed vs sliding window
 

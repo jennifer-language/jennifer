@@ -78,7 +78,7 @@ a `ZmqError` on both sides.
 
 | Field | Meaning |
 | ----- | ------- |
-| `mechanism` | `"NULL"` (or `""`) or `"PLAIN"`; both peers must use the same |
+| `mechanism` | `"NULL"` (the default) or `"PLAIN"`; both peers must use the same; `""` throws `"zmq"` |
 | `username`, `password` | PLAIN credentials (see [PLAIN](#plain)) |
 | `identity` (`bytes`) | the routing id a ROUTER peer sees for this REQ / DEALER / ROUTER socket; empty lets the ROUTER pick one. At most 255 bytes, not starting with a zero byte |
 | `timeoutMs` | the connect + handshake timeout, and how long the rest of a message may take once `poll` has seen its start (0 = 5000) |

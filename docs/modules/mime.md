@@ -29,7 +29,7 @@ content) or a **multipart container** (headers plus child `parts` under a
 
 ```jennifer
 def struct Part {
-    headers as list of Header, body as string, encoding as string,
+    headers as list of Header, body as string, encoding as string init "7bit",
     parts as list of Part, boundary as string, data as bytes
 };
 def struct Header { name as string, value as string };
@@ -45,6 +45,10 @@ valid in its declared charset is malformed (`parse` throws kind `"mime"`); a
 charset with no codec reads as UTF-8 when the bytes are UTF-8, else `body` is
 `""` and only `data` holds the content. `encode` applies the transfer
 encoding and `parse` removes it, so you always read plain content.
+
+| `Part` field | Default | |
+| ------------ | ------- | - |
+| `encoding` | `"7bit"` | a leaf's transfer encoding: `7bit`, `8bit`, `binary`, `base64` or `quoted-printable`, any case; `encode` throws `"mime"` for another value, `""` included. A container's is not read |
 
 ## Surface
 
@@ -142,7 +146,7 @@ part may have no header fields (it reads as a type-less text part), a delimiter
 line may carry trailing whitespace, and the preamble and epilogue around the
 delimiters are dropped. A transfer encoding other than base64 /
 quoted-printable (`7bit`, `8bit`, `binary`, or an unknown label) is taken as
-is.
+is; `encode` refuses a part with an unknown label.
 
 ## Extracting attachments and bodies
 

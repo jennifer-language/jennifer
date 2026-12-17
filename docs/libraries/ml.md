@@ -60,9 +60,11 @@ no model, and every call refuses it.
 ### Options
 
 A fit function's optional last argument `opts` is its options struct below;
-left out, it is the struct with zero fields. A third argument of another type
-throws. A zero field is the default, a negative one throws (`"runtime"`), and
-a count past its ceiling throws `"limit"`. Each `xWith(..., opts)` form
+left out, it is the struct with every field at its default (`T{}`). A third
+argument of another type throws. `learningRate` declares its default, and an
+explicit `0` throws (`"runtime"`); the counts are cost caps (`epochs`,
+`nTrees`, `maxDepth`, `maxIter`) and read `0` as their default. A negative field throws
+(`"runtime"`), and a count past its ceiling throws `"limit"`. Each `xWith(..., opts)` form
 (`logisticRegressionWith`, `kMeansWith`, `decisionTreeWith`,
 `decisionTreeRegressorWith`, `randomForestWith`, `randomForestRegressorWith`)
 is a deprecated alias of `x(..., opts)`, removed in 0.32.0.
@@ -74,14 +76,14 @@ is a deprecated alias of `x(..., opts)`, removed in 0.32.0.
 | `decisionTree`, `decisionTreeRegressor` | `ml.TreeOptions` |
 | `randomForest`, `randomForestRegressor` | `ml.ForestOptions` |
 
-| Struct | Field | Type | Default | Ceiling |
-| --- | --- | --- | --- | --- |
-| `ml.LogisticOptions` | `learningRate` | `float` | `0.1` | - |
-| | `epochs` | `int` | `1000` | 1000000 |
-| `ml.TreeOptions` | `maxDepth` | `int` | `8` | 64 |
-| `ml.ForestOptions` | `nTrees` | `int` | `10` | 1000 |
-| | `maxDepth` | `int` | `8` | 64 |
-| `ml.KMeansOptions` | `maxIter` | `int` | `100` | 10000 |
+| Struct | Field | Type | Default | `0` | Ceiling |
+| --- | --- | --- | --- | --- | --- |
+| `ml.LogisticOptions` | `learningRate` | `float` | `0.1` | throws | - |
+| | `epochs` | `int` | `1000` | the default | 1000000 |
+| `ml.TreeOptions` | `maxDepth` | `int` | `8` | the default | 64 |
+| `ml.ForestOptions` | `nTrees` | `int` | `10` | the default | 1000 |
+| | `maxDepth` | `int` | `8` | the default | 64 |
+| `ml.KMeansOptions` | `maxIter` | `int` | `100` | the default | 10000 |
 
 ```jennifer
 use ml;

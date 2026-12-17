@@ -42,7 +42,7 @@ every message verb takes one.
 
 | Call / type                          | Notes                                                            |
 | ------------------------------------ | ---------------------------------------------------------------- |
-| `imap.Options`                       | `host`, `port`, `security`, `user`, `pass`, `auth`, `allowInsecureAuth`. |
+| `imap.Options`                       | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"imap"` before connecting), `security`, `user`, `pass`, `auth`, `allowInsecureAuth`. |
 | `imap.Session`                       | A live session over one connection (from `connect`). Copies share the connection and its read buffer. |
 | `imap.ImapError`                     | `kind` (`"imap"`), `message`, `status`, `responseCode`, `text`: what every `"imap"` error is (see [Tagged responses and literals](#tagged-responses-and-literals)). |
 | `imap.connect(opts)`                 | Open a session: greeting, optional STARTTLS, `LOGIN` / SASL. Refuses `LOGIN` / XOAUTH2 over `.None` unless `allowInsecureAuth`. |
@@ -92,11 +92,14 @@ through the [`sasl`](sasl.md) module:
 
 | `auth`          | Mechanism |
 | --------------- | --------- |
-| `""` (default)  | Plain `LOGIN` (username + `pass`). |
+| `"login"` (default) | Plain `LOGIN` (username + `pass`). |
 | `"xoauth2"`     | `AUTHENTICATE XOAUTH2` - pass the OAuth2 **access token** as `pass` (Gmail / Microsoft 365). |
 | `"cram"`        | `AUTHENTICATE CRAM-MD5` - challenge-response, no cleartext password. |
 | `"scram-sha-1"` / `"scram-sha-256"` | `AUTHENTICATE SCRAM-*` - salted challenge-response (non-initial-response form); the server signature is verified, and a tagged `OK` without the server-final continuation is refused (`ImapError`, kind `"imap"`). |
 | `"auto"`        | Probe `CAPABILITY` and pick the strongest mechanism offered, falling back to `LOGIN`. |
+
+Any other `auth`, `""` included, is refused by `connect` before it dials
+(`ImapError`, kind `"imap"`).
 
 Over `transport.Security.None`, `LOGIN` and XOAUTH2 (which send the password or
 token itself) are refused with an `ImapError` before anything is sent, unless

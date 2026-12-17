@@ -119,7 +119,7 @@ The default message is generic ("must be a valid date"); pair it with
 `withMessage` for a user-facing hint: `validate.withMessage(validate.datetime("%d.%m.%Y"), "use DD.MM.YYYY")`.
 
 `validate.password(policy)` delegates to the [`password`](password.md) module's
-`validate`: build a `password.Schema` with `password.schema()` and its `with*`
+`validate`: build a `password.Schema` with `password.Schema{}` and its `with*`
 builders (length range, per-class minimums), and the rule enforces it. The failure
 message is the policy's own failed-rule reasons joined with `"; "` (e.g. `too short
 (minimum 8); needs at least 1 uppercase`); collapse them to one hint with
@@ -131,7 +131,7 @@ import "validate.j" as validate;
 
 # at least 8 chars, at least one lower / upper / digit (symbols optional)
 def policy as password.Schema init
-    password.withMinimums(password.withLength(password.schema(), 8, 64), 1, 1, 1, 0);
+    password.withMinimums(password.withLength(password.Schema{}, 8, 64), 1, 1, 1, 0);
 
 def rules as map of string to list of validate.Rule init {
     "password": [validate.required(), validate.password($policy)]

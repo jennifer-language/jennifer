@@ -141,8 +141,8 @@ use io;
 use os;
 import "args.j" as args;
 
-func cmdAdd(r as args.Result) { io.printf("adding %s\n", args.asString($r, "item")); return 0; }
-func cmdList(r as args.Result) { io.printf("listing\n"); return 0; }
+func cmdAdd(rArg as args.Result) { io.printf("adding %s\n", args.asString($rArg, "item")); return 0; }
+func cmdList(rArg as args.Result) { io.printf("listing\n"); return 0; }
 
 def p as args.Parser init args.parser("todo", "a tiny todo list");
 $p = args.command($p, "add", "add an item", args.positional(args.parser("add", "add"), "item", "the item"));
@@ -155,6 +155,47 @@ exit args.dispatch($r, {"add": cmdAdd, "list": cmdList});
 The handlers are ordinary `func` values rather than names: a func value called
 by `dispatch` (inside the `args` module) runs in the entry program's own context,
 so it resolves its own imports.
+
+A handler that needs a setting the program computes before dispatch - a parsed
+option, a config file, an opened store - can be a func literal that captures it,
+instead of a function reading a top-level variable:
+
+```jennifer
+use io;
+use os;
+import "args.j" as args;
+
+def p as args.Parser init args.parser("todo", "a tiny todo list");
+$p = args.flag($p, "file", "f", "todo.txt", "the list file");
+def add as args.Parser init args.positional(args.parser("add", "add"), "item", "the item");
+$p = args.command($p, "add", "add an item", $add);
+$p = args.command($p, "list", "list the items", args.parser("list", "list"));
+def r as args.Result init args.parse($p, os.ARGS);
+if ($r.done) {
+    io.printf("%s\n", $r.helpText);
+    exit 0;
+}
+
+# The handlers capture the list file, read once before dispatch.
+def file as string init args.asString($r, "file");
+def handlers as map of string to func init {
+    "add": func(cmd as args.Result) as int {
+        io.printf("adding %s to %s\n", args.asString($cmd, "item"), $file);
+        return 0;
+    },
+    "list": func(cmd as args.Result) as int {
+        io.printf("listing %s\n", $file);
+        return 0;
+    }
+};
+exit args.dispatch($r, $handlers);
+```
+
+A literal written at the top level sits in the scope of its globals, so its
+parameter cannot reuse a global's name: with `def r as args.Result` above,
+`func(r as args.Result)` is a parse error ("name "r" is already defined in an
+enclosing scope"); name it `cmd`. A named function's parameter may share a
+global's name.
 
 ## Argument syntax accepted
 

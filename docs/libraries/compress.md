@@ -13,15 +13,15 @@ both binaries.
 
 | Call                              | Returns           | Notes                                                          |
 | --------------------------------- | ----------------- | -------------------------------------------------------------- |
-| `compress.pack(algo, b, opts?)`   | `bytes`           | Compress; `algo` is `"gzip"` / `"zlib"` / `"deflate"` / `"lzw"`. `opts` is a `compress.PackOptions{level}` (not for `"lzw"`). `packWith(algo, b, opts)` is a deprecated alias, removed in 0.32.0. |
+| `compress.pack(algo, b, opts?)`   | `bytes`           | Compress; `algo` is `"gzip"` / `"zlib"` / `"deflate"` / `"lzw"`. `opts` is a `compress.PackOptions{level}` (`"lzw"` takes only `"default"`). `packWith(algo, b, opts)` is a deprecated alias, removed in 0.32.0. |
 | `compress.unpack(algo, b, opts?)` | `bytes`           | Decompress; same `algo`. Output is capped at 256 MiB (32 MiB on `jennifer-tiny`); `opts` is a `compress.UnpackOptions{maxBytes, lateChange}` (see below). `unpackWith(algo, b, opts)` is a deprecated alias, removed in 0.32.0. |
 | `compress.stream(algo, opts?)`    | `compress.Stream` | Start a streaming compressor (not `"lzw"`); `opts` is a `compress.PackOptions{level}`. `streamWith(algo, opts)` is a deprecated alias, removed in 0.32.0. |
 | `compress.update(stream, b)`      | `null`            | Feed one chunk of input.                                       |
 | `compress.finalize(stream)`       | `bytes`           | Close and return the full compressed output.                   |
 | `compress.discard(stream)`        | `null`            | Drop a stream without flushing/returning output, releasing its state. On a finalized or discarded stream it does nothing, so `defer compress.discard($s);` is safe. |
 
-`PackOptions.level` is `"fast"`, `"default"` (also `""`, the zero value) or
-`"best"`.
+`PackOptions.level` is `"fast"`, `"default"` (the default) or `"best"`; `""`
+is an unknown level. `"lzw"` has only `"default"`.
 
 **Output cap.** A few hundred kilobytes of compressed input can expand to
 gigabytes, so `unpack` stops as soon as the output passes a cap and raises a
@@ -70,7 +70,7 @@ included) are kind `"compress"`.
 | `"compress"` | input `unpack` cannot decompress: a bad header, corrupt data, a CRC-32 / Adler-32 mismatch, a stream that ends early, any byte after a zlib or deflate stream, bytes after a gzip member that are not another member; for `"lzw"` a code past the table, a missing end code, or bytes after it |
 | `"limit"` | output past the cap, more than the open-stream cap |
 | `"closed"` | `update` / `finalize` on a finalized or discarded stream (`compress.update: stream 3 has already been finalized or discarded, or never existed`) |
-| `"runtime"` | misuse: a wrong argument, an unknown `algo` or `level`, a negative `maxBytes`, a `level` or a stream for `"lzw"`, `lateChange` for another `algo` |
+| `"runtime"` | misuse: a wrong argument, an unknown `algo` or `level`, a negative `maxBytes`, a `level` other than `"default"` or a stream for `"lzw"`, `lateChange` for another `algo` |
 
 ## One-shot
 

@@ -2,7 +2,7 @@
 
 Import with `import "barcode.j" as barcode;`. Generates scannable codes as
 **images**; [`label`](label.md) emits printer-native barcode *commands*
-instead. `encode(symbology, data, opts)` builds a device-independent
+instead. `encode(symbology, data, opts?)` builds a device-independent
 `Symbol` (a module matrix for 2D, bar widths for 1D), and the renderers turn it
 into SVG, PNG, terminal art, or the raw matrix. Pure Jennifer with no image
 library (the PNG encoder uses `compress` for zlib and `crc` for CRC-32), so it
@@ -11,17 +11,16 @@ runs on either binary.
 ```jennifer
 import "barcode.j" as barcode;
 
-def opts as barcode.Options init barcode.defaults();
-def qr as barcode.Symbol init barcode.encode("qr", "https://example.com", $opts);
-def svg as string init barcode.svg($qr, $opts);   # embed in HTML / email
-def png as bytes init barcode.png($qr, $opts);     # a monochrome PNG
+def qr as barcode.Symbol init barcode.encode("qr", "https://example.com");
+def svg as string init barcode.svg($qr);                            # embed in HTML / email
+def png as bytes init barcode.png($qr, barcode.Options{scale: 4});  # a monochrome PNG
 ```
 
 Runnable: [`examples/modules/barcode_demo.j`](https://github.com/jennifer-language/jennifer/blob/main/examples/modules/barcode_demo.j).
 
 ## Encoding
 
-`barcode.encode(symbology, data, opts)` returns a `Symbol`. Symbologies:
+`barcode.encode(symbology, data, opts?)` returns a `Symbol`. Symbologies:
 
 | Symbology | Kind | Notes |
 | --------- | ---- | ----- |
@@ -67,23 +66,26 @@ variable-length value from the next AI; a predefined-length one needs none.
 
 | `Options` field | Type | Default | Meaning |
 | --------------- | ---- | ------- | ------- |
-| `scale` | `int` | 8 | pixels (PNG) or units (SVG) per module / narrow bar, 1-100 |
-| `height` | `int` | 40 | bar height of a 1D code in modules, 1-1000 |
+| `scale` | `int` | 8 | pixels (PNG) or units (SVG) per module / narrow bar, 1-100 (0 is refused) |
+| `height` | `int` | 40 | bar height of a 1D code in modules, 1-1000 (0 is refused) |
 | `quiet` | `int` | 4 | the light border (quiet zone) in modules, 0-16 |
-| `ecLevel` | `string` | `"M"` | QR error-correction level: `"L"`, `"M"`, `"Q"` or `"H"` |
+| `ecLevel` | `string` | `"M"` | QR error-correction level: `"L"`, `"M"`, `"Q"` or `"H"` (`""` is refused) |
 | `foreground` | `string` | `"#000000"` | the dark SVG colour (a PNG is always black) |
 | `background` | `string` | `"#ffffff"` | the light SVG colour (a PNG is always white) |
 | `humanReadable` | `bool` | `true` | print the data as a text line under a 1D SVG |
 | `maxPixels` | `int` | 0 | the largest PNG raster (width x height); 0 is `barcode.MAX_PIXELS` (67,108,864), `math.MAX_INT` is unlimited |
 
-`barcode.defaults()` returns these defaults. Scale 8 keeps a code scannable by
+The fields declare these defaults: `barcode.Options{}` holds them, a call
+that leaves `opts` out uses them, and a literal names only what differs
+(`barcode.Options{scale: 4}`). `barcode.defaults()` returns `barcode.Options{}`;
+it is deprecated and removed in 0.32.0. Scale 8 keeps a code scannable by
 a phone camera off a screen; a smaller render can defeat autofocus or pick up
 screen moire. Lower `opts.scale` for a more compact image.
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `barcode.svg(symbol, opts)` | `string` | resolution-independent SVG (embeds in HTML / email) |
-| `barcode.png(symbol, opts)` | `bytes` | a monochrome (grayscale) PNG, hand-encoded over `compress` + `crc` |
+| `barcode.svg(symbol, opts?)` | `string` | resolution-independent SVG (embeds in HTML / email) |
+| `barcode.png(symbol, opts?)` | `bytes` | a monochrome (grayscale) PNG, hand-encoded over `compress` + `crc` |
 | `barcode.terminal(symbol)` | `string` | Unicode half-block art for the CLI / REPL (2D only), wrapped in a 4-module quiet zone so it stays camera-scannable |
 | `barcode.matrix(symbol)` | `list of list of bool` | the raw 2D cells (e.g. to feed `label.image`) |
 

@@ -12,23 +12,23 @@ binary.
 ```jennifer
 import "totp.j" as totp;
 
-def o as totp.Options;                             # zero-value: 6 digits, 30 s, SHA-1
-def code as string init totp.generate("JBSWY3DPEHPK3PXP", $o);
-def ok as bool init totp.verify("JBSWY3DPEHPK3PXP", $code, $o);
+def code as string init totp.generate("JBSWY3DPEHPK3PXP");   # 6 digits, 30 s, SHA-1
+def ok as bool init totp.verify("JBSWY3DPEHPK3PXP", $code);
 ```
 
 Runnable: [`examples/modules/totp_demo.j`](https://github.com/jennifer-language/jennifer/blob/main/examples/modules/totp_demo.j).
 
 ## Options
 
-A `totp.Options` carries the parameters; a zero-value struct
-(`def o as totp.Options;`) means the common authenticator defaults.
+A `totp.Options` carries the parameters, the optional last argument of every
+call that computes a code; `totp.Options{}`, which a call that leaves it out
+uses, holds the common authenticator defaults.
 
-| Field | Effect |
-| ----- | ------ |
-| `digits` (int) | Code length 6-8; `0` means 6. |
-| `periodSec` (int) | Time step in seconds; `0` means 30, negative throws. |
-| `algorithm` (`totp.Algorithm`) | HMAC digest: `totp.Algorithm.Sha1` (the zero-value default), `.Sha256`, or `.Sha512`. |
+| Field | Default | Effect |
+| ----- | ------- | ------ |
+| `digits` (int) | 6 | Code length 6-8; `0` throws. |
+| `periodSec` (int) | 30 | Time step in seconds; `0` or negative throws. |
+| `algorithm` (`totp.Algorithm`) | `Sha1` | HMAC digest: `totp.Algorithm.Sha1`, `.Sha256`, or `.Sha512`. |
 
 The `secret` is a **base32** string - the same value an authenticator app
 stores. Spaces are ignored, letters are upper-cased, and missing `=` padding is
@@ -41,13 +41,13 @@ supplied, so an app's grouped, unpadded secret (`JBSW Y3DP EHPK 3PXP`) decodes.
 | `totp.generateSecret()` | `string` | A fresh, crypto-grade random secret at the RFC 6238-recommended 20-byte / 160-bit length, as an unpadded base32 string. |
 | `totp.generateSecretN(nbytes)` | `string` | Same, with an explicit byte length (`nbytes` at least 10, the shortest secret the module accepts). |
 | `totp.hotp(secret, counter)` | `string` | The raw RFC 4226 HOTP: the six-digit HMAC-SHA1 code for an explicit counter (the building block TOTP layers a clock over). |
-| `totp.generate(secret, opts)` | `string` | The code for the current time. |
-| `totp.generateAt(secret, unixSeconds, opts)` | `string` | The code for an explicit Unix time. Deterministic - use it in tests. |
-| `totp.verify(secret, code, opts)` | `bool` | True if `code` is valid for the current time (+/-1-step skew). |
-| `totp.verifyAt(secret, code, unixSeconds, opts)` | `bool` | True if `code` is valid for an explicit Unix time (+/-1-step skew). Deterministic. |
-| `totp.verifyWindow(secret, code, window, opts)` | `bool` | Like `verify`, but accepts a `window`-step skew on each side of now. |
-| `totp.verifyWindowAt(secret, code, unixSeconds, window, opts)` | `bool` | Like `verifyAt`, with an explicit `window`. Deterministic. |
-| `totp.uri(issuer, account, secret, opts)` | `string` | The `otpauth://totp/...` provisioning URI (what a QR code encodes). |
+| `totp.generate(secret, opts?)` | `string` | The code for the current time. |
+| `totp.generateAt(secret, unixSeconds, opts?)` | `string` | The code for an explicit Unix time. Deterministic - use it in tests. |
+| `totp.verify(secret, code, opts?)` | `bool` | True if `code` is valid for the current time (+/-1-step skew). |
+| `totp.verifyAt(secret, code, unixSeconds, opts?)` | `bool` | True if `code` is valid for an explicit Unix time (+/-1-step skew). Deterministic. |
+| `totp.verifyWindow(secret, code, window, opts?)` | `bool` | Like `verify`, but accepts a `window`-step skew on each side of now. |
+| `totp.verifyWindowAt(secret, code, unixSeconds, window, opts?)` | `bool` | Like `verifyAt`, with an explicit `window`. Deterministic. |
+| `totp.uri(issuer, account, secret, opts?)` | `string` | The `otpauth://totp/...` provisioning URI (what a QR code encodes). |
 
 `verify` / `verifyAt` accept a **+/-1-step skew window**: a code from the
 immediately previous or next time step still passes, so a small clock drift
@@ -70,9 +70,8 @@ round-trips: the result works directly with `generate` / `verify`. Use
 ```jennifer
 import "totp.j" as totp;
 
-def o as totp.Options;
 def secret as string init totp.generateSecret();    # e.g. "JBSWY3DPEHPK3PXP..."
-def code as string init totp.generate($secret, $o); # both sides now agree
+def code as string init totp.generate($secret);     # both sides now agree
 ```
 
 ### HOTP
@@ -95,8 +94,7 @@ The label is `issuer:account`, and the issuer / account are percent-encoded:
 use io;
 import "totp.j" as totp;
 
-def o as totp.Options;
-io.printf("%s\n", totp.uri("ACME Corp", "jane@acme.example", "JBSWY3DPEHPK3PXP", $o));
+io.printf("%s\n", totp.uri("ACME Corp", "jane@acme.example", "JBSWY3DPEHPK3PXP"));
 # otpauth://totp/ACME%20Corp:jane%40acme.example?secret=JBSWY3DPEHPK3PXP&issuer=ACME%20Corp&algorithm=SHA1&digits=6&period=30
 ```
 
@@ -111,8 +109,8 @@ Each of these throws `Error{kind: "totp"}`:
 | ----- | ------- |
 | a secret (in every call that takes one, `uri` included) | not base32, or fewer than 10 bytes (80 bits) decoded: an empty or tiny key gives codes anyone can compute |
 | `generateSecretN(nbytes)` | `nbytes` below 10 |
-| `digits` | other than 0 (the default) or 6..8 |
-| `periodSec` | negative |
+| `digits` | outside 6..8 (0 included) |
+| `periodSec` | 0 or negative |
 | `hotp` counter | negative |
 | verify `window` | outside 0..8 |
 

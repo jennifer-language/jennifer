@@ -38,7 +38,7 @@ never an absolute time.
 
 | Call / type                                  | Notes                                                              |
 | -------------------------------------------- | ------------------------------------------------------------------ |
-| `memcache.Options`                           | `host`, `port` (plaintext; the text protocol has no auth / TLS).   |
+| `memcache.Options`                           | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"memcache"` before connecting). Plaintext: the text protocol has no auth / TLS. |
 | `memcache.Session`                           | A live session over one connection (from `connect`): `conn`, `timeoutMs`. |
 | `memcache.connect(opts)`                     | Open a session.                                                    |
 | `memcache.set(session, key, value, exptime)` | Store `value` (replacing any existing), TTL `exptime` seconds.     |

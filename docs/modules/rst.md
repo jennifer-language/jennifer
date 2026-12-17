@@ -35,25 +35,25 @@ you write `doctree.` yourself, to type a tree or to walk or render it.
 | --- | --- | --- |
 | `rst.parse(src, opts?)` | `doctree.Node` | Parse to the document root (`typeOf` `"document"`), with an `Options` when given; walk, transform and render it with [`doctree`](doctree.md). `parseWith` is a deprecated alias, removed in 0.32.0. |
 | `rst.check(src)` | `list of Diagnostic` | The problems in the document, in source order; empty when it is clean. |
-| `rst.parseChecked(src, opts)` | `Result` | `parse` and the problems of that same parse, from one run: `Result{doc, diags}`. |
+| `rst.parseChecked(src, opts?)` | `Result` | `parse` and the problems of that same parse, from one run: `Result{doc, diags}`; `opts` left out is `Options{}`. |
 | `rst.roleLink(role, content)` | `doctree.Node` | The `link` a `:pep:` / `:rfc:` role makes of `content`, for another reader offering those roles; throws `"rst"` with the diagnostic `check` would report for an invalid number or another role. |
 | `rst.toHtml(src, opts?)` | `string` | Render to HTML. Safe by default: everything is escaped and link targets go through doctree's URL filter. An `Options` sets `allowRawHtml`, heading levels, strictness. `toHtmlWith` is a deprecated alias, removed in 0.32.0. |
 | `rst.toXhtml(src)` | `string` | Well-formed XHTML (void elements self-close). |
 | `rst.toAnsi(src)` | `string` | Terminal text with `ansi` styling (self-suppressing). |
 | `rst.title(doc)` | `string` | The promoted document title's text, or `""`. |
-| `rst.write(tree, opts)` | `string` | Write a `doctree` tree as reST that `parse` reads back as the tree (see [Writing a tree](#writing-a-tree)). |
+| `rst.write(tree, opts?)` | `string` | Write a `doctree` tree as reST that `parse` reads back as the tree, with a `WriteOptions` (left out: `WriteOptions{}`; see [Writing a tree](#writing-a-tree)). |
 | `rst.docinfo(doc)` | `map of string to string` | The bibliographic fields (`:Author:`, `:Version:`, ...) keyed by lowercased name. |
 
-For PDF, render the tree: `doctree.renderPdf(rst.parse(src), doctree.pdfDefaults())`.
+For PDF, render the tree: `doctree.renderPdf(rst.parse(src))`.
 
-`Options` (the zero value is the default):
+`Options` (`Options{}` is the default):
 
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `strict` | `bool` | Throw the first warning or error as an `"rst"` error instead of recovering. |
-| `allowRawHtml` | `bool` | Pass raw HTML through when rendering (trusted input only). |
-| `initialHeadingLevel` | `int` | The HTML level of the top heading (1-6; 0 means 1); deeper sections follow, capped at 6. |
-| `noTitlePromotion` | `bool` | Keep a lone top-level title as an ordinary section heading. |
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `strict` | `bool` | false | Throw the first warning or error as an `"rst"` error instead of recovering. |
+| `allowRawHtml` | `bool` | false | Pass raw HTML through when rendering (trusted input only). |
+| `initialHeadingLevel` | `int` | 1 | The HTML level of the top heading, 1-6 (another value is an `"rst"` error); deeper sections follow, capped at 6. |
+| `noTitlePromotion` | `bool` | false | Keep a lone top-level title as an ordinary section heading. |
 
 A `Diagnostic` has `severity` (`"warning"`: recovered from, likely unintended;
 `"error"`: markup that could not be read as written), `line` (1-based) and
@@ -174,9 +174,9 @@ title, a table's `headerRows`) is allowed (see
 | `WriteOptions` field | Default | Meaning |
 | -------------------- | ------- | ------- |
 | `width` | 0 | wrap paragraphs at the spaces of their text to this many columns; 0 writes a paragraph on one line |
-| `bullet` | `"-"` | `-`, `*` or `+` |
-| `headingChars` | `=-~^"'+` | seven different adornment characters, level 1 first; with a subtitle the second is the subtitle's and levels from 2 move one down |
-| `onLoss` | `"refuse"` | `"drop"` leaves out what reST cannot express |
+| `bullet` | `"-"` | `-`, `*` or `+`; `""` is refused |
+| `headingChars` | `=-~^"'+` | seven different adornment characters, level 1 first; with a subtitle the second is the subtitle's and levels from 2 move one down; `""` is refused |
+| `onLoss` | `"refuse"` | `"drop"` leaves out what reST cannot express; `""` is refused |
 | `extension` | none | `func(doctree.Node) as string`: writes an [extension node](doctree.md#extensions) as raw reST; output holding one is not read back |
 
 | Construct | Written as |

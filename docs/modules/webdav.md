@@ -86,8 +86,14 @@ a condition that can never hold:
 
 ```jennifer
 def r as webdav.Resource init webdav.stat($c, "/notes.txt");
-webdav.put($c, "/notes.txt", $data, webdav.PutOptions{contentType: "text/plain", ifMatch: $r.etag, onlyIfNew: false});
+webdav.put($c, "/notes.txt", $data, webdav.PutOptions{contentType: "text/plain", ifMatch: $r.etag});
 ```
+
+| `PutOptions` field | Default | Meaning |
+|---|---|---|
+| `contentType as string` | `"application/octet-stream"` | the media type; `""` throws `"webdav"` |
+| `ifMatch as string` | `""` (none) | a strong entity tag the file must still have |
+| `onlyIfNew as bool` | `false` | refuse to replace an existing file |
 
 ## `Resource`
 

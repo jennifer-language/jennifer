@@ -230,8 +230,8 @@ function value), `channel of T` (CSP channel between goroutines).
   def doubled as list of int init lists.map($xs, dbl);      # [2, 4, 6, 8]
   def evens as list of int init lists.filter($xs, isEven);  # [2, 4]
 
-  func scale(xs as list of int, k as int) as list of int {
-      return lists.map($xs, func(n as int) as int {
+  func scale(xsArg as list of int, k as int) as list of int {
+      return lists.map($xsArg, func(n as int) as int {
           return $n * $k;                                    # $k captured
       });
   }
@@ -426,7 +426,9 @@ greet("ada");
   function bound to it must declare the slot, and one with the slot also
   fits `func(string)`.
 - Functions are **top-level only** (not nested). Recursion works.
-- Bodies see globals; a **parameter** may shadow one (a `def` may not). No
+- Bodies see globals; nothing may shadow one: a **parameter** sharing a
+  global's name is deprecated (L301, `jennifer fix` renames it; removed in
+  0.32.0), a `def` is refused. No
   function may share a name with a builtin of an imported library.
 - **No required entry point**: top-level statements run in order.
 
@@ -603,7 +605,8 @@ parameters, optional last. **`[full]`** = library (or part) needing the default
 naming the byte offset; read `bytes` for binary data; `httpd` answers such a
 request 400. Notation: `f(a)->T`; caps and timeouts `0=default`, `MAX_INT` (=
 `math.MAX_INT`) none, `<0 throws`. `Opts?` is an optional options struct,
-last (left out: `Opts{}`, the defaults);
+last (left out: `Opts{}`, the defaults); a setting with a declared default
+(`heap.Options.order` = `"min"`, shown by `jennifer doc`) refuses `""` / `0`;
 a parser's fixed safety bounds (size, depth, nodes) throw `"limit"`.
 **Deprecated** names are not listed; `jennifer lint` names the replacement at a
 call of a deprecated (L301) or removed (L302) name, `jennifer fix -w`
@@ -1422,8 +1425,9 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `notFound`, `onError onServerError` (not for 4xx). A throw is a logged 500; a
   `WebError{kind, message, status}` its 4xx (400 malformed body, `"limit"` 413
   past a body cap); 500 once the request's `allocBudget($app, bytes)`
-  (per-request `task.setAllocBudget`) is spent. Handlers `func name(ctx as
-  web.Context)` run concurrently: never let two write one top-level `def`.
+  (per-request `task.setAllocBudget`) is spent. Handlers (`func name(ctx as
+  web.Context)` or a func literal capturing its config) run concurrently on
+  workers: globals read live, assigning one throws `"runtime"`.
   Context: `param query rawQuery method path header body bodyJson form formValue
   multipartForm remoteAddr remoteHost`; replies `text html sendJson redirect
   respond setHeader serveFile serveDir sendGzip`; `isOpen(ctx)`. `cookie
@@ -1435,9 +1439,9 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   version, path)`/`alias deprecate deprecatedSince authenticator limiter
   limitKey`/`get post`/... with a `Spec{auth (Auth.None /
   Auth.Bearer), scopes, rules (validate), rateLimit, produces (Produces.Json /
-  Html / Negotiate)}` (`public()` = zero)/`install(a, app, guard)`. Guard shim:
-  `func apiGuard(ctx) { return webapi.guard($api, $ctx); }`; `install` makes it
-  every route's handler (auth, rate limit 429 + `Retry-After`, 401/400/403/422,
+  Html / Negotiate)}` (`public()` = zero)/`attach(app, a) -> web.App` (the
+  guard as every route's handler, with the `Api` as built; `install(a, app,
+  guard)` deprecated) (auth, rate limit 429 + `Retry-After`, 401/400/403/422,
   handler; a handler throw is a 500 envelope rethrown to `web.onError`). Read
   checked input only via `validated(a, ctx)`; pure core `evaluate(spec,
   identity, data)`. Also `fail notFound denied unauthorized queryData

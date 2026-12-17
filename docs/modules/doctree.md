@@ -29,23 +29,26 @@ Rendering:
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
 | `doctree.render(format, doc)` | `string` | `format` is `"html"` / `"xhtml"` / `"ansi"`. A `"document"` node renders its children; any other node renders as one block. An unknown format is a catchable `"doctree"` error; see [Limits](#limits) for the rest. |
-| `doctree.renderHtml(doc, opts)` | `string` | HTML with an `HtmlOptions`: `allowRawHtml` passes `html_block` nodes through (trusted input only), `xhtml` writes XHTML, `standalone` a complete page with the document's `meta` in its head ([Standalone pages](#standalone-pages)). |
-| `doctree.renderPdf(doc, opts)` | `bytes` | Lay the tree out to a paginated PDF. A `"document"` lays out its children; any other node is laid out as one block. |
-| `doctree.renderPdfDoc(doc, opts)` | `pdf.Document` | Lay the tree out to a `pdf.Document` (not yet serialized), so document-level work (a running header / footer, extra metadata) can happen before `pdf.render`. |
-| `doctree.layoutPdf(doc, opts)` | `PdfResult` | `renderPdfDoc` plus the list of characters that could not be drawn (`missing`, a `list of MissingGlyph`; see [Fonts](#fonts-standard-14-and-embedded-truetype)) and of the internal links that lead nowhere (`unresolved`, a `list of LinkIssue`; see [Links](#links-in-pdf-output)). |
+| `doctree.renderHtml(doc, opts?)` | `string` | HTML with an `HtmlOptions`: `allowRawHtml` passes `html_block` nodes through (trusted input only), `xhtml` writes XHTML, `standalone` a complete page with the document's `meta` in its head ([Standalone pages](#standalone-pages)). |
+| `doctree.renderPdf(doc, opts?)` | `bytes` | Lay the tree out to a paginated PDF. A `"document"` lays out its children; any other node is laid out as one block. |
+| `doctree.renderPdfDoc(doc, opts?)` | `pdf.Document` | Lay the tree out to a `pdf.Document` (not yet serialized), so document-level work (a running header / footer, extra metadata) can happen before `pdf.render`. |
+| `doctree.layoutPdf(doc, opts?)` | `PdfResult` | `renderPdfDoc` plus the list of characters that could not be drawn (`missing`, a `list of MissingGlyph`; see [Fonts](#fonts-standard-14-and-embedded-truetype)) and of the internal links that lead nowhere (`unresolved`, a `list of LinkIssue`; see [Links](#links-in-pdf-output)). |
 | `doctree.pdfDefaults()` | `PdfOptions` | US Letter, 54-pt margins, Helvetica / Courier: `PdfOptions{}`, the field defaults; copy it and tweak the fields. |
 | `doctree.gray(level)` / `doctree.rgb(r, g, b)` / `doctree.noFill()` | `Fill` | A background colour (or none) for headings, table headers, code and quotes. |
 | `doctree.headingStyle(fill)` | `HeadingStyle` | One heading level's style, for `PdfOptions.headingStyles`. |
 | `doctree.pageBreak()` | `Node` | A page-break node; `renderPdf` starts the next content on a fresh page, HTML and ANSI ignore it. |
-| `doctree.renderText(doc, opts)` | `string` | Plain text with a `TextOptions` ([Plain text](#plain-text)). Refuses what plain text cannot show unless `onLoss` is `"drop"`. |
+| `doctree.renderText(doc, opts?)` | `string` | Plain text with a `TextOptions` ([Plain text](#plain-text)). Refuses what plain text cannot show unless `onLoss` is `"drop"`. |
+
+`opts?` is optional; left out it is the options struct made without fields
+(`HtmlOptions{}`, `PdfOptions{}`, ...).
 
 Writing other markup (see [Writing Markdown, reST and MyST](#writing-markdown-rest-and-myst)):
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| [`markdown.write(tree, opts)`](markdown.md) | `string` | CommonMark that `markdown.parse` reads back as the tree. |
-| [`rst.write(tree, opts)`](rst.md) | `string` | reStructuredText that `rst.parse` reads back as the tree. |
-| [`myst.write(tree, opts)`](myst.md) | `string` | MyST that `myst.parse` reads back as the tree. |
+| [`markdown.write(tree, opts?)`](markdown.md) | `string` | CommonMark that `markdown.parse` reads back as the tree. |
+| [`rst.write(tree, opts?)`](rst.md) | `string` | reStructuredText that `rst.parse` reads back as the tree. |
+| [`myst.write(tree, opts?)`](myst.md) | `string` | MyST that `myst.parse` reads back as the tree. |
 
 Reading (walked like [`xml`](../libraries/xml.md) / [`html`](html.md)):
 
@@ -68,7 +71,7 @@ Transforming (see [Transforms](#transforms-and-the-normal-form)):
 | `doctree.transform(tree, fn)` | `Node` | Every node replaced by `fn(node)`, children first. |
 | `doctree.transformKinds(tree, fn, kinds)` | `Node` | As `transform`, but `fn` runs only on nodes of the `kinds` (a `list of string`); the rest of the tree is kept as it is. |
 | `doctree.normalize(tree)` | `Node` | Adjacent text joined, empty inline nodes removed, so equal content compares with `==`. |
-| `doctree.number(tree, opts)` | `Node` | Headings, captioned figures and titled tables numbered in `attrs["number"]`, with a `NumberOptions` ([Numbering](#numbering)). |
+| `doctree.number(tree, opts?)` | `Node` | Headings, captioned figures and titled tables numbered in `attrs["number"]`, with a `NumberOptions` ([Numbering](#numbering)). |
 
 Checking links (see [Link checking](#link-checking)):
 
@@ -82,7 +85,7 @@ Checking what a target writes (see [Capabilities and losses](#capabilities-and-l
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
 | `doctree.losses(tree, caps)` | `list of Loss` | What `tree` has that the target of `caps` lacks (`HTML_CAPS`, `ANSI_CAPS`, `PDF_CAPS`, `TEXT_CAPS`, a writer's own), before anything is written. |
-| `doctree.fitTo(tree, caps, onLoss, where)` | `Node` | The tree a writer writes: `"refuse"` (or `""`) throws on the first loss, `"drop"` takes out what `caps` lacks; normal form either way. |
+| `doctree.fitTo(tree, caps, onLoss, where)` | `Node` | The tree a writer writes: `"refuse"` throws on the first loss, `"drop"` takes out what `caps` lacks, anything else (`""` too) is a `"doctree"` error; normal form either way. |
 | `doctree.difference(want, got)` | `string` | The JSON Pointer of the first member of `want` that `got` lacks or holds differently, `""` for none; what a reader adds is not a difference. |
 | `doctree.extensionName(node)` | `string` | The `x-<owner>-<name>` class of an extension `container` or `span`, else `""` ([Extensions](#extensions)). |
 
@@ -97,7 +100,7 @@ Reading HTML (see [Reading HTML](#reading-html)):
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `doctree.fromHtml(node as html.Node, opts as HtmlReadOptions)` | `Node` | A document in normal form from an `html.parse` tree or one of its elements. `HtmlReadOptions{strict}`. |
+| `doctree.fromHtml(node as html.Node, opts? as HtmlReadOptions)` | `Node` | A document in normal form from an `html.parse` tree or one of its elements. `HtmlReadOptions{strict}`. |
 
 ## The `Node`
 
@@ -365,10 +368,10 @@ def book as doctree.Node init doctree.number(rst.parse($src), $o);
 # Headings "1", "1.1", ...; figures and tables "1.1", "1.2", "2.1", ...
 ```
 
-| Option | Zero value | Meaning |
-| ------ | ---------- | ------- |
-| `firstLevel` | the shallowest heading level but a document title | the level whose numbers have one part; headings above it are not numbered and do not restart the numbers under them |
-| `lastLevel` | 6 | the deepest level numbered; deeper headings are counted, not numbered |
+| Option | Default | Meaning |
+| ------ | ------- | ------- |
+| `firstLevel` | 0: the shallowest heading level but a document title | the level whose numbers have one part (1-6); headings above it are not numbered and do not restart the numbers under them |
+| `lastLevel` | 6 | the deepest level numbered (1-6; 0 is refused); deeper headings are counted, not numbered |
 | `perChapter` | false: 1, 2, ... through the document | figures and tables restart at each heading of `firstLevel`, numbered `chapter.n` (`0.n` before the first chapter) |
 
 | Node | Numbered when | Number |
@@ -437,7 +440,7 @@ malformed tree.
 
 ### Reading HTML
 
-`doctree.fromHtml(html.parse(src), doctree.HtmlReadOptions{})` reads a page as
+`doctree.fromHtml(html.parse(src))` reads a page as
 a document in normal form. What `renderHtml` writes reads back as the node it
 came from, so rendering the result writes the same HTML (an escaped
 `html_block` is the exception: it is text between blocks and reads back as a
@@ -726,7 +729,7 @@ reference as `checkLinks` reports it (`what` `"missing"`, with the node's
 pointer and source position):
 
 ```jennifer
-def res as doctree.PdfResult init doctree.layoutPdf($tree, doctree.pdfDefaults());
+def res as doctree.PdfResult init doctree.layoutPdf($tree);
 for (def u in $res.unresolved) {
     io.printf("%d:%d: no target #%s\n", $u.line, $u.col, $u.id);
 }
@@ -748,7 +751,7 @@ serialize with `pdf.render`:
 import "markdown.j" as markdown;
 import "doctree.j" as doctree;
 import "pdf.j" as pdf;
-def doc as pdf.Document init doctree.renderPdfDoc(markdown.parse($md), doctree.pdfDefaults());
+def doc as pdf.Document init doctree.renderPdfDoc(markdown.parse($md));
 def lbl as pdf.PageLabel init pdf.pageLabel();
 $lbl.right = "%page%/%pages%";
 def out as bytes init pdf.render(pdf.setFooter($doc, $lbl));
@@ -911,9 +914,9 @@ tables as ` | `-separated columns, a link's URL in angle brackets after it.
 | `TextOptions` field | Default | Meaning |
 | ------------------- | ------- | ------- |
 | `width` | 0 | wrap paragraphs, items, notes and quotes at spaces to this many columns; 0 does not wrap |
-| `bullet` | `"-"` | an unordered list's bullet: `-`, `*`, `+` or `•` |
-| `headingStyle` | `"underline"` | `"plain"` writes the heading text alone (its level is lost) |
-| `onLoss` | `"refuse"` | `"drop"` leaves out what plain text cannot show |
+| `bullet` | `"-"` | an unordered list's bullet: `-`, `*`, `+` or `•`; `""` is refused |
+| `headingStyle` | `"underline"` | `"plain"` writes the heading text alone (its level is lost); `""` is refused |
+| `onLoss` | `"refuse"` | `"drop"` leaves out what plain text cannot show; `""` is refused |
 
 ```jennifer
 def o as doctree.TextOptions;
@@ -1011,9 +1014,9 @@ the losses of its table:
 
 | `onLoss` | Effect |
 | -------- | ------ |
-| `"drop"`, `""` | write what the target can (the default; `pdfDefaults()` sets `"drop"`) |
+| `"drop"` | write what the target can (the declared default of both) |
 | `"refuse"` | a `"doctree"` error naming the first loss, before anything is written: `renderHtml: /root/children/2: html has no page_break (onLoss "refuse")`; `; N more` when there are others |
-| anything else | a `"doctree"` error |
+| anything else | a `"doctree"` error: `renderHtml: onLoss must be "drop" or "refuse", got ""` |
 
 `render` always drops. For ANSI, check `losses($doc, doctree.ANSI_CAPS)` first.
 A writer in a deck publishes its own `Caps` the same way and starts from

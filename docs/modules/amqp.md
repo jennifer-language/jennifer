@@ -76,9 +76,15 @@ that stalls mid-reply fails instead of hanging the program. Queue, exchange,
 routing-key and consumer-tag names are AMQP short strings: over 255 bytes is an
 error, raised before anything is sent.
 
-```text
-amqp.Options { host as string, port as int, user as string, password as string, vhost as string, security as transport.Security }
-```
+| `Options` field | Default | |
+| --------------- | ------- | - |
+| `host` | `""` | the broker host |
+| `port` | 5672 | the broker port, 1-65535; `0` is refused (kind `"amqp"`) |
+| `user`, `password` | `""` | the credentials |
+| `vhost` | `"/"` | the virtual host; `""` is refused (kind `"amqp"`) |
+| `security` | `transport.Security.None` | see below |
+
+`amqp.Options{host: "mq", user: "u", password: "p"}` equals `amqp.options("mq", "u", "p")`.
 
 `security` is a [`transport.Security`](transport.md): `.None` (plaintext AMQP, the
 default) or `.Tls` (AMQPS - TLS on connect, verifying the broker certificate);

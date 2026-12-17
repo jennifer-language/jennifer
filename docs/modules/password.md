@@ -16,7 +16,7 @@ any password's strength in bits of entropy. Pure `.j` over `crypto` /
 import "password.j" as password;
 use io;
 
-def policy as password.Schema init password.schema();          # 16 chars, all classes
+def policy as password.Schema init password.Schema{};          # 16 chars, all classes
 def pw as string init password.generate($policy);
 io.printf("%s  valid=%t  %s\n", $pw,
           password.validate($policy, $pw).valid,
@@ -27,22 +27,26 @@ Runnable: [`examples/modules/password_demo.j`](https://github.com/jennifer-langu
 
 ## The policy schema
 
-| Field | Type | |
-| ----- | ---- | - |
-| `minLength` | `int` | shortest length (also the generated-length floor) |
-| `maxLength` | `int` | longest length (generation picks in the range) |
-| `lower`, `upper`, `digits` | `bool` | include that class in the alphabet |
-| `symbols` | `bool` | include symbols (from `symbolSet`) |
-| `symbolSet` | `string` | the symbol characters to draw from |
-| `minLower`, `minUpper`, `minDigits`, `minSymbols` | `int` | per-class minimum (generation guarantees, validation requires) |
-| `excludeAmbiguous` | `bool` | drop ambiguous glyphs (`0 O o 1 l I \|`) from generation |
+| Field | Type | Default | |
+| ----- | ---- | ------- | - |
+| `minLength` | `int` | 16 | shortest length (also the generated-length floor); below 1 (`0` too) is refused |
+| `maxLength` | `int` | 16 | longest length (generation picks in the range) |
+| `lower`, `upper`, `digits` | `bool` | `true` | include that class in the alphabet |
+| `symbols` | `bool` | `true` | include symbols (from `symbolSet`) |
+| `symbolSet` | `string` | `!@#$%^&*()-_=+[]{}\|;:,.<>?/~` | the symbol characters to draw from |
+| `minLower`, `minUpper`, `minDigits`, `minSymbols` | `int` | 1 | per-class minimum (generation guarantees, validation requires) |
+| `excludeAmbiguous` | `bool` | `false` | drop ambiguous glyphs (`0 O o 1 l I \|`) from generation |
 
-Build a schema with the constructor and copy-on-write modifiers (each returns a
-fresh `Schema`, so they chain):
+`password.Schema{}` is the strong default: 16 chars, all four classes, min 1
+of each; a literal names only what differs
+(`password.Schema{minLength: 12, maxLength: 20}`). `password.schema()` returns
+`password.Schema{}`; it is deprecated and removed in 0.32.0.
+
+Or start from `password.Schema{}` and apply the copy-on-write modifiers (each
+returns a fresh `Schema`, so they chain):
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `password.schema()` | `Schema` | the strong default: 16 chars, all four classes, min 1 of each |
 | `password.withLength(s, lo, hi)` | `Schema` | set the length range (`lo == hi` for a fixed length) |
 | `password.withClasses(s, lo, up, dig, sym)` | `Schema` | enable/disable each class (bools) |
 | `password.withMinimums(s, lo, up, dig, sym)` | `Schema` | set the per-class minimum counts |
@@ -58,7 +62,7 @@ no symbols and requires none - the enable bool wins.
 ```jennifer
 import "password.j" as password;
 
-def policy as password.Schema init password.withLength(password.schema(), 12, 20);
+def policy as password.Schema init password.withLength(password.Schema{}, 12, 20);
 def pw as string init password.generate($policy);
 ```
 
@@ -76,7 +80,7 @@ invalid policy is refused, never clamped.
 ```jennifer
 import "password.j" as password;
 
-def policy as password.Schema init password.schema();
+def policy as password.Schema init password.Schema{};
 def report as password.Report init password.validate($policy, "correct horse");
 # Report { valid as bool, reasons as list of string }
 ```

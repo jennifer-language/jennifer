@@ -363,15 +363,16 @@ split a fixed memory budget the way your traffic needs it.
 | `followSymlinks as bool` | Let `serveDir` follow a symlink to a target outside `root`. `false` (the default): `404` (see [Static files](#static-files)). |
 | `etag as bool` | Let `serveFile` / `serveDir` send a content-hash `ETag` and answer a matching `If-None-Match` with `304` (see [Static files](#static-files)). `false` (the default): no `ETag`. |
 | `certPem as bytes`, `keyPem as bytes` | The PEM certificate (chain) and private key: the server speaks HTTPS. Set both or neither (one alone is an error); a pair that does not match is an error. |
-| `minVersion as string` | TLS floor: `"1.2"` (the default, also `""`) or `"1.3"`. |
-| `keyExchange as string` | TLS key exchanges: `"default"` (also `""`: Go's list, hybrid `X25519MLKEM768` preferred, classical curves accepted), `"hybrid"` (the ML-KEM hybrids only, `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`: a client without it is refused; implies `minVersion` `"1.3"`, an explicit `"1.2"` is an error) or `"classical"` (X25519, P-256, P-384; no ML-KEM). |
+| `minVersion as string init "auto"` | TLS floor: `"auto"` (the default: `"1.2"`, or `"1.3"` with `keyExchange` `"hybrid"`), `"1.2"` or `"1.3"`. |
+| `keyExchange as string init "default"` | TLS key exchanges: `"default"` (the default: Go's list, hybrid `X25519MLKEM768` preferred, classical curves accepted), `"hybrid"` (the ML-KEM hybrids only, `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`: a client without it is refused; implies `minVersion` `"1.3"`, an explicit `"1.2"` is an error) or `"classical"` (X25519, P-256, P-384; no ML-KEM). |
 
-`minVersion` and `keyExchange` apply to TLS: either one set without `certPem` /
-`keyPem` is an error, and so is any other value (`"runtime"`, at `listen`).
+`minVersion` and `keyExchange` apply to TLS: either one set to anything but its
+default without `certPem` / `keyPem` is an error, and so is any other value,
+`""` included (`"runtime"`, at `listen`).
 
 A `0` field takes that limit's default, so you can tune one and leave the others
 (as a library struct, `httpd.Options{...}` may also leave a field out; it takes
-its zero value, `0`):
+its declared default, else its zero value, `0`):
 
 ```jennifer
 use httpd;

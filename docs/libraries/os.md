@@ -298,13 +298,13 @@ is one of:
 
 | `stdout` / `stderr` value     | Effect |
 | ----------------------------- | ------ |
-| `""` (the zero value) or `"capture"` | Buffered and returned by `os.wait` (`os.Result`) or `os.waitBytes` (`os.BytesResult`). |
+| `"capture"` (the default)     | Buffered and returned by `os.wait` (`os.Result`) or `os.waitBytes` (`os.BytesResult`). |
 | `"inherit"`                   | Connected to the parent's own stdout / stderr, so the child's output appears **live** (on the terminal, or wherever the parent's stream is redirected). `os.wait`'s field for that stream is then empty. |
 | `"discard"`                   | Dropped. |
 | a path containing `/`         | A **file**; the stream is written to it (created, truncated). Write `./out.log` for a file in the working directory. If `"stdout"` and `"stderr"` name the same file, both streams share one descriptor and interleave in write order. |
 
-Any other value is an error, so a typo such as `"inhert"` does not create a
-file. `os.spawn(argv, os.SpawnOptions{})` is `os.spawn(argv)`.
+Any other value, `""` included, is an error, so a typo such as `"inhert"`
+does not create a file. `os.spawn(argv, os.SpawnOptions{})` is `os.spawn(argv)`.
 
 ```jennifer
 # See a child's diagnostics as it runs (e.g. a browser that may fail at startup):
@@ -322,8 +322,8 @@ literal names only those it sets:
 
 ```text
 def struct os.SpawnOptions {
-    stdout   as string,                  # see the table above
-    stderr   as string,
+    stdout   as string init "capture",   # see the table above
+    stderr   as string init "capture",
     dir      as string,                  # working directory; "" = the parent's
     env      as map of string to string, # set on top of the inherited environment
     cleanEnv as bool,                    # true: start from an empty environment

@@ -221,12 +221,12 @@ for (def i in 0..3) {
 Every call starts from the same captured values: a literal holds no state
 that persists between calls. Displayed, a literal's value is `<func literal>`.
 
-In the REPL a literal captures nothing (see
+The REPL does not resolve its input, so a literal there captures nothing (see
 [REPL](../technical/cli_repl.md#func-literals)):
 
 | In the REPL | |
 |---|---|
-| A literal reading only its own parameters, locals and globals | works as in a file |
-| A literal reading an enclosing local or parameter (in a function, or a top-level loop variable) | `undefined variable` when the literal is called |
-| Assigning to an enclosing name in the body | not refused at load; `undefined` when called |
+| A literal at the top level of an input, reading its own parameters, locals and globals | works as in a file |
+| A literal inside a function, block, loop, `spawn` or another literal | refused at load: write it at the top level of the input, or in a file |
+| A top-level literal whose parameter or local reuses a global's name | refused at load, as in a file |
 

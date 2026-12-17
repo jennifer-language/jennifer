@@ -310,24 +310,25 @@ and that enforces the extension (OpenSSL does) refuses the handshake with a
 
 ### `net.TLSOptions`
 
-`net.TLSOptions { skipVerify as bool, caCert as bytes, minVersion as string,
-keyExchange as string }`. Certificate verification is **on by default**: the
-zero value verifies against the system roots, with Go's version floor, key
-exchanges and cipher suites.
+`net.TLSOptions { skipVerify as bool, caCert as bytes, minVersion as string
+init "auto", keyExchange as string init "default" }`. Certificate verification
+is **on by default**: `net.TLSOptions{}` verifies against the system roots,
+with Go's version floor, key exchanges and cipher suites, the same as leaving
+the argument out.
 
 | Field | Effect |
 | --- | --- |
 | `caCert` | A PEM certificate to trust, for a private CA or a self-signed server: the **secure** way to reach such a server. An invalid PEM is a positioned error. |
 | `skipVerify: true` | Accept *any* certificate (self-signed, expired, wrong host). Development and testing only; an explicit, greppable opt-out. |
-| `minVersion` | TLS floor: `"1.2"` (the default, also `""`) or `"1.3"`. |
-| `keyExchange` | `"default"` (also `""`: Go's list, `X25519MLKEM768` first), `"hybrid"` (the ML-KEM hybrids only, `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`: a server without it is refused; implies `minVersion` `"1.3"`, an explicit `"1.2"` is an error) or `"classical"` (X25519, P-256, P-384; no ML-KEM). |
+| `minVersion` | TLS floor: `"auto"` (the default: `"1.2"`, or `"1.3"` with `keyExchange` `"hybrid"`), `"1.2"` or `"1.3"`. |
+| `keyExchange` | `"default"` (the default: Go's list, `X25519MLKEM768` first), `"hybrid"` (the ML-KEM hybrids only, `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`: a server without it is refused; implies `minVersion` `"1.3"`, an explicit `"1.2"` is an error) or `"classical"` (X25519, P-256, P-384; no ML-KEM). |
 
-Any other `minVersion` / `keyExchange` value throws `"runtime"` before the
-dial. The cipher suites stay Go's defaults.
+Any other `minVersion` / `keyExchange` value, `""` included, throws
+`"runtime"` before the dial. The cipher suites stay Go's defaults.
 
-A struct literal may leave fields out (each takes its zero value), or
-default-construct and assign only the field needed (the zero value is the
-secure default):
+A struct literal may leave fields out (each takes its declared default, else
+its zero value), or default-construct and assign only the field needed (the
+defaults are the secure choice):
 
 ```jennifer
 use net;

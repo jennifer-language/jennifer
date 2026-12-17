@@ -39,9 +39,9 @@ names `doctree.` itself (to type a tree or walk / render it).
 | `myst.toHtml(src, opts?)` | `string` | HTML; raw HTML is escaped (unless `Options.allowRawHtml`) and link targets filtered. `toHtmlWith` is a deprecated alias, removed in 0.32.0. |
 | `myst.toXhtml(src)` / `myst.toAnsi(src)` | `string` | XHTML; styled terminal text. |
 | `myst.frontMatter(src)` | `string` | The YAML between the opening `---` lines, or `""`; decode it with `yaml`. |
-| `myst.write(tree, opts)` | `string` | Write a `doctree` tree as MyST that `parse` reads back as the tree, with a `WriteOptions` (see [Writing a tree](#writing-a-tree)). |
+| `myst.write(tree, opts?)` | `string` | Write a `doctree` tree as MyST that `parse` reads back as the tree, with a `WriteOptions` (left out: `WriteOptions{}`; see [Writing a tree](#writing-a-tree)). |
 
-For PDF, render the tree: `doctree.renderPdf(myst.parse(src), doctree.pdfDefaults())`.
+For PDF, render the tree: `doctree.renderPdf(myst.parse(src))`.
 
 Every block node's `line` and `col` give its place in the source, as in
 [markdown](markdown.md#source-positions): front matter, comments and `$$`
@@ -129,7 +129,7 @@ An unknown role is kept as its source text and reported.
 
 `write(tree, opts)` turns a tree into MyST that `parse` reads back as the same
 tree: CommonMark as [`markdown.write`](markdown.md#writing-a-tree) writes it
-(`myst.WriteOptions` has the fields of `markdown.WriteOptions`; the same
+(`myst.WriteOptions` has the fields and defaults of `markdown.WriteOptions`; the same
 refusals), and directives and roles for what CommonMark
 lacks. `$`, a `%` or `+++` opening a line and a colon fence are escaped.
 

@@ -19,7 +19,9 @@ Milestone M32.
   position is an anonymous function. It captures a copy of the enclosing
   locals its body reads when the literal is evaluated (read-only in the body);
   globals are read live. `jennifer fmt`, `lint`, the debugger and coverage
-  handle literal bodies (M32.4).
+  handle literal bodies (M32.4). At the REPL, which does not resolve its
+  input, a literal inside a function or block of an input is refused, as is
+  a top-level literal whose parameter or local reuses a global's name.
 - An optional last parameter of struct type: `func decode(text as string,
   opts? as Options)`. Left out, it is `Options` made without fields. A
   signature marks the slot as `func(string, Options?)`; docblocks tag it
@@ -30,9 +32,22 @@ Milestone M32.
   enum variant, or list, map or struct literal of those), checked at load,
   where defaults whose literals leave out a field leading back to them are
   refused. `jennifer lint` reports a left-out field only when it has no
-  default (L113) and flags a default equal to the zero value (L206); hover,
-  `jennifer doc --json` and `symbols.json` (a `default` member per field) show
-  it (M32.12).
+  default (L113), so `init 0` makes a field optional in a literal; hover,
+  `jennifer doc --json` and `symbols.json` (a `default` member per field)
+  show it (M32.12).
+- `webapi.attach(app, api)` registers the API's routes with a guard it builds
+  itself, holding the `Api` as it is then: no guard function in the program.
+  `webapi.install(api, app, guard)` is deprecated (lint L301) and removed in
+  0.32.0; `jennifer fix` rewrites it (M32.17).
+- `web` routes, middleware, the not-found handler and the error hook take
+  func literals: a factory such as `listing(db, path) as func(web.Context)`
+  returns a handler that captures its configuration at registration, with
+  no top-level `def` (M32.18).
+- `args.dispatch` handlers may be func literals that capture a setting the
+  program computed before dispatch (M32.19).
+- `jennifer lint` reports a struct field default that builds itself without
+  end (L122, an error), as `jennifer run` refuses it at load, and a field
+  access to a field the struct does not have (L123), which `run` throws at.
 - `doctree.transformKinds(tree, fn, kinds)`: `transform` for the named node
   kinds only, keeping every subtree without them as it is, so a rewrite that
   touches a few nodes of a large tree is much cheaper than `transform`
@@ -66,6 +81,52 @@ Milestone M32.
   `httpd.listen(addr, httpd.Options{})`: a budget lowered below the defaults'
   256 x 10 MiB with `setMaxBufferBudget` or `setMaxBufferBudgetFromRAM`
   refuses it instead of leaving it unchecked.
+- Options and settings declare their defaults on the struct (M32.12): `T{}`,
+  a literal leaving the field out and a left-out options argument get them,
+  and `jennifer doc`, hover and `symbols.json` show them. A setting whose
+  empty or zero value used to stand for the default now refuses it
+  (breaking where `""` / `0` was written out); leave the field out instead.
+  Libraries: `compress.PackOptions.level` `"default"` (`lzw` now takes
+  `"default"`), `decimal.RoundOptions.mode` `"half-even"`,
+  `fs.WatchOptions.intervalMs` 300, `heap.Options.order` `"min"`,
+  `images.ResizeOptions.filter` `"catmullrom"`, `ml` `learningRate` 0.1,
+  `os.SpawnOptions.stdout` / `stderr` `"capture"`, `serial.Options` `baud`
+  9600, `dataBits` 8, `parity` and
+  `flowControl` `"none"`, `stopBits` 1, `spi.Options` `speedHz` 500000,
+  `bitsPerWord` 8; `archive.Entry.mode` 0o644, where an explicit 0 is now
+  mode 0; `net.TLSOptions` / `httpd.Options` `minVersion` `"auto"` (TLS 1.2,
+  or 1.3 with `keyExchange` `"hybrid"`, as `""` meant) and `keyExchange`
+  `"default"`. Modules: `doctree.TextOptions` `bullet` / `headingStyle`,
+  `doctree.NumberOptions.lastLevel` 6, the `markdown`, `myst` and `rst`
+  `WriteOptions` (`bullet`, `emphasis`, `strong`, `headingStyle`,
+  `headingChars`), `rst.Options.initialHeadingLevel` 1, `imap` / `pop`
+  `auth` (`"login"` / `"user"`), `smtp.Options.clientName` `"localhost"`,
+  `log.Logger` `level` / `format` / `sink`, `ratelimit`
+  `algorithm` `"fixed"`, `s3` / `webdav` `PutOptions.contentType`,
+  `totp` `digits` 6 / `periodSec` 30, `ntp` port 123, `snmp` port 161,
+  `zmq.Options.mechanism` `"NULL"`, `mime.Part.encoding` `"7bit"`,
+  `plot.RefLine.color`, `smtp.Options.auth` `"plain"` (an explicit `"plain"`
+  without a user no longer sends `AUTH PLAIN`), and every `onLoss`: `"drop"`
+  in `doctree.HtmlOptions` / `PdfOptions`, `"refuse"` in `TextOptions` and
+  the `markdown` / `myst` / `rst` `WriteOptions`. An unknown `log` level /
+  format / sink, `imap` / `pop` / `smtp` auth, `ratelimit` algorithm, `mime`
+  encoding or `plot.RefLine.axis` throws instead of falling back. `plot`,
+  `barcode`, `password.Schema`, `amqp`, `ical.Calendar.prodid` and
+  `label.Label.quantity` declare the values their constructors set, so
+  `T{}` works. Caps and timeouts keep `0` = the default.
+- `barcode.defaults()`, `plot.defaults()`, `password.schema()` and
+  `ical.calendar()` are deprecated (lint L301) for `T{}`, which they now
+  return; removed in 0.32.0, `jennifer fix` rewrites them.
+- An options argument whose `T{}` is the documented default is optional:
+  `barcode.encode` / `svg` / `png`, the `plot` charts, every `totp`
+  function taking `Options`, `doctree.renderHtml` / `renderText` /
+  `renderPdf` / `renderPdfDoc` / `layoutPdf` / `number` / `fromHtml`,
+  `markdown` / `myst` / `rst` `write` and `rst.parseChecked`.
+- A function parameter that shares a global's name is deprecated (lint
+  L301) and removed in 0.32.0, the last exception to no-shadowing;
+  `jennifer fix` renames it to `<name>Arg` (`<name>Arg2`, ... when taken),
+  with its docblock `@param` and every read and write in the body, and adds
+  no version pragma (M32.25).
 - `csv.Dialect` declares its defaults (`delimiter ","`, `quote '"'`), so
   `csv.Dialect{}` is standard CSV instead of a "bad delimiter" error.
 - `doctree.PdfOptions` declares `pdfDefaults()` as its field defaults: a
@@ -86,8 +147,16 @@ Milestone M32.
 - `jennifer fmt` counts what follows an operator's last operand on the line
   (the `) {` of an `if` header, a `;`), so a condition no longer ends at 101
   or 102 columns.
-- `run` and `serve` refuse an empty directory flag (`--vendor=`,
-  `--sysmoddir ""`, `serve -I=`) instead of using the default.
+- `jennifer fmt` keeps a call whose last argument is a func literal on one
+  line up to the literal's body when that fits, the body on its own lines
+  and `});` closing it, instead of one argument per line.
+- Every subcommand refuses an empty directory or file flag (`--vendor=`,
+  `--sysmoddir ""`, `-I=`, `debug --commands=`, `profile --out=`) instead of
+  using the default: `jennifer <cmd>: <flag> needs a directory argument`,
+  exit 2.
+- `imap`, `pop`, `smtp`, `mqtt`, `redis` and `memcache` check `port`
+  (1-65535) before connecting and throw their own error for one outside it,
+  instead of a `"net"` error from the attempt.
 - `jennifer lint` reports long lines (L203) in included files too, at their
   own path and line, once per run however often a file is included. A
   deck's entry file now shows the long lines of its `src/topics/` files
@@ -114,6 +183,8 @@ Milestone M32.
 - `docblock.parse` reads a struct whose declaration runs past 4 KiB after its
   doc comment whole. Its doc comment was reported as orphaned, or the fields
   past that point were missing.
+- `mime.encode` matches a part's encoding without regard to case: a parsed
+  `BASE64` part was sent unencoded under its base64 header.
 - memcache: a reply announcing a value over the size cap closes the
   connection before throwing `"limit"`. The unread value was left on the
   wire, and the next command on the session read it as its reply.

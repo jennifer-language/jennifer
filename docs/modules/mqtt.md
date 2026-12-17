@@ -45,7 +45,7 @@ A client is stateful: `connect`, subscribe / publish / receive, `disconnect`.
 
 | Call / type                          | Notes                                                                 |
 | ------------------------------------ | --------------------------------------------------------------------- |
-| `mqtt.Options`                       | `host`, `port`, `clientId`, `keepalive` (seconds, 0 to 65535), `security`, `username`, `password`, `will`, `resumeSession`, `maxPending`, `maxPendingBytes`. |
+| `mqtt.Options`                       | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"mqtt"` before connecting), `clientId`, `keepalive` (seconds, 0 to 65535), `security`, `username`, `password`, `will`, `resumeSession`, `maxPending`, `maxPendingBytes`. |
 | `mqtt.Will`                          | A Last-Will: `topic` (`""` disables it), `payload` (bytes), `qos`, `retain`. |
 | `mqtt.Subscription`                  | A tracked subscription: `topic`, `qos` (the granted QoS).             |
 | `mqtt.Client`                        | A live connection (from `connect`), carrying the settings and tracked subscriptions `reconnect` needs, and the queue of messages that arrived during an ack wait. |

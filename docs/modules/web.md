@@ -56,6 +56,10 @@ func listDecks(ctx as web.Context) {
 }
 ```
 
+A [factory](#handlers) does the same without the top-level `def`: the literal
+captures the store when the route is registered, and capturing it shares the
+parsed tree as well.
+
 When the document **changes while the server runs**, a handler cannot reassign
 the top-level `def`. Publish each new version through a
 `kv` store instead: `kv.setValue($cache, "registry", $db.data, 0)` replaces the
@@ -81,7 +85,8 @@ Per-request workers have two consequences:
 
 ## Handlers
 
-A handler is a top-level function taking a `web.Context`:
+A handler is a function taking a `web.Context`, a top-level one or a func
+literal:
 
 ```jennifer
 import "web.j" as web;
@@ -95,12 +100,41 @@ $app = web.get($app, "/users/:id", showUser);
 web.run($app, ":8080");
 ```
 
-A route stores the handler as a **`func` value** (pass a function by its bare name,
-`web.get($app, "/x", showUser)`). A func value carries its home interpreter, so a
-handler defined in the entry program is called back in the entry program's context
-across the module boundary - it resolves its own imports and can build the app's
-own structs. A bare name that is not a defined function is a parse-time error at the
-call site, so a mistyped handler fails before the server ever starts.
+A route stores the handler as a **`func` value**: a function by its bare name
+(`web.get($app, "/x", showUser)`) or a func literal. A func value carries its home
+interpreter, so a handler defined in the entry program is called back in the entry
+program's context across the module boundary - it resolves its own imports and can
+build the app's own structs. A bare name that is not a defined function is a
+parse-time error at the call site, so a mistyped handler fails before the server
+ever starts.
+
+A handler that needs configuration - a store, a path, a limit - takes it from a
+**factory**: a function that returns a literal capturing its arguments. The
+values are copied once, when the route is registered, not per request (a
+`json.Value` or other opaque library value is shared, not copied), and the
+literal reads them without a top-level `def`:
+
+```jennifer
+import "flatdb.j" as flatdb;
+import "web.j" as web;
+
+func listing(db as flatdb.DB, path as string) as func(web.Context) {
+    return func(ctx as web.Context) {
+        web.sendJson($ctx, 200, flatdb.get($db, $path));
+    };
+}
+
+def app as web.App init web.new();
+$app = web.get($app, "/decks", listing(flatdb.open("registry.json"), "/decks"));
+$app = web.get($app, "/users", listing(flatdb.open("users.json"), "/users"));
+```
+
+Middleware (`web.before`), the not-found handler (`web.notFound`) and the
+error hook (`web.onError`) take literals the same way. A literal runs on the
+same worker tasks as a named handler, with the same rules (see
+[Concurrency](#concurrency-requests-are-handled-concurrently)): what it
+captured is its own read-only copy, globals are read live, and assigning one
+throws `"runtime"`.
 
 ## The `web.Context`
 

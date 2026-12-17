@@ -34,7 +34,7 @@ while (heap.size($q) > 0) {
 
 | Call | Returns | Notes |
 | --- | --- | --- |
-| `heap.new(keyFn, opts?)` | `heap.Heap` | An empty heap. `keyFn(x)` returns the key of element `x`: an `int`, `float`, `string` or `bool`. `opts` is a `heap.Options{order}`: `""` or `"min"` (the smallest key first, the default), `"max"` (the largest first). `newWith(keyFn, opts)` is a deprecated alias, removed in 0.32.0. |
+| `heap.new(keyFn, opts?)` | `heap.Heap` | An empty heap. `keyFn(x)` returns the key of element `x`: an `int`, `float`, `string` or `bool`. `opts` is a `heap.Options{order}`: `"min"` (the smallest key first, the default) or `"max"` (the largest first); `""` is refused. `newWith(keyFn, opts)` is a deprecated alias, removed in 0.32.0. |
 | `heap.push(h, x)` | `heap.Heap` | `h` with a copy of `x` added. Calls `keyFn` once. |
 | `heap.peek(h)` | the element | A copy of the element with the smallest key (the largest with `"max"`). |
 | `heap.pop(h)` | `heap.Heap` | `h` without the element `peek` returns. |
@@ -84,7 +84,7 @@ is an error. Initialise it with `heap.new`.
 | Kind | Raised for |
 | --- | --- |
 | `"limit"` | `push` past `limits.MaxRangeElements` elements (16,777,216; 1,048,576 on `jennifer-tiny`) |
-| `"runtime"` | an `order` other than `""`, `"min"`, `"max"`; `peek` / `pop` on an empty heap; a key that is not an `int`, `float`, `string` or `bool`, or of another kind than the heap's keys; a `heap.Heap` that `heap.new` did not make; a wrong argument |
+| `"runtime"` | an `order` other than `"min"` or `"max"` (`""` too); `peek` / `pop` on an empty heap; a key that is not an `int`, `float`, `string` or `bool`, or of another kind than the heap's keys; a `heap.Heap` that `heap.new` did not make; a wrong argument |
 
 An error the key function throws reaches the caller of `push` unchanged, and
 the heap is as it was.

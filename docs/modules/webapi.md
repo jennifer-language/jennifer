@@ -45,8 +45,7 @@ $api = webapi.post($api, "/publish", publish, webapi.Spec{
     rateLimit: 30, produces: webapi.Produces.Json
 });
 
-func apiGuard(ctx as web.Context) { return webapi.guard($api, $ctx); }
-$app = webapi.install($api, $app, apiGuard);
+$app = webapi.attach($app, $api);
 web.run($app, "127.0.0.1:8080");
 ```
 
@@ -70,7 +69,8 @@ builders keep up to date; read them if you need to, never build them.
 | `webapi.limitKey(a, fn)` | how an unauthenticated request is keyed for rate limiting (default: the client host, IPv6 by /64) |
 | `webapi.get/post/put/patch/delete(a, pattern, handler, spec)` | register a route (`handler` a `func` value) with a `Spec` |
 | `webapi.feature(a, name)` | label the last route for the discovery document |
-| `webapi.install(a, app, guard)` | register every route (once per mount) with the guard `func` value as its handler |
+| `webapi.attach(app, a)` | register every route (once per mount) with the guard as its handler, holding the `Api` as it is now |
+| `webapi.install(a, app, guard)` | deprecated (removed in 0.32.0): `attach` with an entry-program guard function; `jennifer fix` rewrites it |
 
 `webapi.public()` returns a zero `Spec` - an unauthenticated JSON route with no
 scopes, rules, or rate limit.
@@ -92,23 +92,16 @@ An `Identity` (from the authenticator) has `ok` (false = rejected), `subject`
 `Auth` and `Produces` are enums, not strings, so a `match` on them is
 exhaustiveness-checked and a typo is a compile error.
 
-## The guard, and why the shim
+## The guard
 
-Routes, the authenticator, the limiter, and the guard are all `func` values,
-called through their home interpreter so they resolve their own imports and can
-build a `webapi.Identity` across the module boundary. `install` registers a
-`func` value you supply as every route's `web` handler; it is the one place that
-binds the built `Api`, a one-line function in the entry program or a func
-literal:
-
-```jennifer
-func apiGuard(ctx as web.Context) { return webapi.guard($api, $ctx); }
-# or, inline:
-$app = webapi.install($api, $app, func(ctx as web.Context) { return webapi.guard($api, $ctx); });
-```
+Routes, the authenticator and the limiter are `func` values, called through
+their home interpreter so they resolve their own imports and can build a
+`webapi.Identity` across the module boundary. `attach` registers the guard as
+every route's `web` handler, holding the `Api` as it is when `attach` runs:
+build the `Api` completely first, as a later change does not reach it.
 
 The guard runs after every `web.before` middleware (registered before or after
-`install`). Per request it matches the route, then, in this order:
+`attach`). Per request it matches the route, then, in this order:
 
 1. sets `Deprecation` / `Sunset` for a deprecated version (see below);
 2. authenticates (the authenticator runs once; `webapi.identity` reuses it);
@@ -132,7 +125,7 @@ A `web.WebError` with a 4xx status (a body that cannot be read, `400`; one
 past a body parser's cap, `413`) is a client fault: the guard rethrows it
 unanswered, and `web` answers it with its status and does not log it.
 
-Wired by hand as a `web.before` middleware (without `install`), the guard only
+Wired by hand as a `web.before` middleware (without `attach`), the guard only
 checks: it answers and returns false on a failure, true otherwise, and a request
 matching no API route passes through untouched.
 

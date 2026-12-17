@@ -293,10 +293,12 @@ isolation).
 #### DRAFT#39 - Resolve REPL input
 
 The REPL parses each input and hands it to `EvalInteractive` without running
-the resolver, so nothing it evaluates has slots, and a func literal captures
-nothing: one reading an enclosing local or parameter fails with `undefined
-variable` when it is called, and the load-time refusal of a write to a
-captured name never runs ([REPL](technical/cli_repl.md#func-literals)).
+the resolver, so nothing it evaluates has slots and a func literal could
+capture nothing: it would read an enclosing name when called, a global of
+the same name answering in place of the capture. So the REPL refuses a func
+literal inside a function or block of an input, and a top-level literal whose
+parameter or local reuses a global's name
+([REPL](technical/cli_repl.md#func-literals)).
 `parser.Resolve` cannot run as it is: every reference to a global from an
 earlier input would be an undefined-name error.
 
@@ -312,9 +314,10 @@ earlier input would be an undefined-name error.
 - **One check set.** The REPL then gets the file checks the resolver makes:
   shadowing, `$` on a constant, a write to a captured name, a return type on
   `return`.
-- **Tests.** The REPL cases in [REPL](technical/cli_repl.md#func-literals)
-  behave as in a file; a session that defines a global, then a function using
-  it, then redefines both, still runs.
+- **Tests.** The literals the REPL refuses today (see
+  [REPL](technical/cli_repl.md#func-literals)) behave as in a file; a
+  session that defines a global, then a function using it, then redefines
+  both, still runs.
 
 **Requires:** none.
 

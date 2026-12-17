@@ -30,7 +30,7 @@ Runnable: [`examples/images.j`](https://github.com/jennifer-language/jennifer/bl
 | `images.Info { format as string, width as int, height as int }` | What `info` reads from a header. |
 | `images.DecodeOptions { maxPixels as int }` | The pixel cap of `decode` (see [Untrusted images](#untrusted-images)). |
 | `images.EncodeOptions { quality as int }` | The JPEG quality of `encode`: `0` is the default (`90`), `1`..`100` for `"jpeg"` only. |
-| `images.ResizeOptions { filter as string }` | The filter of `resize` / `fit` (see [Resizing](#resizing)); `""` is the default. |
+| `images.ResizeOptions { filter as string init "catmullrom" }` | The filter of `resize` / `fit` (see [Resizing](#resizing)); `""` is refused. |
 
 Coordinates are pixels from the top-left corner, `x` to the right and `y`
 down.
@@ -68,11 +68,11 @@ down.
 |---|---|
 | `"images"` | bytes `decode` / `info` cannot read: not PNG, JPEG or GIF, a corrupt or truncated file, an unsupported variant |
 | `"limit"` | a reached cap (see [Untrusted images](#untrusted-images)) |
-| `"runtime"` | misuse: a wrong argument, a negative `maxPixels`, an unknown format, filter or direction, a malformed `hex` color, coordinates or sizes out of range, `fromPixels` bytes of the wrong length |
+| `"runtime"` | misuse: a wrong argument, a negative `maxPixels`, an unknown format, filter (`""` too) or direction, a malformed `hex` color, coordinates or sizes out of range, `fromPixels` bytes of the wrong length |
 
 ## Resizing
 
-`ResizeOptions.filter` is `"catmullrom"` (also `""`, the default; a sharp cubic, the usual choice
+`ResizeOptions.filter` is `"catmullrom"` (the default; a sharp cubic, the usual choice
 for photographs), `"bilinear"` (softer), or `"nearest"` (no blending; keeps hard
 pixel edges, for pixel art and upscaling icons). When shrinking, the filter is
 widened by the scale factor so every source pixel contributes, which keeps a

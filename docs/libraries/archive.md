@@ -103,13 +103,13 @@ field is `0`, the default cap.
 
 ## `archive.Entry`
 
-A struct `{ name as string, data as bytes, mode as int, mtime as int, stored as bool }`:
+A struct `{ name as string, data as bytes, mode as int init 0o644, mtime as int, stored as bool }`:
 
 | Field   | Meaning |
 | ------- | ------- |
 | `name`  | The path within the archive (subdirectories with `/`). |
 | `data`  | The file contents. |
-| `mode`  | Unix permission bits (e.g. `0o644`); `0` means the default `0o644`. On `unpack`, the special bits (setuid / setgid / sticky) and tar file-type bits are masked off, so an untrusted archive never yields a setuid `mode` an extraction loop would apply. `pack` refuses a `mode` outside `0` to `0o7777`: a higher bit is a file type (a zip member with the symlink bit is written as a symbolic link). |
+| `mode`  | Unix permission bits; the default is `0o644` (a literal leaving `mode` out), and an explicit `0` is mode 0. On `unpack`, the special bits (setuid / setgid / sticky) and tar file-type bits are masked off, so an untrusted archive never yields a setuid `mode` an extraction loop would apply. `pack` refuses a `mode` outside `0` to `0o7777`: a higher bit is a file type (a zip member with the symlink bit is written as a symbolic link). |
 | `mtime` | Modification time, unix seconds. `zip` stores 0 to 4,294,967,295; `pack` refuses another value. `0` is written as no time at all (an all-zero MS-DOS date, no timestamp field) and reads back as `0`, so a reproducible archive shows no bogus date. A stored zip member keeps it in the MS-DOS field only: 0, or 1980-01-01 to 2107-12-31 rounded down to an even second. |
 | `stored` | `zip` only: write the member uncompressed. Left out or `false`, it is deflated. `unpack` sets it for a member stored in the archive; `tar` ignores it and reads back `false`. |
 

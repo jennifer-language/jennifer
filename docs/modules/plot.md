@@ -15,7 +15,7 @@ either binary; the visual companion to the `stats` / `ml` numeric stack.
 ```jennifer
 import "plot.j" as plot;
 
-def opts as plot.Options init plot.defaults();
+def opts as plot.Options init plot.Options{};
 $opts.title = "measured vs model";
 $opts.refLines = [plot.hline(20.0, "target")];
 
@@ -32,15 +32,14 @@ Runnable: [`examples/modules/plot_demo.j`](https://github.com/jennifer-language/
 
 | Call                              | Returns         | Notes                                                                    |
 | --------------------------------- | --------------- | ------------------------------------------------------------------------ |
-| `plot.defaults()`                 | `Options`       | A 640x400 canvas, blue on white, sans-serif 11px, grid + top-right legend + tooltips on. |
 | `plot.series(name, xs, ys)`       | `Series`        | A line series (set `.mark` / `.color` / `.dash` / `.yErr` / `.shape`).   |
 | `plot.points(name, xs, ys)`       | `Series`        | A points (scatter) series.                                               |
-| `plot.chart(series, opts)`        | `string`        | Render a `list of Series` on shared axes, with a legend for named series.|
-| `plot.line(xs, ys, opts)`         | `string`        | One line series in `opts.color`.                                         |
-| `plot.scatter(xs, ys, opts)`      | `string`        | One points series in `opts.color`.                                       |
-| `plot.bar(labels, values, opts)`  | `string`        | A single-series bar chart, one bar per category (negatives diverge).     |
-| `plot.bars(labels, series, opts)` | `string`        | A multi-series bar chart - **grouped** or **stacked** per `opts.barMode`.|
-| `plot.histogram(data, bins, opts)`| `string`        | A histogram of `data` into `bins` equal-width buckets.                   |
+| `plot.chart(series, opts?)`       | `string`        | Render a `list of Series` on shared axes, with a legend for named series.|
+| `plot.line(xs, ys, opts?)`        | `string`        | One line series in `opts.color`.                                         |
+| `plot.scatter(xs, ys, opts?)`     | `string`        | One points series in `opts.color`.                                       |
+| `plot.bar(labels, values, opts?)` | `string`        | A single-series bar chart, one bar per category (negatives diverge).     |
+| `plot.bars(labels, series, opts?)`| `string`        | A multi-series bar chart - **grouped** or **stacked** per `opts.barMode`.|
+| `plot.histogram(data, bins, opts?)`| `string`        | A histogram of `data` into `bins` equal-width buckets.                   |
 | `plot.hline(value, label)`        | `RefLine`       | A horizontal reference line (append to `opts.refLines`).                 |
 | `plot.vline(value, label)`        | `RefLine`       | A vertical reference line.                                               |
 | `plot.floats(xs)`                 | `list of float` | Lift a `list of int` to `list of float`.                                 |
@@ -49,7 +48,8 @@ Runnable: [`examples/modules/plot_demo.j`](https://github.com/jennifer-language/
 Chart data is `list of float` (use `plot.floats` or float literals). Each render
 returns a complete SVG document. Empty / mismatched input, a ragged `bars`
 series, a non-positive value on a log axis, an unknown `mark` / `shape` (in
-`chart`) or `legendPos` / `barMode`, a `width` / `height` or `fontSize` below 1,
+`chart`) or `legendPos` / `barMode`, a ref line's `axis` other than `"x"` / `"y"` or
+an empty ref line `color`, a `width` / `height` or `fontSize` below 1,
 a negative margin, margins that leave no plot area, or `histogram` `bins`
 outside 1 to 10000 throw a catchable `Error{kind: "plot"}`. Jennifer values have no
 methods, so saving is `plot.save($svg, path)`, not `$svg.save(path)`.
@@ -65,43 +65,50 @@ than failing.
 
 ## `Series`
 
-Build with `plot.series` (line) or `plot.points`, then set the fields.
+Build with `plot.series` (line), `plot.points` or a literal, then set the fields.
 
-| Field | Type | |
-| ----- | ---- | - |
-| `name` | `string` | the legend label (`""` = not listed) |
-| `xs` | `list of float` | the x coordinates (unused by `bars`) |
-| `ys` | `list of float` | the y coordinates / bar values |
-| `color` | `string` | the series colour (`""` = a palette colour) |
-| `mark` | `string` | `"line"`, `"points"`, `"both"` or `"area"` |
-| `dash` | `bool` | draw the line dashed |
-| `yErr` | `list of float` | symmetric error bars when the same length as `ys` (linear y axis only; `[]` = none) |
-| `shape` | `string` | the scatter marker: `"circle"`, `"square"`, `"triangle"` or `"diamond"` |
+| Field | Type | Default | |
+| ----- | ---- | ------- | - |
+| `name` | `string` | `""` | the legend label (`""` = not listed) |
+| `xs` | `list of float` | `[]` | the x coordinates (unused by `bars`) |
+| `ys` | `list of float` | `[]` | the y coordinates / bar values |
+| `color` | `string` | `""` | the series colour (`""` = a palette colour) |
+| `mark` | `string` | `"line"` | `"line"`, `"points"`, `"both"` or `"area"`; anything else, `""` too, is refused |
+| `dash` | `bool` | `false` | draw the line dashed |
+| `yErr` | `list of float` | `[]` | symmetric error bars when the same length as `ys` (linear y axis only; `[]` = none) |
+| `shape` | `string` | `"circle"` | the scatter marker: `"circle"`, `"square"`, `"triangle"` or `"diamond"`; anything else, `""` too, is refused |
 
 ## `Options`
 
-Copy `plot.defaults()` and set the fields you want.
+`plot.Options{}` holds the defaults below, and a chart call that leaves `opts`
+out uses them; a literal names the fields that differ
+(`plot.Options{title: "t", grid: false}`). `plot.defaults()` returns
+`plot.Options{}`; it is deprecated and removed in 0.32.0.
 
 | Field | Default | |
 | ----- | ------- | - |
-| `width`, `height` | `640`, `400` | canvas size in px |
+| `width`, `height` | `640`, `400` | canvas size in px; below 1 (`0` too) is refused |
 | `title`, `xLabel`, `yLabel` | `""` | captions (`""` = none; `yLabel` is rotated) |
 | `color` | `"#3366cc"` | the default data colour (single-series line / scatter / bar) |
 | `background` | `"#ffffff"` | the canvas background |
-| `fontFamily`, `fontSize` | `"sans-serif"`, `11` | CSS font family; base tick-label size (title and captions scale off it) |
+| `fontFamily`, `fontSize` | `"sans-serif"`, `11` | CSS font family; base tick-label size (title and captions scale off it; below 1 is refused) |
 | `grid` | `true` | gridlines (`false` = short tick marks) |
-| `legend`, `legendPos` | `true`, `"top-right"` | legend on/off; `"top-right"` / `"top-left"` / `"bottom-right"` / `"bottom-left"` |
+| `legend`, `legendPos` | `true`, `"top-right"` | legend on/off; `"top-right"` / `"top-left"` / `"bottom-right"` / `"bottom-left"` (`""` is refused) |
 | `xLog`, `yLog` | `false` | log10 scale, decade ticks, positive values only |
 | `xDate`, `dateFormat` | `false`, `""` | x values are Unix seconds, labelled as dates with calendar-boundary ticks; strftime pattern (`""` = chosen by tick spacing) |
 | `marginLeft`, `marginRight`, `marginTop`, `marginBottom` | `55`, `18`, `38`, `46` | margins in px |
-| `barMode` | `"grouped"` | `"grouped"` or `"stacked"` for a multi-series `bars`; negative values diverge below a zero baseline |
+| `barMode` | `"grouped"` | `"grouped"` or `"stacked"` (`""` is refused) for a multi-series `bars`; negative values diverge below a zero baseline |
 | `barLabels` | `false` | draw each grouped bar's value |
 | `hover` | `true` | attach a `<title>` to every mark for native browser hover text |
 | `refLines` | `[]` | a `list of RefLine` from `hline` / `vline` |
 
-A `RefLine` has `axis` (`"y"` from `hline`, `"x"` from `vline`), `value`,
-`label` (`""` = none), `color` (`""` = a default red) and `dash` (`true` from
-both constructors).
+| `RefLine` field | Default | |
+| --------------- | ------- | - |
+| `axis` | none | `"y"` (from `hline`) or `"x"` (from `vline`); anything else, `""` too, is refused |
+| `value` | `0.0` | the data value the line sits at |
+| `label` | `""` | a caption (`""` = none) |
+| `color` | `"#cc0000"` | the line colour; `""` is refused |
+| `dash` | `false` | dashed; `true` from both constructors |
 
 ## Scope
 

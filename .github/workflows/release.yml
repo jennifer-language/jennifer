@@ -689,8 +689,17 @@ jobs:
         # three together.
         with:
           repository: jennifer-language/grimoire
-          ref: 0.8.0
+          ref: 0.9.0
           path: .grimoire
+
+      - name: Vendor Grimoire's decks
+        # From 0.9.0 Grimoire takes its themes from the @jennifer/themes deck,
+        # which git does not carry: its scripts/vendor.sh puts it in vendor/ at
+        # the commit its camcorder.lock pins, running jvc (cloned at a release)
+        # with the ./jennifer built above and this repo's modules.
+        run: |
+          set -eu
+          JENNIFER="$PWD/jennifer" JENNIFER_SYSMODDIR="$PWD/modules" .grimoire/scripts/vendor.sh
 
       - name: Build documentation PDF (Grimoire)
         # Render the manual PDF with Grimoire (the same jennifer-manual.pdf the

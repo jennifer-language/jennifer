@@ -30,18 +30,19 @@ serial.close($port);
 
 `serial.Options { baud as int, dataBits as int, parity as string, stopBits as int, flowControl as string, shared as bool }`
 
-| Field | Values |
-| --- | --- |
-| `baud` | A standard rate (50 ... 4000000) |
-| `dataBits` | 5, 6, 7, or 8 |
-| `parity` | `"none"`, `"even"`, or `"odd"`. With parity on, input parity checking is on too ([Parity](#parity)) |
-| `stopBits` | 1 or 2 |
-| `flowControl` | `"none"`, `"rtscts"` (hardware, CRTSCTS), or `"xonxoff"` (software, DC1 / DC3 in both directions) |
-| `shared` | `true` skips the exclusive claim (below) |
+| Field | Values | Default |
+| --- | --- | --- |
+| `baud` | A standard rate (50 ... 4000000) | `9600` |
+| `dataBits` | 5, 6, 7, or 8 | `8` |
+| `parity` | `"none"`, `"even"`, or `"odd"`. With parity on, input parity checking is on too ([Parity](#parity)) | `"none"` |
+| `stopBits` | 1 or 2 | `1` |
+| `flowControl` | `"none"`, `"rtscts"` (hardware, CRTSCTS), or `"xonxoff"` (software, DC1 / DC3 in both directions) | `"none"` |
+| `shared` | `true` skips the exclusive claim (below) | `false` |
 
-A field left out of the literal (or `0` / `""` / `false`) takes the default,
-9600 8N1, no flow control, exclusive: `serial.Options{baud: 115200}` is 115200
-8N1. A bad value errors before the device is opened.
+A field left out of the literal takes its default: `serial.Options{baud:
+115200}` is 115200 8N1, no flow control, exclusive. An explicit `0` or `""`
+is not a valid setting; it and any other bad value error before the device is
+opened.
 
 ## Line state
 

@@ -52,7 +52,6 @@ complexity and style, **L3nn** API lifecycle:
 | `L203` | a source line longer than the 100-column limit                         |
 | `L204` | a call (or other non-trivial expression) inside a `{expr}` string slot |
 | `L205` | a function that takes, mutates, and returns a `list` / `map`, directly or through a local `def out init $p` that is the parameter's last use (a quadratic copy-in / copy-out accumulator; not reported when every call in the file, recursive ones included, is `$v = f($v, ...)` or `return f($v, ...)` inside a function outside a `try`, or passes a literal such as `[]`) |
-| `L206` | a field default equal to its type's zero value (`init false`, `init 0`, `init ""`, `init []`, `init {}`), which the field has without one |
 | `L301` | use of a deprecated API, with what to use instead                      |
 | `L302` | use of a removed API, with what to use instead                         |
 | `L303` | a malformed / duplicate / unknown `# pragma-jennifer-*` header line    |

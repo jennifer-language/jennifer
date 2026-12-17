@@ -32,7 +32,7 @@ Reading and rendering (Markdown text in):
 | `markdown.toXhtml(md)` | `string` | Render to well-formed XHTML (void elements self-close, boolean attributes expand, a table cell's alignment is `style="text-align: ..."` instead of `align`) - an XHTML / EPUB content document. Raw HTML is escaped, as `toHtml`. |
 | `markdown.toAnsi(md)` | `string` | Render to terminal text with `ansi` styling (self-suppressing). |
 | `markdown.toPdf(md, opts?)` | `bytes` | Lay the document out to a paginated PDF; a `doctree.PdfOptions` sets page size, margins, fonts, metadata, bookmarks, images (left out: `doctree.pdfDefaults()`). |
-| `markdown.write(tree, opts)` | `string` | Write any `doctree` tree as Markdown that `parse` reads back as the tree (see [Writing a tree](#writing-a-tree)). |
+| `markdown.write(tree, opts?)` | `string` | Write any `doctree` tree as Markdown that `parse` reads back as the tree (see [Writing a tree](#writing-a-tree)). |
 
 `opts?` is optional; left out it is the options struct made without fields.
 `parseWith`, `toHtmlWith` and `toPdfWith` are deprecated aliases, removed in
@@ -359,11 +359,11 @@ io.printf("%s", markdown.write(rst.parse("Some *text* and ``code``.\n\nA section
 | `WriteOptions` field | Default | Meaning |
 | -------------------- | ------- | ------- |
 | `width` | 0 | wrap paragraphs at the spaces of their text to this many columns; 0 writes a paragraph on one line |
-| `bullet` | `"-"` | `-`, `*` or `+`; a list right after another takes another bullet so the two stay apart |
-| `emphasis` | `"*"` | `*` or `_`; the other where the preferred one cannot open or close |
-| `strong` | `"**"` | `**` or `__`, with the same fallback |
-| `headingStyle` | `"atx"` | `"setext"` underlines levels 1 and 2 |
-| `onLoss` | `"refuse"` | `"drop"` leaves out what Markdown cannot express |
+| `bullet` | `"-"` | `-`, `*` or `+`; a list right after another takes another bullet so the two stay apart; `""` is refused |
+| `emphasis` | `"*"` | `*` or `_`; the other where the preferred one cannot open or close; `""` is refused |
+| `strong` | `"**"` | `**` or `__`, with the same fallback; `""` is refused |
+| `headingStyle` | `"atx"` | `"setext"` underlines levels 1 and 2; `""` is refused |
+| `onLoss` | `"refuse"` | `"drop"` leaves out what Markdown cannot express; `""` is refused |
 | `extension` | none | `func(doctree.Node) as string`: writes an [extension node](doctree.md#extensions) as raw Markdown; output holding one is not read back |
 
 | Construct | Written as |

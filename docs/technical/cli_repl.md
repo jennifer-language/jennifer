@@ -19,20 +19,23 @@ global frame).
 
 ## Func literals
 
-A func literal entered at the prompt captures nothing. Capture is computed by
-the resolver (`parser.Resolve`), which `runRepl` does not run: it would refuse
-every reference to a global defined by an earlier input as undefined. So
-`MethodDef.Captured` stays empty, and the literal's body looks an enclosing
-local up by name when it is called:
+Capture is computed by the resolver (`parser.Resolve`), which `runRepl` does
+not run: it would refuse every reference to a global defined by an earlier
+input as undefined. A literal entered at the prompt therefore captures nothing
+(`MethodDef.Captured` stays empty) and would look an enclosing name up when it
+is called, not when it is made: `func h(p as int) as func() as int { return
+func() as int { return $p; }; }` followed by `def p as int init 42;` would make
+`h(1)`'s literal return 42. `EvalInteractive` refuses, at load, every literal
+that would behave other than in a file (`checkReplFuncLits`):
 
 | Input | REPL | File |
 |---|---|---|
-| `func h(p as int) as int { def f as func init func() as int { return $p; }; return $f(); }` then `h(7)` | `undefined variable "p"` | `7` |
-| `for (def i in 0..3) { $fs[] = func() as int { return $i; }; }` then `$fs[1]()` | `undefined variable "i"` | `1` |
-| a body assigning to a captured name | `undefined` when called | refused at load |
-| a body reading only its parameters, its locals and globals | works | works |
+| a literal in a function body, a block (`if`, `while`, `for`-each, `try`, `match` body), a `for` statement, a `spawn` or another literal | refused at the literal: `a func literal at the prompt must be written at the top level of an input (outside any function or block), or in a file: ...` | captures the enclosing locals |
+| a literal at the top level of an input whose parameter, `def`, `for`-each iterator or catch binding reuses the name of a global (of the session, or defined by the same input) | refused with the file's message: `name "p" is already defined in an enclosing scope` (`for-each iterator ...` / `catch binding ... shadows an enclosing binding`) | refused (`L002`) |
+| a literal at the top level of an input reading its parameters, its locals and globals | works; globals are read live, when called | works |
 
-The fix, a resolver mode seeded with the session's globals, is
+The check runs on REPL input only, never on a file. Lifting it takes a
+resolver mode seeded with the session's globals,
 [DRAFT#39](../horizon.md#draft39---resolve-repl-input).
 
 Both import kinds work at the prompt: `use LIB;` activates a library

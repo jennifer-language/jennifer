@@ -40,13 +40,13 @@ port (`"192.0.2.10:1161"`, `"[::1]:161"`) throws `"snmp"`: the port goes in
 
 | `Options` field | Default | |
 | --------------- | ------- | - |
-| `port` | `0`: 161 | the agent's UDP port, 1 to 65535 |
+| `port` | 161 | the agent's UDP port, 1 to 65535; `0` throws `"snmp"` |
 | `version1` | `false`: v2c | `true` speaks SNMP v1 |
 | `timeoutMs` | `0`: 2000 | the receive timeout per attempt, in milliseconds; `math.MAX_INT` = none |
 | `attempts` | `0`: 2 | requests sent before a timeout, the first included (1 = no retry) |
 | `maxWalkRows` | `0`: 400000 | the most rows `walk` returns; `math.MAX_INT` = unlimited |
 
-A negative field, or a `port` above 65535, throws `"snmp"`.
+A negative field, or a `port` outside 1 to 65535, throws `"snmp"`.
 
 Constants: `snmp.VERSION1` (`0`) and `snmp.VERSION2C` (`1`), the values
 `Client.version` and `snmp.agent` take. v2c is the default; many older or

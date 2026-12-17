@@ -28,7 +28,7 @@ jennifer help              show usage
 | `-h` / `--help` prints the subcommand's usage on stdout and exits 0 | every subcommand (`run` only before the file: after it, the flag is the program's) |
 | `-` as the file reads the source from stdin | `run`, `tokens`, `ast`, `lint`, `profile` (`fmt -` writes the formatted text to stdout; `debug` and `test --isolated` refuse it) |
 | A valued flag takes `--flag=VALUE` or `--flag VALUE` | `run`, `lint`, `fix`, `lsp`, `profile`, `debug`, `test`, `serve` (`--sysmoddir`, `-I`, `--vendor`, `--env`, `--checks`, `--format`, `--out`, `--rate`, `--top`, `--focus`, `--by`, `--commands`, `--filter`, `--timeout`) |
-| An empty value (`--vendor=`, `-I ""`) is a usage error, not the default | `run` (`--sysmoddir`, `--vendor`, `--env`), `serve` (`--sysmoddir`, `-I`, `--vendor`) |
+| An empty or missing value (`--vendor=`, `-I ""`) is a usage error, not the default: `jennifer <cmd>: <flag> needs a directory argument` (`a file argument` for a file), exit 2 | `--sysmoddir`, `-I`, `--vendor` in `run`, `serve`, `lint`, `lsp`, `debug`, `profile`, `fix`; also `run --env`, `debug --commands`, `profile --out` |
 | A flag whose value is optional takes `--flag=VALUE` only | `test --coverage=json` (`--coverage json` would read `json` as the file) |
 | A program that cannot be read, lexed or parsed exits 1; a usage or set-up error exits 2 | `run`, `profile` (`test` exits 2 for any runner error, its documented code; `debug` exits 2 when the file cannot be read) |
 

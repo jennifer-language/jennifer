@@ -15,8 +15,8 @@ release is tagged and the section moves to [milestones](milestones.md).
 
 | Milestone | Release | What |
 |---|---|---|
-| [M32](#m32---0310) | 0.31.0 | performance groundwork: allocation-free map keys, types and function values without the AST |
-| [M33](#m33---0320) | 0.32.0 | generic functions and typed variadics |
+| [M32](#m32---0310) | 0.31.0 | allocation-free map keys, types and function values without the AST, func literals, an optional options struct (one name per operation), struct field defaults, document speed-ups, `webapi.attach` and handlers as literals, Unicode normalization, multi-key `kv.update`, secret `.env` files, single-file executables, a calibrated benchmark suite, no shadowing without exception |
+| [M33](#m33---0320) | 0.32.0 | generic functions and typed variadics, a SQL `kvstore` backend, in-memory `web` requests for tests, streaming and WebSocket in `web`, a `diff` module, `orm` locks / expressions / composite keys, auto-escaping `tengine` |
 | [1.0.0](#requirements-for-100-stable) | 1.0.0 | the requirements for a stable release, the licence terms included |
 | [M34](#m34---project-governance-licensing-and-contribution-policy-was-m33) | after 1.0.0, or before the first outside contribution | governance, CLA vs. DCO, contribution policy |
 | [M35](#m35---multiplatform-promote-macos--windows-to-supported-was-m34) | after 1.0.0 | macOS and Windows promoted to supported platforms |
@@ -33,8 +33,14 @@ with UPX, the document speed-ups M31.10 measured (M32.8 to M32.10), struct
 field defaults with one name per operation (M32.12, M32.13), JENNIFER.md's
 API part generated (M32.14), L203 in included files (M32.15), `web`
 routing without repeated work (M32.16) and the handler-taking modules moved
-to func literals (M32.17 to M32.19). M32.2 moved to 0.29.0 as M30.48;
-M32.5, the HTTP serve loop in Go, was measured and retired.
+to func literals (M32.17 to M32.19). The options inconsistencies M32.12's
+inventory found are M32.20. Moved from 0.32.0: Unicode normalization
+(M32.21), a multi-key `kv.update` on func literals (M32.22) and secret
+`.env` files in `dotenv` (M32.23). The benchmark moves to `bench/` with a
+calibrated suite (M32.24), the parameter exception to no-shadowing is
+deprecated (M32.25), and `serial` and `net` keep one name per operation
+(M32.26). M32.2 moved to 0.29.0 as M30.48; M32.5, the HTTP serve
+loop in Go, was measured and retired.
 
 #### M32.1 - allocation-free map keys
 
@@ -349,9 +355,11 @@ causes.
 
 #### M32.12 - struct field defaults (was DRAFT#34)
 
-**Done**, except the adoption by library and bundled-module structs, which
-comes with M32.13: a Go library declares a default in `types.Field.Default`
-(Jennifer source), and `csv.Dialect` is the first module struct to take one.
+**Done.** A Go library declares a default in `types.Field.Default`
+(Jennifer source), a module with `init`; the adoption scope below lists which
+fields took one (18 library fields in 10 libraries; about 40 module fields in
+21 modules, plus the fields `plot`, `barcode`, `password` and `amqp`
+constructors set).
 A struct literal names every field, except a literal of a
 library or bundled-module struct, which may leave any out (zero value). Two
 places pay for the rule: an options struct, whose caller cannot write only
@@ -393,6 +401,18 @@ default, and the zero-means-default convention gets a way out:
   with `csv.Dialect` (which M32.13 needs). Turning such a field into a
   declared default makes an explicit `0` mean 0: a breaking change per
   field, listed in CHANGELOG.
+- **Adoption scope (decided 2026-12-15, from an inventory of 58 library and
+  226 module fields):** declared defaults go on fields whose zero throws today
+  (a `T{}` literal fails; only a constructor such as `plot.defaults()` sets
+  them) and on settings whose zero stands for a value (`heap.Options.order ""`
+  = `"min"`, `serial.Options.baud 0` = 9600); an explicit zero of such a
+  setting is then an invalid value, and an unknown value that today falls
+  back silently (`log.Logger.level`, `ratelimit` `algorithm`) throws.
+  **Caps keep `0` = the default** (sizes, depths, counts, timeouts: about 56
+  fields): modules pass a caller's 0 down to the builtins (`http` to `net`),
+  and a literal 0 cap would refuse everything. Fields whose zero means
+  "omitted" or "off" (`CookieOptions.domain`) need nothing. The
+  inconsistencies the inventory found are M32.20.
 - **Weighed and not chosen:** keeping the rule with a `defaults()` function
   and field assignments (the literal that reads best stays refused);
   extending the exemption to structs under `vendor/` (fixes the upgrade
@@ -402,9 +422,9 @@ default, and the zero-means-default convention gets a way out:
 - **Spelling:** `level as int init 6`, the keyword `def` uses for an
   initial value; `jennifer fmt` keeps `init` on the field's line.
 - **Lint:** `L113` reports a missing field only when it has no default
-  ("missing field `x` (it has no default)"); a new info-level check, `L206`,
-  flags a default equal to the zero value (`init false`, `init 0`,
-  `init ""`) as redundant.
+  ("missing field `x` (it has no default)"). A default equal to the zero
+  value (`init 0`, `init ""`) is not redundant: it makes the field optional
+  in a literal, so no check flags it (an `L206` that did was removed).
 - **Docs:** the `@field` tag stays plain; the doc generator, hover and
   `symbols.json` (a `default` member per field) show the declared default.
   `design-decisions.md`'s section is now "Struct field defaults and the
@@ -428,9 +448,9 @@ optional `net.TLSOptions` slot, and a slot takes one struct type). The
 0.30.0 call-shape rules that share an argument count with the new form
 (`images.resize(img, w, h, filter)`) match only when the last argument is
 certainly not the options struct. `csv.Dialect` and `doctree.PdfOptions`
-gained field defaults so `Opts{}` means the default. One difference stays:
-`httpd.listen(addr)` skips the buffer-budget check that an explicit
-`httpd.Options` argument runs, as `listen` and `listenWith` did.
+gained field defaults so `Opts{}` means the default. `httpd.listen(addr)`
+now runs the buffer-budget check `listenWith` ran, so it is
+`listen(addr, httpd.Options{})` too.
 
 The convention (stance 8) gives every tunable operation two
 names, `x(a)` and `xWith(a, Options)`, `x` being `xWith` with zero options:
@@ -604,40 +624,39 @@ Requests per second on the 8-core VM moved within their run-to-run noise.
 
 #### M32.17 - `webapi.install` without the guard shim
 
-**Planned.** `install(a, app, guard)` takes an entry-program shim,
-`func apiGuard(ctx as web.Context) { return webapi.guard($api, $ctx); }`,
-whose only job is to bind the built `Api`. With M32.4 `install` builds that
-guard itself, a func literal capturing `a`, and the shim goes.
+**Done.** `webapi.attach(app, a)` registers every route with a func literal
+that holds the `Api` as built when `attach` runs and dispatches the route's
+handler itself; `install(a, app, guard)` stays, unchanged, as a deprecated
+wrapper (L301) until 0.32.0, and `jennifer fix` rewrites it to `attach`,
+dropping the guard argument (the guard function is left unused).
 
-| Now | After |
+| Before | Now |
 |---|---|
-| `$app = webapi.install($api, $app, apiGuard);` plus the shim | `$app = webapi.install($api, $app);` |
-| the guard reads `$api` live, so the `Api` is whatever the top-level variable holds at the request | the guard holds the `Api` as built when `install` ran |
+| `$app = webapi.install($api, $app, apiGuard);` plus the shim | `$app = webapi.attach($app, $api);` |
+| the guard reads `$api` live, so the `Api` is whatever the top-level variable holds at the request | the guard holds the `Api` as built when `attach` ran |
 | the module header says "no closures yet" | the header and docs show the two-argument call |
 
-- **Open: the name.** `install` cannot change its arity in place and be
-  deprecated for one release (M32.13's reasoning). Either a new name with
-  `install` `@deprecated` (L301) until 0.32.0, or the arity change in 0.31.0
-  with `jennifer fix` dropping the third argument. Decided before work
-  starts; `webapi.guard` stays exported either way, for a program that wires
-  the guard by hand.
-- **`markInstalled`:** the middleware `install` adds so `guard` knows it
-  runs as a route's handler. The literal can tell `guard` directly; whether
-  the note is still needed for the hand-wired case is checked then.
-- **Tests:** `webapi_test.j` with the new call; an `Api` changed after
-  `install` does not reach the guard; a guard literal across the module
-  boundary runs the entry program's route handlers in the entry program.
-- **Callers:** `apps/registry`, the `webapi` examples and any deck that
-  installs an API (grep `webapi.install` across the workspace).
+- **Name and order:** a new name rather than an arity change in place, as
+  M32.13 handled its renames; the app comes first, as in every `web` call
+  (`jennifer fix` swaps the arguments).
+- **`markInstalled`:** only `install` adds it; `attach`'s literal tells the
+  guard to dispatch directly, and `guard` wired by hand still only checks.
+- **Tests:** `TestWebapiRoundTrip` runs with both wirings, and with `attach`
+  an authenticator swapped in afterwards is not seen; a `jennifer fix`
+  fixture; the fix rule table checks `attach` and `install`'s parameters and
+  deprecation.
+- **Callers:** the `webapi` demo and docs use `attach`;
+  `website/content/examples/08-webapi.j` keeps `install` until the site
+  runs 0.31.0.
 
 **Requires:** M32.4.
 
 #### M32.18 - `web`: handlers as func literals
 
-**Planned.** `web` already takes handlers as `func` values, so no signature
-changes. What changes is how a handler gets its configuration: today a
-top-level `def` it reads (and may not write, from a worker task), after M32.4
-a value it captures.
+**Done.** `web` already took handlers as `func` values, so no signature
+changed. What changed is how a handler gets its configuration: a top-level
+`def` it reads (and may not write, from a worker task), or now a value it
+captures.
 
 ```jennifer
 func listing(db as flatdb.DB, path as string) as func(web.Context) {
@@ -648,33 +667,340 @@ func listing(db as flatdb.DB, path as string) as func(web.Context) {
 $app = web.get($app, "/decks", listing($store, "/decks"));
 ```
 
-- **Check first:** a literal handler run on `web`'s worker tasks: its
-  captures, the entry program's globals it reads, the `"runtime"` throw on
-  assigning one, `web.before` middleware and `web.onError` given as literals.
-- **Cost:** a captured value is copied once, when the literal is evaluated
-  at route registration, not per request; a `json.Value` or other opaque
-  value is shared, not copied. Measured with the M32.16 hello world.
+- **Checked on `web`'s worker tasks:** a literal serves what it captured; a
+  global the main program changes after registration is read live;
+  assigning one throws `"runtime"` (a 500, reported to `web.onError`);
+  `web.before` middleware, `web.notFound` and `web.onError` take literals.
+- **Cost:** a captured value is copied once, when the literal is evaluated at
+  route registration, not per request; a `json.Value` or other opaque value
+  is shared. The M32.16 hello world served by a factory's literal and by a
+  top-level function runs at the same rate under `ab` (20,000 requests, 8
+  concurrent: 8,300 to 8,700 per second either way, the same p50 and p99).
 - **Docs:** `docs/modules/web.md`, "Handlers" and "Sharing a large parsed
   document", show the factory form beside the top-level function; the module
-  header stops saying "a top-level function".
-- **Tests:** `web_test.j` routes, middleware and the not-found handler as
-  literals.
+  header names func literals.
+- **Tests:** `web_test.j` registers a route, a middleware and the not-found
+  handler as literals and runs the matched one; `TestWebLiteralHandlers`
+  serves them over a real server with the checks above.
 
 **Requires:** M32.4.
 
 #### M32.19 - `args.dispatch`: handlers as func literals
 
-**Planned.** As M32.18 for `args`: `dispatch(r, handlers)` already takes a
-map of `func` values, so the API stays. A handler that needs a setting the
-program computed before dispatch (a config file, an opened store) captures it
-instead of reading a top-level variable.
+**Done.** As M32.18 for `args`: `dispatch(r, handlers)` already took a map
+of `func` values, so the API stays. A handler that needs a setting the
+program computed before dispatch (a parsed option, a config file, an opened
+store) captures it instead of reading a top-level variable.
 
 - **Docs:** `docs/modules/args.md` shows a handler map of literals beside the
-  named-function one.
-- **Tests:** `args_test.j` dispatches to a literal that reads a capture and
-  returns an exit code.
+  named-function one, and that a top-level literal's parameter cannot reuse
+  a global's name (`func(cmd as args.Result)` beside `def r as
+  args.Result`); the `dispatch` docblock names literals.
+- **Tests:** `args_test.j` dispatches to literals that read their captures
+  and return exit codes; the docs example runs across the module boundary.
 
 **Requires:** M32.4.
+
+
+#### M32.20 - options: the inconsistencies M32.12's inventory found
+
+**Planned.** M32.12's inventory of the options structs found fields that
+mean different things for the same value, or accept what they should refuse:
+
+| Finding | Where |
+|---|---|
+| `maxBytes` 0 is 64 MiB in a literal, 16 MiB through `connect` / `withMaxBytes(0)` | `soap.Client` |
+| `onLoss ""` is "drop" in HTML / PDF options, "refuse" in text, markdown, myst and rst options | `doctree`, `markdown`, `myst`, `rst` |
+| a timeout of 0 is the default in `Options` structs, "no deadline" in `Session` / `Conn` / `Client` structs | memcache, redis, ldap, websocket, snmp, kvstore, s3 |
+| a negative value is taken as zero | imap `largerThan` / `smallerThan`, redis `db`, memcache `timeoutMs`, mcp `stdioTimeoutMs`, web `maxAge` / `allocBudget`, webapi `rateLimit`, `PdfOptions.imageDpi` |
+| `math.MAX_INT` lifts a cap in `net`, `archive`, `compress`, `images`, `sql`, `http`; throws in the decode caps, `protobuf` and the `httpd` timeouts; has no case in `zmq` | the caps |
+
+- **Decide per row:** one meaning per value across the modules, a negative
+  refused (strict over lenient), the `MAX_INT` rule written down for caps.
+- **Tests:** each row's fixed case.
+
+**Requires:** M32.12.
+#### M32.21 - `strings.normalize`: Unicode normalization forms
+
+**Planned.** A precomposed `é` (U+00E9) and `e` + U+0301 are two different
+strings to `==`, map keys and `strings.indexOf`, though they look the same.
+An app that uses text as an identifier (a page or file name, a user name, a
+tag) cannot make the two one without normalizing, and Jennifer has no way to:
+`strings.fold` drops diacritics (combining marks included) for comparison, a
+different and lossy operation, and
+`strings.graphemes` splits without normalizing. Such an app can only refuse
+every combining mark.
+
+- **`strings.normalize(form, s) -> string`**, the form first as an
+  algorithm name is (conventions.md, "Argument order"): `"nfc"`, `"nfd"`,
+  `"nfkc"`, `"nfkd"`; an unknown form throws `"runtime"` listing the four,
+  as a misused built-in does. **`strings.isNormalized(form, s) -> bool`**
+  checks without building a copy.
+- **Implementation:** `golang.org/x/text/unicode/norm`, already in `go.mod`
+  as an indirect dependency, at the same Unicode version as the rest of the
+  interpreter (`regex`'s `\p{...}`, `graphemes`), stated in the docs.
+- **`jennifer-tiny`:** the default binary already links
+  `golang.org/x/text/unicode/norm` (through the PostgreSQL driver), so only
+  `jennifer-tiny` grows; measure it first. If the size is too much, the
+  function is `[full]`, like `crypto`'s larger parts.
+- **Where it pays off elsewhere:** `strings.graphemes` and `==` on
+  decomposed input, `idna.toUnicode` (UTS #46 maps to NFC), and names a
+  filesystem stores decomposed (macOS).
+
+Settle in the entry: whether `fold` normalizes with NFKD first (it already
+drops the common combining marks; NFKD adds compatibility forms and marks
+outside those blocks); `[full]` or both binaries.
+
+- **Tests:** the four forms over the Unicode `NormalizationTest.txt` cases;
+  idempotence; `isNormalized` against `normalize(s, f) == s`; an unknown
+  form.
+
+**Requires:** none.
+
+#### M32.22 - `kv.update`: several keys in one step
+
+**Planned.** User feedback: "index updates need a lock (`kv` has no
+transactions across keys)". `kv` is atomic per call (`incr`, `add` as
+set-if-absent, a per-store mutex), but an update that reads and writes more
+than one key, an index and the record it points to, can interleave with
+another task's, and on an `openFile` store each call is its own flush, so a
+crash or a refused write can leave half of it.
+
+```jennifer
+kv.update($store, ["index", "deck:" + $name], func(cur as map of string to string) as kv.Update {
+    ...                       # read cur, return what to set and delete
+});
+```
+
+- **`update(store, keys, fn)`** holds the store's lock while it reads the
+  named keys, calls `fn` with the present ones (an absent or expired key is
+  not in the map, so `maps.has` tells it from a stored `""`, as `kv.has`
+  does), and applies the `kv.Update{set as map of string to string, delete
+  as list of string}` it returns in one step. Keys `fn` leaves out are
+  unchanged; a key both set and deleted throws `"runtime"`.
+- **No re-entry.** `fn` gets values and returns values, but a func literal
+  can capture the store handle (handles share one map): a call on the
+  locked store from inside `fn` throws `"runtime"` instead of deadlocking.
+  A throw from `fn` writes nothing and is rethrown.
+- **One flush on `openFile`.** The whole update is one rewrite of the file
+  under its write lock, so the file holds all of it or none of it. Another
+  process sees it when it next opens the file; a write it makes from an
+  older read is refused as a lost update, as today.
+- **Not a lock API.** No `kv.lock` / `unlock`: a lock the caller holds can
+  be forgotten, leaked by a throw or outlive a crashed holder (`add` is
+  already documented as "not a cross-process lock").
+- **Settle in the entry:** a TTL per written key (in `Update`, or the
+  store's `set` TTL rule); `setValue`'s shared values in `update`; a bound
+  on how long `fn` may hold the lock (it blocks every other writer).
+- **Not here:** `kvstore` and its backends (Redis `MULTI` / `EXEC`, `WATCH`
+  only through `redis.command`; memcached's `gets` / `cas`): a later entry
+  once this shape has users.
+- **Tests:** concurrent tasks updating an index and its records keep them
+  consistent; a stored `""` told from an absent key; re-entry refused; a
+  throwing `fn` writes nothing; two processes on one `openFile` store.
+
+**Requires:** M32.4.
+
+#### M32.23 - `dotenv`: refuse a secrets file others can read
+
+**Planned.** `.env` files usually hold secrets (a database password, an API
+token), but `dotenv`'s reading functions (`read`, `load`, `readCascade`,
+`loadCascade`, `resolve`, `autoload`) open them with a plain read: a `.env`
+that group or others can read loads silently. A careful program reads each
+file with `fs.readSecretString` and passes the text to `dotenv.parse`,
+re-implementing the cascade to do so. conventions.md reads secrets with
+`fs.readSecretBytes` and names an option that weakens security
+`allowInsecure...` (stance 8).
+
+- **Checked by default.** Every reading function reads each file of the
+  cascade with `fs.readSecretBytes`' rules (regular file, owned by the
+  caller, no group / other bits; on a read-only mount such as
+  `/run/secrets` only the write bits count); a file that fails them throws
+  `"dotenv"` naming the file, the reason and the fix (`chmod 600 .env`),
+  before any variable is set.
+- **Opting out:** `Options{allowInsecureFiles: true}` (an optional last
+  parameter, M32.13) reads such a file as today.
+- **A breaking change, listed in CHANGELOG:** a `.env` with mode 0644 (common
+  in a development checkout) and one owned by another user (root-owned in a
+  container image) are refused until fixed or opted out; the error says
+  which and how.
+- **Lint:** `jennifer lint` names the opt-out where a call sets
+  `allowInsecureFiles`, as for the other `allowInsecure...` options.
+- **`*_FILE` variables:** `dotenv.resolveFiles(env, Options?)` replaces each
+  `NAME_FILE` by `NAME` with the file's content (the Docker / compose secrets
+  convention), under the same rules and the same opt-out; `NAME` and
+  `NAME_FILE` both set throws.
+
+Settle in the entry: whether `resolveFiles` strips one trailing newline
+(compose secrets usually end in one).
+
+- **Tests:** a cascade with one file mode 0644 refused, and loaded with
+  `allowInsecureFiles`; a file owned by another user refused; a read-only
+  mount accepted; `resolveFiles` with a file, a missing file and both names
+  set.
+
+**Requires:** M32.13.
+
+#### M32.24 - the benchmark: its own directory and a calibrated suite
+
+**Planned.** `examples/benchmark.j` (1,569 lines, a module `tree.j` beside
+it) is the interpreter's benchmark, not an example: CI runs `--suite all` on
+both binaries of every push, `RELEASE.md` names it as a release check, the
+Makefile's TinyGo stack sizes and `value_size_test.go` refer to it, and
+`fmt_test.go` and an L203 file-wide disable treat it as the exception it is.
+The optimizations of 0.27.0 to 0.30.0 also drained what its frozen suites
+measure:
+
+| Suite | Now (0.29.0 reference, `jennifer`) |
+|---|---|
+| v1 serial | 2,552 ms, 1,520 of it `primes`; five rows under 25 ms, one at 0 |
+| v3 | 309 ms; `copy-then-write update` 1 ms |
+| v4 | 11 ms; rows round to 0: the gaps it measured are closed |
+| all | one run, millisecond resolution, no warm-up, no spread |
+
+- **Its own directory, in this repository.** `bench/` holds the suite, its
+  modules and a runner; CI's benchmark step, `RELEASE.md`,
+  `docs/technical/benchmark.md`, `filemap.md`, the Makefile notes,
+  `value_size_test.go` and horizon.md's DRAFT#17 point there. It stays here,
+  not in a deck repository: it measures the binaries of the commit it is part
+  of, and a deck is a library others import. Its `time` demonstration becomes
+  a short `examples/` program.
+- **Suite v5, calibrated.** Each workload scales its iteration count to about
+  200 ms, then reports the time per operation as the median of N runs with
+  the minimum and maximum, after a warm-up run, so a row stays readable as
+  the interpreter gets faster. Workloads a program does, not single fast
+  paths: JSON decode and encode, markdown to HTML through `doctree`, `regex`
+  over text, sorting structs, map aggregation, string building, `web`
+  routing, and `fib` / `primes` kept as the pure-interpreter rows DRAFT#17
+  names.
+- **The frozen suites stay frozen.** v1 to v4 keep their workloads and stay
+  runnable (`--suite v1` ...) for their historical series; `--suite all`
+  runs v5 only. What v3 and v4 guard (no copy, no rebuild at a module
+  boundary) moves to Go tests that count allocations, which catch a
+  regression where a timing row cannot.
+- **Output:** the text table and `--format json`, with per-workload
+  `ns/op`, runs, minimum and maximum, the build and the host, so two runs can
+  be compared by a script.
+- **Docs:** `benchmark.md` starts a new reference series at 0.31.0 on the
+  reference machine, both binaries; the v1 to v4 figures stay as history.
+
+Settle in the entry: N and the target time per workload (CI runs the suite
+on every push, so its wall clock is a budget); whether `web` routing waits
+for M33.4's in-memory requests or drives `web`'s matcher directly.
+
+- **Tests:** CI runs v5 to completion on both binaries; `--format json`
+  parses and holds every workload; the allocation tests fail on a copy or
+  rebuild the v3 / v4 rows used to catch.
+
+**Requires:** none.
+
+#### M32.25 - no shadowing: the parameter exception removed
+
+**Done** (the 0.31.0 part). Stance 6 says a name binds once in any visible scope, with one
+documented exception: a named function's parameter may share a global's name
+(`func f(token as string)` beside a global `token`), and inside the function
+that name is the parameter. M32.4's func literals did not get the exception,
+so the two kinds of parameter disagree. Removing it makes the rule hold with
+no footnote, for both, and gives a name one meaning everywhere it is in
+reach, which matters more now that a literal reads globals live.
+
+| Binder | Today | After |
+|---|---|---|
+| named function parameter | may share a global's name | may not |
+| func literal parameter | may not | may not (unchanged) |
+| any `def`, `for` variable, `catch` / `match` binding | may not | may not (unchanged) |
+
+- **The cost, measured:** a probe of the resolver over the workspace's .j
+  files (2,642 of 2,696 resolved; the rest import decks not vendored here)
+  found 17 such parameters in 5 files (it saw only globals defined
+  before the function); lint over the workspace finds 187 in 90 files,
+  still none in a library or a deck's `src/`: jennifer's
+  `scripts/genwordmark.j`, grimoire's `scripts/bench-md.j`, and three deck
+  examples (`deck-fsm`, `deck-virtualbox`, `deck-download`). They are the
+  pattern the exception served: a script with top-level state and helpers
+  that take the same things as parameters.
+- **Reach:** one program and its `include`d files. An imported module is
+  resolved on its own, so an importer's globals never meet a module's
+  parameters, and module functions are called qualified.
+- **0.31.0, deprecated:** `jennifer lint` reports each such parameter
+  (L301, "removed in 0.32.0"), and `jennifer fix` handles it; the program
+  still loads.
+- **0.32.0, removed:** a load error, the message every other shadowing gets
+  ("name `token` is already defined in an enclosing scope"); lint reports it
+  as L302.
+- **REPL:** as a file: in 0.31.0 the parameter loads (the REPL runs no
+  lint); 0.32.0 refuses whichever comes second, a function whose parameter
+  names an existing global or a global named like a parameter of an
+  existing function.
+- **Docs:** `types-and-values.md` loses its "one exception" bullet;
+  JENNIFER.md's "a **parameter** may shadow one" line goes; functions.md's
+  scope table and REPL note follow; design-decisions.md records why the
+  exception was removed (one rule for every binder, value semantics with
+  live global reads, the measured cost); the workspace's files are
+  renamed with `jennifer fix`.
+
+Settled: `jennifer fix` renames to `<name>Arg` (`<name>Arg2`, ... when the
+word is taken; a constant-style parameter is listed instead), and the
+deprecation is L301 (L302 in 0.32.0), as for every other one. The rename
+needs no newer release, so it adds no version pragma.
+
+- **Tests:** the parameter reported in 0.31.0 and refused in 0.32.0, for a
+  function before and after the global, and through an `include`; a module's
+  parameter beside an importer's global of the same name not reported; the
+  REPL in both orders; `jennifer fix` on the six files.
+
+**Requires:** none.
+
+#### M32.26 - `serial` and `net`: one name per operation, full options
+
+**Planned.** M32.13 merged every `x` / `xWith` pair it could append an
+options argument to, and kept two pairs whose options were "not a trailing
+addition". Both remain two names for one operation, and one of them tunes
+with a positional argument; `net.connectTLS` is a third name for `connect`.
+conventions.md wants one name per operation with every setting in an
+optional options struct, and an `xWith` name only as a deprecated alias
+(stances 1 and 8).
+
+| Today | 0.31.0 | Removed in 0.32.0 |
+|---|---|---|
+| `serial.open(path, baud)`, `serial.openWith(path, serial.Options)` | `serial.open(path, serial.Options?)`: `open(path)` is 9600 8N1 (`baud`'s declared default, M32.12) | `openWith`; the `open(path, baud)` shape |
+| `net.startTLS(conn[, net.TLSOptions])`, `net.startTLSWith(conn, net.ConnectOptions)` | `net.startTLS(conn, net.ConnectOptions?)`: `timeoutMs` and `tlsOptions` in one struct | `startTLSWith`; the `startTLS(conn, TLSOptions)` shape |
+| `net.connectTLS(address[, net.TLSOptions])` beside `net.connect(address, net.ConnectOptions{tls: true})` | `connect` only | `connectTLS` |
+
+- **Deprecation as M32.13 did it:** each old name and shape is reported by
+  lint (L301, removed in 0.32.0) and rewritten by `jennifer fix`:
+  `open(p, b)` to `open(p, serial.Options{baud: b})`, `openWith` to `open`,
+  `startTLS(c, t)` with a `TLSOptions` to `startTLS(c,
+  net.ConnectOptions{tlsOptions: t})`, `startTLSWith` to `startTLS`,
+  `connectTLS(a[, t])` to `connect(a, net.ConnectOptions{tls: true[,
+  tlsOptions: t]})`. The old shapes share an argument count with the new
+  forms, so the rules match on the last argument's type, as
+  `images.resize`'s did.
+- **One struct for `startTLS`:** `ConnectOptions`, the only one with both
+  `timeoutMs` and `tlsOptions`, so a caller that already has the options of
+  its `connect` (`smtp`, `imap`, `pop`, `ldap`) passes them on. Its `tls`
+  field, "handshake on connect", has no effect on `startTLS`, which is the
+  handshake; the docs say so.
+- **The positional `baud` goes:** the rate lives only in `serial.Options`,
+  so there is one place to set it.
+- **Callers, measured** (15 calls): `serial.open` in `examples/devices.j`
+  and an academy talk; `serial.openWith` in `deckyard/deck-astm/src`;
+  `startTLS` in `examples/net.j` and `modules/ldap.j`; `startTLSWith` in
+  `modules/imap.j`, `pop.j` and `smtp.j`; `connectTLS` in `examples/net.j`,
+  `modules/ldap.j` and an academy talk. The bundled modules and examples
+  move in this entry; the deck and the talk when their floor reaches 0.31.0.
+- **Docs:** `docs/libraries/serial.md` and `net.md`, JENNIFER.md, libsig,
+  CHANGELOG, and `cli_fix.md`'s rule table. conventions.md needs no change:
+  its "one name per operation" rule already covers these; they were
+  deviations no one had recorded.
+
+- **Tests:** each new form against the old one it replaces (same port
+  settings, same TLS state and timeout); `open(path)` at 9600 8N1; each old
+  name and shape reported by lint and rewritten by `jennifer fix` (fixture);
+  a `TLSOptions` passed to `startTLS` after 0.32.0's removal refused with
+  the type error.
+
+**Requires:** M32.12 (`serial.Options`'s defaults), M32.13.
 
 ---
 
@@ -684,8 +1010,18 @@ What a built-in can do and a user function cannot: take a type parameter
 (`lists.sort` over any element type) and a variable number of arguments
 (`path.join`). Both change the function signature M32.3, M32.4 and M32.13
 reshape in 0.31.0, so they follow it closely, before the 1.0.0 freeze. The
-release also removes the `xWith` names M32.13 deprecates; that entry is
-added when 0.31.0 is tagged.
+release also removes the `xWith` names M32.13 and M32.26 deprecate,
+`net.connectTLS`, and the parameter exception to no-shadowing M32.25
+deprecates; that entry is added when 0.31.0 is tagged. A SQL backend for `kvstore` (M33.3) builds on
+M32.4's closures; in-memory `web` requests for tests (M33.4) are a smaller
+library addition. From user feedback: streaming responses and a WebSocket
+server in `web` (M33.6, M33.7) on an `httpd` that can stream and upgrade a
+connection (M33.5). A bundled `diff` with a three-way merge (M33.8), and two
+gaps in bundled modules: row locks, column expressions and composite keys in
+`orm` (M33.9), and an auto-escaping HTML mode in `tengine` (M33.10). Three small additions for
+signed and encrypted objects, which the `jose` and `cose` deck ideas need:
+ECDH on the NIST curves in `crypto.agree` (M33.11), any CBOR tag in `cbor`
+(M33.12), and JWK thumbprints in `jwt` (M33.13).
 
 #### M33.1 - generic functions (was DRAFT#33)
 
@@ -711,8 +1047,9 @@ def nums as list of int init quicksort([3, 1, 2]);
 - **Bound per call.** The first argument whose parameter type mentions `T`
   fixes it; every other occurrence must match exactly (no int / float
   promotion across a binding). A call where nothing binds `T` (only an
-  empty `[]`) names it: `quicksort[int]([])`. A declared return type
-  (M30.21) may use `T` and is checked at each `return`.
+  empty `[]`) names it: `quicksort[int]([])`; naming it where an argument
+  already binds it is refused, so a call has one spelling. A declared return
+  type (M30.21) may use `T` and is checked at each `return`.
 - **Not `any`.** The rejected top type (rejected.md, "A language `any` /
   top type") lets one variable hold different types. A type parameter is one
   concrete type per call: `list of T` stays homogeneous, `def x as T` holds
@@ -732,6 +1069,13 @@ def nums as list of int init quicksort([3, 1, 2]);
   holding any element type, and with closures (M32.4) generic higher-order
   helpers (`compose`, `memoize`); `args.dispatch[T]` gets a return type
   (horizon.md, "A return type for `args.dispatch`").
+- **No shadowing (stance 6):** a type parameter may not reuse the name of a
+  type in scope (a struct, an enum, a library type) or of another type
+  parameter.
+- **A design-decisions record.** Binding `T` from the arguments is
+  inference, which reads against stance 2 (explicit over implicit); the
+  entry ships with a record in design-decisions.md: one concrete type per
+  call, fixed where the call is written, checked like any argument.
 - **Generic structs and enums** (`def struct Stack[T]`, used as
   `Stack of int`) are a follow-on entry: functions first.
 
@@ -752,7 +1096,7 @@ value) and how a function type writes it, with M32.3's signatures;
 #### M33.2 - variadic user functions (was DRAFT#32)
 
 **Planned.** Built-ins take a variable number of arguments (`path.join`,
-`os.run`'s optional stdin, `meta.call`); a user function takes a list
+`meta.call`); a user function takes a list
 instead (`sum([1, 2, 3])`). The homogeneous form fits the language as it is:
 
 - **`...xs as list of T`, last parameter.** The remaining arguments are
@@ -761,6 +1105,11 @@ instead (`sum([1, 2, 3])`). The homogeneous form fits the language as it is:
   unchanged. Each argument is checked against `T` at the call site; lint
   L109 knows variadic counts from `libsig` already.
 - **Spread:** `sum(...$xs)` passes an existing list.
+- **When a function is variadic (stances 1 and 8):** the values are written
+  out at the call site (`path.join(a, b, c)`, `maxOf(x, y)`); data that
+  already lives in a list is a `list of T` parameter. A library offers one
+  of the two for an operation, never both; the rule goes into
+  conventions.md.
 - **One trailing special parameter.** A function ends in either an optional
   options struct (M32.13) or a variadic, never both: either one makes the
   call's last arguments positional by count, and together a call cannot say
@@ -779,6 +1128,400 @@ and the cross-module rebuild cost of a list of a module's own structs.
   after required parameters; refused next to `opts?`.
 
 **Requires:** none. Composes with M33.1.
+
+#### M33.3 - `kvstore.sqlStore`: sessions and rate limits on SQL
+
+**Planned.** `kvstore` has two local backends (`inProcessStore`, `fileStore`)
+and two distributed ones (`memcache.kvStore`, `redis.kvStore`); an app whose
+only server is a database (PostgreSQL or MySQL) must
+run memcached or Redis beside it for `session` and `ratelimit` to share state
+across processes. An app is not meant to add a backend itself:
+`kvstore.Backend` is documented as built by `memcache` / `redis` only ("Not
+built by hand"), though it and `remoteStore(Backend)` are exported, and it
+carries a `conn as net.Conn`, which an `sql` connection is not.
+
+- **`sqlStore(conn, driver, table) -> Store`**, `[full]`, over an open
+  `sql.Connection`, its driver (`"postgres"` placeholders `$1`, `"mysql"`
+  `?`) and a table the caller names. A `sql.Connection` does not report its
+  driver; an `sql.driver(conn)` accessor would drop the argument.
+- **`sqlSchema(driver, table) -> list of string`**: the DDL (`key` primary
+  key, `value` text, `expires_at` nullable, a counter column for
+  `incrWindow`), for the app's own `sqlmigrate` migration; `sqlStore` creates
+  nothing.
+- **The verbs as the other backends have them.** `get` treats an expired row
+  as absent; `set` / `touch` are upserts (`ON CONFLICT ... DO UPDATE`,
+  `ON DUPLICATE KEY UPDATE`); `incrWindow` is one atomic upsert that starts
+  the window when the row is absent or expired, so a fixed-window counter
+  holds across processes as on memcached. Expired rows are deleted lazily,
+  a bounded batch per write, plus `sqlPurge(store)` for a periodic job.
+- **How the backend plugs in.** With closures (M32.4) a `Backend`'s verbs can
+  capture their own connection, so `conn` / `timeoutMs` need not be fields;
+  either `Backend` becomes a struct of verbs that any module may build (and
+  `memcache` / `redis` move to captures), or `Store` gains an `Sql` variant.
+  The first also lets an app write a backend of its own.
+
+Settle in the entry: the variant against a buildable `Backend`, and whether
+`kvstore` (which loads on `jennifer-tiny` today, naming only `net.Conn`) can
+name `sql.Connection` there or the SQL backend lives in a module of its own;
+the value column type for binary-safe session data; whether `sqlStore` takes
+a `sql.Tx`.
+
+- **Tests:** every verb against PostgreSQL and MySQL (CI service containers),
+  expiry and lazy purge, concurrent `incrWindow` from several tasks giving
+  exact counts, `session` and `ratelimit` run unchanged over the store.
+
+**Requires:** M32.4 for the buildable `Backend`.
+
+#### M33.4 - `web`: a request in memory, for tests
+
+**Planned.** A `web` app's end-to-end tests must start a server on a
+loopback port and talk to it with the `http` client: `web` dispatches only
+an `httpd.Request` that a real connection produced, and a test cannot build
+a `web.Context`. Every web app's suite pays for that with ports, timing and
+the `net` capability.
+
+- **`web.handle(app, TestRequest{method, path, query, headers, body,
+  remoteAddr}) -> TestResponse{status, headers, body}`** runs the app's
+  routing, `before` middleware, handler, `notFound` and `onError` exactly as
+  `serveOn` does, on one request built in the test, with no socket. The
+  response is what a client would receive (redirects not followed, cookies
+  in `headers`).
+- **Below it:** `httpd` grows a request bound to no connection
+  (`httpd.memoryRequest(...)`) whose `respond` / `setHeader` / `serveFile`
+  record into a value instead of writing, so `web` needs no second code path
+  and `webapi.attach` is covered too.
+- **Handlers run as in production:** on a worker where assigning a global
+  throws, so a test sees what `serveOn` would.
+- **Not a fake client:** the listener's TLS, timeouts and body caps are not
+  exercised; tests of those keep a real socket.
+
+Settle in the entry: the struct names; the default `remoteAddr` (code that
+trusts proxies by address reads it); streaming replies (`sendGzip`, a large
+`serveFile`) recorded whole or refused.
+
+- **Tests:** every reply helper (`text html sendJson redirect respond
+  serveFile serveDir sendGzip`) through `handle` and through a socket, giving
+  the same status, headers and body; a middleware short-circuit; a handler
+  throw turned into a 500; cookies and CSRF across two `handle` calls; the
+  Go suites that start a server only to reach a handler
+  (`cmd/jennifer/web_test.go`, `webapi_test.go`) moved onto it.
+
+**Requires:** none. Composes with M32.16 (`web` routing).
+
+#### M33.5 - `httpd`: streaming responses and connection upgrade
+
+**Planned.** `httpd` answers each request with one complete body
+(`respond`), so a server cannot send a response in parts (server-sent
+events, a large download, long polling) or take over the connection for
+another protocol (WebSocket). The `sse` docs tell a server holding a stream
+open to "write the response itself over `net`". M33.6 and M33.7 build on
+this entry.
+
+- **Streaming:** `httpd.respondStream(req, status, headers) -> Stream`,
+  then `write(stream, data)`, `flush(stream)` and `close(stream)`: chunked
+  transfer on HTTP/1.1, DATA frames on HTTP/2. A stream has the settings
+  `net` streams have (conventions.md, the wait shapes): a deadline bounding
+  the whole stream and an idle timeout bounding a stall, `0` none;
+  `writeTimeoutMs` keeps bounding the response head only. A client gone
+  mid-stream throws `"closed"`, and control-flow.md's "Error kinds" gains
+  that write side (today it names a peer closing mid-read).
+- **Upgrade:** `httpd.upgrade(req, status, headers) -> net.Conn` writes the
+  response head (`101 Switching Protocols`) and hands the HTTP/1.1
+  connection to the program; HTTP/2 refuses it (`"runtime"`). The
+  connection leaves the server's in-flight count and its timeouts, so the
+  program owns it.
+- **Limits:** an upgraded or streaming connection counts against a separate
+  cap, `Options.maxStreams`, with the caps' rules (`0` the default, a
+  negative value throws, `math.MAX_INT` none), so long-lived connections
+  cannot use up the request slots.
+- **Tests:** chunked output read by `http` and by a raw socket; a client
+  closing mid-stream; an upgrade exchanging bytes both ways; HTTP/2 refusing
+  the upgrade; the stream cap.
+
+**Requires:** none.
+
+#### M33.6 - `web`: streaming responses
+
+**Planned.** User feedback: "server side response needs a streaming
+response in `web`". With M33.5, a `web` handler can write its response in
+parts.
+
+- **`web.stream(ctx, status, contentType) -> web.ResponseStream`**, `write`,
+  `flush`, `close`: headers set on the context (`setHeader`, cookies, CORS)
+  go out with the head; `ctx` cannot `respond` afterwards.
+- **Server-sent events:** `web.events(ctx) -> web.ResponseStream` sets
+  `text/event-stream` and no caching, so a handler writes `sse.format`
+  events; the `sse` "Serving" section shows it instead of raw `net`.
+- **Lifecycle:** the respond timeout ends when the head is sent; a stream
+  ends when the handler returns (closed for it) or the client leaves
+  (`"closed"` from `write`, which `web` does not log as an error).
+- **Name:** `ResponseStream`, not `Stream`: `http.Stream` and `sse.Stream`
+  are read from, this one is written to.
+- **Budget:** `web.allocBudget` keeps applying to a streaming handler, as to
+  any other.
+- **Tests:** a handler streaming numbered chunks read with
+  `http.openStream` / `readStream`; an
+  SSE handler read by `sse`; a client leaving mid-stream.
+
+**Requires:** M33.5.
+
+#### M33.7 - `web`: WebSocket server
+
+**Planned.** User feedback: "Jennifer has a WebSocket client but no server
+side in `web`". The `websocket` module connects to a server; nothing
+accepts a connection.
+
+```jennifer
+$app = web.websocket($app, "/chat", func(ws as websocket.Conn) {
+    def msg as websocket.Message init websocket.receive($ws);
+    websocket.send($ws, "echo: " + $msg.text);
+});
+```
+
+- **`web.websocket(app, pattern, handler)`** registers a route that checks
+  the handshake (`Upgrade`, `Sec-WebSocket-Key`, version 13), answers `101`
+  with `Sec-WebSocket-Accept`, and calls the handler with a `websocket.Conn`
+  over the upgraded connection (M33.5).
+- **Same origin by default.** A cross-origin handshake is refused `403`
+  unless its `Origin` is in the route's allowlist; accepting any origin is
+  an explicit `allowInsecureAnyOrigin` (conventions.md: an option that
+  weakens security says so). Without the check, any page a logged-in user
+  visits could open a connection with their cookies (cross-site WebSocket
+  hijacking).
+- **One `Conn` for both sides:** the `websocket` module's frame code gains
+  the server role (frames unmasked on send, masked ones required on
+  receive), so `send`, `receive`, `ping` and `close` are the client's
+  functions. The module gains what a server needs and the client lacks
+  today: a close code and reason (`close(conn, code, reason)`, the peer's in
+  its `"close"` message), `pong`, and `Options.maxMessageBytes` (a fixed
+  64 MiB now; with the caps' rules). The receive timeout applies as for a
+  client.
+- **Subprotocols:** the route names the ones it accepts; the first the
+  client offers is chosen.
+- **Tests:** the `websocket` client against the server route (text, binary,
+  fragmented frames, ping / pong, close codes); an unmasked client frame and
+  an oversized message refused; a handshake with a bad key answered 400; a
+  cross-origin handshake refused by default and accepted from the
+  allowlist.
+
+**Requires:** M33.5.
+
+#### M33.8 - `diff`: line and word diff, unified output, three-way merge
+
+**Planned.** Nothing bundled compares two texts. An app that shows what
+changed between two versions (a wiki's history, a config tool, a test
+reporting a mismatch) or merges two edits of one text writes its own Myers
+diff, and a three-way merge on top of it is easy to get subtly wrong.
+
+- **`diff.lines(a, b, Options?) -> list of Edit`** over two `list of string`
+  (the lines, as `strings.split` gives them): `Edit{kind ("equal" "insert"
+  "delete"), aStart, aEnd, bStart, bEnd}`, minimal (Myers, linear space).
+  `diff.text(a, b, Options?)` splits two strings into lines first and keeps
+  a missing final newline as a difference.
+- **Words inside a changed line:** `diff.words(a, b) -> list of Edit` over
+  runs of letters / digits, whitespace and single other characters, the
+  granularity a reader sees highlighted in a changed line.
+- **Output:** `hunks(edits, context) -> list of Hunk` (3 lines of context by
+  default), `unified(a, b, UnifiedOptions{context, fromName, toName}?) ->
+  string` in the format `patch` and `git apply` read, including
+  `\ No newline at end of file`.
+- **Three-way merge:** `merge3(base, ours, theirs, MergeOptions?) ->
+  Merge{clean, lines, conflicts}` (diff3): changes on one side only, or the
+  same change on both, apply; overlapping different changes are a
+  `Conflict{baseStart, baseEnd, ours, theirs, base}`, and `lines` carries
+  them as `<<<<<<<` / `|||||||` / `=======` / `>>>>>>>` markers when
+  `MergeOptions.markers` is set.
+- **Bounds:** inputs over `maxLines` (default 1,000,000) or an edit distance
+  over `maxEdits` throw `"limit"`, never a quadratic stall; `0` = default,
+  `math.MAX_INT` none.
+- **Not here:** applying a patch, directory diffs, binary diffs, and
+  semantic or syntax-aware diffs.
+
+Settle in the entry: `Edit.kind` a string or an enum (`diff.Kind.Insert`,
+as result kinds are elsewhere); a `.j` module (both binaries, readable) or a
+Go library (`diff.lines` on a 100,000-line file); the word tokenizer for
+scripts without spaces (graphemes, or `strings.graphemes` runs); whether
+`testing.assertEqual` on long strings shows a `diff.unified` of them; with
+generics (M33.1), `lines` over any `list of T`.
+
+- **Tests:** the classic Myers cases and empty inputs; minimality against
+  GNU `diff` on a corpus; `unified` output accepted by `patch`; `merge3`
+  against `git merge-file` on clean, one-sided, identical and conflicting
+  changes; the limits.
+
+**Requires:** none. Composes with M33.1.
+
+#### M33.9 - `orm`: row locks, column expressions, composite keys
+
+**Planned.** Three statements an application commonly needs have no `orm`
+form, so code that otherwise never writes SQL text falls back to a raw
+`sql.exec` or works around them:
+
+- **Row locks.** `orm.lockForUpdate(q)` (and `lockShared(q)`) adds `FOR
+  UPDATE` / `FOR SHARE` (MySQL: `LOCK IN SHARE MODE` before 8.0, `FOR SHARE`
+  after) to a query run on an `orm.transaction` session; on a plain session
+  it throws `"orm"`, since a lock outside a transaction ends at once.
+  Without it a counter or a reservation is read and then updated by
+  compare-and-set in a retry loop.
+- **Column expressions in an update.** `orm.updateWhere` binds every
+  assignment as a parameter, so `SET rev = rev + 1` cannot be written.
+  `orm.expr(column, op, value)`, for `+ - *` over a numeric column of the same
+  table, is an assignment `updateWhere` takes; `rev = rev + 1` is
+  `orm.expr("rev", "+", 1)`. No separate `increment` (stance 1: it would be
+  that one call). Arbitrary SQL fragments stay out: identifiers are
+  allowlisted, values are parameters.
+- **Composite primary keys.** `orm.schema` names one key column, so a table
+  keyed by two columns (`(page, rev)`, a join table) needs a surrogate `id`
+  and a `UNIQUE` index beside it. One way to declare the key, not a second
+  constructor beside `schema` (stance 1): `find`, `update`, `delete` and
+  `upsert` match on all its columns; `createTable` writes `PRIMARY KEY (a,
+  b)`; relations keep one-column keys until a need shows.
+- **Not here:** typed records (rows are `map of string to string`), which
+  change every `orm` call and want generic structs (M33.1's follow-on), and
+  `SKIP LOCKED` / `NOWAIT`.
+
+Settle in the entry: the names; how the key is declared, either `schema`
+taking the key as a `list of string` (every caller changes, before 1.0.0)
+or a modifier as `notNull` / `unique` are (`orm.primaryKey(s, ["page",
+"rev"])`); whether an `updateWhere` with an `expr` can return the new values
+(`RETURNING` on PostgreSQL, a second read on MySQL); `upsert` on a composite
+key as `ON CONFLICT (a, b)` / `ON DUPLICATE KEY`.
+
+- **Tests:** the SQL each renders for both dialects (`toSql`); against
+  PostgreSQL and MySQL in CI: two transactions contending for a locked row
+  (the second waits), concurrent `expr` increments giving exact counts, CRUD
+  on a two-column key, a lock on a non-transaction session refused.
+
+**Requires:** none.
+
+#### M33.10 - `tengine`: an auto-escaping HTML mode
+
+**Planned.** `tengine` is Go's `text/template`, so it escapes nothing: every
+value printed into an HTML page needs `| html`, and one forgotten pipe is a
+cross-site-scripting hole. Applications enforce the pipe with their own
+tests that read the templates; Go solved it once, in `html/template`.
+
+- **`tengine.newHtmlSet()`**: a set whose templates are HTML. Each output
+  is escaped for the context it lands in, found by a small HTML tokenizer at
+  parse time: element text (`html.escape`), a quoted attribute value, a URL
+  attribute (`href`, `src`, `action`: `html.safeUrl`, then escaping), and
+  refused outright inside `<script>`, `<style>`, an event handler attribute
+  (`on*`) or an unquoted attribute, where no escaping is safe (the template
+  throws `"tengine"` at `add`, naming the line).
+- **Trusted HTML, one way (stances 1 and 2):** a value marked `| safe` is
+  printed as is, for HTML another renderer already escaped
+  (`doctree.renderHtml` output). The mark stands where the value is printed;
+  no list of trusted data keys elsewhere, so `newHtmlSet` takes no options.
+- **`| html` refused in an HTML set:** `add` throws `"tengine"` naming the
+  line, so an HTML template has one form. Lint cannot do it: templates are
+  strings, often read from files, which lint does not see. Moving a template
+  from a plain set to an HTML set is then a one-time edit that drops its
+  `| html` pipes; the error names each.
+- **Not here:** full `html/template` parity (CSS and JavaScript contexts,
+  JSON in `<script>`): refused instead of escaped.
+
+Settle in the entry: the pipe's name (`safe` / `raw`); whether a `{{ }}`
+inside an HTML comment is refused or dropped.
+
+- **Tests:** each context with `<script>`, quotes and `javascript:` URLs in
+  the data; every refused context; `| safe`; `| html` refused in an HTML set
+  and accepted in a plain one; the existing `tengine` suite unchanged on a
+  plain set.
+
+**Requires:** none.
+
+---
+
+#### M33.11 - `crypto.agree` on P-256, P-384 and P-521
+
+**Planned.** `crypto.agree` computes an X25519 shared secret only. JOSE's
+`ECDH-ES` (RFC 7518) and COSE's `ECDH-ES` / `ECDH-SS` (RFC 9053) are used
+with P-256 above all, so neither the `jose` nor the `cose` deck idea
+(`deckyard/profile/IDEAS.md`) can do key agreement with most peers.
+`keypair("p256")` already makes the keys; only the agreement is missing.
+
+- **`agree("p256" | "p384" | "p521", priv, peerPub)`**: `priv` is the SEC1
+  PEM `keypair` returns, `peerPub` a PKIX PEM (`jwkToPem` turns a JWK into
+  one). Returns the shared secret, the x coordinate: 32, 48 or 66 bytes. The
+  peer point is checked to be on the curve before use (Go's `crypto/ecdh`
+  does), so an invalid-curve key throws instead of leaking the private key.
+- **Raw points:** COSE keys carry `x` and `y` as byte strings. Accept the
+  uncompressed point (`0x04 || x || y`) as `peerPub` too, told apart from a
+  PEM by its first byte.
+- **Not here:** the KDFs on top (JOSE's Concat KDF, COSE's HKDF context):
+  each deck builds them from `crypto.hash` and `deriveKey`.
+
+Settle in the entry: whether a key made for `sign` (`ecdsa-*`) may be used
+for `agree` (the docs advise separate keypairs; refuse or allow).
+
+- **Docs:** `crypto` row and section in `JENNIFER.md`,
+  `internal/libsig/crypto.go`, `docs/libraries/crypto.md`.
+- **Tests:** the RFC 5903 test vectors for P-256 / P-384 / P-521; both
+  sides of a fresh keypair agree; a point off the curve, the point at
+  infinity and a key of the wrong curve each throw; a raw point equals its
+  PEM.
+
+**Requires:** none.
+
+---
+
+#### M33.12 - `cbor`: any tag
+
+**Planned.** `cbor.decode` maps tags 0 / 1 (datetime), 2 / 3 (bignum within
+int64) and 55799, and refuses every other tag. COSE messages are tagged
+(16 to 18, 96 to 98), CWT adds 61, and payloads carry tags of their own
+(URIs 32, embedded CBOR 24), so a COSE reader has to peel the outer tag off
+the bytes by hand and cannot read a tagged payload at all.
+
+- **Decode:** any other tag becomes a tagged node holding its number and the
+  enclosed item. `cbor.typeOf` gives `"tagged"`; `cbor.tagOf(v[, ptr]) ->
+  int` and `cbor.untag(v[, ptr]) -> cbor.Value` (the enclosed item) read it.
+  A pointer reaches through a tag to the item inside (`"/0"` on a tagged
+  array), so code that does not care about the tag reads on unchanged.
+- **Encode:** `cbor.tagged(n, v) -> cbor.Value`; deterministic encoding
+  keeps the tag's head in shortest form, like any other integer.
+- **The mapped tags stay as they are:** 0 / 1 still decode to `datetime`,
+  2 / 3 to `int` (a bignum past int64 still throws).
+- **Caps:** a tag counts toward `maxDepth` and `maxNodes`, so a chain of
+  nested tags hits the depth cap.
+
+Settle in the entry: whether a tagged node converts to `json` (drop the tag,
+or refuse); whether reading through a tag without `untag` is right for
+every reader or should be opt-in.
+
+- **Docs:** `cbor` entry in `JENNIFER.md`, `internal/libsig/cbor.go`,
+  `docs/libraries/cbor.md` (the mapping table and the decode errors).
+- **Tests:** a `COSE_Sign1` from RFC 9052's examples (tag 18) decodes and
+  re-encodes byte-exact; nested tags; a tag inside a map value; the depth cap
+  on 10,000 nested tags; tags 0 / 1 / 2 / 3 / 55799 unchanged.
+
+**Requires:** none.
+
+---
+
+#### M33.13 - `jwt.thumbprint`: JWK thumbprints
+
+**Planned.** A JWK thumbprint (RFC 7638) is the usual `kid`, and DPoP (RFC
+9449) binds a token to one (`jkt`). `crypto.jwkPublic` gives the canonical
+JWK of an own RSA or EC key, so hashing it is the thumbprint; but a key that
+arrives as a JWK (from a JWKS, a DPoP proof's header) or an Ed25519 key has
+no such path.
+
+- **`jwt.thumbprint(jwkJson as string) as string`**: the required members
+  only (RSA `e kty n`, EC `crv kty x y`, OKP `crv kty x`), sorted, no
+  whitespace, SHA-256, base64url without padding. Other members are
+  ignored; a missing required member or an unknown `kty` throws `"value"`.
+- **`jwt.thumbprintUri(jwkJson)`**: the RFC 9278 form,
+  `urn:ietf:params:oauth:jwk-thumbprint:sha-256:<thumbprint>`.
+- **Not here:** other hashes than SHA-256 (the RFC allows them, nothing in
+  use needs them); building JWKs (the `jose` deck idea).
+
+- **Docs:** `jwt` entry in `JENNIFER.md`, the module's doc comments.
+- **Tests:** RFC 7638's RSA example; RFC 8037's Ed25519 example; an EC key
+  equal to `crypto.hash` over `crypto.jwkPublic`; extra members (`kid`,
+  `use`) change nothing; a missing member and an unknown `kty` throw.
+
+**Requires:** none.
 
 ---
 

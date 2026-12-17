@@ -35,7 +35,7 @@ A session is stateful: `connect`, issue commands, `quit`.
 
 | Call / type                          | Notes                                                                 |
 | ------------------------------------ | --------------------------------------------------------------------- |
-| `redis.Options`                      | `host`, `port`, `security`, `user`, `password`, `db`.                 |
+| `redis.Options`                      | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"redis"` before connecting), `security`, `user`, `password`, `db`. |
 | `redis.Session`                      | A live session over one connection (from `connect`).                  |
 | `redis.Reply`                        | A parsed reply: `kind`, `str`, `num`, `items` (see below).            |
 | `redis.Message`                      | A pushed pub/sub message: `kind`, `channel`, `pattern`, `payload`.    |

@@ -13,7 +13,7 @@ import "smtp.j" as smtp;
 def o as smtp.Options init smtp.Options{
     host: "smtp.example.com", port: 587,
     security: transport.Security.Starttls,
-    clientName: "me", user: "u", pass: "p", auth: "", allowInsecureAuth: false};
+    clientName: "me", user: "u", pass: "p", allowInsecureAuth: false};
 ```
 
 ## The `Security` enum
