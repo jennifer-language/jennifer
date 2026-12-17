@@ -64,10 +64,14 @@ func (f Floor) Gate(r *Rule) (bool, string) {
 	return f.Applies(r), ""
 }
 
-// Need is the floor a rewrite with these rules needs: the highest Since.
+// Need is the floor a rewrite with these rules needs: the highest Since; ""
+// when none needs a newer release (a rename such as ShadowingParam).
 func Need(rules []*Rule) string {
 	need := ""
 	for _, r := range rules {
+		if r.Since == "" {
+			continue
+		}
 		if c, _ := version.Compare(r.Since, need); need == "" || c > 0 {
 			need = r.Since
 		}

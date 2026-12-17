@@ -64,6 +64,10 @@ func FixSites(prog *parser.Program, cfg Config) []fix.Site {
 			}
 		}
 	})
+	// A function parameter that shares a global's name is renamed (M32.25).
+	for _, sp := range shadowingParams(prog) {
+		sites = append(sites, fix.Site{Rule: fix.ShadowingParam, Method: sp.Method, Param: sp.Index})
+	}
 	for i := range sites {
 		node := sites[i].Node()
 		for _, in := range interps {

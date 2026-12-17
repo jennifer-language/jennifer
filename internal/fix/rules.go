@@ -74,6 +74,8 @@ func (r *Rule) ID() string {
 		ns = r.Module
 	}
 	switch {
+	case ns == "":
+		return r.Name
 	case r.Field != "":
 		return ns + "." + r.Name + "." + r.Field
 	case r.Shape:
@@ -105,6 +107,13 @@ const (
 	v031 = "0.31.0"
 	v032 = "0.32.0"
 )
+
+// ShadowingParam renames a function parameter that shares its name with a
+// global (M32.25: the parameter exception to no-shadowing, deprecated in 0.31.0,
+// removed in 0.32.0). The rename needs no newer release, so it has no Since and
+// raises no floor. Not in Rules: lint's FixSites places it.
+var ShadowingParam = &Rule{Name: "parameter", Removed: v032, Kind: KindRename,
+	To: "the parameter renamed to `<name>Arg`", plan: planRenameParam}
 
 // Rules is every rewrite fix knows, in the order the docs list them.
 var Rules = concatRules(rules030, libWithRules, moduleWithRules, moduleDropRules)

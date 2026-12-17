@@ -63,17 +63,17 @@ func dpSix(v as float) {
 
 # lineSeg renders a straight segment, choosing H (horizontal) / V (vertical) / L,
 # and skipping a zero-length move - exactly as SVGPathPen does.
-func lineSeg(cx as int, cy as int, x as int, y as int) {
-    if ($x == $cx and $y == $cy) {
+func lineSeg(cx as int, cy as int, xArg as int, y as int) {
+    if ($xArg == $cx and $y == $cy) {
         return "";
     }
-    if ($x == $cx) {
+    if ($xArg == $cx) {
         return "V" + fmtI($y);
     }
     if ($y == $cy) {
-        return "H" + fmtI($x);
+        return "H" + fmtI($xArg);
     }
-    return "L" + fmtI($x) + " " + fmtI($y);
+    return "L" + fmtI($xArg) + " " + fmtI($y);
 }
 
 # qcurveSeg renders a run of off-curve control points ending on-curve at
@@ -146,24 +146,25 @@ func charCode(ch as string) {
 func lockup(
     fill as string,
     note as string,
-    totalW as float,
-    dx as float,
-    dy as float,
-    glyphLines as string) {
+    totalWArg as float,
+    dxArg as float,
+    dyArg as float,
+    glyphLinesArg as string) {
     return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
         "<!-- SPDX-License-Identifier: LGPL-3.0-only -->\n" +
         "<!-- SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev> -->\n" +
         "<!-- Jennifer wordmark lockup: monogram + 'jennifer' (DejaVu Sans Mono Bold, outlined).\n" +
         "     " + $note +
         " The mark tile is self-contained; a <picture> element picks the variant. -->\n" +
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 " + dpTwo($totalW) +
-        " 100\" width=\"" + dpTwo($totalW) +
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 " + dpTwo($totalWArg) +
+        " 100\" width=\"" + dpTwo($totalWArg) +
         "\" height=\"100\" role=\"img\" aria-label=\"Jennifer\">\n" +
         "  <title>Jennifer</title>\n" +
         MARK + "\n" +
-        "  <g fill=\"" + $fill + "\" transform=\"translate(" + dpThree($dx) + "," + dpThree($dy) +
+        "  <g fill=\"" + $fill + "\" transform=\"translate(" + dpThree($dxArg) + "," +
+        dpThree($dyArg) +
         ")\">\n" +
-        $glyphLines + "\n" +
+        $glyphLinesArg + "\n" +
         "  </g>\n" +
         "</svg>\n";
 }
