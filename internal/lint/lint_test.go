@@ -592,11 +592,11 @@ func TestUnusedImport(t *testing.T) {
 }
 
 func TestKnownIDs(t *testing.T) {
-	if n := len(lint.KnownIDs()); n != 34 {
-		t.Fatalf("expected 34 known IDs (4 source + 30 checks), got %d", n)
+	if n := len(lint.KnownIDs()); n != 35 {
+		t.Fatalf("expected 35 known IDs (4 source + 31 checks), got %d", n)
 	}
-	if len(lint.Catalog()) != 34 {
-		t.Fatalf("catalog should list all 34 IDs")
+	if len(lint.Catalog()) != 35 {
+		t.Fatalf("catalog should list all 35 IDs")
 	}
 }
 
@@ -1574,8 +1574,9 @@ func TestReturnTypes(t *testing.T) {
 	}
 }
 
-// L113 leaves out a field that has a default (M32.12) and names the one that
-// has none; L206 flags a default equal to the type's zero value.
+// L113 leaves out a field that has a default (M32.12), `init false` / `0` /
+// `""` / `[]` included (the default makes the field optional in a literal), and
+// names the one that has none.
 func TestFieldDefaultsInLint(t *testing.T) {
 	src := "def struct A { x as int, y as int init 2, q as bool init false, s as string init \"\", " +
 		"n as list of int init [], k as int init 7 };\n" +
@@ -1585,14 +1586,5 @@ func TestFieldDefaultsInLint(t *testing.T) {
 	if countID(diags, "L113") != 1 || diags[0].Line != 2 ||
 		!strings.Contains(diags[0].Message, "missing field `x` (it has no default)") {
 		t.Fatalf("L113: want one finding for x on line 2, got %v", diags)
-	}
-	red := lintSrc(t, src, only("L206"), lint.DefaultConfig())
-	if countID(red, "L206") != 3 {
-		t.Fatalf("L206: want q, s and n, got %v", red)
-	}
-	for _, d := range red {
-		if strings.Contains(d.Message, "`y`") || strings.Contains(d.Message, "`k`") {
-			t.Errorf("L206 flagged a non-zero default: %v", d)
-		}
 	}
 }

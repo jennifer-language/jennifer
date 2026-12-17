@@ -453,7 +453,7 @@ func testRemovedAllowCrossOriginRedirect() {
     def o as Options;
     def msg as string init "set";
     try {
-        $o.allowCrossOriginRedirect = true;
+        $o.allowCrossOriginRedirect = true; # lint-disable: L123
     } catch (e) {
         $msg = $e.message;
     }

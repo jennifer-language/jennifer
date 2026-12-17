@@ -1753,54 +1753,12 @@ func (c *checkCtx) reportLitFieldsAllowMissing(lit *parser.StructLit, declared [
 	}
 }
 
-// checkRedundantDefault (L206) flags a struct or enum variant field whose
-// declared default is its type's zero value (`init false`, `init 0`,
-// `init 0.0`, `init ""`, `init []`, `init {}`): a field without `init` takes
-// that value already, so the default only adds noise.
-func checkRedundantDefault(c *checkCtx) {
-	check := func(fields []parser.StructField) {
-		for _, f := range fields {
-			if f.Default != nil && zeroLiteral(f.Default) {
-				c.reportAt("L206", f.File, f.Line, f.Col, fmt.Sprintf(
-					"field `%s` defaults to its type's zero value, which it has without `init`", f.Name))
-			}
-		}
-	}
-	for _, s := range c.prog.Structs {
-		check(s.Fields)
-	}
-	for _, e := range c.prog.Enums {
-		for _, v := range e.Variants {
-			check(v.Fields)
-		}
-	}
-}
-
-// zeroLiteral reports whether e is a literal of a zero value: false, 0, 0.0,
-// "", an empty list or an empty map.
-func zeroLiteral(e parser.Expr) bool {
-	switch ex := e.(type) {
-	case *parser.BoolLit:
-		return !ex.Value
-	case *parser.IntLit:
-		return ex.Value == 0
-	case *parser.FloatLit:
-		return ex.Value == 0
-	case *parser.StringLit:
-		return ex.Value == ""
-	case *parser.ListLit:
-		return len(ex.Elements) == 0
-	case *parser.MapLit:
-		return len(ex.Keys) == 0
-	}
-	return false
-}
-
 // checkDeprecated (L301) reports a call to a deprecated builtin (the table in
 // internal/libsig) or to a module function whose docblock carries
 // `@deprecated`, or a deprecated field of a bundled module's struct, with what
 // to use instead.
 func checkDeprecated(c *checkCtx) {
+	reportShadowingParams(c)
 	stems := bundledStems(c)
 	typedWalk(c, nil, func(t *typer, e parser.Expr, resolve func(string) *binding) {
 		reportFixField(c, t, e, resolve, stems, false)

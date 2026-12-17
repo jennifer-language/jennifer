@@ -236,14 +236,14 @@ func testRemovedTlsFields() {
     def o as Options;
     def msg as string init "set";
     try {
-        $o.caCert = encoding.encode("utf-8", "pem");
+        $o.caCert = encoding.encode("utf-8", "pem"); # lint-disable: L123
     } catch (e) {
         $msg = $e.message;
     }
     testing.assertContains($msg, "struct \"Options\" has no field \"caCert\"");
     $msg = "set";
     try {
-        $o.skipVerify = true;
+        $o.skipVerify = true; # lint-disable: L123
     } catch (e) {
         $msg = $e.message;
     }

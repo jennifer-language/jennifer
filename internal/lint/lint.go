@@ -27,8 +27,8 @@ const (
 	// SeverityWarning is the default for correctness-adjacent findings
 	// (dead code, empty catch, non-Error throw, constant conditions).
 	SeverityWarning
-	// SeverityError is reserved for findings a future check deems
-	// unambiguously wrong. No v1 check emits it, but the scale leaves room.
+	// SeverityError marks findings that are unambiguously wrong: the L0nn
+	// source errors and L122, a program `run` refuses at load.
 	SeverityError
 )
 
@@ -116,13 +116,14 @@ func init() {
 		{id: "L119", desc: "return-tag: a function whose docblock `@return {type}` names another type than its declared return type", severity: SeverityWarning, selectable: true, run: checkReturnTag},
 		{id: "L120", desc: "no-effect: an expression statement that is only a name or a literal (`math.sqrt;` where a call was meant, `$x;`), which can neither change anything nor throw", severity: SeverityWarning, selectable: true, run: checkNoEffect},
 		{id: "L121", desc: "unknown-type: a bare type name in a declaration that names no struct or enum of the file or what it includes (often a module's struct written without its alias)", severity: SeverityWarning, selectable: true, run: checkUnknownType},
+		{id: "L122", desc: "default-cycle: a struct or enum variant field whose default builds itself without end (a literal in it leaves out a field whose default leads back); `run` refuses the program at load", severity: SeverityError, selectable: true, run: checkDefaultCycle},
+		{id: "L123", desc: "unknown-field: a field access `$v.f` where `$v`'s static type is a struct lint knows and it has no field `f` (`run` throws there)", severity: SeverityWarning, selectable: true, run: checkFieldAccess},
 		// L2nn - complexity & style.
 		{id: "L201", desc: "function-too-long: function body exceeds the statement-count threshold", severity: SeverityInfo, selectable: true, run: checkMethodTooLong},
 		{id: "L202", desc: "nesting-too-deep: block nesting exceeds the depth threshold", severity: SeverityInfo, selectable: true, run: checkNestingTooDeep},
 		{id: "L203", desc: "line-too-long: a source line exceeds the column limit", severity: SeverityInfo, selectable: true, run: checkLineTooLong},
 		{id: "L204", desc: "interpolation-slot-too-complex: a call or other non-trivial expression inside a `{expr}` string slot", severity: SeverityInfo, selectable: true, run: checkInterpSlotComplexity},
 		{id: "L205", desc: "accumulator-parameter: a function that takes, mutates, and returns a list/map parameter, or grows a struct/bytes one with `[] =` (an O(n^2) copy-in / copy-out accumulator; not reported when every call in the file is `$v = f($v, ...)` on a method local outside a `try`, or passes a constant literal), or copies a parameter into a local, grows that, and returns it (O(n^2) however it is called)", severity: SeverityInfo, selectable: true, run: checkAccumulatorParam},
-		{id: "L206", desc: "redundant-default: a struct or variant field whose `init` default is its type's zero value (`init false`, `init 0`, `init \"\"`, `init []`, `init {}`), which it has without one", severity: SeverityInfo, selectable: true, run: checkRedundantDefault},
 		// L3nn - API lifecycle.
 		{id: "L301", desc: "deprecation: a call to a builtin marked deprecated in internal/libsig or to a module function whose docblock carries `@deprecated` (its text is the message), or a field of a bundled module's struct or a call shape the `jennifer fix` rule table marks deprecated and not yet removed, with what to use instead and the release that removes it; info until the removal, so a gate keeps passing while code migrates", severity: SeverityInfo, selectable: true, run: checkDeprecated},
 		{id: "L302", desc: "removed-api: a call to a builtin removed in internal/libsig, an import of a module removed from the bundle or a call to a removed function of a bundled module, or a removed call shape (`io.printf` / `sprintf` / `eprintf` with one non-string value, `lists.range(a, b)`, `convert.toString(n, radix)`; from 0.29.0 the trailing timeouts of `net`, the positional interval of `fs.watch` and options map of `os.spawn`, the positional caps of `compress.unpack` / `images.decode`, the two-argument `xml.decode`, a literal `\"tgz\"`, `\"rsa-sha*\"` or `sql` driver alias, a `string` password, the pin-only `gpio` calls, the chained `ml` hyper-parameters, `convert.toInt` on a float; from 0.30.0 the forms of the `jennifer fix` rule table: module functions, struct fields, `channel.len` and the trailing tuning arguments of `net.readAll`, `compress`, `images`, `decimal`), with what to use instead", severity: SeverityWarning, selectable: true, run: checkRemoved},
