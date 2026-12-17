@@ -682,17 +682,20 @@ func clientTLSConfig(fnName, host string, t tlsSettings) (*tls.Config, error) {
 // tlsOptions reads the optional net.TLSOptions argument at args[idx]:
 // skipVerify (opt out of verification), caCert (a PEM certificate to
 // trust), minVersion and keyExchange (validated here, before any dial).
-// Absent -> verify against the system roots, Go's defaults.
+// Absent -> verify against the system roots, the declared defaults of
+// minVersion and keyExchange; so is a field the struct lacks.
 func tlsOptions(fnName string, args []Value, idx int) (tlsSettings, error) {
 	var t tlsSettings
+	minVersion, keyExchange := tlsconf.DefaultMinVersion, tlsconf.DefaultKeyExchange
 	if len(args) <= idx {
-		return t, nil
+		pol, err := tlsconf.Parse(minVersion, keyExchange)
+		t.policy = pol
+		return t, err
 	}
 	v := args[idx]
 	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "TLSOptions" {
 		return t, fmt.Errorf("%s: options must be a net.TLSOptions, got %s", fnName, v.Kind)
 	}
-	var minVersion, keyExchange string
 	for _, f := range v.Fields() {
 		switch f.Name {
 		case "skipVerify":

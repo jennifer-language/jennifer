@@ -11,6 +11,13 @@ import (
 	"fmt"
 )
 
+// The declared defaults of the minVersion and keyExchange fields
+// (types.Field.Default holds them as Jennifer source).
+const (
+	DefaultMinVersion  = "auto"
+	DefaultKeyExchange = "default"
+)
+
 // Policy is a validated minVersion / keyExchange pair. The zero value is the
 // default: TLS 1.2 floor, Go's default key exchanges.
 type Policy struct {
@@ -18,27 +25,28 @@ type Policy struct {
 	Curves     []tls.CurveID
 }
 
-// Parse validates minVersion ("", "1.2", "1.3") and keyExchange ("",
-// "default", "hybrid", "classical"). "hybrid" offers the post-quantum hybrids
-// alone (X25519MLKEM768 first, then SecP256r1MLKEM768 and
-// SecP384r1MLKEM1024), which only TLS 1.3 carries: it raises an empty minVersion to "1.3" and
-// refuses an explicit "1.2". The error starts with the field name, for the
-// caller to prefix with its struct.
+// Parse validates minVersion ("auto", "1.2", "1.3") and keyExchange
+// ("default", "hybrid", "classical"); "" is refused like any unknown value.
+// "auto" is TLS 1.2, or 1.3 with keyExchange "hybrid", which offers the
+// post-quantum hybrids alone (X25519MLKEM768 first, then SecP256r1MLKEM768
+// and SecP384r1MLKEM1024), which only TLS 1.3 carries: an explicit "1.2" with
+// "hybrid" is refused. The error starts with the field name, for the caller to
+// prefix with its struct.
 func Parse(minVersion, keyExchange string) (Policy, error) {
 	var p Policy
 	switch minVersion {
-	case "", "1.2":
+	case "auto", "1.2":
 		p.MinVersion = tls.VersionTLS12
 	case "1.3":
 		p.MinVersion = tls.VersionTLS13
 	default:
-		return p, fmt.Errorf("minVersion must be \"1.2\" or \"1.3\", got %q", minVersion)
+		return p, fmt.Errorf("minVersion must be \"auto\", \"1.2\" or \"1.3\", got %q", minVersion)
 	}
 	switch keyExchange {
-	case "", "default":
+	case "default":
 	case "hybrid":
 		if minVersion == "1.2" {
-			return p, fmt.Errorf("keyExchange \"hybrid\" needs TLS 1.3: set minVersion to \"1.3\" or leave it empty, not \"1.2\"")
+			return p, fmt.Errorf("keyExchange \"hybrid\" needs TLS 1.3: set minVersion to \"1.3\" or \"auto\", not \"1.2\"")
 		}
 		p.MinVersion = tls.VersionTLS13
 		p.Curves = []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024}

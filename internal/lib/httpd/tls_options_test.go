@@ -66,6 +66,31 @@ func TestTLSServerMinVersion(t *testing.T) {
 	}
 }
 
+// M32.12: minVersion "auto" (the default) with keyExchange "hybrid" is a
+// TLS 1.3 floor; explicit "auto" / "default" on a plaintext server are the
+// defaults, not a TLS setting, and are accepted.
+func TestTLSServerAutoMinVersion(t *testing.T) {
+	addr := tlsServer(t, field("minVersion", str("auto")), field("keyExchange", str("hybrid")))
+	if _, err := handshake(addr, &tls.Config{MaxVersion: tls.VersionTLS12}); err == nil {
+		t.Error(`"auto" + "hybrid" accepted a TLS 1.2 client`)
+	}
+	st, err := handshake(addr, &tls.Config{})
+	if err != nil || st.Version != tls.VersionTLS13 {
+		t.Errorf(`"auto" + "hybrid": version %x, err %v`, st.Version, err)
+	}
+	addr = tlsServer(t, field("minVersion", str("auto")))
+	if _, err := handshake(addr, &tls.Config{MaxVersion: tls.VersionTLS12}); err != nil {
+		t.Errorf(`"auto" refused a TLS 1.2 client: %v`, err)
+	}
+	ResetForTest()
+	srv, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"),
+		optsVal(field("minVersion", str("auto")), field("keyExchange", str("default")))})
+	if err != nil {
+		t.Fatalf(`plaintext with "auto" / "default": %v`, err)
+	}
+	shutdownFn(noCtx, []Value{srv})
+}
+
 // M30.45: keyExchange "hybrid" refuses a classical-only client and a TLS 1.2
 // client, and takes X25519MLKEM768; "classical" negotiates X25519 with a
 // client offering both.
@@ -120,7 +145,9 @@ func TestTLSServerOptionErrors(t *testing.T) {
 		fields []runtime.StructField
 		want   string
 	}{
-		{[]runtime.StructField{field("minVersion", str("1.1"))}, `httpd.Options.minVersion must be "1.2" or "1.3", got "1.1"`},
+		{[]runtime.StructField{field("minVersion", str("1.1"))}, `httpd.Options.minVersion must be "auto", "1.2" or "1.3", got "1.1"`},
+		{[]runtime.StructField{field("minVersion", str(""))}, `httpd.Options.minVersion must be "auto", "1.2" or "1.3", got ""`},
+		{[]runtime.StructField{field("keyExchange", str(""))}, `httpd.Options.keyExchange must be "default", "hybrid" or "classical", got ""`},
 		{[]runtime.StructField{field("minVersion", str("TLS1.3"))}, `minVersion must be`},
 		{[]runtime.StructField{field("keyExchange", str("pq"))}, `httpd.Options.keyExchange must be "default", "hybrid" or "classical", got "pq"`},
 		{[]runtime.StructField{field("keyExchange", str("Hybrid"))}, `keyExchange must be`},

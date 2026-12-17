@@ -1013,7 +1013,7 @@ func listenAs(fn string, args []Value) (Value, error) {
 	if err != nil {
 		return runtime.Null(), err
 	}
-	var o serverOpts
+	o := defaultServerOpts()
 	if len(args) == 2 {
 		if o, err = takeOptionsArg(fn, args[1]); err != nil {
 			return runtime.Null(), err
@@ -1033,8 +1033,8 @@ func listenAs(fn string, args []Value) (Value, error) {
 	if len(o.certPem) > 0 {
 		return openServerTLS(fn, addr, o.certPem, o.keyPem, lim, pol)
 	}
-	if o.minVersion != "" || o.keyExchange != "" {
-		return runtime.Null(), fmt.Errorf("%s: httpd.Options.minVersion and keyExchange apply to TLS; set certPem and keyPem, or leave them empty", fn)
+	if o.minVersion != tlsconf.DefaultMinVersion || o.keyExchange != tlsconf.DefaultKeyExchange {
+		return runtime.Null(), fmt.Errorf("%s: httpd.Options.minVersion and keyExchange apply to TLS; set certPem and keyPem, or leave them at \"auto\" and \"default\"", fn)
 	}
 	return openServer(fn, addr, lim)
 }

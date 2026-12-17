@@ -67,13 +67,13 @@ func Install(in runtime.Registry) {
 	// TLS handshake options; the zero value verifies against the system
 	// roots. `skipVerify: true` accepts any certificate (insecure); a
 	// non-empty `caCert` (PEM) trusts a specific / self-signed certificate.
-	// `minVersion` ("1.2" / "1.3") and `keyExchange` ("default" / "hybrid" /
-	// "classical"), empty = the default (internal/tlsconf).
+	// `minVersion` ("auto" / "1.2" / "1.3") and `keyExchange` ("default" /
+	// "hybrid" / "classical") are validated by internal/tlsconf.
 	in.RegisterNamespacedStruct(LibraryName, "TLSOptions", []types.Field{
 		{Name: "skipVerify", Type: types.PrimitiveType(types.TypeBool)},
 		{Name: "caCert", Type: types.PrimitiveType(types.TypeBytes)},
-		{Name: "minVersion", Type: types.PrimitiveType(types.TypeString)},
-		{Name: "keyExchange", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "minVersion", Type: types.PrimitiveType(types.TypeString), Default: `"auto"`},
+		{Name: "keyExchange", Type: types.PrimitiveType(types.TypeString), Default: `"default"`},
 	})
 	// Options of connect / startTLSWith;
 	// the zero value is a plaintext connect within the default deadline.

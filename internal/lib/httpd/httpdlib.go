@@ -63,10 +63,10 @@ func Install(in runtime.Registry) {
 		{Name: "certPem", Type: types.PrimitiveType(types.TypeBytes)},
 		{Name: "keyPem", Type: types.PrimitiveType(types.TypeBytes)},
 		{Name: "etag", Type: types.PrimitiveType(types.TypeBool)},
-		// TLS only: "" / "1.2" / "1.3", and "" / "default" / "hybrid" /
+		// TLS only: "auto" / "1.2" / "1.3", and "default" / "hybrid" /
 		// "classical" (internal/tlsconf).
-		{Name: "minVersion", Type: types.PrimitiveType(types.TypeString)},
-		{Name: "keyExchange", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "minVersion", Type: types.PrimitiveType(types.TypeString), Default: `"auto"`},
+		{Name: "keyExchange", Type: types.PrimitiveType(types.TypeString), Default: `"default"`},
 	})
 
 	// Lifecycle.
@@ -168,13 +168,23 @@ type serverOpts struct {
 	dirListing, followSymlinks, etag                         bool
 	// certPem / keyPem make listen with options serve TLS (both or neither).
 	certPem, keyPem []byte
-	// minVersion / keyExchange as written; listen with options validates them.
+	// minVersion / keyExchange as written ("auto" / "default" without
+	// options); listen validates them.
 	minVersion, keyExchange string
 }
 
-// takeOptionsArg reads an httpd.Options struct value into serverOpts.
+// defaultServerOpts is serverOpts without options: the declared defaults of
+// minVersion / keyExchange (tlsconf.DefaultMinVersion / DefaultKeyExchange;
+// tlsconf is not imported here, which the TinyGo build shares), every other
+// field zero.
+func defaultServerOpts() serverOpts {
+	return serverOpts{minVersion: "auto", keyExchange: "default"}
+}
+
+// takeOptionsArg reads an httpd.Options struct value into serverOpts; a field
+// the struct lacks keeps its default.
 func takeOptionsArg(fnName string, v Value) (serverOpts, error) {
-	var o serverOpts
+	o := defaultServerOpts()
 	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Options" {
 		return o, fmt.Errorf("%s: options must be a httpd.Options, got %s", fnName, v.Kind)
 	}
