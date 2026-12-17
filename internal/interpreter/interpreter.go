@@ -1456,6 +1456,10 @@ func (i *Interpreter) EvalInteractive(prog *parser.Program) (runtime.Value, erro
 			return runtime.Null(), fmt.Errorf("cannot define functions or structs or add imports while spawned tasks are running; task.wait() or task.discard() them first")
 		}
 	}
+	// Func literals the unresolved input cannot run as a file would.
+	if err := i.checkReplFuncLits(prog); err != nil {
+		return runtime.Null(), err
+	}
 	if err := i.processImports(prog, true); err != nil {
 		return runtime.Null(), err
 	}
