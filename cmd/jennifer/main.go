@@ -229,28 +229,16 @@ func parseRunArgs(args []string) (file, sysmoddir, vendor, env string, includes,
 		switch {
 		case isHelpFlag(a):
 			return "", "", "", "", nil, nil, errHelp
-		case strings.HasPrefix(a, "--sysmoddir="):
-			sysmoddir = strings.TrimPrefix(a, "--sysmoddir=")
+		case a == "--sysmoddir", strings.HasPrefix(a, "--sysmoddir="):
+			if sysmoddir, err = dirFlag(args, &i, "--sysmoddir"); err != nil {
+				return fail("jennifer run: %v", err)
+			}
 			i++
-			if sysmoddir == "" {
-				return fail("jennifer run: --sysmoddir needs a directory argument")
+		case a == "--vendor", strings.HasPrefix(a, "--vendor="):
+			if vendor, err = dirFlag(args, &i, "--vendor"); err != nil {
+				return fail("jennifer run: %v", err)
 			}
-		case a == "--sysmoddir":
-			if i+1 >= len(args) || args[i+1] == "" {
-				return fail("jennifer run: --sysmoddir needs a directory argument")
-			}
-			sysmoddir, i = args[i+1], i+2
-		case strings.HasPrefix(a, "--vendor="):
-			vendor = strings.TrimPrefix(a, "--vendor=")
 			i++
-			if vendor == "" {
-				return fail("jennifer run: --vendor needs a directory argument")
-			}
-		case a == "--vendor":
-			if i+1 >= len(args) || args[i+1] == "" {
-				return fail("jennifer run: --vendor needs a directory argument")
-			}
-			vendor, i = args[i+1], i+2
 		case strings.HasPrefix(a, "--env="):
 			env = strings.TrimPrefix(a, "--env=")
 			i++
@@ -262,14 +250,12 @@ func parseRunArgs(args []string) (file, sysmoddir, vendor, env string, includes,
 				return fail("jennifer run: --env needs a profile argument")
 			}
 			env, i = args[i+1], i+2
-		case strings.HasPrefix(a, "-I="):
-			includes = append(includes, strings.TrimPrefix(a, "-I="))
-			i++
-		case a == "-I":
-			if i+1 >= len(args) {
-				return fail("jennifer run: -I needs a directory argument")
+		case a == "-I", strings.HasPrefix(a, "-I="):
+			var dir string
+			if dir, err = dirFlag(args, &i, "-I"); err != nil {
+				return fail("jennifer run: %v", err)
 			}
-			includes, i = append(includes, args[i+1]), i+2
+			includes, i = append(includes, dir), i+1
 		default:
 			return fail("jennifer run: unknown flag %q", a)
 		}

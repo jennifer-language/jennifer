@@ -201,6 +201,9 @@ func fixRaiseFloor(text string, floor fix.Floor, applied []*fix.Rule) (out, mani
 		return text, "", nil
 	}
 	need := fix.Need(applied)
+	if need == "" {
+		return text, "", nil // the rules applied need no newer release
+	}
 	switch {
 	case floor.PragmaLine == 0:
 		text = fix.InsertPragma(text, need)
@@ -707,15 +710,12 @@ func parseFixArgs(args []string) (fixOptions, bool) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		dirArg := func(flag string) (string, bool) {
-			if strings.HasPrefix(a, flag+"=") {
-				return strings.TrimPrefix(a, flag+"="), true
-			}
-			if i+1 >= len(args) {
-				fmt.Fprintf(os.Stderr, "jennifer fix: %s needs a directory argument\n", flag)
+			v, err := dirFlag(args, &i, flag)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "jennifer fix: %v\n", err)
 				return "", false
 			}
-			i++
-			return args[i], true
+			return v, true
 		}
 		var ok bool
 		switch {

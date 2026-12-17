@@ -24,20 +24,6 @@ func printServeUsage(w io.Writer) {
 	fmt.Fprintln(w, "  jennifer serve <file>    run a web app (--watch reloads on change)")
 }
 
-// flagValue reads the value of flag at args[*i], written `flag=VALUE` or as
-// the next argument (advancing *i past it). ok is false when the value is
-// missing or empty: an empty directory is a mistake, not the default.
-func flagValue(args []string, i *int, flag string) (string, bool) {
-	if v, found := strings.CutPrefix(args[*i], flag+"="); found {
-		return v, v != ""
-	}
-	if *i+1 >= len(args) {
-		return "", false
-	}
-	*i++
-	return args[*i], args[*i] != ""
-}
-
 // runServe implements `jennifer serve <file.j> [--watch] [-I dir] [--sysmoddir dir] [--vendor dir]`:
 // the Hugo-style convenience for running a `web` (or any `httpd`) app. Without
 // --watch it runs the app in-process, the same as `jennifer run`. With --watch
@@ -100,22 +86,22 @@ func parseServeArgs(args []string) (string, bool, serveFlags, error) {
 		case a == "--watch":
 			watch = true
 		case a == "--vendor", strings.HasPrefix(a, "--vendor="):
-			v, ok := flagValue(args, &i, "--vendor")
-			if !ok {
-				return "", false, f, fmt.Errorf("--vendor needs a directory")
+			v, err := dirFlag(args, &i, "--vendor")
+			if err != nil {
+				return "", false, f, err
 			}
 			f.vendor = v
 		case a == "--sysmoddir", strings.HasPrefix(a, "--sysmoddir="):
-			v, ok := flagValue(args, &i, "--sysmoddir")
-			if !ok {
-				return "", false, f, fmt.Errorf("--sysmoddir needs a directory")
+			v, err := dirFlag(args, &i, "--sysmoddir")
+			if err != nil {
+				return "", false, f, err
 			}
 			f.sysmoddir = v
 		case a == "-I", strings.HasPrefix(a, "-I="):
 			// `-I DIR` and `-I=DIR`, as `run` and `lint` take them.
-			v, ok := flagValue(args, &i, "-I")
-			if !ok {
-				return "", false, f, fmt.Errorf("-I needs a directory")
+			v, err := dirFlag(args, &i, "-I")
+			if err != nil {
+				return "", false, f, err
 			}
 			f.includes = append(f.includes, v)
 		case strings.HasPrefix(a, "-"):

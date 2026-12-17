@@ -654,16 +654,14 @@ func (s *debugSession) help() {
 func parseDebugArgs(args []string) (debugOptions, bool) {
 	var opts debugOptions
 	i := 0
-	value := func(a, name string) (string, bool) {
-		if v, ok := strings.CutPrefix(a, name+"="); ok {
-			return v, true
-		}
-		if i+1 >= len(args) {
-			fmt.Fprintf(os.Stderr, "jennifer debug: %s needs an argument\n", name)
+	// pathValue reads a path flag; a missing or empty value is refused.
+	pathValue := func(name, kind string) (string, bool) {
+		v, err := pathFlag(args, &i, name, kind)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "jennifer debug: %v\n", err)
 			return "", false
 		}
-		i++
-		return args[i], true
+		return v, true
 	}
 	isFlag := func(a, name string) bool { return a == name || strings.HasPrefix(a, name+"=") }
 	for i < len(args) {
@@ -687,14 +685,14 @@ func parseDebugArgs(args []string) (debugOptions, bool) {
 		var ok bool
 		switch {
 		case isFlag(a, "--commands"):
-			opts.commands, ok = value(a, "--commands")
+			opts.commands, ok = pathValue("--commands", "file")
 		case isFlag(a, "--sysmoddir"):
-			opts.sysmoddir, ok = value(a, "--sysmoddir")
+			opts.sysmoddir, ok = pathValue("--sysmoddir", "directory")
 		case isFlag(a, "--vendor"):
-			opts.vendor, ok = value(a, "--vendor")
+			opts.vendor, ok = pathValue("--vendor", "directory")
 		case isFlag(a, "-I"):
 			var d string
-			d, ok = value(a, "-I")
+			d, ok = pathValue("-I", "directory")
 			opts.includes = append(opts.includes, d)
 		default:
 			fmt.Fprintf(os.Stderr, "jennifer debug: unknown flag %q\n", a)
@@ -702,10 +700,6 @@ func parseDebugArgs(args []string) (debugOptions, bool) {
 			return opts, false
 		}
 		if !ok {
-			return opts, false
-		}
-		if isFlag(a, "--commands") && opts.commands == "" {
-			fmt.Fprintln(os.Stderr, "jennifer debug: --commands needs a file")
 			return opts, false
 		}
 		i++

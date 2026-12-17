@@ -611,42 +611,21 @@ func parseLintArgs(args []string) (lintOptions, bool) {
 	var positionals []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		// A flag taking a directory, either `--flag=DIR` or `--flag DIR`.
-		dirArg := func(flag string) (string, bool) {
-			if strings.HasPrefix(a, flag+"=") {
-				return strings.TrimPrefix(a, flag+"="), true
-			}
-			if a == flag {
-				if i+1 >= len(args) {
-					fmt.Fprintf(os.Stderr, "jennifer lint: %s needs a directory argument\n", flag)
-					return "", false
-				}
-				i++
-				return args[i], true
-			}
-			return "", false
-		}
-		switch {
-		case a == "--sysmoddir" || strings.HasPrefix(a, "--sysmoddir="):
-			dir, ok := dirArg("--sysmoddir")
-			if !ok {
+		// The directory flags, `--flag=DIR` or `--flag DIR`.
+		if flag := dirFlagName(a); flag != "" {
+			dir, err := dirFlag(args, &i, flag)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "jennifer lint: %v\n", err)
 				return opts, false
 			}
-			opts.sysmoddir = dir
-			continue
-		case a == "--vendor" || strings.HasPrefix(a, "--vendor="):
-			dir, ok := dirArg("--vendor")
-			if !ok {
-				return opts, false
+			switch flag {
+			case "--sysmoddir":
+				opts.sysmoddir = dir
+			case "--vendor":
+				opts.vendor = dir
+			default:
+				opts.includes = append(opts.includes, dir)
 			}
-			opts.vendor = dir
-			continue
-		case a == "-I" || strings.HasPrefix(a, "-I="):
-			dir, ok := dirArg("-I")
-			if !ok {
-				return opts, false
-			}
-			opts.includes = append(opts.includes, dir)
 			continue
 		}
 		switch {

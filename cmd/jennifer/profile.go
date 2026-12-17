@@ -328,6 +328,15 @@ func parseProfileArgs(args []string) (profileOptions, bool) {
 		i++
 		return args[i], true
 	}
+	// pathValue reads a path flag; a missing or empty value is refused.
+	pathValue := func(name, kind string) (string, bool) {
+		v, err := pathFlag(args, &i, name, kind)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "jennifer profile: %v\n", err)
+			return "", false
+		}
+		return v, true
+	}
 	isFlag := func(a, name string) bool { return a == name || strings.HasPrefix(a, name+"=") }
 	focus, top, rate := "", "", ""
 	rateSet := false
@@ -352,7 +361,7 @@ func parseProfileArgs(args []string) (profileOptions, bool) {
 		case strings.HasPrefix(a, "--format="):
 			opts.format, ok = strings.TrimPrefix(a, "--format="), true
 		case isFlag(a, "--out"):
-			opts.out, ok = value(a, "--out")
+			opts.out, ok = pathValue("--out", "file")
 		case isFlag(a, "--by"):
 			opts.by, ok = value(a, "--by")
 		case isFlag(a, "--top"):
@@ -360,12 +369,12 @@ func parseProfileArgs(args []string) (profileOptions, bool) {
 		case isFlag(a, "--focus"):
 			focus, ok = value(a, "--focus")
 		case isFlag(a, "--sysmoddir"):
-			opts.sysmoddir, ok = value(a, "--sysmoddir")
+			opts.sysmoddir, ok = pathValue("--sysmoddir", "directory")
 		case isFlag(a, "--vendor"):
-			opts.vendor, ok = value(a, "--vendor")
+			opts.vendor, ok = pathValue("--vendor", "directory")
 		case isFlag(a, "-I"):
 			var d string
-			d, ok = value(a, "-I")
+			d, ok = pathValue("-I", "directory")
 			opts.includes = append(opts.includes, d)
 		default:
 			fmt.Fprintf(os.Stderr, "jennifer profile: unknown flag %q\n", a)

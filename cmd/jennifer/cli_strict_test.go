@@ -208,21 +208,47 @@ func TestEmptyDirFlagsRefused(t *testing.T) {
 	if err := os.WriteFile(file, []byte("def x as int init 1;\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{
-		{"--vendor=", file}, {"--vendor", "", file},
-		{"--sysmoddir=", file}, {"--sysmoddir", "", file},
-	} {
-		if _, _, _, _, _, _, err := parseRunArgs(args); err == nil {
-			t.Errorf("run %q: want an error", args)
+	// Every subcommand taking a directory flag, each flag in both forms
+	// and with its value missing.
+	var empty [][]string
+	for _, flag := range []string{"--vendor", "--sysmoddir", "-I"} {
+		empty = append(empty, []string{flag + "=", file}, []string{flag, "", file}, []string{flag})
+	}
+	parsers := map[string]func([]string) bool{
+		"run":     func(a []string) bool { _, _, _, _, _, _, err := parseRunArgs(a); return err == nil },
+		"serve":   func(a []string) bool { _, _, _, err := parseServeArgs(a); return err == nil },
+		"lint":    func(a []string) bool { _, ok := parseLintArgs(a); return ok },
+		"debug":   func(a []string) bool { _, ok := parseDebugArgs(a); return ok },
+		"profile": func(a []string) bool { _, ok := parseProfileArgs(a); return ok },
+		"fix":     func(a []string) bool { _, ok := parseFixArgs(a); return ok },
+		// lsp takes lint's flags and no file; it refuses before reading
+		// stdin, and is called only with values it refuses.
+		"lsp": func(a []string) bool {
+			if len(a) > 1 && a[len(a)-1] == file {
+				a = a[:len(a)-1]
+			}
+			return runLSP(a) != 2
+		},
+	}
+	for cmd, accepted := range parsers {
+		for _, args := range empty {
+			if accepted(args) {
+				t.Errorf("%s %q: accepted, want a usage error", cmd, args)
+			}
+		}
+		if cmd != "lsp" && !accepted([]string{"--vendor=v", "--sysmoddir", "s", "-I", "i", file}) {
+			t.Errorf("%s with values refused", cmd)
 		}
 	}
-	for _, args := range [][]string{
-		{"--vendor=", file}, {"--vendor", "", file},
-		{"--sysmoddir=", file}, {"--sysmoddir", "", file},
-		{"-I=", file}, {"-I", "", file},
-	} {
-		if _, _, _, err := parseServeArgs(args); err == nil {
-			t.Errorf("serve %q: want an error", args)
+	// The path flags naming a file.
+	for _, args := range [][]string{{"--commands=", file}, {"--commands", "", file}} {
+		if _, ok := parseDebugArgs(args); ok {
+			t.Errorf("debug %q accepted", args)
+		}
+	}
+	for _, args := range [][]string{{"--out=", file}, {"--out", "", file}} {
+		if _, ok := parseProfileArgs(args); ok {
+			t.Errorf("profile %q accepted", args)
 		}
 	}
 	if _, _, f, err := parseServeArgs([]string{"--vendor=v", "--sysmoddir", "s", file}); err != nil || f.vendor != "v" || f.sysmoddir != "s" {
