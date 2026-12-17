@@ -40,7 +40,7 @@ import "./kvstore.j" as kvstore;
 /**
  * Connection settings.
  * @field host {string} the server host
- * @field port {int} the server port
+ * @field port {int} the server port, 1-65535 (6379 by convention); no default
  * @field security {transport.Security} `transport.Security.None` (plaintext) or `.Tls` (rediss);
  *   `.Starttls` is rejected (Redis has no in-band upgrade)
  * @field user {string} the AUTH username ("" for password-only or no auth)
@@ -792,6 +792,9 @@ func connectOptions(tls as bool) {
 }
 
 func dial(opts as Options) {
+    if ($opts.port < 1 or $opts.port > 65535) {
+        throw redisError("redis: port must be 1-65535, got {$opts.port}");
+    }
     def addr as string init $opts.host + ":{$opts.port}";
     match ($opts.security) {
         when Tls { return net.connect($addr, connectOptions(true)); }
@@ -825,6 +828,8 @@ export func command(session as Session, args as list of string) as Reply {
  * Open a session, authenticating and selecting a database when set.
  * @param opts {Options} the connection settings
  * @return {Session} the open session
+ * @throws {RedisError} kind "redis" on a `port` outside 1-65535 or `.Starttls` (before
+ *   connecting), or a refused AUTH / SELECT
  */
 export func connect(opts as Options) as Session {
     def session as Session init newSession(dial($opts), DEFAULT_TIMEOUT_MS);

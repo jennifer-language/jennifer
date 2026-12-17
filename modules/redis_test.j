@@ -833,3 +833,17 @@ func raw(xs as list of int) as bytes {
     }
     return $out;
 }
+
+# A port outside 1-65535 is refused as "redis" before any connection is
+# attempted (127.0.0.1:0 would otherwise fail in net as "net").
+func connectWithPort(port as int) {
+    def o as Options;
+    $o.host = "127.0.0.1";
+    $o.port = $port;
+    connect($o);
+}
+func testPortRange() {
+    for (def p in [0, -1, 65536]) {
+        testing.assertThrowsArgs("connectWithPort", [$p], "redis");
+    }
+}

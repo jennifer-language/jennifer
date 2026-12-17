@@ -68,7 +68,7 @@ export def struct Will {
 /**
  * Connection settings for mqtt.connect.
  * @field host {string} the broker host
- * @field port {int} the broker port (1883 plaintext, 8883 TLS by convention)
+ * @field port {int} the broker port, 1-65535 (1883 plaintext, 8883 TLS by convention); no default
  * @field clientId {string} the client identifier the broker sees
  * @field keepalive {int} the keepalive interval in seconds, 0 (off) to 65535 (checked at connect)
  * @field security {transport.Security} `transport.Security.None` (plaintext) or `.Tls` (mqtts);
@@ -690,13 +690,16 @@ func connectOptions(tls as bool) {
  * @param opts {Options} the connection settings
  * @return {Client} the open client
  * @throws {MqttError} kind "mqtt" when the broker refuses the connection, or on
- *     a negative `maxPending` / `maxPendingBytes`
+ *     a negative `maxPending` / `maxPendingBytes` or a `port` outside 1-65535
  */
 export func connect(opts as Options) as Client {
     def maxMessages as int init pendingCap("maxPending", $opts.maxPending, MAX_PENDING);
     pendingCap("maxPendingBytes", $opts.maxPendingBytes, MAX_PENDING_BYTES);
     def cleanSession as bool init not $opts.resumeSession;
     def hello as bytes init buildConnect($opts); # checks keepalive and will before dialing
+    if ($opts.port < 1 or $opts.port > 65535) {
+        throw mqttError("mqtt: port must be 1-65535, got {$opts.port}");
+    }
     def addr as string init "{$opts.host}:{$opts.port}";
     def conn as net.Conn;
     match ($opts.security) {

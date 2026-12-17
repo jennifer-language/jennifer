@@ -38,7 +38,7 @@ import "./kvstore.j" as kvstore;
 /**
  * Connection settings (plaintext; memcached's text protocol has no auth / TLS).
  * @field host {string} the server host
- * @field port {int} the server port
+ * @field port {int} the server port, 1-65535 (11211 by convention); no default
  */
 export def struct Options {
     host as string,
@@ -484,8 +484,12 @@ func textOf(value as bytes) as string {
  * Open a session to the memcached server.
  * @param opts {Options} the connection settings
  * @return {Session} the open session
+ * @throws {MemcacheError} kind "memcache" on a `port` outside 1-65535 (before connecting)
  */
 export func connect(opts as Options) as Session {
+    if ($opts.port < 1 or $opts.port > 65535) {
+        fail("memcache: port must be 1-65535, got {$opts.port}");
+    }
     def addr as string init "{$opts.host}:{$opts.port}";
     return Session{
         conn: net.connect($addr, net.ConnectOptions{timeoutMs: DEFAULT_TIMEOUT_MS}),
