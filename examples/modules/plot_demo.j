@@ -20,7 +20,7 @@ def names as list of string init [];
 def svgs as list of string init [];
 
 # 1. Two series with a legend, a dashed target line, square markers, and error bars.
-def multiOpts as plot.Options init plot.defaults();
+def multiOpts as plot.Options;
 $multiOpts.title = "measured vs model";
 $multiOpts.xLabel = "x";
 $multiOpts.yLabel = "y";
@@ -40,7 +40,7 @@ $names[] = "multi";
 $svgs[] = plot.chart([$measured, $model], $multiOpts);
 
 # 1b. Diverging bars (positive and negative) with value labels.
-def netOpts as plot.Options init plot.defaults();
+def netOpts as plot.Options;
 $netOpts.title = "monthly net (diverging + labels)";
 $netOpts.barLabels = true;
 $netOpts.legend = false;
@@ -51,11 +51,11 @@ $svgs[] = plot.bars(["Jan", "Feb", "Mar", "Apr", "May"], [$net], $netOpts);
 # 2. Grouped and 3. stacked multi-series bars.
 def north as plot.Series init plot.series("north", [], [12.0, 19.0, 7.0, 15.0]);
 def south as plot.Series init plot.series("south", [], [8.0, 14.0, 11.0, 20.0]);
-def groupedOpts as plot.Options init plot.defaults();
+def groupedOpts as plot.Options;
 $groupedOpts.title = "sales by region (grouped)";
 $names[] = "grouped";
 $svgs[] = plot.bars(["Q1", "Q2", "Q3", "Q4"], [$north, $south], $groupedOpts);
-def stackedOpts as plot.Options init plot.defaults();
+def stackedOpts as plot.Options;
 $stackedOpts.title = "sales by region (stacked)";
 $stackedOpts.barMode = "stacked";
 $names[] = "stacked";
@@ -72,7 +72,7 @@ def dashedS as plot.Series init plot.series(
     [1.0, 2.0, 3.0, 4.0, 5.0],
     [3.0, 6.0, 9.0, 12.0, 15.0]);
 $dashedS.dash = true;
-def areaOpts as plot.Options init plot.defaults();
+def areaOpts as plot.Options;
 $areaOpts.title = "area + dashed";
 $areaOpts.marginLeft = 70;
 $names[] = "area";
@@ -96,20 +96,20 @@ def sample as list of float init [
     4.0,
     3.0
 ];
-def histOpts as plot.Options init plot.defaults();
+def histOpts as plot.Options;
 $histOpts.title = "sample distribution";
 $names[] = "histogram";
 $svgs[] = plot.histogram($sample, 5, $histOpts);
 
 # 6. A log-scale y axis (exponential growth reads as a straight line).
-def logOpts as plot.Options init plot.defaults();
+def logOpts as plot.Options;
 $logOpts.title = "log-scale growth";
 $logOpts.yLog = true;
 $names[] = "log";
 $svgs[] = plot.line([1.0, 2.0, 3.0, 4.0, 5.0], [8.0, 40.0, 200.0, 1000.0, 5000.0], $logOpts);
 
 # 7. A date x axis - x values are Unix seconds, ticks labelled as dates.
-def dateOpts as plot.Options init plot.defaults();
+def dateOpts as plot.Options;
 $dateOpts.title = "daily readings";
 $dateOpts.xDate = true;
 def day as int init 86400;

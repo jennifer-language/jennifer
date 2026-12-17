@@ -86,6 +86,21 @@ func testInitialHeadingLevel() {
     testing.assertEqual(toHtml("A\n=\n\nB\n-\n", $opts), "<h3 id=\"a\">A</h3><h4 id=\"b\">B</h4>");
 }
 
+func toHtmlAtLevel(level as int) {
+    def opts as Options init defaultOptions();
+    $opts.initialHeadingLevel = $level;
+    toHtml("A\n=\n", $opts);
+}
+
+# initialHeadingLevel defaults to 1; 0, a negative level and one past 6 are
+# refused.
+func testInitialHeadingLevelChecked() {
+    testing.assertEqual(defaultOptions().initialHeadingLevel, 1);
+    for (def l in [0, -1, 7]) {
+        testing.assertThrowsArgs("toHtmlAtLevel", [$l], "rst");
+    }
+}
+
 func testHeadingLevelsCapAtSix() {
     # Eight levels: after the title and subtitle are promoted, the last one
     # still lands at level 7 and is capped.
@@ -2675,6 +2690,19 @@ func testWriteOptionsChecked() {
     }
 }
 
+# WriteOptions declares its bullet and heading characters; an explicit ""
+# is refused.
+func testWriteOptionsDefaults() {
+    def o as WriteOptions;
+    testing.assertEqual([$o.bullet, $o.headingChars], ["-", RW_CHARS]);
+    def bad as WriteOptions init $o;
+    $bad.bullet = "";
+    testing.assertThrowsArgs("twWriteWith", [$bad], "doctree");
+    $bad = $o;
+    $bad.headingChars = "";
+    testing.assertThrowsArgs("twWriteWith", [$bad], "doctree");
+}
+
 # Under "drop" what reST lacks is left out; extensions (M31.9) are refused,
 # dropped, or written by the caller's hook.
 func twHook(n as doctree.Node) as string {
@@ -2779,4 +2807,52 @@ func testOptionsOptionalAndDeprecatedNames() {
     testing.assertEqual(toHtmlWith($src, $o), toHtml($src, $o));
     testing.assertContains(toHtml($src, $o), "<b>raw</b>");
     testing.assertFalse(strings.contains(toHtml($src), "<b>raw</b>"));
+}
+
+# WriteOptions.onLoss declares "refuse"; an explicit "" is refused, naming
+# the values it takes.
+func testWriteOnLossDefault() {
+    def o as WriteOptions;
+    testing.assertEqual($o.onLoss, "refuse");
+    testing.assertThrowsArgs("twWriteLossy", [$o], "doctree");
+    $o.onLoss = "";
+    def msg as string init "";
+    try {
+        twWriteWith($o);
+    } catch (e) {
+        $msg = $e.kind + ": " + $e.message;
+    }
+    testing.assertEqual(
+        $msg,
+        "doctree: rst.write: onLoss must be \"drop\" or \"refuse\", got \"\"");
+}
+
+func twWriteLossy(o as WriteOptions) {
+    write(twPara([twNode("strikethrough", [twText("x")])]), $o);
+}
+
+func twWriteBare(t as doctree.Node) {
+    write($t);
+}
+
+# write's options are an optional last argument: left out, they are the
+# struct made without fields (`WriteOptions{}`).
+func testWriteOptionsOptional() {
+    def none as WriteOptions;
+    def t as doctree.Node init parse("T\n=\n\nSome *text* and **more**.\n\n- a\n- b\n");
+    testing.assertEqual(write($t), write($t, $none));
+    testing.assertThrowsArgs(
+        "twWriteBare",
+        [twPara([twNode("strikethrough", [twText("x")])])],
+        "doctree");
+}
+
+# parseChecked's options are an optional last argument: left out, they are
+# Options{}.
+func testParseCheckedOptionsOptional() {
+    def src as string init "T\n=\n\nSome *text\n\n.. unknown:: x\n";
+    def none as Options;
+    def bare as Result init parseChecked($src);
+    testing.assertEqual($bare, parseChecked($src, $none));
+    testing.assertTrue(len($bare.diags) > 0);
 }

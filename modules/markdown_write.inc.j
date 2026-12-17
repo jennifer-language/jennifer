@@ -1213,9 +1213,6 @@ func mwMarker(n as doctree.Node, ctx as MwCtx, k as int, alt as bool) as string 
     }
     def bullets as list of string init ["-", "*", "+"];
     def b as string init $ctx.o.bullet;
-    if ($b == "") {
-        $b = "-";
-    }
     if (not $alt) {
         return $b;
     }
@@ -1792,16 +1789,16 @@ func mwCheckOptions(o as MwOpts, where as string) {
     if ($o.width < 0) {
         mwFail($where, "width must not be negative, got {$o.width}");
     }
-    if (not lists.contains(["", "-", "*", "+"], $o.bullet)) {
+    if (not lists.contains(["-", "*", "+"], $o.bullet)) {
         mwFail($where, "bullet must be -, * or +, got \"" + $o.bullet + "\"");
     }
-    if (not lists.contains(["", "*", "_"], $o.emphasis)) {
+    if (not lists.contains(["*", "_"], $o.emphasis)) {
         mwFail($where, "emphasis must be * or _, got \"" + $o.emphasis + "\"");
     }
-    if (not lists.contains(["", "**", "__"], $o.strong)) {
+    if (not lists.contains(["**", "__"], $o.strong)) {
         mwFail($where, "strong must be ** or __, got \"" + $o.strong + "\"");
     }
-    if (not lists.contains(["", "atx", "setext"], $o.headingStyle)) {
+    if (not lists.contains(["atx", "setext"], $o.headingStyle)) {
         mwFail($where, "headingStyle must be atx or setext, got \"" + $o.headingStyle + "\"");
     }
 }

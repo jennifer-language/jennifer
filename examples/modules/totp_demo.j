@@ -11,19 +11,19 @@ use io;
 import "../../modules/totp.j" as totp;
 
 def secret as string init "JBSWY3DPEHPK3PXP"; # the base32 secret both sides share
-def o as totp.Options; # zero-value: 6 digits, 30 s, SHA-1
 
 # A deterministic code at a fixed instant, then verify it across the skew window.
+# Without a totp.Options argument the defaults apply: 6 digits, 30 s, SHA-1.
 def at as int init 1700000000;
-def code as string init totp.generateAt($secret, $at, $o);
+def code as string init totp.generateAt($secret, $at);
 io.printf("code at t=%d:          %s\n", $at, $code);
-io.printf("verify (same step):    %t\n", totp.verifyAt($secret, $code, $at, $o));
-io.printf("verify (30 s later):   %t\n", totp.verifyAt($secret, $code, $at + 30, $o));
-io.printf("verify (2 min later):  %t\n", totp.verifyAt($secret, $code, $at + 120, $o));
-io.printf("verify (wrong code):   %t\n", totp.verifyAt($secret, "000000", $at, $o));
+io.printf("verify (same step):    %t\n", totp.verifyAt($secret, $code, $at));
+io.printf("verify (30 s later):   %t\n", totp.verifyAt($secret, $code, $at + 30));
+io.printf("verify (2 min later):  %t\n", totp.verifyAt($secret, $code, $at + 120));
+io.printf("verify (wrong code):   %t\n", totp.verifyAt($secret, "000000", $at));
 
 # The live code for the current clock (what the user would type right now).
-io.printf("code now:              %s\n", totp.generate($secret, $o));
+io.printf("code now:              %s\n", totp.generate($secret));
 
 # The otpauth:// URI an authenticator app enrols by scanning a QR code.
-io.printf("%s\n", totp.uri("ACME Corp", "jane@acme.example", $secret, $o));
+io.printf("%s\n", totp.uri("ACME Corp", "jane@acme.example", $secret));

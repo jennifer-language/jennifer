@@ -15,16 +15,63 @@ use os;
 use path;
 use time;
 
+# base is the default Options, `plot.Options{}` to a caller; here the overlay
+# makes Options a local struct, whose literal must name its fields.
+func base() as Options {
+    def o as Options;
+    return $o;
+}
+
 # occurrences counts how many times needle appears in haystack.
 func occurrences(haystack as string, needle as string) {
     return len(strings.split($haystack, $needle)) - 1;
 }
 
 func testDefaults() {
-    def o as Options init defaults();
+    def o as Options;
     testing.assertEqual($o.width, 640);
     testing.assertEqual($o.height, 400);
     testing.assertEqual($o.title, "");
+}
+
+# The fields declare the defaults: a zero Options is what the deprecated
+# defaults() returns, a zero Series a solid circle-marked line, a zero RefLine
+# red.
+func testFieldDefaults() {
+    def o as Options;
+    testing.assertEqual($o.width, 640);
+    testing.assertEqual($o.height, 400);
+    testing.assertEqual($o.fontSize, 11);
+    testing.assertEqual($o.legendPos, "top-right");
+    testing.assertEqual($o.barMode, "grouped");
+    testing.assertEqual($o.marginLeft, 55);
+    testing.assertTrue($o.grid and $o.legend and $o.hover);
+    testing.assertTrue($o == defaults());
+    def s as Series;
+    testing.assertEqual($s.mark, "line");
+    testing.assertEqual($s.shape, "circle");
+    def r as RefLine;
+    testing.assertEqual($r.color, "#cc0000");
+}
+
+func chartWithRef(r as RefLine) {
+    def o as Options;
+    $o.refLines = [$r];
+    chart([sample()], $o);
+}
+
+# A reference line's axis must be x or y and its colour not empty.
+func testRefLineRefusesBadAxisAndColor() {
+    def r as RefLine init hline(1.0, "");
+    testing.assertEqual(chart([sample()]) != "", true);
+    chartWithRef($r);
+    $r.axis = "";
+    testing.assertThrowsArgs("chartWithRef", [$r], "plot");
+    $r.axis = "z";
+    testing.assertThrowsArgs("chartWithRef", [$r], "plot");
+    $r = vline(2.0, "");
+    $r.color = "";
+    testing.assertThrowsArgs("chartWithRef", [$r], "plot");
 }
 
 func testFloatsConverts() {
@@ -65,7 +112,7 @@ func testSvgEscape() {
 }
 
 func testLineWellFormed() {
-    def o as Options init defaults();
+    def o as Options;
     $o.title = "growth <n>";
     def svg as string init line([1.0, 2.0, 3.0], [1.0, 4.0, 9.0], $o);
     testing.assertTrue(strings.startsWith($svg, "<svg xmlns="));
@@ -77,20 +124,20 @@ func testLineWellFormed() {
 }
 
 func testScatterOneCirclePerPoint() {
-    def svg as string init scatter([1.0, 2.0, 3.0, 4.0], [2.0, 3.0, 1.0, 5.0], defaults());
+    def svg as string init scatter([1.0, 2.0, 3.0, 4.0], [2.0, 3.0, 1.0, 5.0]);
     testing.assertEqual(occurrences($svg, "<circle"), 4);
 }
 
 func testBarOneRectPerBarPlusFrame() {
     # frameCommon draws 2 rects (background + border); each bar adds one.
-    def svg as string init bar(["a", "b", "c"], [3.0, 7.0, 5.0], defaults());
+    def svg as string init bar(["a", "b", "c"], [3.0, 7.0, 5.0]);
     testing.assertEqual(occurrences($svg, "<rect"), 5);
     testing.assertTrue(strings.contains($svg, ">a</text>"));
 }
 
 func testHistogramBarCountMatchesBins() {
     def data as list of float init [1.0, 1.0, 2.0, 2.0, 2.0, 3.0, 9.0, 9.0];
-    def svg as string init histogram($data, 4, defaults());
+    def svg as string init histogram($data, 4);
     # 2 frame rects + 4 bin bars
     testing.assertEqual(occurrences($svg, "<rect"), 6);
 }
@@ -98,7 +145,7 @@ func testHistogramBarCountMatchesBins() {
 func testLineRejectsMismatchedLengths() {
     def threw as bool init false;
     try {
-        line([1.0], [1.0, 2.0], defaults());
+        line([1.0], [1.0, 2.0]);
     } catch (e) {
         $threw = true;
     }
@@ -108,7 +155,7 @@ func testLineRejectsMismatchedLengths() {
 func testHistogramRejectsZeroBins() {
     def threw as bool init false;
     try {
-        histogram([1.0, 2.0], 0, defaults());
+        histogram([1.0, 2.0], 0);
     } catch (e) {
         $threw = true;
     }
@@ -120,7 +167,7 @@ func testHistogramRejectsZeroBins() {
 func testChartMultiSeriesTwoLinesAndLegend() {
     def a as Series init series("actual", [1.0, 2.0, 3.0], [1.0, 4.0, 9.0]);
     def b as Series init series("model", [1.0, 2.0, 3.0], [2.0, 3.0, 8.0]);
-    def svg as string init chart([$a, $b], defaults());
+    def svg as string init chart([$a, $b]);
     testing.assertEqual(occurrences($svg, "<polyline"), 2);
     testing.assertTrue(strings.contains($svg, ">actual</text>"));
     testing.assertTrue(strings.contains($svg, ">model</text>"));
@@ -130,7 +177,7 @@ func testChartMultiSeriesTwoLinesAndLegend() {
 func testSeriesMarkBoth() {
     def s as Series init series("s", [1.0, 2.0, 3.0], [1.0, 2.0, 3.0]);
     $s.mark = "both";
-    def svg as string init chart([$s], defaults());
+    def svg as string init chart([$s]);
     testing.assertEqual(occurrences($svg, "<polyline"), 1);
     testing.assertEqual(occurrences($svg, "<circle"), 3);
 }
@@ -146,7 +193,7 @@ func testPaletteDistinctAndWraps() {
 }
 
 func testSingleUnnamedSeriesNoLegend() {
-    def svg as string init line([1.0, 2.0], [1.0, 2.0], defaults());
+    def svg as string init line([1.0, 2.0], [1.0, 2.0]);
     testing.assertFalse(strings.contains($svg, 'fill-opacity="0.85"'));
 }
 
@@ -172,7 +219,7 @@ func testLogAxisRejectsNonPositive() {
 }
 
 func testYLogChartRenders() {
-    def o as Options init defaults();
+    def o as Options;
     $o.yLog = true;
     def svg as string init line([1.0, 2.0, 3.0], [10.0, 100.0, 1000.0], $o);
     testing.assertTrue(strings.contains($svg, "<polyline"));
@@ -190,7 +237,7 @@ func testDateAxisLabels() {
 }
 
 func testXDateChartUsesDateLabels() {
-    def o as Options init defaults();
+    def o as Options;
     $o.xDate = true;
     $o.dateFormat = "%Y-%m-%d";
     def svg as string init line([1718452800.0, 1718539200.0, 1718625600.0], [1.0, 2.0, 3.0], $o);
@@ -200,7 +247,7 @@ func testXDateChartUsesDateLabels() {
 # --- fonts + grid ---
 
 func testFontOptionsApplied() {
-    def o as Options init defaults();
+    def o as Options;
     $o.fontFamily = "Georgia, serif";
     $o.fontSize = 14;
     def svg as string init line([1.0, 2.0], [1.0, 2.0], $o);
@@ -209,9 +256,9 @@ func testFontOptionsApplied() {
 }
 
 func testGridToggleOff() {
-    def o as Options init defaults();
+    def o as Options;
     $o.grid = false;
-    def withGrid as string init line([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], defaults());
+    def withGrid as string init line([1.0, 2.0, 3.0], [1.0, 2.0, 3.0]);
     def noGrid as string init line([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], $o);
     testing.assertTrue(occurrences($withGrid, "#eeeeee") > occurrences($noGrid, "#eeeeee"));
 }
@@ -221,7 +268,7 @@ func testGridToggleOff() {
 func testGroupedBarsRectCount() {
     def a as Series init series("a", [], [3.0, 5.0]);
     def b as Series init series("b", [], [4.0, 2.0]);
-    def o as Options init defaults();
+    def o as Options;
     $o.legend = false;
     def svg as string init bars(["c1", "c2"], [$a, $b], $o);
     # 2 frame rects + 2 categories x 2 series = 6
@@ -232,7 +279,7 @@ func testGroupedBarsRectCount() {
 func testStackedBarsRenders() {
     def a as Series init series("a", [], [3.0, 5.0]);
     def b as Series init series("b", [], [4.0, 2.0]);
-    def o as Options init defaults();
+    def o as Options;
     $o.legend = false;
     $o.barMode = "stacked";
     def svg as string init bars(["c1", "c2"], [$a, $b], $o);
@@ -243,7 +290,7 @@ func testStackedBarsRenders() {
 func testBarsLegendFromNames() {
     def a as Series init series("north", [], [3.0]);
     def b as Series init series("south", [], [4.0]);
-    def svg as string init bars(["q1"], [$a, $b], defaults());
+    def svg as string init bars(["q1"], [$a, $b]);
     testing.assertTrue(strings.contains($svg, ">north</text>"));
     testing.assertTrue(strings.contains($svg, ">south</text>"));
 }
@@ -253,7 +300,7 @@ func testBarsRejectsRaggedSeries() {
     def b as Series init series("b", [], [3.0]);
     def threw as bool init false;
     try {
-        bars(["x", "y"], [$a, $b], defaults());
+        bars(["x", "y"], [$a, $b]);
     } catch (e) {
         $threw = true;
     }
@@ -263,7 +310,7 @@ func testBarsRejectsRaggedSeries() {
 # --- reference lines ---
 
 func testHorizontalRefLine() {
-    def o as Options init defaults();
+    def o as Options;
     $o.refLines = [hline(5.0, "target")];
     def svg as string init line([1.0, 2.0, 3.0], [1.0, 4.0, 9.0], $o);
     testing.assertTrue(strings.contains($svg, 'stroke="#cc0000"'));
@@ -284,7 +331,7 @@ func testRefLineConstructors() {
 func testAreaFillPolygon() {
     def s as Series init series("s", [1.0, 2.0, 3.0], [1.0, 3.0, 2.0]);
     $s.mark = "area";
-    def svg as string init chart([$s], defaults());
+    def svg as string init chart([$s]);
     testing.assertEqual(occurrences($svg, "<polygon"), 1);
     testing.assertEqual(occurrences($svg, "<polyline"), 1);
 }
@@ -292,14 +339,14 @@ func testAreaFillPolygon() {
 func testDashedLine() {
     def s as Series init series("s", [1.0, 2.0, 3.0], [1.0, 2.0, 3.0]);
     $s.dash = true;
-    def svg as string init chart([$s], defaults());
+    def svg as string init chart([$s]);
     testing.assertTrue(strings.contains($svg, 'stroke-dasharray="6,4"'));
 }
 
 # --- configurable margins ---
 
 func testConfigurableMargins() {
-    def o as Options init defaults();
+    def o as Options;
     $o.marginLeft = 100;
     def svg as string init line([1.0, 2.0], [1.0, 2.0], $o);
     # the plot border rect sits at the left margin
@@ -310,7 +357,7 @@ func testConfigurableMargins() {
 
 func testSaveWritesFile() {
     def p as string init path.join(os.tempDir(), "jennifer-plot-test.svg");
-    def svg as string init line([1.0, 2.0], [1.0, 2.0], defaults());
+    def svg as string init line([1.0, 2.0], [1.0, 2.0]);
     def ret as string init save($svg, $p);
     testing.assertEqual($ret, $p);
     testing.assertTrue(fs.exists($p));
@@ -322,7 +369,7 @@ func testSaveWritesFile() {
 
 func testNegativeBarsDiverge() {
     def s as Series init series("x", [], [5.0, -3.0, 2.0]);
-    def o as Options init defaults();
+    def o as Options;
     $o.legend = false;
     def svg as string init bars(["a", "b", "c"], [$s], $o);
     # no invalid negative-height rects, and the y-axis includes a negative tick
@@ -333,7 +380,7 @@ func testNegativeBarsDiverge() {
 func testStackedNegativeBarsRender() {
     def a as Series init series("a", [], [4.0, -2.0]);
     def b as Series init series("b", [], [-1.0, 3.0]);
-    def o as Options init defaults();
+    def o as Options;
     $o.barMode = "stacked";
     def svg as string init bars(["p", "q"], [$a, $b], $o);
     testing.assertTrue(strings.startsWith($svg, "<svg xmlns="));
@@ -345,7 +392,7 @@ func testStackedNegativeBarsRender() {
 func testLegendPosTopLeft() {
     def a as Series init series("a", [1.0, 2.0], [1.0, 2.0]);
     def b as Series init series("b", [1.0, 2.0], [2.0, 3.0]);
-    def o as Options init defaults();
+    def o as Options;
     $o.legendPos = "top-left";
     def svg as string init chart([$a, $b], $o);
     # legend box at the left margin: x0(55)+6 = 61, y0(38)+8 = 46
@@ -367,7 +414,7 @@ func testErrorBarsExtendDomain() {
     # y+err reaches 22, so the axis tops out above 20 (a ">25" tick appears).
     def s as Series init points("m", [1.0, 2.0, 3.0], [10.0, 20.0, 15.0]);
     $s.yErr = [1.0, 2.0, 1.5];
-    def svg as string init chart([$s], defaults());
+    def svg as string init chart([$s]);
     testing.assertTrue(strings.contains($svg, ">25</text>"));
 }
 
@@ -375,12 +422,12 @@ func testErrorBarsExtendDomain() {
 
 func testHoverTitlesOn() {
     def s as Series init points("m", [1.0, 2.0], [3.0, 4.0]);
-    testing.assertTrue(strings.contains(chart([$s], defaults()), "<title>"));
+    testing.assertTrue(strings.contains(chart([$s]), "<title>"));
 }
 
 func testHoverTitlesOff() {
     def s as Series init points("m", [1.0, 2.0], [3.0, 4.0]);
-    def o as Options init defaults();
+    def o as Options;
     $o.hover = false;
     testing.assertFalse(strings.contains(chart([$s], $o), "<title>"));
 }
@@ -389,7 +436,7 @@ func testHoverTitlesOff() {
 
 func testBarDataLabels() {
     def s as Series init series("x", [], [7.0, 3.0]);
-    def o as Options init defaults();
+    def o as Options;
     $o.barLabels = true;
     $o.legend = false;
     def svg as string init bars(["a", "b"], [$s], $o);
@@ -403,7 +450,7 @@ func testBarDataLabels() {
 func testMarkerSquare() {
     def s as Series init points("m", [1.0, 2.0, 3.0], [1.0, 2.0, 3.0]);
     $s.shape = "square";
-    def svg as string init chart([$s], defaults());
+    def svg as string init chart([$s]);
     testing.assertEqual(occurrences($svg, "<circle"), 0);
     testing.assertTrue(occurrences($svg, "<rect") >= 3);
 }
@@ -411,7 +458,7 @@ func testMarkerSquare() {
 func testMarkerTriangle() {
     def s as Series init points("m", [1.0, 2.0], [1.0, 2.0]);
     $s.shape = "triangle";
-    def svg as string init chart([$s], defaults());
+    def svg as string init chart([$s]);
     testing.assertEqual(occurrences($svg, "<polygon"), 2);
     testing.assertEqual(occurrences($svg, "<circle"), 0);
 }
@@ -423,7 +470,7 @@ func testDF001AttrEscHelper() {
 }
 
 func testDF001InjectionNeutralized() {
-    def o as Options init defaults();
+    def o as Options;
     $o.color = 'red"><script>x()</script><a b="';
     $o.background = 'w"><script>y()</script><a b="';
     $o.fontFamily = 's"><script>z()</script><a b="';
@@ -438,21 +485,21 @@ func testDF002NumScientificFallback() {
 }
 
 func testDF002ExtremeMagnitudeRenders() {
-    def svg as string init line([1.0, 2.0, 3.0], [1e19, 2e19, 3e19], defaults());
+    def svg as string init line([1.0, 2.0, 3.0], [1e19, 2e19, 3e19]);
     testing.assertTrue(strings.startsWith($svg, "<svg xmlns="));
     testing.assertTrue(strings.contains($svg, "e+"));
 }
 
 func testDF002ConstantHugeRenders() {
     # A ULP-collapsed range must not feed log10(0).
-    def svg as string init line([1.0, 2.0, 3.0], [1e19, 1e19, 1e19], defaults());
+    def svg as string init line([1.0, 2.0, 3.0], [1e19, 1e19, 1e19]);
     testing.assertTrue(strings.startsWith($svg, "<svg xmlns="));
 }
 
 func testDF003HistogramBinsCapped() {
     def threw as bool init false;
     try {
-        histogram([1.0, 2.0], 999999, defaults());
+        histogram([1.0, 2.0], 999999);
     } catch (e) {
         $threw = true;
     }
@@ -468,7 +515,7 @@ func testDF004TooltipNameCapped() {
     # Legend off, so the only place the long name could appear is the per-mark
     # tooltips - which are capped. (The legend shows a name once, not per mark,
     # so it is not the quadratic amplifier this test targets.)
-    def o as Options init defaults();
+    def o as Options;
     $o.legend = false;
     def s as Series init points(strings.replicate("A", 5000), [1.0, 2.0], [1.0, 2.0]);
     def svg as string init chart([$s], $o);
@@ -480,7 +527,7 @@ func testDF005EmptyFirstSeriesFriendly() {
     def threw as bool init false;
     def msg as string init "";
     try {
-        chart([series("a", [], [])], defaults());
+        chart([series("a", [], [])]);
     } catch (e) {
         $threw = true;
         $msg = $e.message;
@@ -490,7 +537,7 @@ func testDF005EmptyFirstSeriesFriendly() {
 }
 
 func testDF006RefLineLogSkipped() {
-    def o as Options init defaults();
+    def o as Options;
     $o.yLog = true;
     $o.refLines = [hline(0.0, "z")];
     def svg as string init line([1.0, 2.0], [10.0, 100.0], $o);
@@ -521,20 +568,20 @@ func sample() {
 func testUnknownMarkAndShapeThrow() {
     def s as Series init sample();
     $s.mark = "lines";
-    def r as string init throwsPlot("chart", [$s], defaults());
+    def r as string init throwsPlot("chart", [$s], base());
     testing.assertTrue(strings.startsWith($r, "plot|"));
     testing.assertTrue(strings.contains($r, "unknown mark"));
     $s = sample();
     $s.shape = "hexagon";
-    $r = throwsPlot("chart", [$s], defaults());
+    $r = throwsPlot("chart", [$s], base());
     testing.assertTrue(strings.contains($r, "unknown shape"));
 }
 
 func testUnknownLegendPosAndBarModeThrow() {
-    def o as Options init defaults();
+    def o as Options;
     $o.legendPos = "middle";
     testing.assertTrue(strings.contains(throwsPlot("chart", [sample()], $o), "unknown legendPos"));
-    $o = defaults();
+    $o = base();
     $o.barMode = "weird";
     def r as string init throwsPlot("bars", [sample()], $o);
     testing.assertTrue(strings.startsWith($r, "plot|"));
@@ -542,22 +589,22 @@ func testUnknownLegendPosAndBarModeThrow() {
 }
 
 func testBadGeometryThrows() {
-    def o as Options init defaults();
+    def o as Options;
     $o.width = -100;
     testing.assertTrue(strings.startsWith(throwsPlot("chart", [sample()], $o), "plot|"));
-    $o = defaults();
+    $o = base();
     $o.height = 0;
     testing.assertTrue(strings.startsWith(throwsPlot("histogram", [], $o), "plot|"));
-    $o = defaults();
+    $o = base();
     $o.marginLeft = 1000;
     testing.assertTrue(strings.contains(throwsPlot("chart", [sample()], $o), "no plot area"));
-    $o = defaults();
+    $o = base();
     $o.marginTop = -5;
     testing.assertTrue(strings.contains(throwsPlot("bars", [sample()], $o), "negative"));
-    $o = defaults();
+    $o = base();
     $o.fontSize = -3;
     testing.assertTrue(strings.contains(throwsPlot("chart", [sample()], $o), "fontSize"));
-    $o = defaults();
+    $o = base();
     $o.legendPos = "bottom-left";
     $o.barMode = "stacked";
     testing.assertEqual(throwsPlot("bars", [sample()], $o), "");
@@ -591,7 +638,7 @@ func barMillis(n as int) {
         $ys[] = 1.0;
     }
     def t0 as int init time.unixMilliseconds(time.now());
-    def svg as string init bar($labels, $ys, defaults());
+    def svg as string init bar($labels, $ys);
     def ms as int init time.unixMilliseconds(time.now()) - $t0;
     testing.assertEqual(occurrences($svg, "<rect "), $n + 2);
     return $ms;
@@ -601,17 +648,17 @@ func barMillis(n as int) {
 # title, label or attribute holding one is refused instead of producing an SVG no
 # XML parser accepts.
 func controlInTitle() {
-    def o as Options init defaults();
+    def o as Options;
     $o.title = "a\u0001b";
     line([1.0, 2.0], [1.0, 2.0], $o);
 }
 func controlInColour() {
-    def o as Options init defaults();
+    def o as Options;
     $o.color = "red\u001b";
     line([1.0, 2.0], [1.0, 2.0], $o);
 }
 func controlInBarLabel() {
-    bar(["ok", "x\u0000"], [1.0, 2.0], defaults());
+    bar(["ok", "x\u0000"], [1.0, 2.0]);
 }
 func testControlCharactersRefused() {
     testing.assertThrows("controlInTitle", "plot");
@@ -629,7 +676,21 @@ func testHistogramNarrowBinsHaveNoNegativeWidth() {
     for (def i in 0..2000) {
         $data[] = convert.toFloat($i);
     }
-    def svg as string init histogram($data, 1000, defaults());
+    def svg as string init histogram($data, 1000);
     testing.assertFalse(strings.contains($svg, 'width="-'));
     testing.assertTrue(strings.contains($svg, 'width="0"'));
+}
+
+# The options argument is optional: every chart call without it equals the
+# call with a zero Options (`plot.Options{}` to a caller).
+func testOptionsArgumentOptional() {
+    def o as Options;
+    def xs as list of float init [1.0, 2.0, 3.0];
+    def ys as list of float init [2.0, 1.0, 4.0];
+    testing.assertEqual(chart([sample()]), chart([sample()], $o));
+    testing.assertEqual(line($xs, $ys), line($xs, $ys, $o));
+    testing.assertEqual(scatter($xs, $ys), scatter($xs, $ys, $o));
+    testing.assertEqual(bars(["a", "b", "c"], [sample()]), bars(["a", "b", "c"], [sample()], $o));
+    testing.assertEqual(bar(["a", "b", "c"], $ys), bar(["a", "b", "c"], $ys, $o));
+    testing.assertEqual(histogram($ys, 2), histogram($ys, 2, $o));
 }

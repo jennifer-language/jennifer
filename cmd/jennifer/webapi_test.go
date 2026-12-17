@@ -316,7 +316,7 @@ task.wait($server);`, mods["web"], mods["webapi"], mods["http"], mods["validate"
 
 	wire := "$app = webapi.install($api, $app, apiGuard);"
 	if wiring == "attach" {
-		wire = "$app = webapi.attach($api, $app);\n$api = webapi.authenticator($api, denyAll);"
+		wire = "$app = webapi.attach($app, $api);\n$api = webapi.authenticator($api, denyAll);"
 	}
 	prog = strings.Replace(prog, "WIRING", wire, 1)
 	progPath := filepath.Join(dir, "apiapp.j")

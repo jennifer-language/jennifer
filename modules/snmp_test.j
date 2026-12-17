@@ -742,21 +742,21 @@ func negativeTimeout() {
     client(
         "127.0.0.1",
         "public",
-        Options{port: 0, version1: false, timeoutMs: -1, attempts: 0, maxWalkRows: 0});
+        Options{port: 161, version1: false, timeoutMs: -1, attempts: 0, maxWalkRows: 0});
 }
 
 func negativeAttempts() {
     client(
         "127.0.0.1",
         "public",
-        Options{port: 0, version1: false, timeoutMs: 0, attempts: -1, maxWalkRows: 0});
+        Options{port: 161, version1: false, timeoutMs: 0, attempts: -1, maxWalkRows: 0});
 }
 
 func negativeMaxWalkRows() {
     client(
         "127.0.0.1",
         "public",
-        Options{port: 0, version1: false, timeoutMs: 0, attempts: 0, maxWalkRows: -1});
+        Options{port: 161, version1: false, timeoutMs: 0, attempts: 0, maxWalkRows: -1});
 }
 
 func agentBadVersion() {
@@ -782,8 +782,8 @@ func portOf(sock as net.UDPSocket) {
 }
 
 # client and the deprecated clientWith take the same host; Options.port sets
-# the port (0 = 161), and an IPv6 literal is bracketed before it. Options made
-# without fields is the omitted argument.
+# the port (default 161), and an IPv6 literal is bracketed before it. Options
+# made without fields is the omitted argument.
 func testClientWithTakesAHostAndOptionsPort() {
     def o as Options;
     testing.assertEqual(client("192.0.2.10", "public", $o), client("192.0.2.10", "public"));
@@ -796,7 +796,7 @@ func testClientWithTakesAHostAndOptionsPort() {
     testing.assertEqual(client("fe80::1", "public", $o).address, "[fe80::1]:1161");
 }
 
-# A host that carries a port, an empty host and a port outside 0-65535 are
+# A host that carries a port, an empty host and a port outside 1-65535 are
 # refused: the port goes in Options.port.
 func testHostWithPortIsRefused() {
     def o as Options;
@@ -809,7 +809,8 @@ func testHostWithPortIsRefused() {
             testing.assertContains($e.message, "Options.port");
         }
     }
-    for (def p in [-1, 65536]) {
+    testing.assertEqual($o.port, 161);
+    for (def p in [-1, 0, 65536]) {
         $o.port = $p;
         try {
             client("127.0.0.1", "public", $o);

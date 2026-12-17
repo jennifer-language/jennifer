@@ -14,7 +14,7 @@
  *
  * It is a value-semantic builder finished once, before the server runs:
  * `webapi.new()` -> add mounts, an authenticator, routes with a `Spec` ->
- * `webapi.attach($api, $app)`. Routes and the authenticator / limiter are
+ * `webapi.attach($app, $api)`. Routes and the authenticator / limiter are
  * `func` values.
  *
  * The `Spec`-evaluation core (`webapi.evaluate`) is a pure function of
@@ -30,7 +30,7 @@
  * def api as webapi.Api init webapi.new();
  * $api = webapi.mount($api, 1, "/v1");
  * $api = webapi.get($api, "/deck", getDeck, webapi.public());
- * $app = webapi.attach($api, $app);
+ * $app = webapi.attach($app, $api);
  * web.run($app, "127.0.0.1:8080");
  */
 use strings;
@@ -542,11 +542,11 @@ export func feature(a as Api, feature as string) as Api {
  * the route's handler (see `guard`), so it runs after every `web.before`
  * middleware, whether registered before or after `attach`. The handler holds
  * the `Api` as it is when `attach` runs: change the `Api` first.
- * @param a {Api} the built API
  * @param app {web.App} the web router to register onto
+ * @param a {Api} the built API
  * @return {web.App} a new App with the routes attached
  */
-export func attach(a as Api, app as web.App) as web.App {
+export func attach(app as web.App, a as Api) as web.App {
     def handler as func init func(ctx as web.Context) as bool {
         return check($a, $ctx, true);
     };
@@ -560,7 +560,7 @@ export func attach(a as Api, app as web.App) as web.App {
  * @param app {web.App} the web router to register onto
  * @param guard {func} the entry program's guard function
  * @return {web.App} a new App with the routes and guard installed
- * @deprecated use `webapi.attach($api, $app)`, which needs no guard function;
+ * @deprecated use `webapi.attach($app, $api)`, which needs no guard function;
  *     removed in 0.32.0
  */
 export func install(a as Api, app as web.App, guard as func) as web.App {

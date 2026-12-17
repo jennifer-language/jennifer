@@ -45,15 +45,16 @@ import "./transport.j" as transport;
 /**
  * Connection settings for an SMTP session.
  * @field host {string} the mail server hostname (IDNA-encoded when non-ASCII)
- * @field port {int} the server port (e.g. 25, 465, 587)
+ * @field port {int} the server port, 1-65535 (e.g. 25, 465, 587); no default
  * @field security {transport.Security} `transport.Security.None` (plaintext), `.Tls` (implicit TLS
  *   on connect), or `.Starttls` (upgrade after EHLO)
- * @field clientName {string} the EHLO identity (defaults to "localhost" when empty)
+ * @field clientName {string} the EHLO identity (default "localhost"; "" is refused)
  * @field user {string} the SASL username (empty means no auth)
  * @field pass {string} the SASL password, or the OAuth2 access token for xoauth2
- * @field auth {string} the SASL mechanism: "" (default - no auth when `user` is empty, else PLAIN),
- *   "auto" (negotiate the strongest mechanism the server's EHLO advertises, falling back to PLAIN),
- *   "plain", "login", "xoauth2", "cram" (CRAM-MD5), "scram-sha-1", or "scram-sha-256"
+ * @field auth {string} the SASL mechanism: "plain" (the default), "auto" (negotiate the strongest
+ *   mechanism the server's EHLO advertises, falling back to PLAIN), "login", "xoauth2", "cram"
+ *   (CRAM-MD5), "scram-sha-1" or "scram-sha-256"; with "plain" or "auto" an empty `user` means
+ *   no authentication, any other mechanism runs as given; "" is refused
  * @field allowInsecureAuth {bool} force SASL auth over an unencrypted ("none") connection (default
  *   false - credentials are refused over plaintext)
  */
@@ -61,10 +62,10 @@ export def struct Options {
     host as string,
     port as int,
     security as transport.Security,
-    clientName as string,
+    clientName as string init "localhost",
     user as string,
     pass as string,
-    auth as string,
+    auth as string init "plain",
     allowInsecureAuth as bool
 };
 
@@ -449,8 +450,8 @@ func command(conn as net.Conn, line as string) {
 }
 
 func clientName(opts as Options) {
-    if (len($opts.clientName) == 0) {
-        return "localhost";
+    if ($opts.clientName == "") {
+        throw localError("smtp: clientName is empty");
     }
     rejectControl($opts.clientName, "EHLO client name");
     return $opts.clientName;
@@ -509,20 +510,15 @@ func ehloAdvertises(text as string, cap as string) {
     return false;
 }
 
-# authenticate runs SASL per opts.auth: "" is PLAIN (when a user is set),
-# "auto" picks the strongest mechanism the server's EHLO advertised (caps, else
-# PLAIN), and an explicit token forces that mechanism.
+# authenticate runs SASL per opts.auth: "plain" and "auto" skip it when no user
+# is set, "auto" picks the strongest mechanism the server's EHLO advertised
+# (caps, else PLAIN), and any other token forces that mechanism.
 func authenticate(conn as net.Conn, opts as Options, caps as string) {
     def mech as string init $opts.auth;
-    if ($mech == "") {
-        if (len($opts.user) == 0) {
-            return;
-        }
-        $mech = "plain";
-    } elseif ($mech == "auto") {
-        if (len($opts.user) == 0) {
-            return;
-        }
+    if (($mech == "plain" or $mech == "auto") and $opts.user == "") {
+        return;
+    }
+    if ($mech == "auto") {
         $mech = sasl.negotiate(ehloMechs($caps));
         if ($mech == "") {
             $mech = "plain";
@@ -612,7 +608,28 @@ func scramAuth(conn as net.Conn, opts as Options, mech as string) {
         "its signature was not verified, session refused");
 }
 
+# checkPort refuses a port outside 1-65535 before any connection is made.
+func checkPort(port as int) {
+    if ($port < 1 or $port > 65535) {
+        throw localError("smtp: port must be 1-65535, got {$port}");
+    }
+}
+
+# checkAuth refuses an Options.auth that names no known mechanism before any
+# connection is made.
+func checkAuth(auth as string) {
+    match ($auth) {
+        when "plain", "auto", "login", "xoauth2", "cram", "scram-sha-1", "scram-sha-256" { return; }
+        else {
+            throw localError("smtp: auth must be \"plain\", \"auto\", \"login\", \"xoauth2\", " +
+                "\"cram\", \"scram-sha-1\" or \"scram-sha-256\", got \"{$auth}\"");
+        }
+    }
+}
+
 func dial(opts as Options) {
+    checkPort($opts.port);
+    checkAuth($opts.auth);
     def host as string init idna.toAscii($opts.host);
     def addr as string init "{$host}:{$opts.port}";
     if ($opts.security == transport.Security.Tls) {
@@ -647,8 +664,10 @@ export def struct Session {
  * queue of N messages pays this TLS + auth handshake once instead of N times.
  * @param opts {Options} the connection and auth settings
  * @return {Session} an authenticated, ready session
- * @throws {SmtpError} kind "smtp" if the connection, greeting, STARTTLS, or auth fails (including a
- *   SCRAM 235 that skips the server-final, whose signature was then never verified)
+ * @throws {SmtpError} kind "smtp" if `opts.port` is outside 1-65535 or `opts.auth` names no known
+ *   mechanism (both before connecting), or the
+ *   connection, greeting, STARTTLS, or auth fails (including a SCRAM 235 that skips the
+ *   server-final, whose signature was then never verified)
  * @throws {Error} kind "closed" when the server closes the connection before a complete reply
  */
 export func open(opts as Options) as Session {
@@ -768,7 +787,8 @@ export func close(session as Session) as null {
  * @param recipients {list of string} the envelope recipient addresses
  * @param message {string} the full RFC 5322 message body
  * @throws {SmtpError} kind "smtp" when the server rejects a command, an address is not a
- *   valid ASCII RFC 5321 address or `recipients` is empty
+ *   valid ASCII RFC 5321 address, `recipients` is empty, `opts.port` is outside 1-65535 or
+ *   `opts.auth` names no known mechanism
  * @throws {Error} kind "closed" when the server closes the connection before a complete reply;
  *   kind "timeout" when the server sends no reply, or stops reading the message, for 30 s
  */

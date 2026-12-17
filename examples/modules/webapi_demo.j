@@ -89,7 +89,7 @@ $api = webapi.post(
 $api = webapi.feature($api, "publish-deck");
 
 def app as web.App init web.new();
-$app = webapi.attach($api, $app);
+$app = webapi.attach($app, $api);
 
 # The discovery document is derived from the route table, so it never drifts.
 io.printf("discovery: %s\n", json.encode(webapi.discovery($api, "jennifer-registry", "1.0")));

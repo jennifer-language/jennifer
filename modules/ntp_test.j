@@ -114,29 +114,29 @@ func testReplyChecks() {
     checkReply(reply($req, 0, 15), "x");
 }
 
-# serverAddress brackets an IPv6 literal before it adds the port (0 = 123).
+# serverAddress brackets an IPv6 literal before it adds the port.
 func testServerAddressBracketsIpv6() {
-    testing.assertEqual(serverAddress("::1", 0), "[::1]:123");
-    testing.assertEqual(serverAddress("[::1]", 0), "[::1]:123");
-    testing.assertEqual(serverAddress("pool.ntp.org", 0), "pool.ntp.org:123");
-    testing.assertEqual(serverAddress("127.0.0.1", 0), "127.0.0.1:123");
+    testing.assertEqual(serverAddress("::1", 123), "[::1]:123");
+    testing.assertEqual(serverAddress("[::1]", 123), "[::1]:123");
+    testing.assertEqual(serverAddress("pool.ntp.org", 123), "pool.ntp.org:123");
+    testing.assertEqual(serverAddress("127.0.0.1", 123), "127.0.0.1:123");
     testing.assertEqual(serverAddress("::1", 1123), "[::1]:1123");
     testing.assertEqual(serverAddress("127.0.0.1", 65535), "127.0.0.1:65535");
 }
 
-# A host that carries a port, an empty host and a port outside 0-65535 are
+# A host that carries a port, an empty host and a port outside 1-65535 are
 # refused before any packet is sent: the port goes in Options.port.
 func testHostWithPortIsRefused() {
     for (def h in ["127.0.0.1:123", "[::1]:123", "[127.0.0.1]", "", "[]", "a]b"]) {
         try {
-            query($h, Options{port: 0, timeoutMs: 50});
+            query($h, Options{port: 123, timeoutMs: 50});
             throw Error{kind: "missed", message: "host " + $h};
         } catch (e) {
             testing.assertEqual($e.kind, "ntp");
             testing.assertContains($e.message, "Options.port");
         }
     }
-    for (def p in [-1, 65536]) {
+    for (def p in [-1, 0, 65536]) {
         try {
             query("127.0.0.1", Options{port: $p, timeoutMs: 50});
             throw Error{kind: "missed", message: "port {$p}"};
@@ -145,6 +145,20 @@ func testHostWithPortIsRefused() {
             testing.assertContains($e.message, "Options.port");
         }
     }
+}
+
+func queryPortZero() {
+    def o as Options;
+    $o.port = 0;
+    $o.timeoutMs = 50;
+    query("127.0.0.1", $o);
+}
+
+# Options declares port 123; an explicit 0 is refused.
+func testOptionsDefaultPort() {
+    def o as Options;
+    testing.assertEqual($o.port, 123);
+    testing.assertThrows("queryPortZero", "ntp");
 }
 
 # portOf is the port a socket bound to 127.0.0.1:0 got.
@@ -266,7 +280,7 @@ func testNoReplyIsTimeout() {
 # A negative timeout throws "ntp" before any packet is sent.
 func testNegativeTimeoutThrows() {
     try {
-        query("127.0.0.1", Options{port: 0, timeoutMs: -1});
+        query("127.0.0.1", Options{port: 123, timeoutMs: -1});
         throw Error{kind: "missed", message: "a negative timeout"};
     } catch (e) {
         testing.assertEqual($e.kind, "ntp");

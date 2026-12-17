@@ -47,6 +47,7 @@ use binary;
 use time;
 use channel;
 use math;
+use lists;
 import "./sasl.j" as sasl;
 import "./idna.j" as idna;
 import "./mime.j" as mime;
@@ -55,14 +56,14 @@ import "./transport.j" as transport;
 /**
  * The parameters for opening an IMAP session.
  * @field host {string} the server hostname
- * @field port {int} the server port (e.g. 993 for implicit TLS)
+ * @field port {int} the server port, 1-65535 (e.g. 993 for implicit TLS); no default
  * @field security {transport.Security} the transport: `transport.Security.None` (plaintext) /
  *   `.Tls` (implicit) / `.Starttls`
  * @field user {string} the login username
  * @field pass {string} the login password, or the OAuth2 access token when auth is "xoauth2"
- * @field auth {string} the auth mechanism: "" (default - LOGIN), "auto" (probe CAPABILITY and pick
- *   the strongest mechanism, falling back to LOGIN), "xoauth2", "cram" (CRAM-MD5), "scram-sha-1",
- *   or "scram-sha-256"
+ * @field auth {string} the auth mechanism: "login" (the default), "auto" (probe CAPABILITY and
+ *   pick the strongest mechanism, falling back to LOGIN), "xoauth2", "cram" (CRAM-MD5),
+ *   "scram-sha-1", or "scram-sha-256"; any other value (also "") is refused
  * @field allowInsecureAuth {bool} send LOGIN / XOAUTH2 credentials over an unencrypted
  *   (`transport.Security.None`) connection (default false - they are refused; CRAM-MD5 and SCRAM
  *   need no opt-in)
@@ -73,7 +74,7 @@ export def struct Options {
     security as transport.Security,
     user as string,
     pass as string,
-    auth as string,
+    auth as string init "login",
     allowInsecureAuth as bool
 };
 
@@ -919,12 +920,18 @@ func dial(opts as Options) {
  * XOAUTH2) are refused unless `allowInsecureAuth` is set.
  * @param opts {Options} the connection and auth parameters
  * @return {Session} the open session
- * @throws {ImapError} on a bad greeting, a "NO" / "BAD" login completion, LOGIN / XOAUTH2 over an
- *   unencrypted connection without `allowInsecureAuth`, bytes the server sent after its STARTTLS
- *   reply, or a SCRAM tagged OK that skips the server-final (its signature was then never
- *   verified; kind "imap")
+ * @throws {ImapError} on an unknown `auth`, a `port` outside 1-65535 (both before connecting), a
+ *   bad greeting, a "NO" / "BAD" login completion, LOGIN / XOAUTH2 over an unencrypted connection
+ *   without `allowInsecureAuth`, bytes the server sent after its STARTTLS reply, or a SCRAM tagged
+ *   OK that skips the server-final (its signature was then never verified; kind "imap")
  */
 export func connect(opts as Options) as Session {
+    if (not lists.contains(AUTH_MECHS, $opts.auth)) {
+        throw imapError("imap: unknown auth mechanism \"" + $opts.auth + "\"");
+    }
+    if ($opts.port < 1 or $opts.port > 65535) {
+        throw imapError("imap: port must be 1-65535, got {$opts.port}");
+    }
     def conn as net.Conn init dial($opts);
     # A greeting / STARTTLS / auth failure must not leak the socket; on success
     # the caller owns the open connection. (The handle id survives net.startTLS.)
@@ -1009,8 +1016,8 @@ func requirePlus(line as string, ctx as string) {
 }
 
 # imapCapaMechs asks CAPABILITY and returns the mechanism names from its
-# "AUTH=<mech>" capability tokens (or an empty list), so auth "" can pick the
-# strongest.
+# "AUTH=<mech>" capability tokens (or an empty list), so auth "auto" can pick
+# the strongest.
 func imapCapaMechs(session as Session) {
     def resp as string init command($session, "CAPABILITY");
     def out as list of string init [];
@@ -1023,15 +1030,28 @@ func imapCapaMechs(session as Session) {
     return $out;
 }
 
-# authenticate runs the IMAP auth. "" is LOGIN; "auto" probes CAPABILITY and
-# picks the strongest mechanism (falling back to LOGIN); an explicit opts.auth
-# forces that mechanism. LOGIN and XOAUTH2 send the secret itself, so over a
+# The `Options.auth` values.
+def const AUTH_MECHS as list of string init [
+    "login",
+    "auto",
+    "xoauth2",
+    "cram",
+    "scram-sha-1",
+    "scram-sha-256"
+];
+
+# authenticate runs the IMAP auth. "auto" probes CAPABILITY and picks the
+# strongest mechanism (falling back to LOGIN); any other opts.auth forces that
+# mechanism. LOGIN and XOAUTH2 send the secret itself, so over a
 # plaintext connection they are refused unless allowInsecureAuth (CRAM-MD5 and
 # SCRAM never send the password).
 func authenticate(session as Session, opts as Options) {
     def mech as string init $opts.auth;
     if ($mech == "auto") {
         $mech = sasl.negotiate(imapCapaMechs($session));
+        if ($mech == "") {
+            $mech = "login";
+        }
     }
     def cleartext as bool init not ($mech == "cram" or $mech == "scram-sha-1" or
         $mech == "scram-sha-256");

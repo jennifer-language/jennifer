@@ -1309,30 +1309,30 @@ export def const WRITE_CAPS as doctree.Caps init doctree.Caps{
 };
 
 /**
- * Options for `write`. The zero value is the default.
+ * Options for `write`. `WriteOptions{}` is the default.
  * @field width {int} the line width paragraphs are wrapped to, at the spaces
  *   of their text (0, the default: one line per paragraph)
- * @field bullet {string} an unordered list's bullet: "-" (or "", the
- *   default), "*" or "+"
- * @field emphasis {string} the emphasis delimiter: "*" (or "", the default)
- *   or "_"; the other is used where the preferred one cannot open or close
- * @field strong {string} the strong delimiter: "**" (or "", the default) or
+ * @field bullet {string} an unordered list's bullet: "-" (the default),
+ *   "*" or "+"
+ * @field emphasis {string} the emphasis delimiter: "*" (the default) or
+ *   "_"; the other is used where the preferred one cannot open or close
+ * @field strong {string} the strong delimiter: "**" (the default) or
  *   "__", with the same fallback
- * @field headingStyle {string} "atx" (or "", the default) or "setext" (levels
+ * @field headingStyle {string} "atx" (the default) or "setext" (levels
  *   1 and 2 underlined)
- * @field onLoss {string} "refuse" (or "", the default): what MyST cannot
- *   express is a `"doctree"` error naming the node; "drop": it is left out
+ * @field onLoss {string} "refuse" (the default): what MyST cannot express
+ *   is a `"doctree"` error naming the node; "drop": it is left out
  * @field extension {func(doctree.Node) as string} writes an extension node
  *   (see `doctree.extensionName`), which is otherwise a loss: a block's MyST
  *   text or an inline's, used as it is. Output holding one is not read back
  */
 export def struct WriteOptions {
     width as int,
-    bullet as string,
-    emphasis as string,
-    strong as string,
-    headingStyle as string,
-    onLoss as string,
+    bullet as string init "-",
+    emphasis as string init "*",
+    strong as string init "**",
+    headingStyle as string init "atx",
+    onLoss as string init "refuse",
     extension as func(doctree.Node) as string
 };
 
@@ -1350,7 +1350,7 @@ func mwReread(src as string, math as bool, meta as bool) as doctree.Node {
  * "drop" left out (`doctree.difference`). A tree `parse` built writes back
  * as the tree itself. The options and checks are `markdown.write`'s.
  * @param tree {doctree.Node} the document (or block) to write
- * @param opts {WriteOptions} the options
+ * @param opts? {WriteOptions} the options (`WriteOptions{}` when left out)
  * @return {string} the MyST, ending in a newline (empty for an empty
  *   document)
  * @throws {Error} kind "doctree": a bad option; under "refuse", a loss or a
@@ -1359,7 +1359,7 @@ func mwReread(src as string, math as bool, meta as bool) as doctree.Node {
  * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
  *   500,000
  */
-export func write(tree as doctree.Node, opts as WriteOptions) as string {
+export func write(tree as doctree.Node, opts? as WriteOptions) as string {
     def o as MwOpts init MwOpts{
         width: $opts.width,
         bullet: $opts.bullet,

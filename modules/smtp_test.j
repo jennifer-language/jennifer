@@ -69,18 +69,17 @@ func idnLocal() {
     return asciiEnvelope("kü@example.com");
 }
 
+func emptyClientName() {
+    def o as Options;
+    $o.clientName = "";
+    clientName($o);
+}
+
+# clientName defaults to "localhost"; an explicit "" is refused.
 func testClientNameDefault() {
-    def bare as Options init Options{
-        host: "h",
-        port: 25,
-        security: transport.Security.None,
-        clientName: "",
-        user: "",
-        pass: "",
-        auth: "",
-        allowInsecureAuth: false
-    };
+    def bare as Options;
     testing.assertEqual(clientName($bare), "localhost");
+    testing.assertThrows("emptyClientName", "smtp");
     def named as Options init Options{
         host: "h",
         port: 25,
@@ -88,10 +87,24 @@ func testClientNameDefault() {
         clientName: "me.example",
         user: "",
         pass: "",
-        auth: "",
+        auth: "plain",
         allowInsecureAuth: false
     };
     testing.assertEqual(clientName($named), "me.example");
+}
+
+# A port outside 1-65535 is refused as "smtp" before any connection is
+# attempted (127.0.0.1:0 would otherwise fail in net as "net").
+func openWithPort(port as int) {
+    def o as Options;
+    $o.host = "127.0.0.1";
+    $o.port = $port;
+    open($o);
+}
+func testPortRange() {
+    for (def p in [0, -1, 65536]) {
+        testing.assertThrowsArgs("openWithPort", [$p], "smtp");
+    }
 }
 
 # ---- CRLF / control-character injection in addresses + EHLO name ----
@@ -262,7 +275,7 @@ func testScramWithoutServerFinalIsRefused() {
         host: "",
         port: 0,
         security: transport.Security.None,
-        clientName: "",
+        clientName: "localhost",
         user: "u",
         pass: "p",
         auth: "scram-sha-256",
@@ -289,10 +302,10 @@ func testSendChecksEnvelopeBeforeConnecting() {
         host: "127.0.0.1",
         port: convert.toInt(strings.split($addr, ":")[1]),
         security: transport.Security.None,
-        clientName: "",
+        clientName: "localhost",
         user: "",
         pass: "",
-        auth: "",
+        auth: "plain",
         allowInsecureAuth: false
     };
     testing.assertEqual(sendKind($opts, "no-at-sign", ["ok@example.com"]), "smtp");
@@ -496,4 +509,66 @@ func timeBudget(ms as int) as int {
     }
     testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
     return math.ceil($ms * $f);
+}
+
+# ---- Options.auth: "plain" by default, "" refused, no user skips AUTH ----
+
+func testAuthDefaultsToPlain() {
+    def o as Options;
+    testing.assertEqual($o.auth, "plain");
+}
+
+# openWithAuth opens a session to a port nothing listens on, with opts.auth
+# set: a refused auth throws "smtp" before the connection fails as "net".
+func openWithAuth(auth as string) {
+    def o as Options;
+    $o.host = "127.0.0.1";
+    $o.port = 1;
+    $o.auth = $auth;
+    open($o);
+}
+func testEmptyAuthRefused() {
+    for (def a in ["", "PLAIN", "md5"]) {
+        testing.assertThrowsArgs("openWithAuth", [$a], "smtp");
+    }
+    def msg as string init "";
+    try {
+        openWithAuth("");
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertEqual(
+        $msg,
+        "smtp: auth must be \"plain\", \"auto\", \"login\", \"xoauth2\", " +
+            "\"cram\", \"scram-sha-1\" or \"scram-sha-256\", got \"\"");
+}
+
+# authServer greets, answers EHLO advertising AUTH, and returns the next
+# command the client sends (QUIT when it skipped AUTH).
+func authServer(listener as net.Listener) {
+    def conn as net.Conn init net.accept($listener);
+    net.writeBytes($conn, encoding.encode("utf-8", "220 hi\r\n"));
+    serverLine($conn);
+    net.writeBytes($conn, encoding.encode("utf-8", "250-h\r\n250 AUTH PLAIN LOGIN\r\n"));
+    def next as string init serverLine($conn);
+    net.writeBytes($conn, encoding.encode("utf-8", "221 bye\r\n"));
+    net.close($conn);
+    return $next;
+}
+
+# With no user, "plain" (the default) and "auto" open a session without AUTH.
+func testNoUserSkipsAuth() {
+    for (def auth in ["plain", "auto"]) {
+        def listener as net.Listener init net.listen("127.0.0.1:0");
+        def server as task of string init spawn {
+            return authServer($listener);
+        };
+        def o as Options;
+        $o.host = "127.0.0.1";
+        $o.port = convert.toInt(strings.split(net.address($listener), ":")[1]);
+        $o.auth = $auth;
+        close(open($o));
+        testing.assertEqual(task.wait($server), "QUIT");
+        net.close($listener);
+    }
 }

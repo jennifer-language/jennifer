@@ -15,6 +15,13 @@ use encoding;
 use testing;
 use math;
 
+# base is the default Options, `barcode.Options{}` to a caller; here the
+# overlay makes Options a local struct, whose literal must name `maxPixels`.
+func base() as Options {
+    def o as Options;
+    return $o;
+}
+
 # An SVG colour containing a quote (an attribute-breakout attempt) is rejected;
 # a valid hex colour passes.
 func testSafeColorRejects() {
@@ -92,8 +99,37 @@ func testCodeThirtyNinePattern() {
     testing.assertEqual(code39Char("0"), "101001101101");
 }
 
+# The fields declare the defaults, so a zero Options renders; an explicit 0
+# scale or height and an empty EC level are refused.
+func svgWith(o as Options) {
+    svg(encode("code128", "AB", $o), $o);
+}
+func qrWith(o as Options) {
+    encode("qr", "HI", $o);
+}
+
+func testOptionsFieldDefaults() {
+    def o as Options;
+    testing.assertEqual($o.scale, 8);
+    testing.assertEqual($o.height, 40);
+    testing.assertEqual($o.quiet, 4);
+    testing.assertEqual($o.ecLevel, "M");
+    testing.assertEqual($o.foreground, "#000000");
+    testing.assertTrue($o.humanReadable);
+    testing.assertTrue($o == defaults());
+    def bad as Options init $o;
+    $bad.scale = 0;
+    testing.assertThrowsArgs("svgWith", [$bad], "barcode");
+    $bad = $o;
+    $bad.height = 0;
+    testing.assertThrowsArgs("svgWith", [$bad], "barcode");
+    $bad = $o;
+    $bad.ecLevel = "";
+    testing.assertThrowsArgs("qrWith", [$bad], "barcode");
+}
+
 func testQrStructure() {
-    def o as Options init defaults();
+    def o as Options;
     def qr as Symbol init encode("qr", "HI", $o);
     testing.assertEqual($qr.kind, SymbolKind.Matrix);
     testing.assertEqual($qr.size, 21); # version 1
@@ -114,7 +150,7 @@ func testQrStructure() {
 # dark ring, light ring and dark centre of ISO/IEC 18004 module by module, not
 # with its centre row and column all dark.
 func testQrAlignmentPattern() {
-    def o as Options init defaults();
+    def o as Options;
     def qr as Symbol init encode("qr", "HELLO WORLD 1234567890 ABCDE", $o);
     testing.assertEqual($qr.size, 25); # version 2
     def m as list of list of bool init matrix($qr);
@@ -142,7 +178,7 @@ func testQrAlignmentPattern() {
 }
 
 func testLinearSymbol() {
-    def o as Options init defaults();
+    def o as Options;
     def sym as Symbol init encode("code128", "ABC", $o);
     testing.assertEqual($sym.kind, SymbolKind.Linear);
     testing.assertTrue(len($sym.bars) > 0);
@@ -158,7 +194,7 @@ func testLinearSymbol() {
 # bar), 46 modules total. The symbol must end with the 2-wide termination
 # bar; a doubled termination makes the final bar 4 wide and unscannable.
 func testCodeOneTwentyEightReference() {
-    def o as Options init defaults();
+    def o as Options;
     def sym as Symbol init encode("code128", "A", $o);
     def want as list of int init [
         2,
@@ -196,7 +232,7 @@ func testCodeOneTwentyEightReference() {
 }
 
 func testPngSignature() {
-    def o as Options init defaults();
+    def o as Options;
     def qr as Symbol init encode("qr", "HI", $o);
     def img as bytes init png($qr, $o);
     testing.assertEqual($img[0], 137);
@@ -229,7 +265,7 @@ func barBits(sym as Symbol) {
 
 # UPC-A is EAN-13 with a leading 0 - the two symbols are bit-identical.
 func testUpcaIsEan13() {
-    def o as Options init defaults();
+    def o as Options;
     def a as Symbol init encode("upca", "03600029145", $o);
     def e as Symbol init encode("ean13", "0036000291452", $o);
     testing.assertEqual($a.bars, $e.bars);
@@ -240,7 +276,7 @@ func testUpcaIsEan13() {
 func testUpceReferenceAndExpand() {
     testing.assertEqual(upceCheck(0, [4, 2, 5, 2, 6, 1]), 4);
     testing.assertEqual(upceExpand(0, [4, 2, 5, 2, 6, 1]), [0, 4, 2, 1, 0, 0, 0, 0, 5, 2, 6]);
-    def o as Options init defaults();
+    def o as Options;
     testing.assertEqual(
         barBits(encode("upce", "04252614", $o)),
         "101001110100100110111001001101101011110011001010101");
@@ -249,7 +285,7 @@ func testUpceReferenceAndExpand() {
 # The human-readable text of EAN / UPC carries the check digit, computed when
 # the data leaves it out, so it matches what the bars encode.
 func testEanUpcTextHasCheckDigit() {
-    def o as Options init defaults();
+    def o as Options;
     testing.assertEqual(encode("ean13", "400638133393", $o).text, "4006381333931");
     testing.assertEqual(encode("ean13", "4006381333931", $o).text, "4006381333931");
     testing.assertEqual(encode("ean8", "9638507", $o).text, "96385074");
@@ -264,7 +300,7 @@ func testEanUpcTextHasCheckDigit() {
 }
 
 func testUpceRejectsBadCheck() {
-    def o as Options init defaults();
+    def o as Options;
     def threw as bool init false;
     try {
         encode("upce", "04252615", $o); # wrong check digit (should be 4)
@@ -282,7 +318,7 @@ func testCode93Reference() {
     def withC as list of int init $vals;
     $withC[] = 41;
     testing.assertEqual(code93Check($withC, 15), 6);
-    def o as Options init defaults();
+    def o as Options;
     testing.assertEqual(
         barBits(encode("code93", "TEST93", $o)),
         "10101111011010011011001001011010110011010011010000101010100001010111011010010001" +
@@ -401,7 +437,7 @@ func testDmUtf8Eci() {
         [241, 27, 66, 235, 68, 235, 42]);
     testing.assertEqual(dmEncodeAscii(encoding.encode("utf-8", "AB")), [66, 67]);
     # The symbol is sized for the ECI too: six codewords need 14x14, not 12x12.
-    def o as Options init defaults();
+    def o as Options;
     testing.assertEqual(encode("datamatrix", "é", $o).size, 14);
     testing.assertEqual(encode("datamatrix", "AB", $o).size, 10);
 }
@@ -414,7 +450,7 @@ func testDmSymbolSelection() {
 }
 
 func testDmTooLargeThrows() {
-    def o as Options init defaults();
+    def o as Options;
     # 90 digits -> 45 digit-pair codewords, over the 44-codeword single-region max
     def big as string init strings.replicate("1234567890", 9);
     def threw as bool init false;
@@ -430,7 +466,7 @@ func testDmTooLargeThrows() {
 # The full 10x10 symbol for "123456" is pinned against zint (an independent,
 # spec-conformant ECC200 encoder) - byte-for-byte identical.
 func testDmMatrixReference() {
-    def o as Options init defaults();
+    def o as Options;
     def sym as Symbol init encode("datamatrix", "123456", $o);
     testing.assertEqual($sym.kind, SymbolKind.Matrix);
     testing.assertEqual($sym.size, 10);
@@ -473,7 +509,7 @@ func testDmMatrixReference() {
 # half-block lines top/bottom, 4 light columns each side) so a camera QR scanner
 # can find the finder patterns.
 func testTerminalQuietZone() {
-    def o as Options init defaults();
+    def o as Options;
     def art as string init terminal(encode("qr", "HI", $o)); # v1 = 21x21
     def lines as list of string init strings.split($art, "\n");
     # the padded grid is 21 + 8 = 29 modules; rendered 2 rows per line -> 15 lines
@@ -498,7 +534,7 @@ func isBlankLine(line as string) {
 # A 1D SVG carries a human-readable text line by default; it can be turned off,
 # and 2D codes never get one.
 func testHumanReadableText() {
-    def o as Options init defaults();
+    def o as Options;
     def sym as Symbol init encode("ean13", "0036000291452", $o);
     def out as string init svg($sym, $o);
     testing.assertContains($out, "<text");
@@ -513,7 +549,7 @@ func testHumanReadableText() {
 }
 
 func testHumanReadableEscapesXml() {
-    def o as Options init defaults();
+    def o as Options;
     testing.assertContains(svg(encode("code128", "A&B", $o), $o), ">A&amp;B</text>");
 }
 
@@ -523,7 +559,7 @@ func containsText(svgDoc as string) {
 use strings;
 
 func testUnknownSymbologyThrows() {
-    def o as Options init defaults();
+    def o as Options;
     def threw as bool init false;
     try {
         encode("nosuch", "x", $o);
@@ -539,7 +575,7 @@ func testUnknownSymbologyThrows() {
 # making mask scoring O(size^4)). Testing against a 1-D line lifted once per
 # row / column keeps it O(size^2), so a larger QR encodes promptly.
 func testQrLargePayloadFast() {
-    def o as Options init defaults();
+    def o as Options;
     def qr as Symbol init encode("qr", strings.replicate("x", 120), $o);
     testing.assertEqual($qr.kind, SymbolKind.Matrix);
     testing.assertTrue($qr.size >= 41); # a larger version than the "HI" (size 21) case
@@ -547,20 +583,20 @@ func testQrLargePayloadFast() {
 
 # Code 39 has no lowercase: the symbol carries the uppercased text it encodes.
 func testCode39TextIsUppercased() {
-    def s as Symbol init encode("code39", "abc-1", defaults());
+    def s as Symbol init encode("code39", "abc-1");
     testing.assertEqual($s.text, "ABC-1");
-    testing.assertEqual($s.bars, encode("code39", "ABC-1", defaults()).bars);
+    testing.assertEqual($s.bars, encode("code39", "ABC-1").bars);
 }
 
 # renderWith renders a code128 symbol with one option set out of range.
 func renderWith(field as string, value as int, asPng as bool) {
-    def o as Options init defaults();
+    def o as Options;
     match ($field) {
         when "scale" { $o.scale = $value; }
         when "quiet" { $o.quiet = $value; }
         else { $o.height = $value; }
     }
-    def s as Symbol init encode("code128", "123", defaults());
+    def s as Symbol init encode("code128", "123");
     if ($asPng) {
         png($s, $o);
     } else {
@@ -598,16 +634,16 @@ func testRenderDimensionsOutOfRangeThrow() {
     testing.assertThrows("hugeScalePng", "barcode");
     testing.assertThrows("negativeQuietSvg", "barcode");
     # the bounds themselves are fine
-    def o as Options init defaults();
+    def o as Options;
     $o.scale = 100;
     $o.quiet = 0;
     $o.height = 1000;
-    testing.assertTrue(len(svg(encode("code128", "123", defaults()), $o)) > 0);
+    testing.assertTrue(len(svg(encode("code128", "123"), $o)) > 0);
 }
 
 # encodeErr encodes and returns the thrown kind and message ("" when it encodes).
 func encodeErr(sym as string, data as string, level as string) {
-    def o as Options init defaults();
+    def o as Options;
     $o.ecLevel = $level;
     try {
         encode($sym, $data, $o);
@@ -640,9 +676,9 @@ func testLinearEmptyDataThrows() {
 
 # Code 93 encodes the data uppercased, so its text says what scans (like Code 39).
 func testCode93TextIsUppercased() {
-    def s as Symbol init encode("code93", "abc-1", defaults());
+    def s as Symbol init encode("code93", "abc-1");
     testing.assertEqual($s.text, "ABC-1");
-    testing.assertEqual($s.bars, encode("code93", "ABC-1", defaults()).bars);
+    testing.assertEqual($s.bars, encode("code93", "ABC-1").bars);
 }
 
 # GS1-128 element strings are validated: AI digits, predefined lengths, numeric
@@ -685,17 +721,17 @@ func overQuietCap() {
 # A QR of 1,800 characters at scale 100 is 9,700 x 9,700 pixels: over
 # MAX_PIXELS, refused before its rows are built.
 func overPixelCap() {
-    def o as Options init defaults();
+    def o as Options;
     $o.scale = 100;
-    png(encode("qr", strings.replicate("A", 1800), defaults()), $o);
+    png(encode("qr", strings.replicate("A", 1800)), $o);
 }
 
 func testQuietAndPixelCaps() {
     testing.assertEqual(MAX_QUIET, 16);
     testing.assertThrows("overQuietCap", "barcode");
-    def o as Options init defaults();
+    def o as Options;
     $o.quiet = 16;
-    testing.assertTrue(len(png(encode("code128", "123", defaults()), $o)) > 0);
+    testing.assertTrue(len(png(encode("code128", "123"), $o)) > 0);
     testing.assertEqual(MAX_PIXELS, 67108864);
     testing.assertThrows("overPixelCap", "limit");
 }
@@ -703,9 +739,9 @@ func testQuietAndPixelCaps() {
 # A 21 x 21 QR with a 4-module quiet zone at scale 8 is 232 x 232 = 53,824
 # pixels.
 func smallQrPng(maxPixels as int) {
-    def o as Options init defaults();
+    def o as Options;
     $o.maxPixels = $maxPixels;
-    return png(encode("qr", "A", defaults()), $o);
+    return png(encode("qr", "A"), $o);
 }
 
 func underLoweredPixelCap() {
@@ -717,16 +753,16 @@ func negativePixelCap() {
 }
 
 func code128UnderPixelCap() {
-    def o as Options init defaults();
+    def o as Options;
     $o.maxPixels = 100;
-    png(encode("code128", "123", defaults()), $o);
+    png(encode("code128", "123"), $o);
 }
 
 # opts.maxPixels lowers MAX_PIXELS for both a 2D and a 1D raster; 0 is the
 # default; a value above the default raises it (math.MAX_INT is unlimited); a
 # negative value is the caller's mistake.
 func testMaxPixelsOption() {
-    testing.assertEqual(defaults().maxPixels, 0);
+    testing.assertEqual(base().maxPixels, 0);
     testing.assertTrue(len(smallQrPng(0)) > 0);
     testing.assertTrue(len(smallQrPng(53824)) > 0);
     testing.assertTrue(len(smallQrPng(MAX_PIXELS)) > 0);
@@ -735,4 +771,20 @@ func testMaxPixelsOption() {
     testing.assertThrows("negativePixelCap", "barcode");
     testing.assertTrue(len(smallQrPng(MAX_PIXELS + 1)) > 0);
     testing.assertTrue(len(smallQrPng(math.MAX_INT)) > 0);
+}
+
+# The options argument is optional: encode, svg and png without it equal the
+# calls with a zero Options (`barcode.Options{}` to a caller).
+func testOptionsArgumentOptional() {
+    def o as Options;
+    for (def sym in ["qr", "datamatrix", "code128", "ean13"]) {
+        def data as string init "4006381333931";
+        if ($sym == "ean13") {
+            $data = "400638133393";
+        }
+        def s as Symbol init encode($sym, $data);
+        testing.assertTrue($s == encode($sym, $data, $o));
+        testing.assertEqual(svg($s), svg($s, $o));
+        testing.assertEqual(png($s), png($s, $o));
+    }
 }

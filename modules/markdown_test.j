@@ -3143,6 +3143,25 @@ func testWriteOptionsChecked() {
     }
 }
 
+# WriteOptions declares its bullet, delimiters and heading style; an
+# explicit "" is refused.
+func testWriteOptionsDefaults() {
+    def o as WriteOptions;
+    testing.assertEqual(
+        [$o.bullet, $o.emphasis, $o.strong, $o.headingStyle],
+        ["-", "*", "**", "atx"]);
+    for (def k in 0..4) {
+        def bad as WriteOptions init $o;
+        match ($k) {
+            when 0 { $bad.bullet = ""; }
+            when 1 { $bad.emphasis = ""; }
+            when 2 { $bad.strong = ""; }
+            else { $bad.headingStyle = ""; }
+        }
+        testing.assertThrowsArgs("twWriteWith", [$bad], "doctree");
+    }
+}
+
 # Under "drop" what Markdown lacks is left out and the rest written.
 func testWriteDrop() {
     def lb as doctree.Node init twKind("line_block", [twKind("line", [twText("x")])]);
@@ -3451,4 +3470,42 @@ func testTransformKindsOverTheSamplesIsTransform() {
         testing.assertTrue(doctree.transformKinds($tree, tkLink, ["link"]) ==
             doctree.transform($tree, tkLink));
     }
+}
+
+# WriteOptions.onLoss declares "refuse"; an explicit "" is refused, naming
+# the values it takes.
+func testWriteOnLossDefault() {
+    def o as WriteOptions;
+    testing.assertEqual($o.onLoss, "refuse");
+    testing.assertThrowsArgs("twWriteLossy", [$o], "doctree");
+    $o.onLoss = "";
+    def msg as string init "";
+    try {
+        twWriteWith($o);
+    } catch (e) {
+        $msg = $e.kind + ": " + $e.message;
+    }
+    testing.assertEqual(
+        $msg,
+        "doctree: markdown.write: onLoss must be \"drop\" or \"refuse\", got \"\"");
+}
+
+func twWriteLossy(o as WriteOptions) {
+    write(twKind("line_block", [twKind("line", [twText("x")])]), $o);
+}
+
+func twWriteBare(t as doctree.Node) {
+    write($t);
+}
+
+# write's options are an optional last argument: left out, they are the
+# struct made without fields (`WriteOptions{}`).
+func testWriteOptionsOptional() {
+    def none as WriteOptions;
+    def t as doctree.Node init parse("# T\n\nSome *text* and **more**.\n\n- a\n- b\n");
+    testing.assertEqual(write($t), write($t, $none));
+    testing.assertThrowsArgs(
+        "twWriteBare",
+        [twKind("line_block", [twKind("line", [twText("x")])])],
+        "doctree");
 }

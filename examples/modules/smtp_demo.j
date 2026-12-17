@@ -30,7 +30,7 @@ def opts as smtp.Options init smtp.Options{
     clientName: "jennifer.demo",
     user: "",
     pass: "",
-    auth: "",
+    auth: "plain",
     allowInsecureAuth: false
 };
 def rcpts as list of string init ["you@example.com"];

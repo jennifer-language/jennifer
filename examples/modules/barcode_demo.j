@@ -20,7 +20,7 @@ if (len(os.ARGS) > 1) {
     $text = os.ARGS[1];
 }
 
-def o as barcode.Options init barcode.defaults();
+def o as barcode.Options; # the defaults, then a smaller scale
 $o.scale = 6;
 
 # QR as terminal art (Unicode half-blocks).
@@ -42,7 +42,7 @@ def code as barcode.Symbol init barcode.encode("code128", "JENNIFER-2026", $o);
 fs.writeBytes("code128.png", barcode.png($code, $o));
 
 # A DataMatrix (2D, ECC200) - the square counterpart to QR, shown on the terminal.
-def dm as barcode.Symbol init barcode.encode("datamatrix", "JENNIFER", $o);
+def dm as barcode.Symbol init barcode.encode("datamatrix", "JENNIFER"); # default options
 io.printf("DataMatrix (%dx%d):\n%s\n", $dm.size, $dm.size, barcode.terminal($dm));
 
 # A retail EAN-13 and a GS1-128 (SSCC + batch); the EAN-13 SVG carries a

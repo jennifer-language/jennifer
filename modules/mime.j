@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 /**
  * Build and parse MIME messages (RFC 5322 headers + RFC 2045/2046 bodies): a
@@ -53,7 +53,9 @@ export def struct Header {
  * container (`parts` + `boundary`, `body`/`data` empty).
  * @field headers {list of Header} the part's header fields
  * @field body {string} the decoded text body of a text part ("" for a binary part)
- * @field encoding {string} the transfer encoding ("7bit", "base64", "quoted-printable")
+ * @field encoding {string} a leaf's transfer encoding: "7bit" (the default), "8bit",
+ *   "binary", "base64" or "quoted-printable", any case; `encode` refuses another
+ *   value, "" included (a container's is not read)
  * @field parts {list of Part} the child parts of a multipart container
  * @field boundary {string} the multipart boundary delimiter
  * @field data {bytes} the raw decoded content of a leaf (any type, incl. binary)
@@ -61,7 +63,7 @@ export def struct Header {
 export def struct Part {
     headers as list of Header,
     body as string,
-    encoding as string,
+    encoding as string init "7bit",
     parts as list of Part,
     boundary as string,
     data as bytes
@@ -142,6 +144,9 @@ func wrapLines(s as string) {
 }
 
 # --- transfer encoding (private) -----------------------------------
+
+# The transfer encodings `encode` writes, lower case.
+def const ENCODINGS as list of string init ["7bit", "8bit", "binary", "base64", "quoted-printable"];
 
 func encodeBody(body as string, enc as string) {
     def b as bytes init encoding.encode("utf-8", $body);
@@ -783,9 +788,14 @@ func encodeMultipart(p as Part) {
  * @return {string} the encoded MIME message
  * @throws {Error} kind "mime" when a child of a multipart container has a line
  *   starting with `--` and the container's boundary (it would split the part;
- *   choose another boundary)
+ *   choose another boundary), or a leaf's `encoding` is not one `Part` lists
  */
 export func encode(part as Part) as string {
+    def enc as string init strings.lower($part.encoding);
+    if (len($part.boundary) == 0 and not lists.contains(ENCODINGS, $enc)) {
+        fail("unknown transfer encoding \"" + $part.encoding +
+            "\" (want 7bit, 8bit, binary, base64 or quoted-printable)");
+    }
     # Header lines are rendered into a list and joined once, so a part with many
     # headers stays linear instead of re-copying the growing header block per line.
     def parts as list of string init [];
@@ -805,7 +815,7 @@ export func encode(part as Part) as string {
     if (len($part.body) == 0 and len($part.data) > 0) {
         return $out + wrapLines(encoding.toText("base64", $part.data));
     }
-    return $out + encodeBody($part.body, $part.encoding);
+    return $out + encodeBody($part.body, $enc);
 }
 
 # --- parsing (exported) --------------------------------------------

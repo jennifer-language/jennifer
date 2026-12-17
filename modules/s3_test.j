@@ -202,15 +202,28 @@ func testMetadataHeaders() {
     testing.assertEqual(metadataHeaders($none), {"Content-Type": "application/octet-stream"});
 }
 
+func metadataEmptyType() {
+    metadataHeaders(PutOptions{contentType: "", metadata: {}});
+}
+# PutOptions declares its content type; an explicit "" is refused.
+func testPutOptionsDefault() {
+    def o as PutOptions;
+    testing.assertEqual($o.contentType, "application/octet-stream");
+    testing.assertThrows("metadataEmptyType", "s3");
+}
+
 func metadataCaseCollision() {
-    metadataHeaders(PutOptions{contentType: "", metadata: {"a": "1", "A": "2"}});
+    metadataHeaders(PutOptions{
+        contentType: "application/octet-stream",
+        metadata: {"a": "1", "A": "2"}
+    });
 }
 # Metadata keys that differ only in case would collapse into one signed header
 # while both are sent (a signature mismatch at the server): refused.
 func testMetadataCaseCollisionRefused() {
     testing.assertThrows("metadataCaseCollision", "s3");
     def extra as map of string to string init metadataHeaders(
-        PutOptions{contentType: "", metadata: {"a": "1", "b": "2"}});
+        PutOptions{contentType: "application/octet-stream", metadata: {"a": "1", "b": "2"}});
     testing.assertEqual($extra["x-amz-meta-b"], "2");
 }
 

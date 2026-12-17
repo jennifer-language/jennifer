@@ -28,7 +28,7 @@ func TestBarcodePng(t *testing.T) {
 import %q as barcode;
 def const DIR as string init %q;
 
-def o as barcode.Options init barcode.defaults();
+def o as barcode.Options;
 $o.scale = 3;
 $o.height = 12;
 def qr as barcode.Symbol init barcode.encode("qr", "BARCODE TEST", $o);

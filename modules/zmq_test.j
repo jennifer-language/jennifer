@@ -294,6 +294,18 @@ func testEmptyOptionsAreTheDefaults() {
     closeListener($plain);
 }
 
+func emptyMechanism() {
+    def o as Options;
+    $o.mechanism = "";
+    return normalized($o);
+}
+# Options declares the NULL mechanism; an explicit "" is refused.
+func testMechanismDefault() {
+    def o as Options;
+    testing.assertEqual($o.mechanism, "NULL");
+    testing.assertThrows("emptyMechanism", "zmq");
+}
+
 # The deprecated listenWith / connectWith still pass their options on.
 func testPlainAccepts() {
     def l as Listener init listenWith("PAIR", "127.0.0.1:0", plainOpts("admin", "s3cret"));

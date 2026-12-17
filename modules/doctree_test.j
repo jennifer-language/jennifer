@@ -2027,7 +2027,7 @@ func htmlHeadingZero() {
 func htmlHeadingSeven() {
     renderHtml(
         tDoc([tHeading(7, "x")]),
-        HtmlOptions{allowRawHtml: false, xhtml: false, onLoss: "", standalone: false});
+        HtmlOptions{allowRawHtml: false, xhtml: false, onLoss: "drop", standalone: false});
 }
 func pdfHeadingZero() {
     def o as PdfOptions init pdfDefaults();
@@ -2233,12 +2233,12 @@ func ltRender(target as string, doc as Node) as string {
         when "html" {
             return renderHtml(
                 $doc,
-                HtmlOptions{allowRawHtml: true, xhtml: false, onLoss: "", standalone: true});
+                HtmlOptions{allowRawHtml: true, xhtml: false, onLoss: "drop", standalone: true});
         }
         when "xhtml" {
             return renderHtml(
                 $doc,
-                HtmlOptions{allowRawHtml: true, xhtml: true, onLoss: "", standalone: true});
+                HtmlOptions{allowRawHtml: true, xhtml: true, onLoss: "drop", standalone: true});
         }
         when "ansi" { return render("ansi", $doc); }
         when "text" {
@@ -2917,13 +2917,14 @@ func pdfOnLoss(doc as Node, mode as string) {
     renderPdf($doc, $o);
 }
 
-# renderHtml's onLoss: "" and "drop" leave out what HTML lacks, "refuse"
-# throws naming the first loss, any other value is refused.
+# renderHtml's onLoss: "drop" (the declared default) leaves out what HTML
+# lacks, "refuse" throws naming the first loss, any other value ("" too) is
+# refused.
 func testRenderHtmlOnLoss() {
+    def o as HtmlOptions;
+    testing.assertEqual($o.onLoss, "drop");
     def doc as Node init tDoc([tPara("a"), pageBreak(), pageBreak()]);
-    def dropped as string init renderHtml(
-        $doc,
-        HtmlOptions{allowRawHtml: false, xhtml: false, onLoss: "", standalone: false});
+    def dropped as string init renderHtml($doc, $o);
     testing.assertEqual($dropped, "<p>a</p>");
     testing.assertEqual(
         renderHtml(
@@ -2947,6 +2948,15 @@ func testRenderHtmlOnLoss() {
         "<p>a</p>");
     testing.assertThrowsArgs("htmlOnLoss", [tDoc([tPara("a")]), "Refuse"], "doctree");
     testing.assertThrowsArgs("htmlOnLoss", [tDoc([tPara("a")]), "warn"], "doctree");
+    $msg = "";
+    try {
+        htmlOnLoss(tDoc([tPara("a")]), "");
+    } catch (e) {
+        $msg = $e.kind + ": " + $e.message;
+    }
+    testing.assertEqual(
+        $msg,
+        "doctree: renderHtml: onLoss must be \"drop\" or \"refuse\", got \"\"");
 }
 
 # The PDF renderers' onLoss: "drop" is pdfDefaults' and lays the tree out as
@@ -2961,8 +2971,8 @@ func testRenderPdfOnLoss() {
     def doc as Node init tDoc([tPara("a"), tNode("paragraph", [$s]), $raw]);
     def o as PdfOptions init pdfDefaults();
     def dropped as bytes init renderPdf($doc, $o);
-    $o.onLoss = "";
-    testing.assertTrue(bytesEqual(renderPdf($doc, $o), $dropped));
+    testing.assertTrue(bytesEqual(renderPdf($doc), $dropped));
+    testing.assertThrowsArgs("pdfOnLoss", [$doc, ""], "doctree");
     testing.assertThrowsArgs("pdfOnLoss", [$doc, "refuse"], "doctree");
     $o.onLoss = "refuse";
     def msg as string init "";
@@ -3193,7 +3203,7 @@ func jsonCostOf(n as Node, levels as int) {
 func mtHtml(doc as Node, xhtml as bool, standalone as bool) as string {
     return renderHtml(
         $doc,
-        HtmlOptions{allowRawHtml: false, xhtml: $xhtml, onLoss: "", standalone: $standalone});
+        HtmlOptions{allowRawHtml: false, xhtml: $xhtml, onLoss: "drop", standalone: $standalone});
 }
 
 # A standalone page carries the metadata in its head, escaped; a fragment is
@@ -3619,7 +3629,7 @@ func testRenderTextLayout() {
     $o.bullet = "*";
     $o.headingStyle = "plain";
     testing.assertEqual(renderText(tDoc([$h1, $ul]), $o), "Title\n\n* [x] t\n* u\n  * v\n");
-    testing.assertEqual(renderText(tDoc([]), txOpts(0, "")), "");
+    testing.assertEqual(renderText(tDoc([]), txOpts(0, "refuse")), "");
 }
 
 func txRender(doc as Node, o as TextOptions) {
@@ -3630,7 +3640,9 @@ func txRender(doc as Node, o as TextOptions) {
 # a bad option.
 func testRenderTextRefuses() {
     try {
-        renderText(tDoc([tNode("paragraph", [tNode("emphasis", [tText("x")])])]), txOpts(0, ""));
+        renderText(
+            tDoc([tNode("paragraph", [tNode("emphasis", [tText("x")])])]),
+            txOpts(0, "refuse"));
         testing.assertTrue(false);
     } catch (e) {
         testing.assertEqual(
@@ -3654,6 +3666,66 @@ func testRenderTextRefuses() {
     }
 }
 
+# TextOptions declares its bullet and heading style; an explicit "" is
+# refused.
+func testTextOptionsDefaults() {
+    def o as TextOptions;
+    testing.assertEqual($o.bullet, "-");
+    testing.assertEqual($o.headingStyle, "underline");
+    def bad as TextOptions init $o;
+    $bad.bullet = "";
+    testing.assertThrowsArgs("txRender", [tDoc([tPara("x")]), $bad], "doctree");
+    $bad = $o;
+    $bad.headingStyle = "";
+    testing.assertThrowsArgs("txRender", [tDoc([tPara("x")]), $bad], "doctree");
+}
+
+# TextOptions.onLoss declares "refuse"; an explicit "" is refused, naming
+# the values it takes.
+func testTextOptionsOnLoss() {
+    def o as TextOptions;
+    testing.assertEqual($o.onLoss, "refuse");
+    def lossy as Node init tDoc([tNode("paragraph", [tNode("emphasis", [tText("x")])])]);
+    testing.assertThrowsArgs("txRender", [$lossy, $o], "doctree");
+    $o.onLoss = "";
+    def msg as string init "";
+    try {
+        renderText(tDoc([tPara("x")]), $o);
+    } catch (e) {
+        $msg = $e.kind + ": " + $e.message;
+    }
+    testing.assertEqual(
+        $msg,
+        "doctree: renderText: onLoss must be \"drop\" or \"refuse\", got \"\"");
+}
+
+# The renderers' options are an optional last argument: left out, they are
+# the struct made without fields (`HtmlOptions{}`, ...).
+func testRenderOptionsOptional() {
+    def ho as HtmlOptions;
+    def tx as TextOptions;
+    def po as PdfOptions;
+    def doc as Node init tDoc([tHeading(1, "T"), tPara("a"), pageBreak()]);
+    testing.assertEqual(renderHtml($doc), renderHtml($doc, $ho));
+    def plain as Node init tDoc([tHeading(1, "T"), tPara("a")]);
+    testing.assertEqual(renderText($plain), renderText($plain, $tx));
+    testing.assertThrowsArgs("txRenderBare", [$doc], "doctree");
+    testing.assertTrue(bytesEqual(renderPdf($doc), renderPdf($doc, $po)));
+    testing.assertTrue(bytesEqual(
+        pdf.render(renderPdfDoc($doc)),
+        pdf.render(renderPdfDoc($doc, $po))));
+    def bare as PdfResult init layoutPdf($doc);
+    def given as PdfResult init layoutPdf($doc, $po);
+    testing.assertTrue(bytesEqual(pdf.render($bare.doc), pdf.render($given.doc)));
+    testing.assertEqual($bare.missing, $given.missing);
+    testing.assertEqual($bare.unresolved, $given.unresolved);
+}
+
+# renderText without options refuses what plain text lacks, as TextOptions{}.
+func txRenderBare(doc as Node) {
+    renderText($doc);
+}
+
 # fitTo returns the normal tree under "refuse" (refusing a loss), and under
 # "drop" the tree without what the target lacks.
 func testFitTo() {
@@ -3664,10 +3736,11 @@ func testFitTo() {
     def back as Node init fitTo(
         tDoc([tNode("paragraph", [tText("a"), tText("b")])]),
         HTML_CAPS,
-        "",
+        "refuse",
         "w");
     testing.assertEqual($back, tDoc([tPara("ab")]));
     testing.assertThrowsArgs("fitWith", [$doc, "refuse"], "doctree");
+    testing.assertThrowsArgs("fitWith", [tDoc([tPara("a")]), ""], "doctree");
     testing.assertThrowsArgs("fitWith", [$doc, "keep"], "doctree");
     testing.assertEqual(
         fitTo($doc, ANSI_CAPS, "drop", "w"),

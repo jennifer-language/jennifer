@@ -83,7 +83,7 @@ func TestPop3Receive(t *testing.T) {
 	prog := fmt.Sprintf(`use testing;
 import %q as pop;
 import %q as transport;
-def o as pop.Options init pop.Options{host: "127.0.0.1", port: %d, security: transport.Security.None, user: "u", pass: "p", auth: "", allowInsecureAuth: true};
+def o as pop.Options init pop.Options{host: "127.0.0.1", port: %d, security: transport.Security.None, user: "u", pass: "p", allowInsecureAuth: true};
 def s as pop.Session init pop.connect($o);
 testing.assertEqual(pop.count($s), 2);
 def msgA as string init pop.retrieve($s, 1);
@@ -165,7 +165,7 @@ func TestPop3StableVerbs(t *testing.T) {
 	prog := fmt.Sprintf(`use testing;
 import %q as pop;
 import %q as transport;
-def o as pop.Options init pop.Options{host: "127.0.0.1", port: %d, security: transport.Security.None, user: "u", pass: "p", auth: "", allowInsecureAuth: true};
+def o as pop.Options init pop.Options{host: "127.0.0.1", port: %d, security: transport.Security.None, user: "u", pass: "p", allowInsecureAuth: true};
 def s as pop.Session init pop.connect($o);
 
 # UIDL: every message's stable id
@@ -236,7 +236,7 @@ func TestPopTruncatedRetrieveFails(t *testing.T) {
 	prog := fmt.Sprintf(`use testing;
 import %q as pop;
 import %q as transport;
-def o as pop.Options init pop.Options{host: "127.0.0.1", port: %d, security: transport.Security.None, user: "u", pass: "p", auth: "", allowInsecureAuth: true};
+def o as pop.Options init pop.Options{host: "127.0.0.1", port: %d, security: transport.Security.None, user: "u", pass: "p", allowInsecureAuth: true};
 def s as pop.Session init pop.connect($o);
 def msg as string init "";
 try {

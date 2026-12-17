@@ -125,10 +125,10 @@ export def struct S3Error {
 };
 
 /**
- * How `put` / `putBytes` store an object. The zero value is what they send
+ * How `put` / `putBytes` store an object. `PutOptions{}` is what they send
  * without it.
- * @field contentType {string} the object's media type (e.g. "text/html"); "" for
- *   `application/octet-stream`
+ * @field contentType {string} the object's media type (e.g. "text/html");
+ *   default `application/octet-stream`, "" is refused
  * @field metadata {map of string to string} user metadata, stored as `x-amz-meta-<key>`; {} for
  *   none
  * @example
@@ -136,7 +136,7 @@ export def struct S3Error {
  *     s3.PutOptions{contentType: "text/html", metadata: {"build": "42"}});
  */
 export def struct PutOptions {
-    contentType as string,
+    contentType as string init "application/octet-stream",
     metadata as map of string to string
 };
 
@@ -507,16 +507,16 @@ func textResponse(r as http.BytesResponse) {
 }
 
 # metadataHeaders builds the extra-signed-header map from PutOptions: the
-# content type ("" is application/octet-stream) and the user metadata (keys get
+# content type ("" is refused) and the user metadata (keys get
 # the `x-amz-meta-` prefix S3 stores them under). Header names are
 # case-insensitive and signed lowercased, so two keys that differ only in case
 # would collapse into one signed header while both are sent: they are refused.
 func metadataHeaders(o as PutOptions) {
+    if ($o.contentType == "") {
+        throw s3Error("s3: PutOptions.contentType must not be empty");
+    }
     def extra as map of string to string init {};
     $extra["Content-Type"] = $o.contentType;
-    if ($o.contentType == "") {
-        $extra["Content-Type"] = "application/octet-stream";
-    }
     def seen as map of string to bool init {};
     for (def k in $o.metadata) {
         def lower as string init strings.lower($k);
@@ -557,7 +557,7 @@ export func get(client as Client, bucketName as string, key as string) as http.R
  * @param body {string} the object contents
  * @param o? {PutOptions} the content type and user metadata; left out, none
  * @return {http.Response} the response (200 on success)
- * @throws {S3Error} kind "s3" for metadata keys that differ only in case
+ * @throws {S3Error} kind "s3" for an empty content type, metadata keys that differ only in case
  */
 export func put(
     client as Client,
@@ -656,8 +656,8 @@ export func getBytesWith(
  * @param data {bytes} the object contents
  * @param o? {PutOptions} the content type and user metadata; left out, none
  * @return {http.Response} the response (200 on success)
- * @throws {S3Error} kind "s3" for metadata keys that differ only in case, or a
- *   reply body that is not UTF-8
+ * @throws {S3Error} kind "s3" for an empty content type, metadata keys that differ
+ *   only in case, or a reply body that is not UTF-8
  */
 export func putBytes(
     client as Client,

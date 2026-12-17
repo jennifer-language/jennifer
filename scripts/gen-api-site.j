@@ -399,7 +399,8 @@ func searchPage(rels as list of Release, opening as string) as string {
         if ($r.label == $opening) {
             $sel = " selected";
         }
-        $opts[] = '<option value="' + esc($r.label) + '"' + $sel + ">" + esc($r.label) + "</option>";
+        $opts[] = '<option value="' + esc($r.label) + '"' + $sel + ">" + esc($r.label) +
+            "</option>";
     }
     return head("Jennifer API search", "") + '<main>\n<h1>Jennifer API</h1>\n' +
         '<form id="f" onsubmit="return false">\n' +

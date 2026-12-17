@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 #
 # doctree_html.inc.j - the HTML reader. Included (textual splice) into
 # doctree.j; it declares no `use` of its own and relies on the includer's
@@ -1540,7 +1540,8 @@ func fhMeta(n as html.Node) as Meta {
  * become the document's `meta`. Text is kept as written (whitespace between
  * blocks aside), and the result is in normal form (`normalize`).
  * @param node {html.Node} the HTML tree
- * @param opts {HtmlReadOptions} the options (zero value: lenient)
+ * @param opts? {HtmlReadOptions} the options (`HtmlReadOptions{}` when left
+ *   out: lenient)
  * @return {Node} the document
  * @throws {Error} kind "doctree": with `strict`, an unknown element, one out
  *   of its place or a block in inline content; an `ol`'s `start` or `type`
@@ -1553,7 +1554,7 @@ func fhMeta(n as html.Node) as Meta {
  * def doc as doctree.Node init doctree.fromHtml(
  *     html.parse("<h1>Hi</h1><p>Some <em>text</em>.</p>"), doctree.HtmlReadOptions{});
  */
-export func fromHtml(node as html.Node, opts as HtmlReadOptions) as Node {
+export func fromHtml(node as html.Node, opts? as HtmlReadOptions) as Node {
     fhMeasure($node, 1, FhSize{nodes: 0, text: 0});
     def ctx as FhCtx init FhCtx{strict: $opts.strict, inline: false};
     def doc as Node init nodeOf("document");

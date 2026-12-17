@@ -889,3 +889,13 @@ func testNumberLabelLookalikes() {
         testing.assertEqual(doctree.attr(first($src), "number"), "");
     }
 }
+
+# fromHtml's options are an optional last argument: left out, they are
+# HtmlReadOptions{} (lenient).
+func testFromHtmlOptionsOptional() {
+    def lenient as doctree.HtmlReadOptions;
+    def src as string init "<h1>T</h1><p>a <blink>b</blink></p><li>c</li>";
+    testing.assertEqual(
+        doctree.fromHtml(html.parse($src)),
+        doctree.fromHtml(html.parse($src), $lenient));
+}

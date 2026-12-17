@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 #
 # doctree_number.inc.j - numbering (`number`, M31.25) and the helpers the
 # renderers print numbers with. Included (textual splice) into doctree.j; it
@@ -41,7 +41,7 @@
  *   the default: the shallowest level of the tree's headings but a document
  *   title, so an rst document's sections start at 1). Headings above it are
  *   not numbered and do not restart the numbers under them
- * @field lastLevel {int} the deepest heading level numbered (0, the default:
+ * @field lastLevel {int} the deepest heading level numbered, 1-6 (default
  *   6); deeper headings are counted but not numbered
  * @field perChapter {bool} figures and tables restart at each heading of
  *   `firstLevel` and are numbered `chapter.n` (`2.3`: the third of chapter
@@ -50,7 +50,7 @@
  */
 export def struct NumberOptions {
     firstLevel as int,
-    lastLevel as int,
+    lastLevel as int init 6,
     perChapter as bool
 };
 
@@ -97,8 +97,8 @@ func numberOptions(opts as NumberOptions, tree as Node) as NumberOptions {
     if ($opts.firstLevel < 0 or $opts.firstLevel > 6) {
         numberFail("firstLevel must be 0-6, got {$opts.firstLevel}");
     }
-    if ($opts.lastLevel < 0 or $opts.lastLevel > 6) {
-        numberFail("lastLevel must be 0-6, got {$opts.lastLevel}");
+    if ($opts.lastLevel < 1 or $opts.lastLevel > 6) {
+        numberFail("lastLevel must be 1-6, got {$opts.lastLevel}");
     }
     def o as NumberOptions init $opts;
     if ($o.firstLevel == 0) {
@@ -106,9 +106,6 @@ func numberOptions(opts as NumberOptions, tree as Node) as NumberOptions {
         if ($o.firstLevel == 7) {
             $o.firstLevel = 1;
         }
-    }
-    if ($o.lastLevel == 0) {
-        $o.lastLevel = 6;
     }
     if ($o.lastLevel < $o.firstLevel) {
         numberFail("lastLevel {$o.lastLevel} is above firstLevel {$o.firstLevel}");
@@ -215,7 +212,8 @@ func numberAt(n as Node, st as NumState, o as NumberOptions) as NumStep {
  * from every heading, figure and table, so numbering a numbered tree gives
  * the same tree.
  * @param tree {Node} the document (or a subtree)
- * @param opts {NumberOptions} which levels, and figures per chapter or not
+ * @param opts? {NumberOptions} which levels, and figures per chapter or not
+ *   (`NumberOptions{}` when left out)
  * @return {Node} the tree with its numbers
  * @throws {Error} kind "doctree": a bad option; a tree the renderers refuse
  *   (a heading level outside 1-6, ...)
@@ -227,7 +225,7 @@ func numberAt(n as Node, st as NumState, o as NumberOptions) as NumStep {
  * def doc as doctree.Node init doctree.number(markdown.parse($src), $o);
  * io.printf("%s", doctree.render("html", $doc));
  */
-export func number(tree as Node, opts as NumberOptions) as Node {
+export func number(tree as Node, opts? as NumberOptions) as Node {
     checkRender($tree, 1, MAX_JSON_NODES);
     def o as NumberOptions init numberOptions($opts, $tree);
     def st as NumState init NumState{heads: [0, 0, 0, 0, 0, 0], figures: 0, tables: 0, chapter: 0};

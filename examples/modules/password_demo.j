@@ -15,7 +15,7 @@ use math;
 import "../../modules/password.j" as password;
 
 # 1. Generate from the strong default policy (16 chars, all four classes).
-def policy as password.Schema init password.schema();
+def policy as password.Schema;
 io.printf("default policy passwords:\n");
 for (def i in 0..3) {
     def pw as string init password.generate($policy);

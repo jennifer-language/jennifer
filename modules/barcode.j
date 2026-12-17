@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 # A hand-rolled barcode encoder (QR / Reed-Solomon) plus renderers: its
 # table-building functions legitimately run past the L201 statement-count limit.
@@ -28,10 +28,9 @@
  * @module barcode
  * @example
  * import "barcode.j" as barcode;
- * def opts as barcode.Options init barcode.defaults();
- * def qr as barcode.Symbol init barcode.encode("qr", "https://example.com", $opts);
- * def svg as string init barcode.svg($qr, $opts);
- * def png as bytes init barcode.png($qr, $opts);
+ * def qr as barcode.Symbol init barcode.encode("qr", "https://example.com");
+ * def svg as string init barcode.svg($qr);
+ * def png as bytes init barcode.png($qr, barcode.Options{scale: 4});
  */
 use binary;
 use encoding;
@@ -68,13 +67,15 @@ export def struct Symbol {
 };
 
 /**
- * Rendering options.
- * @field scale {int} pixels (PNG) or units (SVG) per module / narrow bar
- * @field height {int} bar height for 1D codes (module units)
- * @field quiet {int} quiet-zone width in modules / narrow bars
- * @field ecLevel {string} QR error-correction level: "L", "M", "Q", or "H"
- * @field foreground {string} the dark colour (SVG only; PNG is always black), e.g. "#000000"
- * @field background {string} the light colour (SVG only; PNG is always white), e.g. "#ffffff"
+ * Rendering options; `Options{}` holds the defaults.
+ * @field scale {int} pixels (PNG) or units (SVG) per module / narrow bar (default 8)
+ * @field height {int} bar height for 1D codes (module units, default 40)
+ * @field quiet {int} quiet-zone width in modules / narrow bars (default 4)
+ * @field ecLevel {string} QR error-correction level: "L", "M" (the default), "Q", or "H"
+ * @field foreground {string} the dark colour (SVG only; PNG is always black), default
+ *     "#000000"
+ * @field background {string} the light colour (SVG only; PNG is always white), default
+ *     "#ffffff"
  * @field humanReadable {bool} render the data as a text line under a 1D barcode (SVG only; on by
  * default)
  * @field maxPixels {int} the largest PNG raster (width x height) `png` builds:
@@ -82,13 +83,13 @@ export def struct Symbol {
  *     negative value is an error (kind "barcode")
  */
 export def struct Options {
-    scale as int,
-    height as int,
-    quiet as int,
-    ecLevel as string,
-    foreground as string,
-    background as string,
-    humanReadable as bool,
+    scale as int init 8,
+    height as int init 40,
+    quiet as int init 4,
+    ecLevel as string init "M",
+    foreground as string init "#000000",
+    background as string init "#ffffff",
+    humanReadable as bool init true,
     maxPixels as int
 };
 
@@ -168,22 +169,15 @@ def struct Canvas {
 
 /**
  * Sensible default rendering options (scale 8, quiet 4, EC level M, black on
- * white). Scale 8 (8 px per module / narrow bar) keeps a code comfortably
+ * white): `Options{}`. Scale 8 (8 px per module / narrow bar) keeps a code comfortably
  * scannable off a screen by a phone camera, where a smaller render invites focus
  * and moire trouble; drop `opts.scale` for a more compact image.
  * @return {Options} the defaults
+ * @deprecated use `barcode.Options{}`; removed in 0.32.0
  */
 export func defaults() as Options {
-    return Options{
-        scale: 8,
-        height: 40,
-        quiet: 4,
-        ecLevel: "M",
-        foreground: "#000000",
-        background: "#ffffff",
-        humanReadable: true,
-        maxPixels: 0
-    };
+    def o as Options;
+    return $o;
 }
 
 # --- QR: tables (private) ---------------------------------------------------
@@ -1557,12 +1551,12 @@ func dmMatrix(data as bytes) {
  * "gs1-128".
  * @param symbology {string} the symbology
  * @param data {string} the payload
- * @param opts {Options} rendering / EC options (uses `ecLevel` for QR)
+ * @param opts? {Options} rendering / EC options (uses `ecLevel` for QR); left out, the defaults
  * @return {Symbol} the encoded symbol
  * @throws {Error} kind "barcode" on an unknown symbology, an unknown QR EC level,
  * empty 1D data, or invalid data
  */
-export func encode(symbology as string, data as string, opts as Options) as Symbol {
+export func encode(symbology as string, data as string, opts? as Options) as Symbol {
     # A 1D symbol without data is just start / stop patterns that no scanner
     # reads, so an empty payload is refused for every linear symbology.
     if ($data == "" and not ($symbology == "qr" or $symbology == "datamatrix")) {
@@ -2627,10 +2621,10 @@ func halfBlock(top as bool, bot as bool) {
 /**
  * Render a symbol as an SVG string.
  * @param symbol {Symbol} the symbol
- * @param opts {Options} scale / quiet / height / colours
+ * @param opts? {Options} scale / quiet / height / colours; left out, the defaults
  * @return {string} the SVG document
  */
-export func svg(symbol as Symbol, opts as Options) as string {
+export func svg(symbol as Symbol, opts? as Options) as string {
     # Sanitize the caller's colours once, up front, so every downstream fill=""
     # attribute is safe.
     def o as Options init $opts;
@@ -2731,10 +2725,10 @@ func svgRect(x as int, y as int, w as int, h as int, fill as string) {
 /**
  * Render a symbol as a monochrome (grayscale) PNG.
  * @param symbol {Symbol} the symbol
- * @param opts {Options} scale / quiet / height
+ * @param opts? {Options} scale / quiet / height; left out, the defaults
  * @return {bytes} the PNG image
  */
-export func png(symbol as Symbol, opts as Options) as bytes {
+export func png(symbol as Symbol, opts? as Options) as bytes {
     def rows as list of bytes init pixelRows($symbol, $opts);
     def height as int init len($rows);
     def width as int init 0;

@@ -166,13 +166,20 @@ func testNumberDefaults() {
     testing.assertEqual(
         numbers(doctree.number(book(), defaults())),
         "1 1 1.1 2 1 1.1.1 - - 1.2 3 2 2 4 2.0.1");
+    testing.assertEqual(defaults().lastLevel, 6);
+}
+
+# number's options are an optional last argument: left out, they are
+# NumberOptions{}.
+func testNumberOptionsOptional() {
+    testing.assertEqual(doctree.number(book()), doctree.number(book(), defaults()));
 }
 
 # perChapter restarts figures and tables at each chapter: `chapter.n`, 0
 # before the first.
 func testNumberPerChapter() {
     testing.assertEqual(
-        numbers(doctree.number(book(), opts(0, 0, true))),
+        numbers(doctree.number(book(), opts(0, 6, true))),
         "0.1 1 1.1 1.1 1.1 1.1.1 - - 1.2 1.2 2 2.1 2.1 2.0.1");
 }
 
@@ -203,7 +210,7 @@ func testNumberSkipsDocumentTitle() {
 # other options removes the numbers they do not give, but leaves a `number`
 # on another kind alone.
 func testNumberIsIdempotent() {
-    def o as doctree.NumberOptions init opts(0, 0, true);
+    def o as doctree.NumberOptions init opts(0, 6, true);
     def once as doctree.Node init doctree.number(book(), $o);
     testing.assertTrue(doctree.number($once, $o) == $once);
     testing.assertTrue(doctree.number($once, opts(1, 1, false)) ==
@@ -220,13 +227,16 @@ func testNumberIsIdempotent() {
 }
 
 func numberFirst7() {
-    doctree.number(book(), opts(7, 0, false));
+    doctree.number(book(), opts(7, 6, false));
 }
 func numberFirstNegative() {
-    doctree.number(book(), opts(-1, 0, false));
+    doctree.number(book(), opts(-1, 6, false));
 }
 func numberLast7() {
     doctree.number(book(), opts(0, 7, false));
+}
+func numberLast0() {
+    doctree.number(book(), opts(0, 0, false));
 }
 func numberLastAboveFirst() {
     doctree.number(book(), opts(3, 2, false));
@@ -247,6 +257,7 @@ func testNumberRefuses() {
         "numberFirst7",
         "numberFirstNegative",
         "numberLast7",
+        "numberLast0",
         "numberLastAboveFirst",
         "numberBadLevel"
     ]) {

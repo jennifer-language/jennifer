@@ -3432,7 +3432,7 @@ func ansiBlocksToString(blocks as list of Node) {
  * @field xhtml {bool} write well-formed XHTML (void elements self-close, boolean
  *   attributes expand) instead of HTML
  * @field onLoss {string} what to do with what HTML cannot write (`HTML_CAPS`):
- *   "drop" (or "", the default) leaves it out, "refuse" throws before writing
+ *   "drop" (the default) leaves it out, "refuse" throws before writing
  * @field standalone {bool} write a complete page instead of a fragment: the
  *   doctype, `<html lang>`, a `<head>` with `<meta charset>`, `<title>` and
  *   `<meta>` elements from the document's `meta`, and the content in `<body>`
@@ -3440,7 +3440,7 @@ func ansiBlocksToString(blocks as list of Node) {
 export def struct HtmlOptions {
     allowRawHtml as bool,
     xhtml as bool,
-    onLoss as string,
+    onLoss as string init "drop",
     standalone as bool
 };
 
@@ -3524,15 +3524,15 @@ func htmlCapsFor(standalone as bool) as Caps {
  * `author` per author, the subtitle as `description`, `dcterms.date` and
  * `keywords`.
  * @param doc {Node} the document (or block) node to render
- * @param opts {HtmlOptions} the render options
+ * @param opts? {HtmlOptions} the render options (`HtmlOptions{}` when left out)
  * @return {string} the rendered HTML
  * @throws {Error} kind "doctree": a heading whose level is not 1-6, a `toc` or
- *   `ref` as `render` refuses it, an `onLoss` other than "", "drop" or
- *   "refuse", a loss under "refuse" (the first, by its JSON Pointer)
+ *   `ref` as `render` refuses it, an `onLoss` other than "drop" or "refuse",
+ *   a loss under "refuse" (the first, by its JSON Pointer)
  * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
  *   500,000
  */
-export func renderHtml(doc as Node, opts as HtmlOptions) as string {
+export func renderHtml(doc as Node, opts? as HtmlOptions) as string {
     checkRender($doc, 1, MAX_JSON_NODES);
     applyOnLoss("renderHtml", $opts.onLoss, $doc, htmlCapsFor($opts.standalone));
     def blocks as list of Node init [$doc];
@@ -3673,7 +3673,7 @@ export func headingStyle(background as Fill) as HeadingStyle {
  * @field monoFallbacks {list of pdf.LoadedFont} the same for code
  * @field headingFallbacks {list of pdf.LoadedFont} the same for headings
  * @field onLoss {string} what to do with what the PDF layout cannot write
- *   (`PDF_CAPS`): "drop" (or "", the default) leaves it out, "refuse" throws
+ *   (`PDF_CAPS`): "drop" (the default) leaves it out, "refuse" throws
  *   before laying anything out
  * @field tagged {bool} write tagged PDF claiming PDF/UA-1: a structure tree
  *   of the document, alt text, the language (default false)
@@ -6513,14 +6513,15 @@ func layoutNodes(state as Layout, blocks as list of Node) as LaidOut {
  * the bookmarks, the embedded faces a page drew from, the images and the pages
  * are each handed over as one list at the end.
  * @param doc {Node} the document root node from `parse` (or any block)
- * @param opts {PdfOptions} the page geometry and fonts
+ * @param opts? {PdfOptions} the page geometry and fonts (`PdfOptions{}` when
+ *   left out)
  * @return {PdfResult} the laid-out document and the characters it could not draw
  * @throws {Error} kind "doctree": a `bodySize` under 1, a negative `margin` or
  *   `tablePad`, a page whose area inside the margins is under 72pt in width or
  *   height or lower than one body line, two images or two different faces
  *   under one resource name, a face without a name or named like a standard-14
  *   font, a heading whose level is not 1-6, a `toc` or `ref` as `render`
- *   refuses it, an `onLoss` other than "", "drop" or "refuse", a loss under
+ *   refuses it, an `onLoss` other than "drop" or "refuse", a loss under
  *   "refuse" (the first, by its JSON Pointer), a `pdfa` other than "" or
  *   "2b"; with `tagged`: an image without alt text that is not decorative, a
  *   decorative one with alt text, a `decorative` other than "true" or
@@ -6532,7 +6533,7 @@ func layoutNodes(state as Layout, blocks as list of Node) as LaidOut {
  *   for the page, a table row taller than a page, a table whose grid needs
  *   more than 50,000 empty cells
  */
-export func layoutPdf(doc as Node, opts as PdfOptions) as PdfResult {
+export func layoutPdf(doc as Node, opts? as PdfOptions) as PdfResult {
     checkPdfOptions($opts);
     checkRender($doc, 1, MAX_JSON_NODES);
     applyOnLoss("renderPdf", $opts.onLoss, $doc, PDF_CAPS);
@@ -6639,11 +6640,12 @@ export func layoutPdf(doc as Node, opts as PdfOptions) as PdfResult {
  * exists once the whole document is laid out). `layoutPdf` is the same with the
  * list of characters that could not be drawn.
  * @param doc {Node} the document root node from `parse` (or any block)
- * @param opts {PdfOptions} the page geometry and fonts
+ * @param opts? {PdfOptions} the page geometry and fonts (`PdfOptions{}` when
+ *   left out)
  * @return {pdf.Document} the laid-out document, not yet serialised
  * @throws {Error} kind "doctree" or "limit": as `layoutPdf`
  */
-export func renderPdfDoc(doc as Node, opts as PdfOptions) as pdf.Document {
+export func renderPdfDoc(doc as Node, opts? as PdfOptions) as pdf.Document {
     def res as PdfResult init layoutPdf($doc, $opts);
     return $res.doc;
 }
@@ -6653,11 +6655,12 @@ export func renderPdfDoc(doc as Node, opts as PdfOptions) as pdf.Document {
  * with the given options. A one-liner over `renderPdfDoc` + `pdf.render`; call those
  * two directly when you need to touch the `pdf.Document` in between.
  * @param doc {Node} the document root node from `parse` (or any block)
- * @param opts {PdfOptions} the page geometry and fonts
+ * @param opts? {PdfOptions} the page geometry and fonts (`PdfOptions{}` when
+ *   left out)
  * @return {bytes} the PDF document
  * @throws {Error} kind "doctree" or "limit": as `layoutPdf`
  */
-export func renderPdf(doc as Node, opts as PdfOptions) as bytes {
+export func renderPdf(doc as Node, opts? as PdfOptions) as bytes {
     return pdf.render(renderPdfDoc($doc, $opts));
 }
 

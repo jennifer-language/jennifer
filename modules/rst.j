@@ -64,21 +64,21 @@ use lists;
 use maps;
 
 /**
- * Options for `parse`, `parseChecked` and `toHtml`. The zero value is what
+ * Options for `parse`, `parseChecked` and `toHtml`. `Options{}` is what
  * `parse` and `toHtml` do without it.
  * @field strict {bool} throw the first warning or error as an `"rst"` error
  *   instead of recovering from it
  * @field allowRawHtml {bool} pass raw HTML through when rendering (trusted
  *   input only); escaped by default
- * @field initialHeadingLevel {int} the HTML level of the top heading (1-6; 0
- *   means 1). Deeper sections follow from it, capped at 6
+ * @field initialHeadingLevel {int} the HTML level of the top heading, 1-6
+ *   (default 1). Deeper sections follow from it, capped at 6
  * @field noTitlePromotion {bool} keep a lone top-level title as an ordinary
  *   section heading instead of promoting it to the document title
  */
 export def struct Options {
     strict as bool,
     allowRawHtml as bool,
-    initialHeadingLevel as int,
+    initialHeadingLevel as int init 1,
     noTitlePromotion as bool
 };
 
@@ -1862,10 +1862,7 @@ func promote(kids as list of doctree.Node, opts as Options) { # lint-disable: L2
             }
         }
     }
-    def offset as int init 0;
-    if ($opts.initialHeadingLevel > 1) {
-        $offset = $opts.initialHeadingLevel - 1;
-    }
+    def offset as int init $opts.initialHeadingLevel - 1;
     def shift as int init 0;
     if ($s >= 0) {
         $shift = 1;
@@ -2097,8 +2094,8 @@ func countNodes(n as doctree.Node) {
     return $total;
 }
 
-# defaultOptions is the zero Options value: lenient, raw HTML escaped, headings
-# from level 1, title promotion on.
+# defaultOptions is the default Options value: lenient, raw HTML escaped,
+# headings from level 1, title promotion on.
 func defaultOptions() {
     def o as Options;
     return $o;
@@ -2135,6 +2132,9 @@ func sortDiags(ds as list of Diagnostic) { # lint-disable: L205
 # run parses a document, resolves its references, and collects its
 # diagnostics.
 func run(src as string, opts as Options) {
+    if ($opts.initialHeadingLevel < 1 or $opts.initialHeadingLevel > 6) {
+        rstFail("initialHeadingLevel must be 1-6, got {$opts.initialHeadingLevel}");
+    }
     def doc as doctree.Node init withChildren("document", parseTop($src, $opts));
     def refs as Refs init newRefs();
     $refs = collect($refs, $doc);
@@ -2171,7 +2171,8 @@ func run(src as string, opts as Options) {
  * @param opts? {Options} the parse options; left out, the defaults (recovering, title
  *   promotion on)
  * @return {doctree.Node} the document root node
- * @throws {Error} kind `"rst"` on the first problem when `opts.strict` is set
+ * @throws {Error} kind `"rst"` on the first problem when `opts.strict` is set,
+ *   or for an `initialHeadingLevel` outside 1-6
  */
 export func parse(src as string, opts? as Options) as doctree.Node {
     return run($src, $opts).doc;
@@ -2194,11 +2195,11 @@ export func parseWith(src as string, opts as Options) as doctree.Node {
  * document `parse` returns and the diagnostics `check` would list for the
  * same options, from one parse.
  * @param src {string} the rST source
- * @param opts {Options} the parse options
+ * @param opts? {Options} the parse options (`Options{}` when left out)
  * @return {Result} the document and its diagnostics
  * @throws {Error} kind `"rst"` on the first problem when `opts.strict` is set
  */
-export func parseChecked(src as string, opts as Options) as Result {
+export func parseChecked(src as string, opts? as Options) as Result {
     return run($src, $opts);
 }
 
@@ -2474,26 +2475,26 @@ export def const WRITE_CAPS as doctree.Caps init doctree.Caps{
 };
 
 /**
- * Options for `write`. The zero value is the default.
+ * Options for `write`. `WriteOptions{}` is the default.
  * @field width {int} the line width paragraphs are wrapped to, at the spaces
  *   of their text (0, the default: one line per paragraph)
- * @field bullet {string} an unordered list's bullet: "-" (or "", the
- *   default), "*" or "+"
+ * @field bullet {string} an unordered list's bullet: "-" (the default),
+ *   "*" or "+"
  * @field headingChars {string} the adornment of each section level, the
- *   title's first: seven different punctuation characters ("" for the
- *   default `=-~^"'+`); a document with a subtitle uses the second for it
+ *   title's first: seven different punctuation characters (default
+ *   `=-~^"'+`); a document with a subtitle uses the second for it
  *   and the rest from level 2 on
- * @field onLoss {string} "refuse" (or "", the default): what reST cannot
- *   express is a `"doctree"` error naming the node; "drop": it is left out
+ * @field onLoss {string} "refuse" (the default): what reST cannot express
+ *   is a `"doctree"` error naming the node; "drop": it is left out
  * @field extension {func(doctree.Node) as string} writes an extension node
  *   (see `doctree.extensionName`), which is otherwise a loss: a block's reST
  *   text or an inline's, used as it is. Output holding one is not read back
  */
 export def struct WriteOptions {
     width as int,
-    bullet as string,
-    headingChars as string,
-    onLoss as string,
+    bullet as string init "-",
+    headingChars as string init RW_CHARS,
+    onLoss as string init "refuse",
     extension as func(doctree.Node) as string
 };
 
@@ -2514,11 +2515,8 @@ func rwCheckOptions(o as WriteOptions) {
     if ($o.width < 0) {
         rstWriteFail("width must not be negative, got {$o.width}");
     }
-    if (not lists.contains(["", "-", "*", "+"], $o.bullet)) {
+    if (not lists.contains(["-", "*", "+"], $o.bullet)) {
         rstWriteFail("bullet must be -, * or +, got \"" + $o.bullet + "\"");
-    }
-    if ($o.headingChars == "") {
-        return;
     }
     def cs as list of string init strings.chars($o.headingChars);
     if (len($cs) != 7 or len(lists.unique($cs)) != 7) {
@@ -2547,7 +2545,7 @@ func rstWriteFail(msg as string) {
  * `headerRows`) is allowed (`doctree.difference`). A tree `parse` built
  * writes back as the tree itself.
  * @param tree {doctree.Node} the document (or block) to write
- * @param opts {WriteOptions} the options
+ * @param opts? {WriteOptions} the options (`WriteOptions{}` when left out)
  * @return {string} the reST, ending in a newline (empty for an empty
  *   document)
  * @throws {Error} kind "doctree": a bad option; under "refuse", a loss or a
@@ -2560,7 +2558,7 @@ func rstWriteFail(msg as string) {
  * io.printf("%s", rst.write(markdown.parse("Some *text*.\n"), $o));
  * # Some *text*.
  */
-export func write(tree as doctree.Node, opts as WriteOptions) as string {
+export func write(tree as doctree.Node, opts? as WriteOptions) as string {
     rwCheckOptions($opts);
     def caps as doctree.Caps init WRITE_CAPS;
     if ($opts.extension != null) {
@@ -2573,9 +2571,6 @@ export func write(tree as doctree.Node, opts as WriteOptions) as string {
     $ctx.width = $opts.width;
     $ctx.bullet = $opts.bullet;
     $ctx.chars = $opts.headingChars;
-    if ($ctx.chars == "") {
-        $ctx.chars = RW_CHARS;
-    }
     $ctx.hook = $opts.extension;
     def out as string init "";
     if ($t.kind == "document") {

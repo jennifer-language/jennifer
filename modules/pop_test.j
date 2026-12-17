@@ -360,7 +360,7 @@ func testPlaintextCredentialsRefused() {
         security: transport.Security.None,
         user: "u",
         pass: "p",
-        auth: "",
+        auth: "user",
         allowInsecureAuth: false
     };
     for (def mech in ["", "xoauth2"]) {
@@ -427,4 +427,34 @@ func testFetchAllClosesOnError() {
     }
     testing.assertEqual(task.wait($server), "closed");
     net.close($listener);
+}
+
+# auth defaults to "user" (USER / PASS); "" or an unknown mechanism is refused
+# before connecting.
+func authUnknown(mech as string) {
+    def o as Options;
+    $o.host = "127.0.0.1";
+    $o.port = 1;
+    $o.auth = $mech;
+    connect($o);
+}
+func testAuthDefault() {
+    def o as Options;
+    testing.assertEqual($o.auth, "user");
+    testing.assertThrowsArgs("authUnknown", [""], "pop");
+    testing.assertThrowsArgs("authUnknown", ["plain"], "pop");
+}
+
+# A port outside 1-65535 is refused as "pop" before any connection is
+# attempted (127.0.0.1:0 would otherwise fail in net as "net").
+func connectWithPort(port as int) {
+    def o as Options;
+    $o.host = "127.0.0.1";
+    $o.port = $port;
+    connect($o);
+}
+func testPortRange() {
+    for (def p in [0, -1, 65536]) {
+        testing.assertThrowsArgs("connectWithPort", [$p], "pop");
+    }
 }

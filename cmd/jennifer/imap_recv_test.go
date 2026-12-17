@@ -112,7 +112,7 @@ use time;
 use lists;
 import %q as imap;
 import %q as transport;
-def o as imap.Options init imap.Options{host: "127.0.0.1", port: %d, security: transport.Security.None, user: "u", pass: "p", auth: "", allowInsecureAuth: true};
+def o as imap.Options init imap.Options{host: "127.0.0.1", port: %d, security: transport.Security.None, user: "u", pass: "p", allowInsecureAuth: true};
 def s as imap.Session init imap.connect($o);
 testing.assertEqual(imap.selectFolder($s, "INBOX"), 2);
 def nums as list of int init imap.search($s, imap.criteria());
@@ -240,7 +240,7 @@ func TestImapIdle(t *testing.T) {
 	prog := fmt.Sprintf(`use testing;
 import %q as imap;
 import %q as transport;
-def o as imap.Options init imap.Options{host: "127.0.0.1", port: %d, security: transport.Security.None, user: "u", pass: "p", auth: "", allowInsecureAuth: true};
+def o as imap.Options init imap.Options{host: "127.0.0.1", port: %d, security: transport.Security.None, user: "u", pass: "p", allowInsecureAuth: true};
 def s as imap.Session init imap.connect($o);
 testing.assertEqual(imap.selectFolder($s, "INBOX"), 2);
 # CAPABILITY gate: the server advertises IDLE.

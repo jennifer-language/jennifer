@@ -956,3 +956,30 @@ func tooManyMandatory() {
 func testOutstandingMandatoryIsCapped() {
     testing.assertThrows("tooManyMandatory", "limit");
 }
+
+func connectWith(o as Options) {
+    connect($o);
+}
+
+# Options declares port 5672 and vhost "/"; a port outside 1-65535 or an
+# empty vhost is refused before dialling.
+func testOptionsFieldDefaults() {
+    def o as Options;
+    testing.assertEqual($o.port, 5672);
+    testing.assertEqual($o.vhost, "/");
+    def want as Options init Options{
+        host: "h",
+        port: 5672,
+        user: "u",
+        password: "p",
+        vhost: "/",
+        security: transport.Security.None
+    };
+    testing.assertTrue(options("h", "u", "p") == $want);
+    def bad as Options init options("127.0.0.1", "u", "p");
+    $bad.port = 0;
+    testing.assertThrowsArgs("connectWith", [$bad], "amqp");
+    $bad = options("127.0.0.1", "u", "p");
+    $bad.vhost = "";
+    testing.assertThrowsArgs("connectWith", [$bad], "amqp");
+}

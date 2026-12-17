@@ -739,9 +739,6 @@ func rwList(n as doctree.Node, ctx as RwCtx, at as string, width as int) as stri
         $ord = convert.toInt($n.attrs["start"]);
     }
     def bullet as string init $ctx.bullet;
-    if ($bullet == "") {
-        $bullet = "-";
-    }
     def items as list of string init [];
     def k as int init 0;
     for (def item in $n.children) {

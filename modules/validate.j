@@ -276,7 +276,7 @@ export func noneOf(blocked as list of string) as Rule {
 /**
  * Require the value to satisfy a `password` policy - length bounds and per-class
  * minimums - by delegating to the `password` module's `validate`. Build `policy`
- * with `password.schema()` and its `with*` builders. On failure the message is the
+ * with `password.Schema{}` and its `with*` builders. On failure the message is the
  * policy's own failed-rule reasons, joined; override with `withMessage` for a
  * single user-facing hint. Like every rule but `required`, an absent or blank
  * value is skipped - pair with `required` to also demand a value.

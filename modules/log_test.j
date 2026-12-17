@@ -252,6 +252,43 @@ func testConstructorsRejectUnknownNames() {
     testing.assertThrows("syslogBadLevel", "log");
 }
 
+# Logger declares level "info", format "text" and sink "stdout"; an explicit
+# "" or an unknown value of any of them is refused when a record is logged,
+# even one below the level. An app of "" is none: the syslog line carries the
+# NILVALUE "-" there, and `toSyslog` accepts "".
+func logWith(lg as Logger) {
+    debug($lg, "m", {});
+}
+func testLoggerDefaults() {
+    def lg as Logger;
+    testing.assertEqual($lg.level, "info");
+    testing.assertEqual($lg.format, "text");
+    testing.assertEqual($lg.sink, "stdout");
+    testing.assertEqual($lg.app, "");
+    testing.assertEqual(new("text", "info"), $lg);
+    for (def k in 0..6) {
+        def bad as Logger init $lg;
+        match ($k) {
+            when 0 { $bad.level = ""; }
+            when 1 { $bad.level = "verbose"; }
+            when 2 { $bad.format = ""; }
+            when 3 { $bad.format = "syslog"; }
+            when 4 { $bad.sink = ""; }
+            else { $bad.sink = "stdot"; }
+        }
+        testing.assertThrowsArgs("logWith", [$bad], "log");
+    }
+    logWith($lg);
+}
+
+func testSyslogEmptyApp() {
+    def sl as Logger init toSyslog("info", "localhost:514", "");
+    testing.assertEqual($sl.app, "");
+    checkLogger($sl);
+    def line as string init syslogLine($sl, "info", "m", {}, fixed());
+    testing.assertContains($line, " - - - - m");
+}
+
 # Every control character (not just CR / LF / TAB) is escaped: an ESC in a field
 # value or the text-format message must not reach a terminal raw.
 func testControlCharsEscaped() {

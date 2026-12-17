@@ -48,10 +48,29 @@ var moduleWithRules = []*Rule{
 }
 
 // moduleDropRules are the bundled functions 0.31.0 deprecates for one that
-// takes the same arguments but the last, removed in 0.32.0.
-var moduleDropRules = []*Rule{
-	// webapi.attach builds the guard install took as a function (M32.17); the
-	// guard function the call named is left unused.
+// takes their arguments without the last (reordered where the replacement
+// takes the threaded value first), removed in 0.32.0, followed by the
+// moduleLiteralRules.
+var moduleDropRules = append([]*Rule{
+	// webapi.attach builds the guard install took as a function (M32.17) and
+	// takes the app first, as web's calls do; the guard function the call named
+	// is left unused.
 	{Module: "webapi", Name: "install", Arity: 3, Since: v031, Removed: v032, Kind: KindSnippet,
-		To: "{p}.attach(api, app)", plan: planDropLast("attach")},
+		To: "{p}.attach(app, api)", plan: planSwapDropLast("attach")},
+}, moduleLiteralRules...)
+
+// moduleLiteralRules are the bundled constructors without arguments that
+// return their struct's empty literal, which its declared field defaults
+// (M32.12) make the default; 0.31.0 deprecates them, 0.32.0 removes them.
+var moduleLiteralRules = []*Rule{
+	moduleLiteral("barcode", "defaults", "Options"),
+	moduleLiteral("ical", "calendar", "Calendar"),
+	moduleLiteral("password", "schema", "Schema"),
+	moduleLiteral("plot", "defaults", "Options"),
+}
+
+// moduleLiteral is the rule rewriting `mod.name()` to `mod.Typ{}`.
+func moduleLiteral(module, name, typ string) *Rule {
+	return &Rule{Module: module, Name: name, Since: v031, Removed: v032, Kind: KindSnippet,
+		To: "{p}." + typ + "{}", plan: planLiteral(typ)}
 }

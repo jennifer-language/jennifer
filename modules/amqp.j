@@ -145,20 +145,20 @@ def const DELIVERY_PERSISTENT as int init 2;
 /**
  * Connection options.
  * @field host {string} the broker host
- * @field port {int} the broker port (5672 by default)
+ * @field port {int} the broker port, 1-65535 (default 5672)
  * @field user {string} the username
  * @field password {string} the password
- * @field vhost {string} the virtual host ("/" by default)
+ * @field vhost {string} the virtual host (default "/"; "" is refused)
  * @field security {transport.Security} `transport.Security.None` (plaintext AMQP, the default) or
  *   `.Tls` (AMQPS - TLS on connect, verifying the broker certificate); `.Starttls` is rejected
  *   (AMQP has no in-band upgrade)
  */
 export def struct Options {
     host as string,
-    port as int,
+    port as int init 5672,
     user as string,
     password as string,
-    vhost as string,
+    vhost as string init "/",
     security as transport.Security
 };
 
@@ -449,10 +449,8 @@ func emptyBytes() {
 export func options(host as string, user as string, password as string) as Options {
     return Options{
         host: $host,
-        port: 5672,
         user: $user,
         password: $password,
-        vhost: "/",
         security: transport.Security.None
     };
 }
@@ -1114,6 +1112,12 @@ func connectOptions(tls as bool) {
 }
 
 func dial(opts as Options) {
+    if ($opts.port < 1 or $opts.port > 65535) {
+        fail("port must be 1-65535, got {$opts.port}");
+    }
+    if ($opts.vhost == "") {
+        fail("vhost must not be empty");
+    }
     def addr as string init "{$opts.host}:{$opts.port}";
     match ($opts.security) {
         when Tls { return net.connect($addr, connectOptions(true)); }

@@ -13,6 +13,13 @@
 # so the overlay only adds testing.
 use testing;
 
+# base is the default policy, `password.Schema{}` to a caller; here the overlay
+# makes Schema a local struct, whose literal must name `excludeAmbiguous`.
+func base() as Schema {
+    def s as Schema;
+    return $s;
+}
+
 func testComplexityEntropyIsLengthTimesLog2Pool() {
     # "0123": 4 digits over a 10-symbol pool -> 4 * log2(10) bits
     testing.assertEqual(complexity("0123").entropy, 4.0 * math.log2(10));
@@ -21,7 +28,7 @@ func testComplexityEntropyIsLengthTimesLog2Pool() {
 }
 
 func testDefaultGenerateConforms() {
-    def s as Schema init schema();
+    def s as Schema;
     def i as int init 0;
     while ($i < 50) {
         def pw as string init generate($s);
@@ -33,7 +40,7 @@ func testDefaultGenerateConforms() {
 }
 
 func testGenerateVariableLengthInRange() {
-    def s as Schema init withLength(schema(), 12, 20);
+    def s as Schema init withLength(base(), 12, 20);
     def i as int init 0;
     while ($i < 50) {
         def pw as string init generate($s);
@@ -45,7 +52,7 @@ func testGenerateVariableLengthInRange() {
 
 func testGenerateNoSymbolsHasNoSymbols() {
     # disable symbols; the leftover minSymbols from the default must be ignored
-    def s as Schema init withClasses(withLength(schema(), 24, 24), true, true, true, false);
+    def s as Schema init withClasses(withLength(base(), 24, 24), true, true, true, false);
     def i as int init 0;
     while ($i < 30) {
         def pw as string init generate($s);
@@ -57,7 +64,7 @@ func testGenerateNoSymbolsHasNoSymbols() {
 }
 
 func testGenerateExcludeAmbiguous() {
-    def s as Schema init withoutAmbiguous(withLength(schema(), 40, 40));
+    def s as Schema init withoutAmbiguous(withLength(base(), 40, 40));
     def i as int init 0;
     while ($i < 30) {
         def pw as string init generate($s);
@@ -68,7 +75,7 @@ func testGenerateExcludeAmbiguous() {
 
 func testGenerateInfeasibleThrows() {
     # minimums (4) exceed the length (2)
-    def s as Schema init withLength(schema(), 2, 2);
+    def s as Schema init withLength(base(), 2, 2);
     def threw as bool init false;
     try {
         generate($s);
@@ -80,7 +87,7 @@ func testGenerateInfeasibleThrows() {
 }
 
 func testValidateTooShortAndMinimums() {
-    def s as Schema init schema();
+    def s as Schema;
     def r as Report init validate($s, "abc");
     testing.assertTrue(not $r.valid);
     # "abc": too short, plus missing upper/digits/symbols = 4 reasons
@@ -88,14 +95,14 @@ func testValidateTooShortAndMinimums() {
 }
 
 func testValidatePassesCompliant() {
-    def s as Schema init withLength(schema(), 8, 32);
+    def s as Schema init withLength(base(), 8, 32);
     def r as Report init validate($s, "Abcdef1!");
     testing.assertTrue($r.valid);
     testing.assertEqual(len($r.reasons), 0);
 }
 
 func testValidateTooLong() {
-    def s as Schema init withLength(schema(), 4, 6);
+    def s as Schema init withLength(base(), 4, 6);
     def r as Report init validate($s, "Abcdefghij1!");
     testing.assertTrue(not $r.valid);
 }
@@ -128,7 +135,7 @@ func testComplexityEmptyIsZero() {
 # trips: a generated password satisfies its own schema, and symbols inside the set
 # are recognised.
 func testValidateUsesSchemaSymbolSet() {
-    def s as Schema init withSymbolSet(schema(), "€§");
+    def s as Schema init withSymbolSet(base(), "€§");
     # generate draws symbols from the set; its output must satisfy validate
     def pw as string init generate($s);
     testing.assertTrue(validate($s, $pw).valid);
@@ -139,32 +146,32 @@ func testValidateUsesSchemaSymbolSet() {
 }
 
 func hugePolicy() {
-    return generate(withLength(schema(), 16, 100000000));
+    return generate(withLength(base(), 16, 100000000));
 }
 # A huge maxLength is refused rather than generated.
 func testMaxLengthCapped() {
     testing.assertThrows("hugePolicy", "password");
-    testing.assertEqual(len(generate(withLength(schema(), 4096, 4096))), 4096);
+    testing.assertEqual(len(generate(withLength(base(), 4096, 4096))), 4096);
 }
 
 func negativeLength() {
-    return withLength(schema(), -5, -1);
+    return withLength(base(), -5, -1);
 }
 
 func zeroLength() {
-    return withLength(schema(), 0, 0);
+    return withLength(base(), 0, 0);
 }
 
 func invertedLength() {
-    return withLength(schema(), 8, 4);
+    return withLength(base(), 8, 4);
 }
 
 func negativeMinimums() {
-    return withMinimums(schema(), -3, -3, -3, -3);
+    return withMinimums(base(), -3, -3, -3, -3);
 }
 
 func handBuiltZeroLength() {
-    def s as Schema init schema();
+    def s as Schema;
     $s.minLength = 0;
     $s.maxLength = 0;
     $s.minLower = 0;
@@ -175,7 +182,7 @@ func handBuiltZeroLength() {
 }
 
 func handBuiltNegativeValidate() {
-    def s as Schema init schema();
+    def s as Schema;
     $s.minLength = -5;
     return validate($s, "");
 }
@@ -190,5 +197,17 @@ func testInvalidSchemaRejected() {
     testing.assertThrows("negativeMinimums", "password");
     testing.assertThrows("handBuiltZeroLength", "password");
     testing.assertThrows("handBuiltNegativeValidate", "password");
-    testing.assertEqual(len(generate(withMinimums(withLength(schema(), 1, 1), 0, 0, 0, 0))), 1);
+    testing.assertEqual(len(generate(withMinimums(withLength(base(), 1, 1), 0, 0, 0, 0))), 1);
+}
+
+# The fields declare the default policy, which the deprecated schema() still
+# returns, so a zero Schema generates 16 characters of every class.
+func testSchemaFieldDefaults() {
+    def s as Schema;
+    testing.assertEqual($s.minLength, 16);
+    testing.assertEqual($s.maxLength, 16);
+    testing.assertTrue($s == schema());
+    def p as string init generate($s);
+    testing.assertEqual(len($p), 16);
+    testing.assertTrue(validate($s, $p).valid);
 }

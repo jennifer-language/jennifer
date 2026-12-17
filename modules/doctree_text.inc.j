@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 #
 # doctree_text.inc.j - the plain-text writer (`renderText`, M31.5). Included
 # (textual splice) into doctree.j; it declares no `use` of its own and relies
@@ -86,24 +86,24 @@ export def const TEXT_CAPS as Caps init Caps{
 };
 
 /**
- * Options for `renderText`. The zero value is the default.
+ * Options for `renderText`. `TextOptions{}` is the default.
  * @field width {int} the line width paragraphs, items, notes and quotes are
  *   wrapped to, at spaces (0, the default: no wrapping); a word longer than
  *   the line stays whole. Code, maths, tables and line blocks are not wrapped
- * @field bullet {string} an unordered list's bullet: "-" (or "", the
- *   default), "*", "+" or "•"
- * @field headingStyle {string} "underline" (or "", the default): the heading
+ * @field bullet {string} an unordered list's bullet: "-" (the default),
+ *   "*", "+" or "•"
+ * @field headingStyle {string} "underline" (the default): the heading
  *   over a line of `=` (level 1), `-`, `~`, `^`, `"` or `'` (level 6) as wide
  *   as its text; "plain": the text alone, its level lost
  * @field onLoss {string} what to do with what plain text cannot write
- *   (`TEXT_CAPS`): "refuse" (or "", the default) throws before writing, "drop"
- *   leaves it out
+ *   (`TEXT_CAPS`): "refuse" (the default) throws before writing, "drop" leaves
+ *   it out
  */
 export def struct TextOptions {
     width as int,
-    bullet as string,
-    headingStyle as string,
-    onLoss as string
+    bullet as string init "-",
+    headingStyle as string init "underline",
+    onLoss as string init "refuse"
 };
 
 # The underline of each heading level.
@@ -129,10 +129,10 @@ func checkTextOptions(opts as TextOptions) {
     if ($opts.width < 0) {
         textFail("width must not be negative, got {$opts.width}");
     }
-    if (not lists.contains(["", "-", "*", "+", "•"], $opts.bullet)) {
+    if (not lists.contains(["-", "*", "+", "•"], $opts.bullet)) {
         textFail("bullet must be -, *, + or •, got \"" + $opts.bullet + "\"");
     }
-    if (not lists.contains(["", "underline", "plain"], $opts.headingStyle)) {
+    if (not lists.contains(["underline", "plain"], $opts.headingStyle)) {
         textFail("headingStyle must be underline or plain, got \"" + $opts.headingStyle + "\"");
     }
 }
@@ -144,7 +144,7 @@ func checkTextOptions(opts as TextOptions) {
  * cannot show is refused unless `onLoss` is "drop" (`TEXT_CAPS` lists what
  * it shows). There is no reader for the result: it is for people.
  * @param doc {Node} the document (or block) node to write
- * @param opts {TextOptions} the options
+ * @param opts? {TextOptions} the options (`TextOptions{}` when left out)
  * @return {string} the text, ending in a newline (empty for an empty document)
  * @throws {Error} kind "doctree": a bad option, a loss under "refuse" (the
  *   first, by its JSON Pointer), a tree `losses` refuses
@@ -160,15 +160,11 @@ func checkTextOptions(opts as TextOptions) {
  * #
  * # Some text.
  */
-export func renderText(doc as Node, opts as TextOptions) as string {
+export func renderText(doc as Node, opts? as TextOptions) as string {
     checkTextOptions($opts);
     checkRender($doc, 1, MAX_JSON_NODES);
-    def mode as string init $opts.onLoss;
-    if ($mode == "") {
-        $mode = "refuse";
-    }
     def caps as Caps init textCaps($opts);
-    applyOnLoss("renderText", $mode, $doc, $caps);
+    applyOnLoss("renderText", $opts.onLoss, $doc, $caps);
     def blocks as list of Node init [$doc];
     if ($doc.kind == "document") {
         $blocks = $doc.children;
@@ -184,7 +180,7 @@ export func renderText(doc as Node, opts as TextOptions) as string {
         $doc = $resolved;
     }
     def t as Node init $doc;
-    if ($mode == "drop") {
+    if ($opts.onLoss == "drop") {
         def kept as list of Node init reducedAt($doc, $caps, [], false, false, 1);
         if (len($kept) == 1) {
             $t = $kept[0];
@@ -449,9 +445,6 @@ func textCompact(item as Node) as bool {
 
 func textList(n as Node, opts as TextOptions, width as int) as string {
     def bullet as string init $opts.bullet;
-    if ($bullet == "") {
-        $bullet = "-";
-    }
     def idx as int init smallIntAttr($n, "start", 1);
     def et as string init listEnumType($n);
     def items as list of string init [];

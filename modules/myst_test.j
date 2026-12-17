@@ -1688,3 +1688,64 @@ func testOptionsOptionalAndDeprecatedNames() {
     testing.assertContains(toHtml($src, $o), "<b>raw</b>");
     testing.assertFalse(strings.contains(toHtml($src), "<b>raw</b>"));
 }
+
+func twWriteWith(o as WriteOptions) {
+    write(twNode("paragraph", [twTextNode("x")]), $o);
+}
+
+# WriteOptions declares its bullet, delimiters and heading style; an
+# explicit "" is refused.
+func testWriteOptionsDefaults() {
+    def o as WriteOptions;
+    testing.assertEqual(
+        [$o.bullet, $o.emphasis, $o.strong, $o.headingStyle],
+        ["-", "*", "**", "atx"]);
+    for (def k in 0..4) {
+        def bad as WriteOptions init $o;
+        match ($k) {
+            when 0 { $bad.bullet = ""; }
+            when 1 { $bad.emphasis = ""; }
+            when 2 { $bad.strong = ""; }
+            else { $bad.headingStyle = ""; }
+        }
+        testing.assertThrowsArgs("twWriteWith", [$bad], "doctree");
+    }
+}
+
+# WriteOptions.onLoss declares "refuse"; an explicit "" is refused, naming
+# the values it takes.
+func testWriteOnLossDefault() {
+    def o as WriteOptions;
+    testing.assertEqual($o.onLoss, "refuse");
+    testing.assertThrowsArgs("twWriteLossy", [$o], "doctree");
+    $o.onLoss = "";
+    def msg as string init "";
+    try {
+        twWriteWith($o);
+    } catch (e) {
+        $msg = $e.kind + ": " + $e.message;
+    }
+    testing.assertEqual(
+        $msg,
+        "doctree: myst.write: onLoss must be \"drop\" or \"refuse\", got \"\"");
+}
+
+func twWriteLossy(o as WriteOptions) {
+    write(twNode("line_block", [twNode("line", [twTextNode("x")])]), $o);
+}
+
+func twWriteBare(t as doctree.Node) {
+    write($t);
+}
+
+# write's options are an optional last argument: left out, they are the
+# struct made without fields (`WriteOptions{}`).
+func testWriteOptionsOptional() {
+    def none as WriteOptions;
+    def t as doctree.Node init parse("# T\n\nSome *text* and **more**.\n\n- a\n- b\n");
+    testing.assertEqual(write($t), write($t, $none));
+    testing.assertThrowsArgs(
+        "twWriteBare",
+        [twNode("line_block", [twNode("line", [twTextNode("x")])])],
+        "doctree");
+}

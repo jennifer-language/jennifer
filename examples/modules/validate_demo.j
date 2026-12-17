@@ -23,8 +23,9 @@ func isHandle(v as string) {
 # The password policy validate.password enforces: 8-64 chars, at least one
 # lower / upper / digit (symbols optional). Built with the password module's own
 # schema builders, then handed to validate.password($policy) as a rule.
+def base as password.Schema; # the default policy
 def policy as password.Schema init password.withMinimums(
-    password.withLength(password.schema(), 8, 64),
+    password.withLength($base, 8, 64),
     1,
     1,
     1,

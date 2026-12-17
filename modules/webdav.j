@@ -136,16 +136,17 @@ export def struct GetOptions {
 };
 
 /**
- * How `put` writes a file. The zero value is what it does without it.
+ * How `put` writes a file. `PutOptions{}` is what it does without it.
  *
- * @field contentType {string} the media type; "" for `application/octet-stream`
+ * @field contentType {string} the media type (default `application/octet-stream`;
+ *   "" is refused)
  * @field ifMatch {string} an entity tag the file must still have (from
  *   `Resource.etag`), so a change made meanwhile is not overwritten; "" for
  *   none. It must be strong: a weak `W/"..."` tag can never match
  * @field onlyIfNew {bool} refuse to replace an existing file
  */
 export def struct PutOptions {
-    contentType as string,
+    contentType as string init "application/octet-stream",
     ifMatch as string,
     onlyIfNew as bool
 };
@@ -1326,20 +1327,20 @@ export func getWith(c as Client, path as string, opts as GetOptions) as bytes {
  * @return {string} the new entity tag when the server sends one; ""
  *   otherwise
  * @throws {WebdavError} kind `"webdav"` when the collection does not exist (HTTP
- *   409), a condition fails (HTTP 412), on a weak `ifMatch` tag, or the server
- *   refuses
+ *   409), a condition fails (HTTP 412), on a weak `ifMatch` tag or an empty
+ *   `contentType`, or the server refuses
  */
 export func put(c as Client, path as string, data as bytes, options? as PutOptions) as string {
     def p as string init cleanPath($path);
     if ($p == "/") {
         fail("PUT /: the root is a collection");
     }
+    if ($options.contentType == "") {
+        fail("PUT " + $p + ": PutOptions.contentType must not be empty");
+    }
     checkTransport($c, "PUT", $p);
     def headers as map of string to string init $c.headers;
-    $headers["Content-Type"] = "application/octet-stream";
-    if ($options.contentType != "") {
-        $headers["Content-Type"] = $options.contentType;
-    }
+    $headers["Content-Type"] = $options.contentType;
     if ($options.ifMatch != "") {
         # If-Match compares strongly (RFC 7232), so a weak tag never matches.
         if (strings.startsWith($options.ifMatch, "W/")) {

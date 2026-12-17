@@ -548,7 +548,7 @@ func dialogue(script as list of string) {
         security: transport.Security.None,
         user: "me",
         pass: "secret",
-        auth: "",
+        auth: "login",
         allowInsecureAuth: true
     });
     return Dialogue{listener: $listener, server: $server, session: $s};
@@ -804,7 +804,7 @@ func plainAuth(mech as string) {
     }
 }
 func plainLogin() {
-    plainAuth("");
+    plainAuth("login");
 }
 func plainXoauth2() {
     plainAuth("xoauth2");
@@ -812,6 +812,22 @@ func plainXoauth2() {
 func testPlaintextAuthRefused() {
     testing.assertThrows("plainLogin", "imap");
     testing.assertThrows("plainXoauth2", "imap");
+}
+
+# auth defaults to "login"; "" or an unknown mechanism is refused before
+# connecting.
+func authUnknown(mech as string) {
+    def o as Options;
+    $o.host = "127.0.0.1";
+    $o.port = 1;
+    $o.auth = $mech;
+    connect($o);
+}
+func testAuthDefault() {
+    def o as Options;
+    testing.assertEqual($o.auth, "login");
+    testing.assertThrowsArgs("authUnknown", [""], "imap");
+    testing.assertThrowsArgs("authUnknown", ["plain"], "imap");
 }
 
 # Bytes behind the STARTTLS reply are refused (they would be read as if they
@@ -829,7 +845,7 @@ func starttlsInjection() {
             security: transport.Security.Starttls,
             user: "me",
             pass: "secret",
-            auth: "",
+            auth: "login",
             allowInsecureAuth: false
         });
     } catch (e) {
@@ -921,7 +937,7 @@ func testFetchAllClosesOnFailure() {
                 security: transport.Security.None,
                 user: "me",
                 pass: "secret",
-                auth: "",
+                auth: "login",
                 allowInsecureAuth: true
             },
             "Nope");
@@ -1066,7 +1082,7 @@ func loginNonAscii() {
             security: transport.Security.None,
             user: "me",
             pass: "geheïm",
-            auth: "",
+            auth: "login",
             allowInsecureAuth: true
         });
     } catch (e) {
@@ -1117,4 +1133,18 @@ func timeBudget(ms as int) as int {
     }
     testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
     return math.ceil($ms * $f);
+}
+
+# A port outside 1-65535 is refused as "imap" before any connection is
+# attempted (127.0.0.1:0 would otherwise fail in net as "net").
+func connectWithPort(port as int) {
+    def o as Options;
+    $o.host = "127.0.0.1";
+    $o.port = $port;
+    connect($o);
+}
+func testPortRange() {
+    for (def p in [0, -1, 65536]) {
+        testing.assertThrowsArgs("connectWithPort", [$p], "imap");
+    }
 }

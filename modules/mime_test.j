@@ -646,6 +646,29 @@ func testLongLineIsQuotedPrintable() {
         "quoted-printable");
 }
 
+func encodeEmptyEncoding() {
+    def p as Part init text("text/plain", "x");
+    $p.encoding = "";
+    return encode($p);
+}
+func encodeUnknownEncoding() {
+    def p as Part init text("text/plain", "x");
+    $p.encoding = "x-uuencode";
+    return encode($p);
+}
+# Part declares 7bit; `encode` refuses a leaf encoding it cannot write, ""
+# included, and reads a listed one in any case.
+func testPartEncodingDefault() {
+    def p as Part;
+    $p.body = "hi";
+    testing.assertEqual($p.encoding, "7bit");
+    testing.assertEqual(encode($p), "\r\nhi");
+    $p.encoding = "BASE64";
+    testing.assertEqual(encode($p), "\r\naGk=");
+    testing.assertThrows("encodeEmptyEncoding", "mime");
+    testing.assertThrows("encodeUnknownEncoding", "mime");
+}
+
 # A child whose encoded form has a line starting with the boundary delimiter is
 # refused: untrusted 7bit text could end its part and inject an attachment.
 # Quoted-printable keeps `-`, so it is checked too; base64 cannot hold

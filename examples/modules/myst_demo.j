@@ -67,7 +67,7 @@ for (def d in myst.check($broken)) {
 }
 
 def doc as doctree.Node init myst.parse($src);
-def pdfBytes as bytes init doctree.renderPdf($doc, doctree.pdfDefaults());
+def pdfBytes as bytes init doctree.renderPdf($doc);
 def pdfPath as string init path.join(os.tempDir(), "myst_demo.pdf");
 fs.writeBytes($pdfPath, $pdfBytes);
 io.printf("\n=== PDF ===\nwrote %d bytes to %s\n", len($pdfBytes), $pdfPath);

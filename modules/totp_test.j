@@ -80,7 +80,7 @@ func testRfcShaFiveTwelve() {
 
 func testSixDigitDefault() {
     def s as string init seed("12345678901234567890");
-    def o as Options; # zero-value: 6 digits, sha1
+    def o as Options; # the defaults: 6 digits, sha1
     testing.assertEqual(generateAt($s, 59, $o), "287082"); # last 6 of 94287082
 }
 
@@ -235,6 +235,27 @@ func negativePeriod() {
     return generateAt("JBSWY3DPEHPK3PXP", 59, $o);
 }
 
+func zeroDigits() {
+    def o as Options;
+    $o.digits = 0;
+    return generateAt("JBSWY3DPEHPK3PXP", 59, $o);
+}
+
+func zeroPeriod() {
+    def o as Options;
+    $o.periodSec = 0;
+    return generateAt("JBSWY3DPEHPK3PXP", 59, $o);
+}
+
+# Options declares 6 digits and a 30 s step; an explicit 0 is refused.
+func testOptionsDefaults() {
+    def o as Options;
+    testing.assertEqual($o.digits, 6);
+    testing.assertEqual($o.periodSec, 30);
+    testing.assertThrows("zeroDigits", "totp");
+    testing.assertThrows("zeroPeriod", "totp");
+}
+
 func uriBadSecret() {
     def o as Options;
     return uri("A", "x", "not base32 !!", $o);
@@ -258,4 +279,27 @@ func testInvalidOptionsAndSecretsRejected() {
     testing.assertThrows("uriBadSecret", "totp");
     testing.assertThrows("uriShortSecret", "totp");
     testing.assertThrows("hotpNegativeCounter", "totp");
+}
+
+# The options argument is optional: each call without it equals the call with
+# a zero Options (`totp.Options{}` to a caller).
+func testOptionsArgumentOptional() {
+    def o as Options;
+    def s as string init seed("12345678901234567890");
+    def code as string init generateAt($s, 59, $o);
+    testing.assertEqual(generateAt($s, 59), $code);
+    testing.assertEqual(verifyAt($s, $code, 59), verifyAt($s, $code, 59, $o));
+    testing.assertTrue(verifyAt($s, $code, 59));
+    testing.assertEqual(verifyWindowAt($s, $code, 89, 1), verifyWindowAt($s, $code, 89, 1, $o));
+    testing.assertTrue(verifyWindowAt($s, $code, 89, 1));
+    testing.assertFalse(verifyWindowAt($s, $code, 89, 0));
+    testing.assertEqual(uri("Acme", "a@b", $s), uri("Acme", "a@b", $s, $o));
+    # The clock may cross a step between two calls: the code without options
+    # equals the one with them taken just before or just after.
+    def before as string init generate($s, $o);
+    def plain as string init generate($s);
+    def after as string init generate($s, $o);
+    testing.assertTrue($plain == $before or $plain == $after);
+    testing.assertTrue(verify($s, $plain) and verify($s, $plain, $o));
+    testing.assertTrue(verifyWindow($s, $plain, 1) and verifyWindow($s, $plain, 1, $o));
 }

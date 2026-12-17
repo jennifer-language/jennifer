@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 /**
  * Leveled, structured logging. A `log.Logger` carries a minimum level
@@ -36,11 +36,14 @@ use os;
 
 /**
  * A value-semantic logger configuration. Build one with `new` / `toStderr` /
- * `toFile` / `toSyslog`.
- * @field level {string} the minimum level to emit: "debug", "info", "warn", or "error"
- * @field format {string} the record format: "text", "logfmt", or "json" (ignored by the syslog
- *   sink)
- * @field sink {string} where records go: "stdout", "stderr", "file", or "syslog"
+ * `toFile` / `toSyslog`, or as a literal: `Logger{}` is a text logger at
+ * "info" on standard output. Every record checks the logger: an unknown (or
+ * "") level, format or sink throws kind "log".
+ * @field level {string} the minimum level to emit: "debug", "info" (the default), "warn", or
+ *   "error"
+ * @field format {string} the record format: "text" (the default), "logfmt", or "json"; the
+ *   syslog sink ignores it ("syslog", which `toSyslog` sets, is accepted only there)
+ * @field sink {string} where records go: "stdout" (the default), "stderr", "file", or "syslog"
  * @field target {string} the file path (file sink) or "host:port" (syslog sink); "" for a console
  *   sink
  * @field app {string} an application / tag name (the syslog APP-NAME; "" means none)
@@ -48,9 +51,9 @@ use os;
  *   `with`); {} for none
  */
 export def struct Logger {
-    level as string,
-    format as string,
-    sink as string,
+    level as string init "info",
+    format as string init "text",
+    sink as string init "stdout",
     target as string,
     app as string,
     fields as map of string to string
@@ -103,7 +106,7 @@ export func toFile(format as string, level as string, path as string) as Logger 
  * default `jennifer` binary (`net`).
  * @param level {string} the minimum level
  * @param address {string} the syslog server "host:port" (e.g. "localhost:514")
- * @param app {string} the APP-NAME tag
+ * @param app {string} the APP-NAME tag ("" for none)
  * @return {Logger} the logger
  * @throws {Error} kind "log" on an unknown level
  */
@@ -159,6 +162,22 @@ func checkFormat(fnName as string, format as string) {
         throw Error{
             kind: "log",
             message: "log.{$fnName}: unknown format '{$format}' (want text, logfmt or json)"
+        };
+    }
+}
+
+# checkLogger refuses a logger whose level, format or sink is not one of
+# the values the module writes.
+func checkLogger(logger as Logger) {
+    checkLevel("Logger", $logger.level);
+    if (not ($logger.format == "syslog" and $logger.sink == "syslog")) {
+        checkFormat("Logger", $logger.format);
+    }
+    def sink as string init $logger.sink;
+    if (not ($sink == "stdout" or $sink == "stderr" or $sink == "file" or $sink == "syslog")) {
+        throw Error{
+            kind: "log",
+            message: "log.Logger: unknown sink '{$sink}' (want stdout, stderr, file or syslog)"
         };
     }
 }
@@ -474,8 +493,8 @@ func emit(logger as Logger, level as string, message as string, fields as map of
  * @param level {string} "debug", "info", "warn", or "error"
  * @param message {string} the log message
  * @param fields {map of string to string} structured key/value fields ({} for none)
- * @throws {Error} kind "log" on an unknown level; a positioned `fs` / `net` error
- *   on a sink failure
+ * @throws {Error} kind "log" on an unknown level or an invalid logger (see `Logger`); a
+ *   positioned `fs` / `net` error on a sink failure
  */
 export func at(
     logger as Logger,
@@ -492,6 +511,7 @@ func atLevel(
     level as string,
     message as string,
     fields as map of string to string) {
+    checkLogger($logger);
     if (shouldLog($logger, $level)) {
         # Per-call fields win over the persistent ones on a key collision.
         def merged as map of string to string init maps.merge($logger.fields, $fields);

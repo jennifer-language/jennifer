@@ -43,9 +43,9 @@ use maps;
 /**
  * Connection settings for `connect` / `listen`. `defaultOptions()` gives the
  * NULL mechanism, no identity, a 5 s timeout and a 64 MiB message cap; a zero
- * field also takes its default, so `Options{}` is the same.
- * @field mechanism {string} the security mechanism: "NULL" (or "") or "PLAIN"; both peers must use
- *   the same one
+ * cap also takes its default, so `Options{}` is the same.
+ * @field mechanism {string} the security mechanism: "NULL" (the default) or "PLAIN"; both peers
+ *   must use the same one
  * @field username {string} PLAIN: the username a client sends, or the one a listener accepts
  * @field password {string} PLAIN: the password a client sends, or the one a listener accepts
  * @field identity {bytes} the routing id a ROUTER peer sees for this REQ / DEALER / ROUTER socket
@@ -56,7 +56,7 @@ use maps;
  *   64 MiB); a larger one throws `Error{kind: "limit"}`
  */
 export def struct Options {
-    mechanism as string,
+    mechanism as string init "NULL",
     username as string,
     password as string,
     identity as bytes,
@@ -235,9 +235,6 @@ func checkKind(kind as string) {
 # normalized fills in the defaults and checks the options.
 func normalized(opts as Options) {
     def o as Options init $opts;
-    if ($o.mechanism == "") {
-        $o.mechanism = "NULL";
-    }
     if ($o.mechanism != "NULL" and $o.mechanism != "PLAIN") {
         fail("unsupported mechanism '" + $o.mechanism + "' (want NULL or PLAIN)");
     }

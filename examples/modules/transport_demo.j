@@ -41,7 +41,7 @@ def o as smtp.Options init smtp.Options{
     clientName: "me.example.com",
     user: "me@example.com",
     pass: "secret",
-    auth: "",
+    auth: "plain",
     allowInsecureAuth: false
 };
 io.printf(

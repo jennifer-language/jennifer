@@ -82,7 +82,7 @@ $api = webapi.post($api, "/items", create, $spec);
 $api = webapi.post($api, "/raw", rawJson, webapi.public());
 $api = webapi.post($api, "/boom", boom, webapi.public());
 def app as web.App init web.new();
-$app = webapi.attach($api, $app);
+$app = webapi.attach($app, $api);
 def srv as httpd.Server init httpd.listen("127.0.0.1:0");
 def base as string init "http://" + httpd.address($srv);
 def server as task of null init spawn { web.serveOn($app, $srv); };

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 /**
  * Password generation, validation, and complexity scoring against a policy
@@ -18,7 +18,7 @@
  * @example
  * import "password.j" as password;
  * use io;
- * def policy as password.Schema init password.schema();
+ * def policy as password.Schema init password.Schema{};
  * def pw as string init password.generate($policy);            # 16 chars, all classes
  * io.printf("%s  valid=%t  %s\n", $pw, password.validate($policy, $pw).valid,
  *           password.complexity($pw).label);
@@ -43,9 +43,12 @@ def const MAX_LENGTH as int init 4096;
 
 /**
  * A password policy: allowed classes, a length range, per-class minimum
- * counts, the symbol set, and whether to drop ambiguous glyphs.
- * @field minLength {int} shortest allowed length (also the generated length floor)
- * @field maxLength {int} longest allowed length (generation picks in the range)
+ * counts, the symbol set, and whether to drop ambiguous glyphs. `Schema{}` is
+ * the default: 16 characters, all four classes, at least one of each.
+ * @field minLength {int} shortest allowed length (also the generated length floor;
+ *   default 16, below 1 is refused)
+ * @field maxLength {int} longest allowed length (generation picks in the range;
+ *   default 16)
  * @field lower {bool} include lowercase in the generation alphabet
  * @field upper {bool} include uppercase
  * @field digits {bool} include digits
@@ -58,17 +61,17 @@ def const MAX_LENGTH as int init 4096;
  * @field excludeAmbiguous {bool} drop ambiguous glyphs (0 O o 1 l I |) from generation
  */
 export def struct Schema {
-    minLength as int,
-    maxLength as int,
-    lower as bool,
-    upper as bool,
-    digits as bool,
-    symbols as bool,
-    symbolSet as string,
-    minLower as int,
-    minUpper as int,
-    minDigits as int,
-    minSymbols as int,
+    minLength as int init 16,
+    maxLength as int init 16,
+    lower as bool init true,
+    upper as bool init true,
+    digits as bool init true,
+    symbols as bool init true,
+    symbolSet as string init SYMBOLS,
+    minLower as int init 1,
+    minUpper as int init 1,
+    minDigits as int init 1,
+    minSymbols as int init 1,
     excludeAmbiguous as bool
 };
 
@@ -135,24 +138,13 @@ func effMin(enabled as bool, m as int) {
 
 /**
  * A strong default policy: exactly 16 characters, all four classes, at least
- * one of each, the default symbol set, ambiguous glyphs allowed.
+ * one of each, the default symbol set, ambiguous glyphs allowed: `Schema{}`.
  * @return {Schema} the default policy
+ * @deprecated use `password.Schema{}`; removed in 0.32.0
  */
 export func schema() as Schema {
-    return Schema{
-        minLength: 16,
-        maxLength: 16,
-        lower: true,
-        upper: true,
-        digits: true,
-        symbols: true,
-        symbolSet: SYMBOLS,
-        minLower: 1,
-        minUpper: 1,
-        minDigits: 1,
-        minSymbols: 1,
-        excludeAmbiguous: false
-    };
+    def s as Schema;
+    return $s;
 }
 
 /**

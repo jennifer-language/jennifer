@@ -12,8 +12,8 @@ $api = webapi.mount($api, 1, "/v1");
 $api = webapi.get($api, "/ping", ping, webapi.public());
 func apiGuard(ctx as web.Context) { return webapi.guard($api, $ctx); }
 def app as web.App init web.new();
-$app = webapi.attach($api, $app);
+$app = webapi.attach($app, $api);
 $app = webapi.attach(
-    $api,
-    $app
+    $app,
+    $api
 );

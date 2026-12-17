@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 /**
  * Time-based one-time passwords (RFC 6238 TOTP over RFC 4226 HOTP) - the
@@ -18,7 +18,7 @@
  * @module totp
  * @example
  * import "totp.j" as totp;
- * def o as totp.Options;                      # zero-value = 6 digits, 30 s, SHA-1
+ * def o as totp.Options;                      # the defaults: 6 digits, 30 s, SHA-1
  * def code as string init totp.generate("JBSWY3DPEHPK3PXP", $o);
  * def ok as bool init totp.verify("JBSWY3DPEHPK3PXP", $code, $o);
  */
@@ -42,34 +42,29 @@ export def enum Algorithm {
 };
 
 /**
- * TOTP parameters. A zero-value struct (`def o as totp.Options;`) means the
+ * TOTP parameters. `totp.Options{}` (or `def o as totp.Options;`) holds the
  * common defaults: 6 digits, a 30-second step, and HMAC-SHA1.
- * @field digits {int} the code length 6-8; 0 means 6 (anything else throws kind "totp")
- * @field periodSec {int} the time step in seconds; 0 means 30 (negative throws kind "totp")
+ * @field digits {int} the code length 6-8 (default 6; anything else throws kind "totp")
+ * @field periodSec {int} the time step in seconds (default 30; 0 or negative throws kind
+ *   "totp")
  * @field algorithm {Algorithm} the HMAC digest: `totp.Algorithm.Sha1` (the zero-value default),
  *   `.Sha256`, or `.Sha512`
  */
 export def struct Options {
-    digits as int,
-    periodSec as int,
+    digits as int init 6,
+    periodSec as int init 30,
     algorithm as Algorithm
 };
 
 # --- option resolution ------------------------------------------------------
 
 func digitsOf(opts as Options) {
-    if ($opts.digits < 0) {
-        throw Error{kind: "totp", message: "totp: digits must be 6, 7, or 8 (0 for the default 6)"};
+    # Bound the code length: outside [6, 8] is non-standard and a large value
+    # overflows powTen; reject it typed.
+    if ($opts.digits < 6 or $opts.digits > 8) {
+        throw Error{kind: "totp", message: "totp: digits must be 6, 7, or 8"};
     }
-    if ($opts.digits > 0) {
-        # Bound the code length: outside [6, 8] is non-standard and a large value
-        # overflows powTen; reject it typed.
-        if ($opts.digits < 6 or $opts.digits > 8) {
-            throw Error{kind: "totp", message: "totp: digits must be 6, 7, or 8"};
-        }
-        return $opts.digits;
-    }
-    return 6;
+    return $opts.digits;
 }
 
 def const MIN_SECRET_BYTES as int init 10;
@@ -79,16 +74,10 @@ def const MIN_SECRET_BYTES as int init 10;
 def const MAX_VERIFY_WINDOW as int init 8;
 
 func periodOf(opts as Options) {
-    if ($opts.periodSec < 0) {
-        throw Error{
-            kind: "totp",
-            message: "totp: periodSec must be positive (0 for the default 30)"
-        };
+    if ($opts.periodSec <= 0) {
+        throw Error{kind: "totp", message: "totp: periodSec must be positive"};
     }
-    if ($opts.periodSec > 0) {
-        return $opts.periodSec;
-    }
-    return 30;
+    return $opts.periodSec;
 }
 
 # algorithmOf returns the wire name ("sha1" / "sha256" / "sha512") of an Options'
@@ -193,10 +182,10 @@ export func hotp(secret as string, counter as int) as string {
  * Compute the TOTP code for an explicit Unix time (seconds). Deterministic.
  * @param secret {string} the base32 shared secret
  * @param unixSeconds {int} the Unix time in seconds
- * @param opts {Options} digits / periodSec / algorithm (zero-value = defaults)
+ * @param opts? {Options} digits / periodSec / algorithm; left out, the defaults (`Options{}`)
  * @return {string} the zero-padded numeric code
  */
-export func generateAt(secret as string, unixSeconds as int, opts as Options) as string {
+export func generateAt(secret as string, unixSeconds as int, opts? as Options) as string {
     def counter as int init $unixSeconds // periodOf($opts);
     return hotpKey(decodeSecret($secret), $counter, digitsOf($opts), algorithmOf($opts));
 }
@@ -235,10 +224,10 @@ export func generateSecret() as string {
 /**
  * Compute the TOTP code for the current time.
  * @param secret {string} the base32 shared secret
- * @param opts {Options} digits / periodSec / algorithm (zero-value = defaults)
+ * @param opts? {Options} digits / periodSec / algorithm; left out, the defaults (`Options{}`)
  * @return {string} the zero-padded numeric code
  */
-export func generate(secret as string, opts as Options) as string {
+export func generate(secret as string, opts? as Options) as string {
     return generateAt($secret, time.unix(time.now()), $opts);
 }
 
@@ -251,7 +240,7 @@ export func generate(secret as string, opts as Options) as string {
  * @param code {string} the code to check
  * @param unixSeconds {int} the Unix time in seconds
  * @param window {int} the number of period-steps to accept on each side of now
- * @param opts {Options} digits / periodSec / algorithm (zero-value = defaults)
+ * @param opts? {Options} digits / periodSec / algorithm; left out, the defaults (`Options{}`)
  * @return {bool} true if the code matches any step within the window
  */
 export func verifyWindowAt(
@@ -259,7 +248,7 @@ export func verifyWindowAt(
     code as string,
     unixSeconds as int,
     window as int,
-    opts as Options) as bool {
+    opts? as Options) as bool {
     if ($window < 0 or $window > MAX_VERIFY_WINDOW) {
         throw Error{kind: "totp", message: "totp: verify window must be 0..{MAX_VERIFY_WINDOW}"};
     }
@@ -293,10 +282,14 @@ export func verifyWindowAt(
  * @param secret {string} the base32 shared secret
  * @param code {string} the code to check
  * @param window {int} the number of period-steps to accept on each side of now
- * @param opts {Options} digits / periodSec / algorithm (zero-value = defaults)
+ * @param opts? {Options} digits / periodSec / algorithm; left out, the defaults (`Options{}`)
  * @return {bool} true if the code matches any step within the window
  */
-export func verifyWindow(secret as string, code as string, window as int, opts as Options) as bool {
+export func verifyWindow(
+    secret as string,
+    code as string,
+    window as int,
+    opts? as Options) as bool {
     return verifyWindowAt($secret, $code, time.unix(time.now()), $window, $opts);
 }
 
@@ -306,14 +299,14 @@ export func verifyWindow(secret as string, code as string, window as int, opts a
  * @param secret {string} the base32 shared secret
  * @param code {string} the code to check
  * @param unixSeconds {int} the Unix time in seconds
- * @param opts {Options} digits / periodSec / algorithm (zero-value = defaults)
+ * @param opts? {Options} digits / periodSec / algorithm; left out, the defaults (`Options{}`)
  * @return {bool} true if the code matches this step or an adjacent one
  */
 export func verifyAt(
     secret as string,
     code as string,
     unixSeconds as int,
-    opts as Options) as bool {
+    opts? as Options) as bool {
     return verifyWindowAt($secret, $code, $unixSeconds, 1, $opts);
 }
 
@@ -321,10 +314,10 @@ export func verifyAt(
  * Verify a code against the current time, allowing a +/-1-step skew.
  * @param secret {string} the base32 shared secret
  * @param code {string} the code to check
- * @param opts {Options} digits / periodSec / algorithm (zero-value = defaults)
+ * @param opts? {Options} digits / periodSec / algorithm; left out, the defaults (`Options{}`)
  * @return {bool} true if the code matches
  */
-export func verify(secret as string, code as string, opts as Options) as bool {
+export func verify(secret as string, code as string, opts? as Options) as bool {
     return verifyAt($secret, $code, time.unix(time.now()), $opts);
 }
 
@@ -346,12 +339,12 @@ func normalizedSecret(secret as string) {
  * @param issuer {string} the service name (e.g. "ACME")
  * @param account {string} the account name (e.g. "jane@acme.example")
  * @param secret {string} the base32 shared secret
- * @param opts {Options} digits / periodSec / algorithm (zero-value = defaults)
+ * @param opts? {Options} digits / periodSec / algorithm; left out, the defaults (`Options{}`)
  * @return {string} the otpauth provisioning URI
  * @throws {Error} kind "totp" on a secret that is not valid base32 or too short,
  *   or on invalid digits / period
  */
-export func uri(issuer as string, account as string, secret as string, opts as Options) as string {
+export func uri(issuer as string, account as string, secret as string, opts? as Options) as string {
     def label as string init urilib.encode($issuer) + ":" + urilib.encode($account);
     def query as string init "secret=" + normalizedSecret($secret) +
         "&issuer=" + urilib.encode($issuer) +

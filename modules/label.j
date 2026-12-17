@@ -100,13 +100,14 @@ export def struct Field {
  * Label.
  * @field width {float} the label width in millimetres
  * @field height {float} the label height in millimetres
- * @field quantity {int} the number of copies to print
+ * @field quantity {int} the number of copies to print, 1..99,999,999 (default 1;
+ *   0 is refused)
  * @field fields {list of Field} the placed fields
  */
 export def struct Label {
     width as float,
     height as float,
-    quantity as int,
+    quantity as int init 1,
     fields as list of Field
 };
 
@@ -236,7 +237,8 @@ export func cabWith(setup as CabSetup) as Device {
  * @field height {float} bar height (linear) or module size (2D) in millimetres; 0 uses the default
  * @field checkDigit {string} append an auto-computed check digit: "" (none), "mod10", "mod11",
  * "mod16", "mod36", or "mod43"
- * @field errorLevel {string} 2D error-correction level: "" (default), "L", "M", "Q", or "H"
+ * @field errorLevel {string} 2D error-correction level "L", "M", "Q" or "H"; "" sends none
+ *     (cab: the printer's own default; zpl writes "M", its documented default)
  * @field hideText {bool} true suppresses a linear barcode's human-readable line
  * @field moduleWidth {float} a linear barcode's narrow-element width in millimetres; 0 uses the
  * dialect default (cab; zpl uses its own default module width)
@@ -286,7 +288,7 @@ export func new(width as float, height as float) as Label {
         fail("label size must be positive: {$width} x {$height}");
     }
     def fs as list of Field init [];
-    return Label{width: $width, height: $height, quantity: 1, fields: $fs};
+    return Label{width: $width, height: $height, fields: $fs};
 }
 
 /**

@@ -81,8 +81,8 @@ export def struct Client {
 };
 
 /**
- * Settings for `client`. The zero value is what it uses without them.
- * @field port {int} the agent's UDP port (0 = 161; 1 to 65535)
+ * Settings for `client`. `Options{}` is what it uses without them.
+ * @field port {int} the agent's UDP port, 1 to 65535 (default 161)
  * @field version1 {bool} speak SNMP v1 (false: v2c, the default)
  * @field timeoutMs {int} the per-attempt receive timeout in milliseconds (0 = the 2000 default;
  *   `math.MAX_INT` = none)
@@ -96,7 +96,7 @@ export def struct Client {
  *     snmp.Options{port: 1161, version1: true, timeoutMs: 500, attempts: 3, maxWalkRows: 1000});
  */
 export def struct Options {
-    port as int,
+    port as int init DEFAULT_PORT,
     version1 as bool,
     timeoutMs as int,
     attempts as int,
@@ -259,11 +259,8 @@ func optionFail(field as string, value as int, meaning as string) {
 # are not read as the port. A host carrying a port ("h:161", "[::1]:161") is
 # refused: the port goes in Options.port.
 func agentAddress(host as string, port as int) as string {
-    if ($port < 0 or $port > 65535) {
-        optionFail("port", $port, "0 (the default 161) or 1-65535");
-    }
-    if ($port == 0) {
-        $port = DEFAULT_PORT;
+    if ($port < 1 or $port > 65535) {
+        optionFail("port", $port, "1-65535");
     }
     def colons as int init len(strings.split($host, ":")) - 1;
     def bracketed as bool init strings.startsWith($host, "[") and strings.endsWith($host, "]");
@@ -291,8 +288,8 @@ func agentAddress(host as string, port as int) as string {
  * @param community {string} the community string
  * @param o? {Options} the port, version, timing and walk cap; left out, the defaults
  * @return {Client} the configured client
- * @throws {SnmpError} kind "snmp" for a negative field, a `port` above 65535
- *   or a host that carries a port
+ * @throws {SnmpError} kind "snmp" for a negative field, a `port` outside 1 to
+ *   65535 or a host that carries a port
  */
 export func client(host as string, community as string, o? as Options) as Client {
     def address as string init agentAddress($host, $o.port);

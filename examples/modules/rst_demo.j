@@ -84,7 +84,7 @@ try {
 }
 
 # The same tree as a PDF, through doctree's renderer.
-def pdfBytes as bytes init doctree.renderPdf($doc, doctree.pdfDefaults());
+def pdfBytes as bytes init doctree.renderPdf($doc);
 def pdfPath as string init path.join(os.tempDir(), "rst_demo.pdf");
 fs.writeBytes($pdfPath, $pdfBytes);
 io.printf("\n=== PDF ===\nwrote %d bytes to %s\n", len($pdfBytes), $pdfPath);

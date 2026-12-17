@@ -43,7 +43,7 @@ def holiday as ical.Event init ical.withAllDay(
         "Company Holiday"),
     true);
 
-def cal as ical.Calendar init ical.calendar();
+def cal as ical.Calendar;
 $cal = ical.add($cal, $standup);
 $cal = ical.add($cal, $launch);
 $cal = ical.add($cal, $holiday);

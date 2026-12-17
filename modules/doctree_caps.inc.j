@@ -598,11 +598,11 @@ func lossText(l as Loss, target as string) as string {
 }
 
 # applyOnLoss carries out a renderer's `onLoss` option for a tree checked by
-# checkRender: "" and "drop" write what the target can, "refuse" throws kind
-# "doctree" naming the first loss, any other value is kind "doctree". `where`
-# names the renderer.
+# checkRender: "drop" writes what the target can, "refuse" throws kind
+# "doctree" naming the first loss, any other value (also "") is kind
+# "doctree". `where` names the renderer.
 func applyOnLoss(where as string, mode as string, doc as Node, caps as Caps) {
-    if ($mode != "" and $mode != "drop" and $mode != "refuse") {
+    if ($mode != "drop" and $mode != "refuse") {
         treeFail($where + ": onLoss must be \"drop\" or \"refuse\", got \"" + $mode + "\"");
     }
     if ($mode == "refuse") {
@@ -735,30 +735,26 @@ func reducedAt(
 /**
  * A tree as a writer writes it, for a writer of another module or a deck
  * that has a capability table. The tree is checked as `losses` checks it;
- * with `onLoss` "refuse" (or "") a loss is a `"doctree"` error naming the
+ * with `onLoss` "refuse" a loss is a `"doctree"` error naming the
  * first, and the tree comes back in normal form (`normalize`); with "drop"
  * what the target lacks is taken out first: a dropped kind or extension with
  * its content, an unwrapped kind leaving its content, the fields and
  * attributes the target does not write. The text writers start with it.
  * @param tree {Node} the tree
  * @param caps {Caps} the target's table
- * @param onLoss {string} "refuse" (or "") or "drop"
+ * @param onLoss {string} "refuse" or "drop"
  * @param where {string} the writer, for messages (`markdown.write`)
  * @return {Node} the tree the target writes, in normal form
- * @throws {Error} kind "doctree": an `onLoss` other than "", "refuse" or
- *   "drop"; a loss under "refuse" (`markdown.write: /root/children/2: markdown
+ * @throws {Error} kind "doctree": an `onLoss` other than "refuse" or "drop";
+ *   a loss under "refuse" (`markdown.write: /root/children/2: markdown
  *   has no page_break (onLoss "refuse")`); a tree `losses` refuses
  * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
  *   500,000
  */
 export func fitTo(tree as Node, caps as Caps, onLoss as string, where as string) as Node {
     checkRender($tree, 1, MAX_JSON_NODES);
-    def mode as string init $onLoss;
-    if ($mode == "") {
-        $mode = "refuse";
-    }
-    applyOnLoss($where, $mode, $tree, $caps);
-    if ($mode == "refuse") {
+    applyOnLoss($where, $onLoss, $tree, $caps);
+    if ($onLoss == "refuse") {
         return normalize($tree);
     }
     def kept as list of Node init reducedAt($tree, $caps, [], false, true, 1);

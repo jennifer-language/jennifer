@@ -147,6 +147,20 @@ func recoveryPoints(src string, n int) []int {
 	return out
 }
 
+// includedBefore reports whether a diagnostic from an included file is
+// published on an include directive before line. parseFile parses the file
+// without its includes, the server with them: an open block the cut leaves is
+// then closed by the first declaration of a file included above the error
+// parseFile finds, which the server reports on that include instead.
+func includedBefore(diags []lspDiagnostic, line int) bool {
+	for _, d := range diags {
+		if strings.Contains(d.Message, ".inc.j:") && d.Range.Start.Line < line {
+			return true
+		}
+	}
+	return false
+}
+
 // checkBroken opens text as path's content and checks the server's answer:
 // every error the recovering parser finds is published at its position,
 // and each wanted declaration is in the outline.
@@ -170,7 +184,7 @@ func checkBroken(t *testing.T, c *lspClient, uri string, version int, text strin
 			break
 		}
 		p := ix.toLSP(e.line, e.col)
-		if !at[[2]int{p.Line, p.Character}] {
+		if !at[[2]int{p.Line, p.Character}] && !includedBefore(diags, p.Line) {
 			t.Errorf("%s: error %d:%d %q not published (got %+v)", what, e.line, e.col, e.msg, diags)
 			break
 		}

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 /**
  * A rate limiter over a selectable key/value backend (`kvstore.Store` - the
@@ -35,13 +35,14 @@ import "./kvstore.j" as kvstore;
  * @field store {kvstore.Store} the backend store
  * @field limit {int} the maximum hits allowed per window
  * @field window {int} the window length in seconds
- * @field algorithm {string} "fixed" or "sliding"
+ * @field algorithm {string} "fixed" (the default) or "sliding"; any other value (also "") is
+ *   refused by `check` / `peek` with kind "ratelimit"
  */
 export def struct Limiter {
     store as kvstore.Store,
     limit as int,
     window as int,
-    algorithm as string
+    algorithm as string init "fixed"
 };
 
 /**
@@ -233,10 +234,16 @@ func slidingAt(lim as Limiter, key as string, now as int, record as bool) {
 # --- dispatch (exported) -------------------------------------------
 
 func evalAt(lim as Limiter, key as string, now as int, record as bool) {
+    if ($lim.algorithm == "fixed") {
+        return fixedAt($lim, $key, $now, $record);
+    }
     if ($lim.algorithm == "sliding") {
         return slidingAt($lim, $key, $now, $record);
     }
-    return fixedAt($lim, $key, $now, $record);
+    throw Error{
+        kind: "ratelimit",
+        message: "ratelimit: unknown algorithm '{$lim.algorithm}' (want fixed or sliding)"
+    };
 }
 
 /**
@@ -246,6 +253,7 @@ func evalAt(lim as Limiter, key as string, now as int, record as bool) {
  * @param limiter {Limiter} the configured limiter
  * @param key {string} the counter key (an IP, user, or API token)
  * @return {Result} the decision and rate-limit metadata
+ * @throws {Error} kind "ratelimit" on an unknown `algorithm`
  */
 export func check(limiter as Limiter, key as string) as Result {
     return evalAt($limiter, $key, nowSeconds(), true);
@@ -258,6 +266,7 @@ export func check(limiter as Limiter, key as string) as Result {
  * @param limiter {Limiter} the configured limiter
  * @param key {string} the counter key
  * @return {Result} the current rate-limit state
+ * @throws {Error} kind "ratelimit" on an unknown `algorithm`
  */
 export func peek(limiter as Limiter, key as string) as Result {
     return evalAt($limiter, $key, nowSeconds(), false);

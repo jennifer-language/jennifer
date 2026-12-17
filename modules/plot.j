@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 /**
  * Data plotting to SVG: turn numbers into a self-contained `<svg>` chart string
@@ -17,7 +17,7 @@
  * @module plot
  * @example
  * import "plot.j" as plot;
- * def opts as plot.Options init plot.defaults();
+ * def opts as plot.Options init plot.Options{};
  * $opts.title = "growth";
  * def a as plot.Series init plot.series("actual", [1.0, 2.0, 3.0], [1.0, 4.0, 9.0]);
  * def b as plot.Series init plot.series("model", [1.0, 2.0, 3.0], [1.2, 3.6, 9.4]);
@@ -38,17 +38,18 @@ use regex;
 /**
  * A reference line drawn across the plot at a constant value on one axis - a
  * threshold, target, or marker.
- * @field axis {string} "y" for a horizontal line, "x" for a vertical one
+ * @field axis {string} "y" for a horizontal line, "x" for a vertical one; any
+ *   other value, "" too, is refused
  * @field value {float} the data value the line sits at
  * @field label {string} an optional caption drawn by the line ("" = none)
- * @field color {string} the line colour ("" = a default red)
+ * @field color {string} the line colour (default "#cc0000"; "" is refused)
  * @field dash {bool} dashed (true) or solid
  */
 export def struct RefLine {
     axis as string,
     value as float,
     label as string,
-    color as string,
+    color as string init "#cc0000",
     dash as bool
 };
 
@@ -59,7 +60,7 @@ export def struct RefLine {
  * @return {RefLine} the reference line
  */
 export func hline(value as float, label as string) as RefLine {
-    return RefLine{axis: "y", value: $value, label: $label, color: "", dash: true};
+    return RefLine{axis: "y", value: $value, label: $label, dash: true};
 }
 
 /**
@@ -69,15 +70,20 @@ export func hline(value as float, label as string) as RefLine {
  * @return {RefLine} the reference line
  */
 export func vline(value as float, label as string) as RefLine {
-    return RefLine{axis: "x", value: $value, label: $label, color: "", dash: true};
+    return RefLine{axis: "x", value: $value, label: $label, dash: true};
 }
 
 # --- options + series ----------------------------------------------
 
+def const ML as int init 55;
+def const MR as int init 18;
+def const MT as int init 38;
+def const MB as int init 46;
+
 /**
  * Chart options: canvas size, captions, colours, fonts, margins, axis modes,
- * legend placement, data labels, tooltips, and reference lines. Copy
- * `defaults()` and set the fields you want.
+ * legend placement, data labels, tooltips, and reference lines. `Options{}`
+ * is the defaults; a literal names the fields that differ.
  * @field width {int} canvas width in pixels
  * @field height {int} canvas height in pixels
  * @field title {string} chart title, centred at the top ("" = none)
@@ -104,70 +110,42 @@ export func vline(value as float, label as string) as RefLine {
  * @field refLines {list of RefLine} reference lines drawn over the data
  */
 export def struct Options {
-    width as int,
-    height as int,
+    width as int init 640,
+    height as int init 400,
     title as string,
     xLabel as string,
     yLabel as string,
-    color as string,
-    background as string,
-    fontFamily as string,
-    fontSize as int,
-    grid as bool,
-    legend as bool,
-    legendPos as string,
+    color as string init "#3366cc",
+    background as string init "#ffffff",
+    fontFamily as string init "sans-serif",
+    fontSize as int init 11,
+    grid as bool init true,
+    legend as bool init true,
+    legendPos as string init "top-right",
     xLog as bool,
     yLog as bool,
     xDate as bool,
     dateFormat as string,
-    marginLeft as int,
-    marginRight as int,
-    marginTop as int,
-    marginBottom as int,
-    barMode as string,
+    marginLeft as int init ML,
+    marginRight as int init MR,
+    marginTop as int init MT,
+    marginBottom as int init MB,
+    barMode as string init "grouped",
     barLabels as bool,
-    hover as bool,
+    hover as bool init true,
     refLines as list of RefLine
 };
-
-def const ML as int init 55;
-def const MR as int init 18;
-def const MT as int init 38;
-def const MB as int init 46;
 
 /**
  * Sensible defaults: a 640x400 canvas, no title / labels, blue data on white, a
  * sans-serif 11px base font, gridlines and a top-right legend on, linear scales,
- * grouped bars, tooltips on, no data labels, no reference lines.
+ * grouped bars, tooltips on, no data labels, no reference lines: `Options{}`.
  * @return {Options} the default options
+ * @deprecated use `plot.Options{}`; removed in 0.32.0
  */
 export func defaults() as Options {
-    return Options{
-        width: 640,
-        height: 400,
-        title: "",
-        xLabel: "",
-        yLabel: "",
-        color: "#3366cc",
-        background: "#ffffff",
-        fontFamily: "sans-serif",
-        fontSize: 11,
-        grid: true,
-        legend: true,
-        legendPos: "top-right",
-        xLog: false,
-        yLog: false,
-        xDate: false,
-        dateFormat: "",
-        marginLeft: ML,
-        marginRight: MR,
-        marginTop: MT,
-        marginBottom: MB,
-        barMode: "grouped",
-        barLabels: false,
-        hover: true,
-        refLines: []
-    };
+    def o as Options;
+    return $o;
 }
 
 /**
@@ -179,20 +157,21 @@ export func defaults() as Options {
  * @field xs {list of float} the x coordinates (unused by `bars`)
  * @field ys {list of float} the y coordinates / bar values
  * @field color {string} the series colour ("" = auto from the palette)
- * @field mark {string} "line" / "points" / "both" / "area"
+ * @field mark {string} "line" (the default) / "points" / "both" / "area"
  * @field dash {bool} draw the line dashed
  * @field yErr {list of float} symmetric +/- error per point ([] = none)
- * @field shape {string} marker for points: "circle" / "square" / "triangle" / "diamond"
+ * @field shape {string} marker for points: "circle" (the default) / "square" /
+ *   "triangle" / "diamond"
  */
 export def struct Series {
     name as string,
     xs as list of float,
     ys as list of float,
     color as string,
-    mark as string,
+    mark as string init "line",
     dash as bool,
     yErr as list of float,
-    shape as string
+    shape as string init "circle"
 };
 
 /**
@@ -934,9 +913,6 @@ func drawRefLines(g as Geom, opts as Options, xa as Axis, ya as Axis, numericX a
     for (def i in 0..len($opts.refLines)) {
         def r as RefLine init $opts.refLines[$i];
         def col as string init $r.color;
-        if ($col == "") {
-            $col = "#cc0000";
-        }
         def dash as string init dashAttr($r.dash, "5,4");
         if ($r.axis == "y" and not ($ya.isLog and $r.value <= 0.0)) {
             def y as float init sy($g, $r.value, $ya.lo, $ya.hi, $ya.isLog);
@@ -1005,6 +981,16 @@ func checkOptions(fn as string, opts as Options) {
     if (not lists.contains(BAR_MODES, $opts.barMode)) {
         plotErr($fn, "unknown barMode \"" + capName($opts.barMode) + "\"");
     }
+    for (def r in $opts.refLines) {
+        if ($r.axis != "x" and $r.axis != "y") {
+            plotErr(
+                $fn,
+                "a reference line's axis must be x or y, got \"" + capName($r.axis) + "\"");
+        }
+        if ($r.color == "") {
+            plotErr($fn, "a reference line's color must not be empty");
+        }
+    }
 }
 
 # checkMark rejects a series whose mark or shape would draw nothing.
@@ -1032,13 +1018,13 @@ func requireXY(kind as string, xs as list of float, ys as list of float) {
  * dashing, marker shapes, and error bars. The domain spans every series, its
  * error bars, and any reference-line value on a linear axis.
  * @param data {list of Series} the series to plot (each non-empty, xs / ys equal length)
- * @param opts {Options} chart options
+ * @param opts? {Options} chart options; left out, the defaults
  * @return {string} a complete SVG document
  * @throws {Error} kind "plot" when data is empty, a series is malformed (lengths, an
  *   unknown mark / shape), the options are invalid, or a log axis sees a
  *   non-positive value
  */
-export func chart(data as list of Series, opts as Options) as string {
+export func chart(data as list of Series, opts? as Options) as string {
     if (len($data) == 0) {
         throw Error{kind: "plot", message: "plot.chart: no series to plot"};
     }
@@ -1119,12 +1105,12 @@ export func chart(data as list of Series, opts as Options) as string {
  * A line chart of a single series. A convenience over `chart`.
  * @param xs {list of float} the x coordinates
  * @param ys {list of float} the y coordinates
- * @param opts {Options} chart options
+ * @param opts? {Options} chart options; left out, the defaults
  * @return {string} a complete SVG document
  * @throws {Error} kind "plot" when xs / ys are empty or unequal length, or the
  *   options are invalid
  */
-export func line(xs as list of float, ys as list of float, opts as Options) as string {
+export func line(xs as list of float, ys as list of float, opts? as Options) as string {
     requireXY("line", $xs, $ys);
     def s as Series init Series{
         name: "",
@@ -1143,12 +1129,12 @@ export func line(xs as list of float, ys as list of float, opts as Options) as s
  * A scatter plot of a single series. A convenience over `chart`.
  * @param xs {list of float} the x coordinates
  * @param ys {list of float} the y coordinates
- * @param opts {Options} chart options
+ * @param opts? {Options} chart options; left out, the defaults
  * @return {string} a complete SVG document
  * @throws {Error} kind "plot" when xs / ys are empty or unequal length, or the
  *   options are invalid
  */
-export func scatter(xs as list of float, ys as list of float, opts as Options) as string {
+export func scatter(xs as list of float, ys as list of float, opts? as Options) as string {
     requireXY("scatter", $xs, $ys);
     def s as Series init Series{
         name: "",
@@ -1295,12 +1281,12 @@ func barStacked(
  * named series is listed in the legend.
  * @param labels {list of string} the category labels, drawn under each group
  * @param data {list of Series} the series (each `ys` the same length as `labels`)
- * @param opts {Options} chart options
+ * @param opts? {Options} chart options; left out, the defaults
  * @return {string} a complete SVG document
  * @throws {Error} kind "plot" when labels / data are empty, a series length differs,
  *   or the options are invalid
  */
-export func bars(labels as list of string, data as list of Series, opts as Options) as string {
+export func bars(labels as list of string, data as list of Series, opts? as Options) as string {
     if (len($labels) == 0 or len($data) == 0) {
         throw Error{kind: "plot", message: "plot.bars: labels and data must be non-empty"};
     }
@@ -1381,12 +1367,12 @@ export func bars(labels as list of string, data as list of Series, opts as Optio
  * (negative values diverge below). A convenience over `bars`.
  * @param labels {list of string} the category labels
  * @param values {list of float} the bar heights
- * @param opts {Options} chart options
+ * @param opts? {Options} chart options; left out, the defaults
  * @return {string} a complete SVG document
  * @throws {Error} kind "plot" when labels / values are empty or unequal length, or
  *   the options are invalid
  */
-export func bar(labels as list of string, values as list of float, opts as Options) as string {
+export func bar(labels as list of string, values as list of float, opts? as Options) as string {
     if (len($labels) == 0 or len($labels) != len($values)) {
         throw Error{
             kind: "plot",
@@ -1411,12 +1397,12 @@ export func bar(labels as list of string, values as list of float, opts as Optio
  * drawing the bucket counts as adjacent bars.
  * @param data {list of float} the samples
  * @param bins {int} the number of buckets (>= 1)
- * @param opts {Options} chart options
+ * @param opts? {Options} chart options; left out, the defaults
  * @return {string} a complete SVG document
  * @throws {Error} kind "plot" when data is empty, bins is outside 1..10000, or the
  *   options are invalid
  */
-export func histogram(data as list of float, bins as int, opts as Options) as string {
+export func histogram(data as list of float, bins as int, opts? as Options) as string {
     if (len($data) == 0 or $bins < 1 or $bins > MAX_BINS) {
         throw Error{
             kind: "plot",

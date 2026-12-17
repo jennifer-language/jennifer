@@ -577,6 +577,19 @@ func testFirstFailedPassesALimitOn() {
     }
 }
 
+func putEmptyType() {
+    def o as PutOptions;
+    $o.contentType = "";
+    put(connect("http://127.0.0.1:9/"), "/a.txt", encoding.encode("utf-8", "x"), $o);
+}
+# PutOptions declares its media type; an explicit "" is refused before
+# anything is sent.
+func testPutOptionsDefault() {
+    def o as PutOptions;
+    testing.assertEqual($o.contentType, "application/octet-stream");
+    testing.assertThrows("putEmptyType", "webdav");
+}
+
 func testGetAndPut() {
     def f as Fake init fake([
         reply(200, "hello"),
@@ -601,11 +614,23 @@ func testGetAndPut() {
     }
     # the deprecated putWith still sends its options
     testing.assertEqual(
-        putWith($c, "/n.txt", $data, PutOptions{contentType: "", ifMatch: "", onlyIfNew: true}),
+        putWith(
+            $c,
+            "/n.txt",
+            $data,
+            PutOptions{contentType: "application/octet-stream", ifMatch: "", onlyIfNew: true}),
         "");
     # A weak tag can never match If-Match: refused before anything is sent.
     try {
-        put($c, "/a.txt", $data, PutOptions{contentType: "", ifMatch: 'W/"5-6"', onlyIfNew: false});
+        put(
+            $c,
+            "/a.txt",
+            $data,
+            PutOptions{
+                contentType: "application/octet-stream",
+                ifMatch: 'W/"5-6"',
+                onlyIfNew: false
+            });
         missed();
     } catch (e) {
         testing.assertContains(messageOf($e), "ifMatch needs a strong ETag");

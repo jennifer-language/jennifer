@@ -49,7 +49,8 @@ func testRuleBuilders() {
     testing.assertEqual(datetime("%Y-%m-%d").str, "%Y-%m-%d");
     testing.assertEqual(len(oneOf(["a", "b"]).choices), 2);
     testing.assertEqual(len(noneOf(["a", "b"]).choices), 2);
-    testing.assertEqual(password(pw.schema()).kind, "password");
+    def base as pw.Schema;
+    testing.assertEqual(password($base).kind, "password");
     testing.assertEqual(custom(even, "must be even").message, "must be even");
     testing.assertEqual(withMessage(email(), "bad").message, "bad");
 }
@@ -346,7 +347,8 @@ func testNoneOf() {
 # --- password (passthrough to the password module's policy engine) ---
 
 func testPasswordRule() {
-    def policy as pw.Schema init pw.withMinimums(pw.withLength(pw.schema(), 8, 64), 1, 1, 1, 0);
+    def base as pw.Schema;
+    def policy as pw.Schema init pw.withMinimums(pw.withLength($base, 8, 64), 1, 1, 1, 0);
     def rules as map of string to list of Rule init {"pw": [required(), password($policy)]};
     testing.assertTrue(ok({"pw": "Str0ngPass"}, $rules)); # 10 chars, upper+lower+digit
     # too short + missing classes -> one failure carrying the policy's joined reasons

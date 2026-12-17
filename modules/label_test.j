@@ -619,3 +619,17 @@ func testPrinterAddress() {
 func occurrences(haystack as string, needle as string) {
     return len(strings.split($haystack, $needle)) - 1;
 }
+
+func renderWith(l as Label) {
+    render($l, zpl(203));
+}
+
+# Label declares quantity 1; an explicit 0 is refused at render.
+func testLabelQuantityDefault() {
+    def l as Label;
+    testing.assertEqual($l.quantity, 1);
+    testing.assertEqual(new(50.0, 30.0).quantity, 1);
+    def bad as Label init new(50.0, 30.0);
+    $bad.quantity = 0;
+    testing.assertThrowsArgs("renderWith", [$bad], "label");
+}

@@ -179,7 +179,8 @@ func libsigDeprecations() {
     for (def m in regex.findAll(
         'deprecate\("([a-z0-9]+)", "([A-Za-z0-9]+)", "([^"]*)", removed\)',
         $src)) {
-        $out[$m.groups[0] + "." + $m.groups[1]] = "use " + $m.groups[2] + "; removed in " + $removed;
+        $out[$m.groups[0] + "." + $m.groups[1]] = "use " + $m.groups[2] + "; removed in " +
+            $removed;
     }
     return $out;
 }
@@ -343,7 +344,8 @@ func exportRules(exports as list of Export) {
                 detail: "rename it (`bitAnd`, `listObjects`)"
             };
         }
-        if (regex.matches('^(is|has)[A-Z]', $e.name) and $e.returns != "" and $e.returns != "bool") {
+        if (regex.matches('^(is|has)[A-Z]', $e.name) and $e.returns != "" and $e.returns !=
+            "bool") {
             $out[] = Finding{
                 rule: "Predicates return bool",
                 where: $where,
@@ -383,9 +385,8 @@ func exportRules(exports as list of Export) {
         }
         for (def i in 0..len($e.params)) {
             def p as string init $e.params[$i];
-            def typed as bool init $i < len($e.types) and strings.contains(
-                $e.types[$i],
-                "Duration");
+            def typed as bool init $i < len($e.types) and
+                strings.contains($e.types[$i], "Duration");
             if (regex.matches(DURATION_WORDS, $p) and not $excepted and not $typed) {
                 $out[] = Finding{
                     rule: "Durations name their unit",

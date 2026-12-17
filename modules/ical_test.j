@@ -13,6 +13,13 @@ use encoding;
 use meta;
 use testing;
 
+# emptyCalendar is `ical.Calendar{}` to a caller; here the overlay makes
+# Calendar a local struct, whose literal must name its lists.
+func emptyCalendar() as Calendar {
+    def c as Calendar;
+    return $c;
+}
+
 func at(iso as string) {
     return time.fromIso($iso);
 }
@@ -101,7 +108,7 @@ func testPropName() {
 # --- encode (exported) ------------------------------------------------------
 
 func testEncodeStructure() {
-    def cal as Calendar init add(calendar(), sampleEvent());
+    def cal as Calendar init add(emptyCalendar(), sampleEvent());
     def text as string init encode($cal);
     testing.assertTrue(strings.startsWith($text, "BEGIN:VCALENDAR\r\n"));
     testing.assertTrue(strings.contains($text, "VERSION:2.0\r\n"));
@@ -113,7 +120,7 @@ func testEncodeStructure() {
 
 func testEncodeOmitsEmptyOptionalFields() {
     def ev as Event init event("u", at("2024-06-15T13:00:00Z"), at("2024-06-15T14:00:00Z"), "Bare");
-    def text as string init encode(add(calendar(), $ev));
+    def text as string init encode(add(emptyCalendar(), $ev));
     testing.assertFalse(strings.contains($text, "DESCRIPTION"));
     testing.assertFalse(strings.contains($text, "LOCATION"));
 }
@@ -141,7 +148,7 @@ func testRemovedCalendarWith() {
 # --- parse + round-trip (exported) ------------------------------------------
 
 func testRoundTrip() {
-    def cal as Calendar init add(calendar(), sampleEvent());
+    def cal as Calendar init add(emptyCalendar(), sampleEvent());
     def back as Calendar init parse(encode($cal));
     testing.assertEqual($back.prodid, "-//Jennifer//ical//EN");
     testing.assertEqual(len($back.events), 1);
@@ -156,7 +163,7 @@ func testRoundTrip() {
 }
 
 func testParseTwoEvents() {
-    def cal as Calendar init calendar();
+    def cal as Calendar;
     $cal = add($cal, event("a", at("2024-01-01T10:00:00Z"), at("2024-01-01T11:00:00Z"), "One"));
     $cal = add($cal, event("b", at("2024-02-02T10:00:00Z"), at("2024-02-02T11:00:00Z"), "Two"));
     def back as Calendar init parse(encode($cal));
@@ -219,7 +226,7 @@ func testAllDayRoundTrip() {
     def ev as Event init withAllDay(
         event("h", at("2024-06-15T00:00:00Z"), at("2024-06-16T00:00:00Z"), "Holiday"),
         true);
-    def text as string init encode(add(calendar(), $ev));
+    def text as string init encode(add(emptyCalendar(), $ev));
     testing.assertContains($text, "DTSTART;VALUE=DATE:20240615\r\n");
     def back as Event init parse($text).events[0];
     testing.assertTrue($back.allDay);
@@ -229,7 +236,7 @@ func testTzidRoundTrip() {
     def ev as Event init withZone(
         event("z", at("2024-06-15T13:00:00Z"), at("2024-06-15T14:00:00Z"), "Local"),
         "Europe/London");
-    def text as string init encode(add(calendar(), $ev));
+    def text as string init encode(add(emptyCalendar(), $ev));
     # a TZID value is floating (no trailing Z) and carries the zone parameter
     testing.assertContains($text, "DTSTART;TZID=Europe/London:20240615T130000\r\n");
     def back as Event init parse($text).events[0];
@@ -246,7 +253,7 @@ func testRecurrenceRoundTrip() {
     def ev as Event init recur(
         event("r", at("2024-06-15T13:00:00Z"), at("2024-06-15T14:00:00Z"), "Standup"),
         "FREQ=WEEKLY;COUNT=3");
-    def back as Event init parse(encode(add(calendar(), $ev))).events[0];
+    def back as Event init parse(encode(add(emptyCalendar(), $ev))).events[0];
     testing.assertEqual($back.rrule, "FREQ=WEEKLY;COUNT=3");
 }
 
@@ -298,7 +305,7 @@ func testValarmRoundTrip() {
         event("a", at("2024-06-15T13:00:00Z"), at("2024-06-15T14:00:00Z"), "Meet"),
         alarm("DISPLAY", "-PT15M", "Reminder"));
     $ev = describe($ev, "Event body");
-    def back as Event init parse(encode(add(calendar(), $ev))).events[0];
+    def back as Event init parse(encode(add(emptyCalendar(), $ev))).events[0];
     testing.assertEqual($back.description, "Event body");
     testing.assertEqual(len($back.alarms), 1);
     testing.assertEqual($back.alarms[0].action, "DISPLAY");
@@ -311,7 +318,7 @@ func testOrganizerAttendeeRoundTrip() {
         event("o", at("2024-06-15T13:00:00Z"), at("2024-06-15T14:00:00Z"), "Sync"),
         "mailto:boss@x.com");
     $ev = addAttendee($ev, attendee("mailto:bob@x.com", "Bob", "REQ-PARTICIPANT"));
-    def text as string init encode(add(calendar(), $ev));
+    def text as string init encode(add(emptyCalendar(), $ev));
     testing.assertContains($text, "ATTENDEE;CN=Bob;ROLE=REQ-PARTICIPANT:mailto:bob@x.com\r\n");
     def back as Event init parse($text).events[0];
     testing.assertEqual($back.organizer, "mailto:boss@x.com");
@@ -325,7 +332,7 @@ func testAttendeeCnQuotedWhenSpecial() {
     def ev as Event init addAttendee(
         event("x", at("2024-06-15T13:00:00Z"), at("2024-06-15T14:00:00Z"), "M"),
         attendee("mailto:b@x", "Bob: The 3rd", "REQ"));
-    def text as string init encode(add(calendar(), $ev));
+    def text as string init encode(add(emptyCalendar(), $ev));
     testing.assertContains($text, "ATTENDEE;CN=\"Bob: The 3rd\";ROLE=REQ:mailto:b@x\r\n");
     def back as Event init parse($text).events[0];
     testing.assertEqual($back.attendees[0].cn, "Bob: The 3rd");
@@ -336,7 +343,7 @@ func testVtodoRoundTrip() {
     def td as Todo init withStatus(
         withDue(todo("t1", at("2024-06-15T13:00:00Z"), "Ship it"), at("2024-06-20T17:00:00Z")),
         "NEEDS-ACTION");
-    def cal as Calendar init addTodo(calendar(), $td);
+    def cal as Calendar init addTodo(emptyCalendar(), $td);
     def text as string init encode($cal);
     testing.assertContains($text, "BEGIN:VTODO\r\n");
     testing.assertContains($text, "DUE:20240620T170000Z\r\n");
@@ -682,7 +689,7 @@ func testEncodeDatesInEventBasis() {
     $ev = recur($ev, "FREQ=DAILY;COUNT=3");
     $ev = addExdate($ev, at("2024-01-02T09:00:00Z"));
     $ev = addRdate($ev, at("2024-01-10T09:00:00Z"));
-    def text as string init encode(add(calendar(), $ev));
+    def text as string init encode(add(emptyCalendar(), $ev));
     testing.assertContains($text, "EXDATE;TZID=America/New_York:20240102T090000\r\n");
     testing.assertContains($text, "RDATE;TZID=America/New_York:20240110T090000\r\n");
     def back as Event init parse($text).events[0];
@@ -693,7 +700,7 @@ func testEncodeDatesInEventBasis() {
         event("d", at("2024-01-01T00:00:00Z"), at("2024-01-02T00:00:00Z"), "D"),
         true);
     $day = addExdate(recur($day, "FREQ=DAILY;COUNT=3"), at("2024-01-02T00:00:00Z"));
-    def dtext as string init encode(add(calendar(), $day));
+    def dtext as string init encode(add(emptyCalendar(), $day));
     testing.assertContains($dtext, "EXDATE;VALUE=DATE:20240102\r\n");
     testing.assertEqual(len(occurrences(parse($dtext).events[0], 10)), 2);
 }
@@ -915,4 +922,13 @@ func testFoldAndUnescapeAvoidPerCharacterScan() {
         $tries[] = "chars {$base} ms, fold {$foldMs} ms, unescape {$unescMs} ms";
     }
     testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
+}
+
+# Calendar declares the Jennifer PRODID, so a zero Calendar is what the
+# deprecated calendar() returns.
+func testCalendarFieldDefaults() {
+    def c as Calendar;
+    testing.assertEqual($c.prodid, "-//Jennifer//ical//EN");
+    testing.assertTrue($c == calendar());
+    testing.assertTrue(strings.contains(encode($c), "PRODID:-//Jennifer//ical//EN\r\n"));
 }

@@ -100,3 +100,16 @@ func testSlidingFreshKey() {
     def c as Result init slidingAt($lim, "fresh", 100, true);
     testing.assertFalse($c.allowed); # 3rd exceeds limit 2
 }
+
+# algorithm defaults to "fixed"; "" or an unknown algorithm is refused.
+func checkAlgorithm(algorithm as string) {
+    def lim as Limiter init fixedWindow(kvstore.inProcessStore(), 3, 60);
+    $lim.algorithm = $algorithm;
+    check($lim, "k");
+}
+func testAlgorithmDefault() {
+    def lim as Limiter;
+    testing.assertEqual($lim.algorithm, "fixed");
+    testing.assertThrowsArgs("checkAlgorithm", [""], "ratelimit");
+    testing.assertThrowsArgs("checkAlgorithm", ["token"], "ratelimit");
+}

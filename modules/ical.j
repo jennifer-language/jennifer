@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 # A hand-rolled iCalendar parser: its parse dispatch legitimately runs past the
 # L201 statement-count limit. Every other lint check stays active.
@@ -30,7 +30,7 @@
  * use time;
  * def ev as ical.Event init ical.recur(
  *     ical.event("a@b", time.utc(), time.utc(), "Standup"), ical.rule("WEEKLY", 1, 10));
- * def cal as ical.Calendar init ical.add(ical.calendar(), $ev);
+ * def cal as ical.Calendar init ical.add(ical.Calendar{}, $ev);
  * def text as string init ical.encode($cal);
  */
 use encoding;
@@ -114,15 +114,16 @@ export def struct Todo {
 };
 
 /**
- * A calendar: a product identifier, its events, and its to-dos. `calendar()`
- * sets the Jennifer `PRODID`; for your own, write the literal
+ * A calendar: a product identifier, its events, and its to-dos. `Calendar{}`
+ * has the Jennifer `PRODID`; for your own, write the literal
  * `ical.Calendar{prodid: "-//Acme//Cal//EN"}` (the lists start empty).
- * @field prodid {string} the `PRODID` product identifier
+ * @field prodid {string} the `PRODID` product identifier (default
+ *   "-//Jennifer//ical//EN")
  * @field events {list of Event} the calendar's events
  * @field todos {list of Todo} the calendar's to-dos (`VTODO`s)
  */
 export def struct Calendar {
-    prodid as string,
+    prodid as string init "-//Jennifer//ical//EN",
     events as list of Event,
     todos as list of Todo
 };
@@ -168,11 +169,11 @@ export def struct Event {
 /**
  * A calendar with the default Jennifer `PRODID` and no events.
  * @return {Calendar} the empty calendar
+ * @deprecated use `ical.Calendar{}`; removed in 0.32.0
  */
 export func calendar() as Calendar {
-    def evs as list of Event init [];
-    def tds as list of Todo init [];
-    return Calendar{prodid: "-//Jennifer//ical//EN", events: $evs, todos: $tds};
+    def cal as Calendar;
+    return $cal;
 }
 
 /**
@@ -1197,7 +1198,7 @@ func checkBegin(stack as list of string, comp as string, line as int) {
  *     `TZID`s)
  */
 export func parse(text as string) as Calendar {
-    def cal as Calendar init calendar();
+    def cal as Calendar;
     def events as list of Event init [];
     def todos as list of Todo init [];
     # The open components, outermost first, and the lines their BEGINs are on.
@@ -1273,7 +1274,8 @@ export func parse(text as string) as Calendar {
                 };
             } elseif ($depth == 2 and $comp == "VEVENT" and not ($ev.startStr == "")) {
                 $events[] = finishEvent($ev);
-            } elseif ($depth == 2 and $comp == "VTODO" and not ($td.uid == "" and
+            } elseif ($depth == 2 and $comp == "VTODO" and
+                not ($td.uid == "" and
                 $td.summary == "")) {
                 $todos[] = finishTodo($td);
             }

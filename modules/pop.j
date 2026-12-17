@@ -22,7 +22,7 @@
  * import "mime.j" as mime;
  * import "transport.j" as transport;
  * def opts as pop.Options init pop.Options{host: "mail.example.com",
- *     port: 995, security: transport.Security.Tls, user: "me", pass: "secret", auth: ""};
+ *     port: 995, security: transport.Security.Tls, user: "me", pass: "secret"};
  * for (def raw in pop.fetchAll($opts)) {
  *     def msg as mime.Part init mime.parse($raw);
  *     io.printf("subject: %s\n", mime.headerValue($msg, "Subject"));
@@ -35,6 +35,7 @@ use regex;
 use convert;
 use hash;
 use encoding;
+use lists;
 import "./idna.j" as idna;
 import "./sasl.j" as sasl;
 import "./transport.j" as transport;
@@ -44,13 +45,14 @@ import "./transport.j" as transport;
  * it is, so over `transport.Security.None` they are refused unless
  * `allowInsecureAuth` is set; APOP, CRAM-MD5 and SCRAM never send the password.
  * @field host {string} the server hostname
- * @field port {int} the server port (110 plaintext / STLS, 995 implicit TLS)
+ * @field port {int} the server port, 1-65535 (110 plaintext / STLS, 995 implicit TLS); no default
  * @field security {transport.Security} `transport.Security.None`, `.Tls`, or `.Starttls`
  * @field user {string} the account username
  * @field pass {string} the password (or access token for xoauth2)
- * @field auth {string} "" (default - USER / PASS), "auto" (pick the strongest mechanism the server
- *   offers, falling back to USER / PASS), "apop" (RFC 1939 APOP), "xoauth2" (`pass` holds the
- *   access token), "cram" (CRAM-MD5), "scram-sha-1", or "scram-sha-256"
+ * @field auth {string} "user" (the default: USER / PASS), "auto" (pick the strongest mechanism
+ *   the server offers, falling back to USER / PASS), "apop" (RFC 1939 APOP), "xoauth2" (`pass`
+ *   holds the access token), "cram" (CRAM-MD5), "scram-sha-1", or "scram-sha-256"; any other
+ *   value (also "") is refused
  * @field allowInsecureAuth {bool} send USER / PASS or XOAUTH2 over an unencrypted (`.None`)
  *   connection (default false - the plaintext credentials are refused)
  */
@@ -60,7 +62,7 @@ export def struct Options {
     security as transport.Security,
     user as string,
     pass as string,
-    auth as string,
+    auth as string init "user",
     allowInsecureAuth as bool
 };
 
@@ -468,9 +470,16 @@ func dial(opts as Options) {
  * @param opts {Options} the connection settings
  * @return {Session} a live authenticated session
  * @throws {PopError} kind "pop3" on a server "-ERR" reply, or a SCRAM "+OK" that skips the
- *   server-final (the server signature was never verified)
+ *   server-final (the server signature was never verified); kind "pop" on an unknown `auth` or
+ *   a `port` outside 1-65535
  */
 export func connect(opts as Options) as Session {
+    if (not lists.contains(AUTH_MECHS, $opts.auth)) {
+        throw guardError("pop: unknown auth mechanism \"" + $opts.auth + "\"");
+    }
+    if ($opts.port < 1 or $opts.port > 65535) {
+        throw guardError("pop: port must be 1-65535, got {$opts.port}");
+    }
     def conn as net.Conn init dial($opts);
     # A greeting / STLS / auth failure must not leak the socket; on success the
     # caller owns the open connection. (The handle id survives net.startTLS.)
@@ -554,10 +563,20 @@ func popCapaMechs(conn as net.Conn) {
     return $out;
 }
 
-# authenticate runs the POP3 auth exchange. "" is USER / PASS; "auto" probes
-# CAPA and picks the strongest mechanism (a SASL mechanism, else APOP when the
-# greeting offers it, else USER / PASS); an explicit opts.auth forces that
-# mechanism ("apop" for APOP).
+# The `Options.auth` values.
+def const AUTH_MECHS as list of string init [
+    "user",
+    "auto",
+    "apop",
+    "xoauth2",
+    "cram",
+    "scram-sha-1",
+    "scram-sha-256"
+];
+
+# authenticate runs the POP3 auth exchange. "auto" probes CAPA and picks the
+# strongest mechanism (a SASL mechanism, else APOP when the greeting offers
+# it, else USER / PASS); any other opts.auth forces that mechanism.
 func authenticate(conn as net.Conn, opts as Options, greeting as string) {
     def mech as string init $opts.auth;
     if ($mech == "auto") {

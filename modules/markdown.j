@@ -1787,21 +1787,21 @@ export def const WRITE_CAPS as doctree.Caps init doctree.Caps{
 };
 
 /**
- * Options for `write`. The zero value is the default.
+ * Options for `write`. `WriteOptions{}` is the default.
  * @field width {int} the line width paragraphs are wrapped to, at the spaces
  *   of their text (0, the default: one line per paragraph); a word longer
  *   than the line stays whole
- * @field bullet {string} an unordered list's bullet: "-" (or "", the
- *   default), "*" or "+"; a list right after another takes another bullet so
+ * @field bullet {string} an unordered list's bullet: "-" (the default),
+ *   "*" or "+"; a list right after another takes another bullet so
  *   the two stay apart
- * @field emphasis {string} the emphasis delimiter: "*" (or "", the default)
- *   or "_"; the other is used where the preferred one cannot open or close
- * @field strong {string} the strong delimiter: "**" (or "", the default) or
+ * @field emphasis {string} the emphasis delimiter: "*" (the default) or
+ *   "_"; the other is used where the preferred one cannot open or close
+ * @field strong {string} the strong delimiter: "**" (the default) or
  *   "__", with the same fallback
- * @field headingStyle {string} "atx" (or "", the default): `#` to `######`;
+ * @field headingStyle {string} "atx" (the default): `#` to `######`;
  *   "setext": levels 1 and 2 underlined with `===` / `---` (the rest ATX)
- * @field onLoss {string} "refuse" (or "", the default): what Markdown cannot
- *   express is a `"doctree"` error naming the node; "drop": it is left out
+ * @field onLoss {string} "refuse" (the default): what Markdown cannot express
+ *   is a `"doctree"` error naming the node; "drop": it is left out
  * @field extension {func(doctree.Node) as string} writes an extension node
  *   (see `doctree.extensionName`), which is otherwise a loss: a block's
  *   Markdown text or an inline's, used as it is. Output holding one is not
@@ -1809,11 +1809,11 @@ export def const WRITE_CAPS as doctree.Caps init doctree.Caps{
  */
 export def struct WriteOptions {
     width as int,
-    bullet as string,
-    emphasis as string,
-    strong as string,
-    headingStyle as string,
-    onLoss as string,
+    bullet as string init "-",
+    emphasis as string init "*",
+    strong as string init "**",
+    headingStyle as string init "atx",
+    onLoss as string init "refuse",
     extension as func(doctree.Node) as string
 };
 
@@ -1845,7 +1845,7 @@ func mwReread(src as string, math as bool, meta as bool) as doctree.Node {
  * block's `info`, is allowed (`doctree.difference`). A tree `parse` built
  * writes back as the tree itself.
  * @param tree {doctree.Node} the document (or block) to write
- * @param opts {WriteOptions} the options
+ * @param opts? {WriteOptions} the options (`WriteOptions{}` when left out)
  * @return {string} the Markdown, ending in a newline (empty for an empty
  *   document)
  * @throws {Error} kind "doctree": a bad option; under "refuse", a loss or a
@@ -1860,7 +1860,7 @@ func mwReread(src as string, math as bool, meta as bool) as doctree.Node {
  * io.printf("%s", markdown.write(rst.parse("Some *text*.\n"), $o));
  * # Some *text*.
  */
-export func write(tree as doctree.Node, opts as WriteOptions) as string {
+export func write(tree as doctree.Node, opts? as WriteOptions) as string {
     def o as MwOpts init MwOpts{
         width: $opts.width,
         bullet: $opts.bullet,
