@@ -21,10 +21,10 @@ import "../../modules/graphql.j" as graphql;
 
 # A stub GraphQL server: a real query gets data; anything mentioning "boom" gets
 # a GraphQL errors array (still HTTP 200, the GraphQL convention).
-func serve(srv as httpd.Server) {
+func serve(srvArg as httpd.Server) {
     while (true) {
         try {
-            def req as httpd.Request init httpd.accept($srv);
+            def req as httpd.Request init httpd.accept($srvArg);
             def body as string init encoding.decode("utf-8", httpd.body($req));
             if (strings.contains($body, "boom")) {
                 httpd.respond($req, 200, '{"errors":[{"message":"no such field: boom"}]}');

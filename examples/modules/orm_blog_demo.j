@@ -18,8 +18,8 @@ use sql;
 import "../../modules/orm.j" as orm;
 import "../../modules/sqlmigrate.j" as mig;
 
-func dialectFor(driver as string) {
-    if ($driver == "mysql") {
+func dialectFor(driverArg as string) {
+    if ($driverArg == "mysql") {
         return orm.Dialect.Mysql;
     }
     return orm.Dialect.Postgres;
@@ -33,9 +33,9 @@ func rec2(k1 as string, v1 as string, k2 as string, v2 as string) {
     return $r;
 }
 
-func run(driver as string, dsn as string) {
-    def dia as orm.Dialect init dialectFor($driver);
-    def conn as sql.Connection init sql.open($driver, $dsn);
+func run(driverArg as string, dsnArg as string) {
+    def dia as orm.Dialect init dialectFor($driverArg);
+    def conn as sql.Connection init sql.open($driverArg, $dsnArg);
     defer sql.close($conn);
     def sess as orm.Session init orm.session($conn);
 

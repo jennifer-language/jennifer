@@ -53,9 +53,9 @@ io.printf(
 
 # verifyOutcome verifies a token and reports "accepted" or the rejection reason -
 # the shape a caller wraps around jwt.verify.
-func verifyOutcome(alg as string, token as string, key as bytes) {
+func verifyOutcome(alg as string, tokenArg as string, key as bytes) {
     try {
-        jwt.verify($alg, $token, $key);
+        jwt.verify($alg, $tokenArg, $key);
         return "accepted";
     } catch (e) {
         return "rejected (" + $e.message + ")";

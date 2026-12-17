@@ -21,13 +21,13 @@ import "../../modules/sse.j" as sse;
 
 # serve answers one request with an event stream: the head, then each frame
 # after a short pause, then the end of the body (the server closes).
-func serve(listener as net.Listener, frames as list of string) {
-    def c as net.Conn init net.accept($listener);
+func serve(listenerArg as net.Listener, framesArg as list of string) {
+    def c as net.Conn init net.accept($listenerArg);
     net.readBytes($c, 4096);
     net.writeBytes(
         $c,
         encoding.encode("utf-8", "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"));
-    for (def f in $frames) {
+    for (def f in $framesArg) {
         time.sleep(time.fromMilliseconds(50));
         net.writeBytes($c, encoding.encode("utf-8", $f));
     }

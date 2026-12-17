@@ -51,12 +51,12 @@ func calculator(req as soap.Request) {
 
 /**
  * Serve SOAP requests until the server is shut down.
- * @param srv {httpd.Server} the listening server
+ * @param srvArg {httpd.Server} the listening server
  */
-func serve(srv as httpd.Server) {
+func serve(srvArg as httpd.Server) {
     while (true) {
         try {
-            def req as httpd.Request init httpd.accept($srv);
+            def req as httpd.Request init httpd.accept($srvArg);
             def action as string init soap.requestAction(
                 httpd.header($req, "Content-Type"),
                 httpd.header($req, "SOAPAction"));

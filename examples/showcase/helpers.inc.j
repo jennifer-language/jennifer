@@ -16,8 +16,8 @@ func fact(n as int) {
     return $n * fact($n - 1);
 }
 
-func greet(who as string) {
-    return "Hi, " + $who + "!";
+func greet(whoArg as string) {
+    return "Hi, " + $whoArg + "!";
 }
 
 # First-class function targets: passed by bare name as `func` values to the

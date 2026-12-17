@@ -60,17 +60,17 @@ func readAuthtok() {
 # password is rejected up front so an unauthenticated bind can never pass. To use
 # a different backend, replace the body, e.g. look a stored PBKDF2 hash up in a
 # kvstore or a `user:{PBKDF2-SHA256}$...` file and verify it with crypto.pbkdf2.
-func checkCredentials(user as string, password as string) {
-    if ($user == "" or $password == "") {
+func checkCredentials(userArg as string, passwordArg as string) {
+    if ($userArg == "" or $passwordArg == "") {
         return false;
     }
-    def dn as string init UID_ATTR + "=" + $user + "," + USER_BASE;
+    def dn as string init UID_ATTR + "=" + $userArg + "," + USER_BASE;
     try {
         def c as ldap.Conn init ldap.connect(ldapAddress(), transport.Security.None);
         # The Jennifer directory server speaks plaintext only: allow the
         # password over it for a loopback address, never across a network.
         $c.allowInsecureAuth = isLoopback(ldapAddress());
-        def r as ldap.Result init ldap.bind($c, $dn, $password);
+        def r as ldap.Result init ldap.bind($c, $dn, $passwordArg);
         ldap.unbind($c);
         return $r.code == ldap.SUCCESS;
     } catch (e) {

@@ -26,8 +26,8 @@ func identity(n as int) as int {
 }
 
 # addAll returns the heap with the jobs added; the caller's heap is unchanged.
-func addAll(q as heap.Heap, jobs as list of Job) as heap.Heap {
-    for (def j in $jobs) {
+func addAll(q as heap.Heap, jobsArg as list of Job) as heap.Heap {
+    for (def j in $jobsArg) {
         $q = heap.push($q, $j);
     }
     return $q;

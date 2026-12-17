@@ -16,12 +16,12 @@ import "../../modules/jsonrpc.j" as jsonrpc;
 
 # --- server: methods `handle` dispatches to, by name ---
 
-func add(params as json.Value) {
-    return json.asInt($params, "/0") + json.asInt($params, "/1");
+func add(paramsArg as json.Value) {
+    return json.asInt($paramsArg, "/0") + json.asInt($paramsArg, "/1");
 }
 
-func upper(params as json.Value) {
-    return strings.upper(json.asString($params, "/text"));
+func upper(paramsArg as json.Value) {
+    return strings.upper(json.asString($paramsArg, "/text"));
 }
 
 io.printf("server side (jsonrpc.handle):\n");

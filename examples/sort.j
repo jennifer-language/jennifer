@@ -293,14 +293,14 @@ func describeRuns(runs as list of list of string) {
 
 # --- driver ---
 
-func runSuite(label as string, data as list of string) {
+func runSuite(label as string, dataArg as list of string) {
     io.printf("=== %s ===\n", $label);
-    show("input:      ", $data);
-    show("bubblesort: ", bubbleSort($data));
-    show("shakersort: ", shakerSort($data));
-    show("quicksort:  ", quickSort($data));
-    show("mergesort:  ", mergeSort($data));
-    show("natural:    ", naturalMergeSort($data));
+    show("input:      ", $dataArg);
+    show("bubblesort: ", bubbleSort($dataArg));
+    show("shakersort: ", shakerSort($dataArg));
+    show("quicksort:  ", quickSort($dataArg));
+    show("mergesort:  ", mergeSort($dataArg));
+    show("natural:    ", naturalMergeSort($dataArg));
     io.printf("\n");
 }
 
