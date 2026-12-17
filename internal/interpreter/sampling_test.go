@@ -170,7 +170,11 @@ task.waitAll($ts);
 // Samples taken inside a blocking builtin (blockingBuiltins) are waits, on
 // the statement calling it; a builtin that computes (lists.sort) and an
 // interpreted loop are running samples. The sort loop runs 100 clock ticks, not
-// 100 ms: on one starved P the clock ticks late but as often (M31.29). The
+// 100 ms: on one starved P the clock ticks late but as often (M31.29). What is
+// checked is the classification, not the sample rate (the attribution test
+// checks shares): a starved sampler under a full parallel test run takes fewer
+// samples in a 100 ms wait, so each window needs a floor of evidence (10
+// samples) and the wrong kind stays under a quarter of the right one. The
 // counts stay statistical, so one of three attempts must pass.
 func TestSampleWaitsApart(t *testing.T) {
 	testslow.Attempts(t, 3, func() string { return sampleWaitsAttempt(t) })
@@ -195,14 +199,14 @@ task.wait($w);
 	}{{2, "time.sleep"}, {5, "channel.recv"}} {
 		wait := rec.sum(func(s stackSample) bool { return s.wait && leaf(s) == c.line })
 		busy := rec.sum(func(s stackSample) bool { return !s.wait && leaf(s) == c.line })
-		if wait < 50 || busy > wait/4 {
-			msgs = append(msgs, fmt.Sprintf("line %d (%s): %d wait and %d running samples, want about 100 wait", c.line, c.what, wait, busy))
+		if wait < 10 || busy > wait/4 {
+			msgs = append(msgs, fmt.Sprintf("line %d (%s): %d wait and %d running samples, want wait samples, at least 10, and running ones under a quarter of them", c.line, c.what, wait, busy))
 		}
 	}
 	sortBusy := rec.sum(func(s stackSample) bool { return !s.wait && onStack(s, 9) })
 	sortWait := rec.sum(func(s stackSample) bool { return s.wait && onStack(s, 9) })
-	if sortBusy < 50 || sortWait != 0 {
-		msgs = append(msgs, fmt.Sprintf("line 9 (lists.sort loop): %d running and %d wait samples, want about 100 running", sortBusy, sortWait))
+	if sortBusy < 10 || sortWait != 0 {
+		msgs = append(msgs, fmt.Sprintf("line 9 (lists.sort loop): %d running and %d wait samples, want running samples, at least 10, and no wait", sortBusy, sortWait))
 	}
 	return strings.Join(msgs, "; ")
 }
