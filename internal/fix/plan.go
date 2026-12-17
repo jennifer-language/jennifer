@@ -23,6 +23,10 @@ type Site struct {
 	Lit    *parser.StructLit
 	Field  int
 	Access *parser.FieldAccessExpr
+	// Method and Param name a function parameter the site renames
+	// (ShadowingParam, M32.25).
+	Method *parser.MethodDef
+	Param  int
 	// InString marks a site inside an interpolation slot of a cooked string.
 	InString bool
 }
@@ -34,6 +38,8 @@ func (s Site) Node() parser.Node {
 		return s.Call
 	case s.Lit != nil:
 		return s.Lit
+	case s.Method != nil:
+		return s.Method
 	}
 	return s.Access
 }
@@ -43,6 +49,10 @@ func (s Site) Pos() (int, int) {
 	if s.Lit != nil {
 		f := s.Lit.Fields[s.Field]
 		return f.Line, f.Col
+	}
+	if s.Method != nil {
+		p := s.Method.Params[s.Param]
+		return p.Line, p.Col
 	}
 	return s.Node().Pos()
 }
@@ -247,14 +257,200 @@ func planDropLast(to string) func(*planCtx) ([]Edit, error) {
 	}
 }
 
+// planSwapDropLast renames a three-argument call, swaps its first two
+// arguments and drops the third: `webapi.install(api, app, guard)` becomes
+// `webapi.attach(app, api)`.
+func planSwapDropLast(to string) func(*planCtx) ([]Edit, error) {
+	return func(c *planCtx) ([]Edit, error) {
+		e, err := c.calleeEdit(to)
+		if err != nil {
+			return nil, err
+		}
+		args := c.site.Call.Args
+		if len(args) != 3 {
+			return nil, unplaceable("`%s.%s` takes 3 arguments, this call passes %d", c.p, c.site.Rule.Name, len(args))
+		}
+		a0s, a0e, err := c.src.span(args[0])
+		if err != nil {
+			return nil, err
+		}
+		a1s, a1e, err := c.src.span(args[1])
+		if err != nil {
+			return nil, err
+		}
+		_, a2e, err := c.src.span(args[2])
+		if err != nil {
+			return nil, err
+		}
+		if err := c.noComment(a1e, a2e); err != nil {
+			return nil, err
+		}
+		first, second := c.src.Text[a0s:a0e], c.src.Text[a1s:a1e]
+		return []Edit{e, {a0s, a0e, second}, {a1s, a1e, first}, {a1e, a2e, ""}}, nil
+	}
+}
+
+// planLiteral replaces a call without arguments by an empty literal of the
+// module's struct typ: `barcode.defaults()` becomes `barcode.Options{}`.
+func planLiteral(typ string) func(*planCtx) ([]Edit, error) {
+	return func(c *planCtx) ([]Edit, error) {
+		if n := len(c.site.Call.Args); n != 0 {
+			return nil, unplaceable("`%s.%s` takes no arguments, this call passes %d", c.p, c.site.Rule.Name, n)
+		}
+		e, err := c.calleeEdit(typ)
+		if err != nil {
+			return nil, err
+		}
+		end, err := c.closeParen()
+		if err != nil {
+			return nil, err
+		}
+		if err := c.noComment(e.End, end); err != nil {
+			return nil, err
+		}
+		return []Edit{e, {e.End, end + 1, "{}"}}, nil
+	}
+}
+
+// planRenameParam renames a function parameter that shares a global's name
+// (M32.25) to `<name>Arg`, or `<name>Arg2`, ... when that word already occurs
+// in the file: the parameter and each `$name` in the body, read or assigned
+// (`$name = ...` included). With no shadowing in
+// the body, every such reference is the parameter. A parameter not written
+// in lowerCamelCase (a constant-style name, read bare) is left to a person.
+func planRenameParam(c *planCtx) ([]Edit, error) {
+	m := c.site.Method
+	p := m.Params[c.site.Param]
+	if p.Name == "" || p.Name[0] < 'a' || p.Name[0] > 'z' {
+		return nil, unplaceable("parameter `%s` is not a lowerCamelCase name; rename it by hand", p.Name)
+	}
+	name := p.Name + "Arg"
+	for n := 2; wordIn(c.src.Text, name); n++ {
+		name = fmt.Sprintf("%sArg%d", p.Name, n)
+	}
+	at, err := c.src.Offset(p.Line, p.Col)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(c.src.Text[at:], p.Name) {
+		return nil, unplaceable("parameter `%s` is not written where the parser put it", p.Name)
+	}
+	edits := []Edit{{at, at + len(p.Name), name}}
+	if e, ok := docParamEdit(c.src, m, p.Name, name); ok {
+		edits = append(edits, e)
+	}
+	seen := map[int]bool{}
+	var bad error
+	parser.Inspect(m.Body, func(n parser.Node) bool {
+		if bad != nil {
+			return false
+		}
+		// A read, and a write that names the binding bare (`$n = ...`,
+		// which the parser keeps as a name, not a VarExpr).
+		var ref parser.Node
+		switch v := n.(type) {
+		case *parser.VarExpr:
+			if v.Name == p.Name {
+				ref = v
+			}
+		case *parser.AssignStmt:
+			if v.VarName == p.Name {
+				ref = v
+			}
+		}
+		if ref == nil {
+			return true
+		}
+		line, col := ref.Pos()
+		o, err := c.src.Offset(line, col)
+		if err != nil {
+			bad = err
+			return false
+		}
+		if !strings.HasPrefix(c.src.Text[o:], "$"+p.Name) {
+			bad = unplaceable("a use of `$%s` is not written where the parser put it", p.Name)
+			return false
+		}
+		if !seen[o] {
+			seen[o] = true
+			edits = append(edits, Edit{o + 1, o + 1 + len(p.Name), name})
+		}
+		return true
+	})
+	if bad != nil {
+		return nil, bad
+	}
+	return edits, nil
+}
+
+// docParamEdit renames `@param old` in the docblock right above the function
+// (`/** ... */`, then only blanks and an `export` before `func`), so the docs
+// check keeps matching the declaration.
+func docParamEdit(src *Source, m *parser.MethodDef, old, name string) (Edit, bool) {
+	line, col := m.Pos()
+	at, err := src.Offset(line, col)
+	if err != nil {
+		return Edit{}, false
+	}
+	head := strings.TrimRight(src.Text[:at], " \t\r\n")
+	head = strings.TrimSuffix(head, "export")
+	head = strings.TrimRight(head, " \t\r\n")
+	if !strings.HasSuffix(head, "*/") {
+		return Edit{}, false
+	}
+	open := strings.LastIndex(head, "/**")
+	if open < 0 {
+		return Edit{}, false
+	}
+	doc := head[open:]
+	tag := "@param " + old
+	for i := 0; ; {
+		j := strings.Index(doc[i:], tag)
+		if j < 0 {
+			return Edit{}, false
+		}
+		end := i + j + len(tag)
+		if end == len(doc) || doc[end] == ' ' || doc[end] == '\t' || doc[end] == '\n' || doc[end] == '\r' {
+			o := open + i + j + len("@param ")
+			return Edit{o, o + len(old), name}, true
+		}
+		i = end
+	}
+}
+
+// wordIn reports whether w occurs in text as a whole identifier.
+func wordIn(text, w string) bool {
+	isIdent := func(b byte) bool {
+		return b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+	}
+	for i := 0; ; {
+		j := strings.Index(text[i:], w)
+		if j < 0 {
+			return false
+		}
+		a, b := i+j, i+j+len(w)
+		if (a == 0 || !isIdent(text[a-1])) && (b == len(text) || !isIdent(text[b])) {
+			return true
+		}
+		i = a + 1
+	}
+}
+
 func planDialect(to string) func(*planCtx) ([]Edit, error) {
 	return func(c *planCtx) ([]Edit, error) {
 		return c.wrapLast(to, c.p+".dialect(", ")")
 	}
 }
 
+// planOptions moves the trailing argument into field of an opts literal. A
+// literal "" meant the default, which the field now declares (M32.12) and
+// refuses when written out: that argument is dropped instead.
 func planOptions(to, opts, field string) func(*planCtx) ([]Edit, error) {
 	return func(c *planCtx) ([]Edit, error) {
+		args := c.site.Call.Args
+		if s, ok := args[len(args)-1].(*parser.StringLit); ok && s.Value == "" && len(args) >= 2 {
+			return planDropLast(to)(c)
+		}
 		return c.wrapLast(to, c.p+"."+opts+"{"+field+": ", "}")
 	}
 }

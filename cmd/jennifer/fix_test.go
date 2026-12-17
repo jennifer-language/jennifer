@@ -114,9 +114,9 @@ func TestFixUnplaceableListed(t *testing.T) {
 		t.Fatalf("exit %d, want %d", code, fixExitPending)
 	}
 	for _, w := range []string{
-		"rules.j:93:5: imap.appendWith: swapping the flags and the message",
-		"rules.j:99:29: dot.nodeWith: `dot.nodeWith` takes 3 arguments, this call passes 2",
-		"rules.j:102:39: csv.parseWith: inside a string interpolation",
+		"rules.j:95:5: imap.appendWith: swapping the flags and the message",
+		"rules.j:101:29: dot.nodeWith: `dot.nodeWith` takes 3 arguments, this call passes 2",
+		"rules.j:104:39: csv.parseWith: inside a string interpolation",
 	} {
 		if !strings.Contains(stderr, w) {
 			t.Errorf("stderr lacks %q:\n%s", w, stderr)

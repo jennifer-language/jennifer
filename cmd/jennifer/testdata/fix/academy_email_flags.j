@@ -7,7 +7,7 @@ import "transport.j" as transport;
 
 def s as imap.Session init imap.connect(imap.Options{host: "localhost",
     port: 3993, security: transport.Security.Tls,
-    user: "ada@example.org", pass: "changeme", auth: ""});
+    user: "ada@example.org", pass: "changeme"});
 imap.createFolder($s, "Archive");
 imap.createFolder($s, "Sent");
 imap.selectFolder($s, "INBOX");

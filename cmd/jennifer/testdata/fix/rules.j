@@ -79,6 +79,8 @@ func calls(c as net.Conn, s as imap.Session, ctx as web.Context, cfg as oauth.Co
     $b = net.readAll($c, CAP);
     $b = net.readAll($c);
     $b = compress.pack("gzip", $b, "best");
+    # A literal "" meant the default level: dropped, not written out.
+    $b = compress.pack("gzip", $b, "");
     def st as compress.Stream init compress.stream("gzip", "fast");
     def img as images.Image init images.create(4, 4);
     $b = images.encode("jpeg", $img, 85);
