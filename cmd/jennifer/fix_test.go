@@ -476,3 +476,26 @@ func TestRemovedFieldLiteralsFail(t *testing.T) {
 		}
 	}
 }
+
+// orm's setters (M32.28) are folded only into an `orm.column` call they wrap
+// directly: a schema from another function or a variable, or an options
+// literal already setting the field, is listed.
+func TestFixOrmSettersListed(t *testing.T) {
+	_, notes, n := fixText(t, "testdata/fix/orm_setters.j")
+	if want := "orm.notNull orm.notNull orm.notNull"; notes != want {
+		t.Fatalf("notes %q, want %q", notes, want)
+	}
+	if n != 6 {
+		t.Errorf("%d sites rewritten, want 6", n)
+	}
+	_, stderr, _ := fixRun(t, false, "testdata/fix/orm_setters.j")
+	for _, w := range []string{
+		"orm_setters.j:16:6: orm.notNull: the schema is not an `orm.column(s, name, kind[, opts])` call",
+		"orm_setters.j:18:6: orm.notNull: the schema is not an `orm.column(s, name, kind[, opts])` call",
+		"orm_setters.j:19:6: orm.notNull: the column's options literal already sets `notNull`",
+	} {
+		if !strings.Contains(stderr, w) {
+			t.Errorf("stderr lacks %q:\n%s", w, stderr)
+		}
+	}
+}

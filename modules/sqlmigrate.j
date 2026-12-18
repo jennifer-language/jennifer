@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 # pragma-jennifer-capability: sql
 
 /**
@@ -31,8 +31,20 @@
  * Migrations are ordered by `version` **lexically**, so zero-pad numeric
  * versions (`"001"`, `"002"`, ...) or use a sortable timestamp
  * (`"20260101120000"`). The tracking table (`version VARCHAR(255) PRIMARY KEY,
- * description TEXT`) is accepted verbatim by both MySQL and PostgreSQL, so the
- * runner needs no dialect.
+ * description TEXT, checksum VARCHAR(64)`) is accepted verbatim by both MySQL
+ * and PostgreSQL.
+ *
+ * Each applied migration's checksum (SHA-256 of its `up`) is recorded, and the
+ * list a run is given must match what was applied: `migrate` and
+ * `rollbackMigrations` throw kind `sqlmigrate`, naming the version, before
+ * running anything when an applied migration's `up` changed or an applied
+ * version is missing from the list. A table from an older `sqlmigrate`
+ * gets the `checksum` column on the first run, and its applied versions take
+ * the checksum of the `up` they have in that run's list.
+ *
+ * A migration's optional `run` gets the transaction after its `up`, for a
+ * data step (backfilling a new column, say) under the same lock; a `run` that
+ * throws rolls the migration back.
  *
  * Needs `sql`, so the default `jennifer` binary.
  * @module sqlmigrate
@@ -55,6 +67,7 @@ use strings;
 use regex;
 use lists;
 use time;
+use hash;
 
 # The tracking table: dialect-agnostic (VARCHAR PK + TEXT are accepted by both
 # MySQL and PostgreSQL), so the runner never needs a dialect.
@@ -65,6 +78,9 @@ def const TABLE as string init "schema_migrations";
 # limit before a run gives up with kind "timeout".
 def const LOCK_POLL_MS as int init 100;
 def const LOCK_TRIES as int init 600;
+
+# The tracking table's checksum column: a SHA-256 in hex.
+def const CHECKSUM_LEN as int init 64;
 
 # The lock keys: per database, so runs against different databases on one
 # server never wait for each other. MySQL lock names are capped at 64
@@ -81,13 +97,21 @@ def const MYSQL_LOCK_NAME as string init "SHA1(CONCAT('sqlmigrate.', COALESCE(DA
  * @field description {string} a human-readable label (recorded in the tracking table)
  * @field up {list of string} the forward DDL statements
  * @field down {list of string} the reverse DDL statements
+ * @field run {func(sql.Tx)} a data step run after `up` in the same
+ *   transaction, under the migration lock; a throw rolls the migration back.
+ *   Left out, there is none
  */
 export def struct Migration {
     version as string,
     description as string,
     up as list of string,
-    down as list of string
+    down as list of string,
+    run as func(sql.Tx) init noRun
 };
+
+# noRun is the default `run` of a Migration: no data step.
+func noRun(tx as sql.Tx) {
+}
 
 /**
  * The applied / pending state of one migration, from `sqlmigrate.migrationStatus`.
@@ -162,6 +186,18 @@ func sortMigrations(migrations as list of Migration) {
     return lists.sortBy($migrations, versionKey);
 }
 
+# checksum is the hex SHA-256 of a migration's `up`: each statement as its
+# UTF-8 byte length, ":" and the statement, so no two lists of statements
+# share an input (["a;", "b"] and ["a", ";b"] differ).
+func checksum(m as Migration) as string {
+    def text as string init "";
+    for (def stmt in $m.up) {
+        def n as int init encoding.lenBytes($stmt);
+        $text = $text + "{$n}:" + $stmt;
+    }
+    return encoding.toText("hex", hash.compute("sha256", encoding.encode("utf-8", $text)));
+}
+
 # isPostgres tells the two supported servers apart (version() exists in both;
 # only PostgreSQL's starts with "PostgreSQL").
 func isPostgres(conn as sql.Connection) {
@@ -224,7 +260,36 @@ func ensureTable(conn as sql.Connection) {
     sql.exec(
         $conn,
         "CREATE TABLE IF NOT EXISTS " + TABLE +
-            " (version VARCHAR(255) PRIMARY KEY, description TEXT)",
+            " (version VARCHAR(255) PRIMARY KEY, description TEXT, checksum VARCHAR(" +
+            "{CHECKSUM_LEN}))",
+        $noParams);
+}
+
+# ensureChecksumColumn adds the checksum column to a tracking table an older
+# sqlmigrate created without it. Run under the migration lock, so two runs
+# never both add it. The table is the one an unqualified name resolves to: in
+# the current schema (PostgreSQL) or database (MySQL).
+func ensureChecksumColumn(conn as sql.Connection, postgres as bool) {
+    def noParams as list of string init [];
+    def owner as string init "DATABASE()";
+    if ($postgres) {
+        $owner = "current_schema()";
+    }
+    def rows as sql.Rows init sql.query(
+        $conn,
+        "SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema = " + $owner +
+            " AND table_name = '" + TABLE + "' AND column_name = 'checksum'",
+        $noParams);
+    defer sql.closeRows($rows);
+    if (not sql.next($rows)) {
+        fail("could not read the columns of " + TABLE);
+    }
+    if (sql.asInt($rows, "n") > 0) {
+        return;
+    }
+    sql.exec(
+        $conn,
+        "ALTER TABLE " + TABLE + " ADD COLUMN checksum VARCHAR({CHECKSUM_LEN})",
         $noParams);
 }
 
@@ -243,8 +308,67 @@ func appliedVersions(conn as sql.Connection) {
     return $out;
 }
 
-# applyMigration runs one migration's `up` statements and records it, all inside
-# a single transaction (rolled back on any error).
+# appliedChecksums reads every applied version with its recorded checksum (""
+# for a row an older sqlmigrate wrote, which has none).
+func appliedChecksums(conn as sql.Connection) {
+    def out as map of string to string init {};
+    def noParams as list of string init [];
+    def rows as sql.Rows init sql.query($conn, "SELECT version, checksum FROM " + TABLE, $noParams);
+    defer sql.closeRows($rows);
+    repeat {
+        if (not sql.next($rows)) {
+            break;
+        }
+        def sum as string init "";
+        if (not sql.isNull($rows, "checksum")) {
+            $sum = sql.asString($rows, "checksum");
+        }
+        $out[sql.asString($rows, "version")] = $sum;
+    } until (false);
+    return $out;
+}
+
+# verifyApplied checks what the tracking table records against the migration
+# list before anything runs: every applied version must be in the list, with
+# the checksum of its `up`. It then records the checksum of each applied row
+# that has none (written by an older sqlmigrate), so the next run checks it.
+# Returns the applied versions.
+func verifyApplied(conn as sql.Connection, postgres as bool, sorted as list of Migration) {
+    ensureTable($conn);
+    ensureChecksumColumn($conn, $postgres);
+    def applied as map of string to string init appliedChecksums($conn);
+    def byVersion as map of string to Migration init {};
+    for (def m in $sorted) {
+        $byVersion[$m.version] = $m;
+    }
+    def unrecorded as list of Migration init [];
+    for (def version in lists.sort(maps.keys($applied))) {
+        if (not maps.has($byVersion, $version)) {
+            fail("applied migration " + $version + " is not in the migration list");
+        }
+        def m as Migration init $byVersion[$version];
+        def recorded as string init $applied[$version];
+        if ($recorded == "") {
+            $unrecorded[] = $m;
+        } elseif ($recorded != checksum($m)) {
+            fail("migration " + $version + " changed after it was applied (its up has another " +
+                "checksum)");
+        }
+    }
+    def noParams as list of string init [];
+    for (def m in $unrecorded) {
+        sql.exec(
+            $conn,
+            "UPDATE " + TABLE + " SET checksum = '" + checksum($m) + "' WHERE version = '" +
+                $m.version + "' AND checksum IS NULL",
+            $noParams);
+    }
+    return $applied;
+}
+
+# applyMigration runs one migration's `up` statements, then its `run`, and
+# records it with its checksum, all inside a single transaction (rolled back
+# on any error).
 func applyMigration(conn as sql.Connection, m as Migration) {
     def noParams as list of string init [];
     def tx as sql.Tx init sql.begin($conn);
@@ -252,10 +376,14 @@ func applyMigration(conn as sql.Connection, m as Migration) {
     for (def stmt in $m.up) {
         sql.exec($tx, $stmt, $noParams);
     }
+    if ($m.run != null) {
+        def step as func(sql.Tx) init $m.run;
+        $step($tx);
+    }
     sql.exec(
         $tx,
-        "INSERT INTO " + TABLE + " (version, description) VALUES ('" + $m.version + "', '" +
-            escapeLiteral($m.description) + "')",
+        "INSERT INTO " + TABLE + " (version, description, checksum) VALUES ('" + $m.version +
+            "', '" + escapeLiteral($m.description) + "', '" + checksum($m) + "')",
         $noParams);
     sql.commit($tx);
 }
@@ -275,10 +403,14 @@ func rollbackOne(conn as sql.Connection, m as Migration) {
 
 /**
  * Apply every pending migration in `version` order, each inside its own
- * transaction, recording it in the `schema_migrations` tracking table (created
- * if absent). Idempotent: already-applied versions are skipped. Holds the
- * migration lock for the whole run, so concurrent runs apply each migration
- * once; throws kind `timeout` when another run holds it for over 60 seconds.
+ * transaction, recording it and the checksum of its `up` in the
+ * `schema_migrations` tracking table (created if absent). A migration's `run`
+ * follows its `up` in that transaction. Idempotent: already-applied versions
+ * are skipped. Throws kind `sqlmigrate` before running anything when an
+ * applied migration's `up` changed or an applied version is not in
+ * `migrations`. Holds the migration lock for the whole run, so concurrent runs
+ * apply each migration once; throws kind `timeout` when another run holds it
+ * for over 60 seconds.
  * @param conn {sql.Connection} the open connection
  * @param migrations {list of Migration} the full migration set (any order)
  * @return {int} the number of migrations applied this run
@@ -288,8 +420,7 @@ export func migrate(conn as sql.Connection, migrations as list of Migration) as 
     def postgres as bool init isPostgres($conn);
     def lock as sql.Tx init acquireLock($conn, $postgres);
     defer releaseLock($lock, $postgres);
-    ensureTable($conn);
-    def applied as map of string to string init appliedVersions($conn);
+    def applied as map of string to string init verifyApplied($conn, $postgres, $sorted);
     def count as int init 0;
     for (def m in $sorted) {
         if (maps.has($applied, $m.version)) {
@@ -304,7 +435,8 @@ export func migrate(conn as sql.Connection, migrations as list of Migration) as 
 /**
  * Roll back the `steps` most-recently-applied migrations (by version order),
  * running each one's `down` statements newest-first inside its own transaction
- * and removing its tracking-table row. Holds the migration lock like `migrate`.
+ * and removing its tracking-table row. Holds the migration lock and refuses a
+ * changed or unknown applied migration like `migrate`.
  * @param conn {sql.Connection} the open connection
  * @param migrations {list of Migration} the full migration set
  * @param steps {int} how many applied migrations to reverse (>= 0; a negative count throws
@@ -320,8 +452,7 @@ export func rollbackMigrations(
     def postgres as bool init isPostgres($conn);
     def lock as sql.Tx init acquireLock($conn, $postgres);
     defer releaseLock($lock, $postgres);
-    ensureTable($conn);
-    def applied as map of string to string init appliedVersions($conn);
+    def applied as map of string to string init verifyApplied($conn, $postgres, $sorted);
     def count as int init 0;
     for (def i as int init len($sorted) - 1; $i >= 0; $i = $i - 1) {
         if ($count >= $steps) {

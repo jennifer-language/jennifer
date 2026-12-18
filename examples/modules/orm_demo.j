@@ -22,14 +22,45 @@ def users as orm.Schema init orm.column(
 
 io.printf("DDL:\n  %s\n\n", orm.createTable($users));
 
-# Column attributes drive the DDL. Set them with the fluent setters, which
-# decorate the most-recently-added column: an auto-incrementing key, a NOT NULL
-# UNIQUE email, and a defaulted bool.
+# Column attributes drive the DDL: `orm.column` takes them as its last argument,
+# an `orm.ColumnOptions`. An auto-incrementing key, a NOT NULL UNIQUE email
+# (bounded, so MySQL can index it), a defaulted bool and a creation time.
+def idOpts as orm.ColumnOptions;
+$idOpts.autoIncrement = true;
+def emailOpts as orm.ColumnOptions;
+$emailOpts.notNull = true;
+$emailOpts.unique = true;
+$emailOpts.maxLength = 254;
+def activeOpts as orm.ColumnOptions;
+$activeOpts.hasDefault = true;
+$activeOpts.default = "true";
+def createdOpts as orm.ColumnOptions;
+$createdOpts.notNull = true;
+$createdOpts.defaultNow = true;
 def accounts as orm.Schema init orm.schema("accounts", "id", orm.Dialect.Postgres);
-$accounts = orm.autoIncrement(orm.column($accounts, "id", orm.ColumnKind.Int));
-$accounts = orm.notNull(orm.unique(orm.column($accounts, "email", orm.ColumnKind.String)));
-$accounts = orm.withDefault(orm.column($accounts, "active", orm.ColumnKind.Bool), "true");
+$accounts = orm.column($accounts, "id", orm.ColumnKind.Int, $idOpts);
+$accounts = orm.column($accounts, "email", orm.ColumnKind.String, $emailOpts);
+$accounts = orm.column($accounts, "active", orm.ColumnKind.Bool, $activeOpts);
+$accounts = orm.column($accounts, "created", orm.ColumnKind.Time, $createdOpts);
 io.printf("DDL (attributes):\n  %s\n\n", orm.createTable($accounts));
+
+# The same schema for MySQL: backtick quoting, DATETIME(6), a UTC default.
+$accounts.dialect = orm.Dialect.Mysql;
+io.printf("DDL (attributes, MySQL):\n  %s\n\n", orm.createTable($accounts));
+
+# A foreign key with an action: deleting an account deletes its sessions.
+def ownerOpts as orm.ColumnOptions;
+$ownerOpts.notNull = true;
+$ownerOpts.references = orm.ForeignKey{
+    table: "accounts",
+    column: "id",
+    onDelete: "cascade",
+    onUpdate: ""
+};
+def sessions as orm.Schema init orm.schema("sessions", "id", orm.Dialect.Postgres);
+$sessions = orm.column($sessions, "id", orm.ColumnKind.Int, $idOpts);
+$sessions = orm.column($sessions, "accountId", orm.ColumnKind.Int, $ownerOpts);
+io.printf("DDL (foreign key):\n  %s\n\n", orm.createTable($sessions));
 
 # A functional query: composed with fresh handles, never mutated.
 def q as orm.Query init orm.limit(
@@ -53,7 +84,7 @@ io.printf("mysql:\n  %s\n\n", orm.toSql(orm.where(orm.from($mysqlUsers), "name",
 
 # Column projection + aggregate + GROUP BY + HAVING: "age brackets with 5+ users".
 def report as orm.Query init orm.having(
-    orm.groupBy(orm.count(orm.select(orm.from($users), ["age"]), "n"), ["age"]),
+    orm.groupBy(orm.aggregate(orm.select(orm.from($users), ["age"]), "COUNT", "*", "n"), ["age"]),
     "COUNT",
     "*",
     ">",
@@ -72,10 +103,23 @@ io.printf(
 
 # Relations: declare an association once on the schema, then `joinRelation` emits
 # the correct JOIN from it (two joins for a many-to-many, through its join table).
+# A relation takes the target's schema: its primary key, dialect and column kinds.
+def postsTable as orm.Schema init orm.column(
+    orm.column(orm.schema("posts", "id", orm.Dialect.Postgres), "id", orm.ColumnKind.Int),
+    "authorId",
+    orm.ColumnKind.Int);
+def tagsTable as orm.Schema init orm.column(
+    orm.schema("tags", "id", orm.Dialect.Postgres),
+    "id",
+    orm.ColumnKind.Int);
 def authors as orm.Schema init orm.manyToMany(
-    orm.oneToMany(orm.schema("authors", "id", orm.Dialect.Postgres), "posts", "posts", "authorId"),
+    orm.oneToMany(
+        orm.schema("authors", "id", orm.Dialect.Postgres),
+        "posts",
+        $postsTable,
+        "authorId"),
     "tags",
-    "tags",
+    $tagsTable,
     "authorTags",
     "authorId",
     "tagId");
@@ -132,7 +176,7 @@ func runEager(conn as sql.Connection) {
     def authorSchema as orm.Schema init orm.oneToMany(
         orm.column(orm.schema("authors", "id", orm.Dialect.Postgres), "id", orm.ColumnKind.Int),
         "posts",
-        "posts",
+        $postsTable,
         "authorId");
     def res as orm.Result init orm.load(
         $sess,
@@ -148,9 +192,15 @@ func runEager(conn as sql.Connection) {
 # conditional update / delete, and insertReturning for a generated key.
 func runWrites(conn as sql.Connection) {
     def sess as orm.Session init orm.session($conn);
+    def keyOpts as orm.ColumnOptions;
+    $keyOpts.autoIncrement = true;
+    def skuOpts as orm.ColumnOptions;
+    $skuOpts.notNull = true;
+    $skuOpts.unique = true;
+    $skuOpts.maxLength = 32;
     def s as orm.Schema init orm.schema("items", "id", orm.Dialect.Postgres);
-    $s = orm.autoIncrement(orm.column($s, "id", orm.ColumnKind.Int));
-    $s = orm.unique(orm.notNull(orm.column($s, "sku", orm.ColumnKind.String)));
+    $s = orm.column($s, "id", orm.ColumnKind.Int, $keyOpts);
+    $s = orm.column($s, "sku", orm.ColumnKind.String, $skuOpts);
     $s = orm.column($s, "qty", orm.ColumnKind.Int);
 
     def a as map of string to string init {};

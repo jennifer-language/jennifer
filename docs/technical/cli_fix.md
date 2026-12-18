@@ -54,6 +54,8 @@ the removal, so code written for an older release still moves:
 | rename | a function parameter that shares a global's name (M32.25): the parameter, its docblock `@param`, and each `$name` in the body, read or written (`$name = ...` included), interpolation slots and func literals too, to `<name>Arg` (`<name>Arg2`, ... when the word is taken); a constant-style parameter is listed for a person. Needs no newer release, so no pragma is added | `func f(token as string)` -> `func f(tokenArg as string)` |
 | options | a positional setting or a second options struct moved into the one options struct (M32.26) | `serial.open(path, baud)` -> `serial.open(path, serial.Options{baud: ...})`; `net.startTLS(conn, tls)` with a `net.TLSOptions` -> `net.startTLS(conn, net.ConnectOptions{tlsOptions: tls})` |
 | snippet | `net.connectTLS` to `connect` with TLS on (M32.26) | `net.connectTLS(a[, t])` -> `net.connect(a, net.ConnectOptions{tls: true[, tlsOptions: t]})` |
+| snippet | an `orm` column setter folded into the `orm.ColumnOptions` of the `orm.column` call it wraps (a new literal, or a field added to the one the call passes) (M32.28) | `orm.notNull(orm.column(s, n, k))` -> `orm.column(s, n, k, orm.ColumnOptions{notNull: true})`; `unique`, `autoIncrement` likewise; `orm.withDefault(orm.column(...), v)` -> `hasDefault: true, default: v` |
+| snippet | `orm.count` to `aggregate` (M32.28) | `orm.count(q, alias)` -> `orm.aggregate(q, "COUNT", "*", alias)` |
 
 A 0.29.0 rule whose target 0.31.0 deprecates is followed through: `csv.parseWith(x, d)` ends at `csv.parse(x, csv.dialect(d))`, `websocket.connectOptions` at `connect`.
 
@@ -125,6 +127,7 @@ guessed:
 | `mqtt.connectWith` options not an `Options{...}` literal, or one already setting `will` / `resumeSession` | there is no literal to add the fields to |
 | `net.readAll` cap neither an integer literal nor a top-level integer constant; a negative one without `use math;` | a negative cap meant none, which `ReadOptions` spells `math.MAX_INT` |
 | `websocket.Options` literal without `use net;`, or also setting `tlsOptions` | `tlsOptions` is a `net.TLSOptions`; the two would have to be merged |
+| an `orm` setter whose argument is not an `orm.column(s, name, kind[, opts])` call (a variable, another function's result), whose `opts` is not an `orm.ColumnOptions{...}` literal, or whose literal already sets the field | the column the setter decorates is not in the call, or its options cannot take the field; a person sets it on that column's `orm.column` call |
 | a comment inside the source a rewrite drops or moves | it would be lost |
 | inside an interpolation slot | the rewrite would put quotes and braces inside a string |
 

@@ -11,6 +11,9 @@
 # (cmd/jennifer/sqlmigrate_test.go), not the unit overlay.
 use testing;
 use strings;
+use encoding;
+use hash;
+use sql;
 
 func testValidVersion() {
     testing.assertEqual(validVersion("001"), true);
@@ -94,4 +97,51 @@ func lateBadVersion() {
 func testListCheckedUpFront() {
     testing.assertThrows("dupVersions", "sqlmigrate");
     testing.assertThrows("lateBadVersion", "sqlmigrate");
+}
+
+func mig(version as string, up as list of string) as Migration {
+    return Migration{version: $version, description: "d", up: $up, down: []};
+}
+
+# The checksum is the hex SHA-256 of each `up` statement as its UTF-8 byte
+# length, ":" and the statement: pinned here, since a changed algorithm would
+# refuse every database migrated before.
+func testChecksum() {
+    def m as Migration init mig("001", ["CREATE TABLE t (id INTEGER)", "ü"]);
+    def want as string init encoding.toText(
+        "hex",
+        hash.compute("sha256", encoding.encode("utf-8", "27:CREATE TABLE t (id INTEGER)2:ü")));
+    testing.assertEqual(checksum($m), $want);
+    testing.assertEqual(len(checksum($m)), CHECKSUM_LEN);
+    # no separator to confuse: statements split differently hash differently
+    testing.assertNotEqual(checksum(mig("1", ["a;", "b"])), checksum(mig("1", ["a", ";b"])));
+    testing.assertNotEqual(checksum(mig("1", ["ab"])), checksum(mig("1", ["a", "b"])));
+    testing.assertNotEqual(checksum(mig("1", [])), checksum(mig("1", [""])));
+    # only `up` counts: the version, description and down may change
+    def other as Migration init Migration{
+        version: "002",
+        description: "renamed",
+        up: ["CREATE TABLE t (id INTEGER)", "ü"],
+        down: ["DROP TABLE t"]
+    };
+    testing.assertEqual(checksum($other), $want);
+}
+
+func seed(tx as sql.Tx) {
+}
+
+# `run` is optional: a literal may leave it out (no data step) or name one.
+func testRunOptional() {
+    def plain as Migration init mig("001", []);
+    testing.assertTrue($plain.run != null);
+    def zero as Migration;
+    testing.assertTrue($zero.run != null);
+    def withRun as Migration init Migration{
+        version: "002",
+        description: "seed",
+        up: [],
+        down: [],
+        run: seed
+    };
+    testing.assertTrue($withRun.run != null);
 }

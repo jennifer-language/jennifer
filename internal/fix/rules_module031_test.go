@@ -160,3 +160,35 @@ func TestModuleLiteralRules(t *testing.T) {
 		t.Errorf("message %q, want %q", CallRule("", "barcode", "defaults", 0).Message("bc"), want)
 	}
 }
+
+// Each orm rule (M32.28) names a function orm still exports with Arity
+// parameters, marked deprecated for 0.32.0, and rewrites to calls orm exports.
+func TestModuleOrmRules(t *testing.T) {
+	b, err := os.ReadFile("../../modules/orm.j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	for _, r := range moduleOrmRules {
+		if r.Gone() || r.Shape || r.Module != "orm" || r.Since != v031 || r.Removed != v032 {
+			t.Errorf("%s: want a 0.31.0 orm rule removed in 0.32.0", r.ID())
+		}
+		if CallRule("", "orm", r.Name, r.Arity) != r {
+			t.Errorf("%s: not in Rules", r.ID())
+		}
+		if got := exportedParams(src, r.Name); len(got) != r.Arity {
+			t.Errorf("%s: orm.%s takes %d parameters, want %d", r.ID(), r.Name, len(got), r.Arity)
+		}
+		if !regexp.MustCompile(`(?s)@deprecated use [^@]*?removed in 0\.32\.0\s*\*/\s*export func ` + r.Name + `\(`).MatchString(src) {
+			t.Errorf("%s: its docblock does not end with a deprecation for 0.32.0", r.ID())
+		}
+		to := strings.TrimPrefix(r.To, "{p}.")
+		to = to[:strings.Index(to, "(")]
+		if exportedParams(src, to) == nil {
+			t.Errorf("%s: orm.%s is not exported", r.ID(), to)
+		}
+	}
+	if got := len(exportedParams(src, "column")); got != 4 {
+		t.Errorf("orm.column takes %d parameters, want 4 (the setters fold into its options)", got)
+	}
+}

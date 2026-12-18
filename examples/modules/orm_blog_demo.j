@@ -39,32 +39,34 @@ func run(driverArg as string, dsnArg as string) {
     defer sql.close($conn);
     def sess as orm.Session init orm.session($conn);
 
-    # Schemas. Explicit integer keys keep the seed relationships simple.
+    # Schemas. Explicit integer keys keep the seed relationships simple. A
+    # relation takes the target's schema, so the tables come first.
+    def tags as orm.Schema init orm.column(
+        orm.column(orm.schema("tags", "id", $dia), "id", orm.ColumnKind.Int),
+        "name",
+        orm.ColumnKind.String);
+    def postsTable as orm.Schema init orm.column(
+        orm.column(
+            orm.column(orm.schema("posts", "id", $dia), "id", orm.ColumnKind.Int),
+            "authorId",
+            orm.ColumnKind.Int),
+        "title",
+        orm.ColumnKind.String);
     def authors as orm.Schema init orm.oneToMany(
         orm.column(
             orm.column(orm.schema("authors", "id", $dia), "id", orm.ColumnKind.Int),
             "name",
             orm.ColumnKind.String),
         "posts",
-        "posts",
+        $postsTable,
         "authorId");
     def posts as orm.Schema init orm.manyToMany(
-        orm.column(
-            orm.column(
-                orm.column(orm.schema("posts", "id", $dia), "id", orm.ColumnKind.Int),
-                "authorId",
-                orm.ColumnKind.Int),
-            "title",
-            orm.ColumnKind.String),
+        $postsTable,
         "tags",
-        "tags",
+        $tags,
         "post_tags",
         "post_id",
         "tag_id");
-    def tags as orm.Schema init orm.column(
-        orm.column(orm.schema("tags", "id", $dia), "id", orm.ColumnKind.Int),
-        "name",
-        orm.ColumnKind.String);
 
     # Migrate: a single migration that creates the four tables (the join table's
     # composite key is hand-written DDL - orm.createTable emits a single-column PK).
@@ -80,9 +82,9 @@ func run(driverArg as string, dsnArg as string) {
         ],
         down: [
             "DROP TABLE post_tags",
-            orm.dropTable("tags"),
-            orm.dropTable("posts"),
-            orm.dropTable("authors")
+            orm.dropTable("tags", $dia),
+            orm.dropTable("posts", $dia),
+            orm.dropTable("authors", $dia)
         ]
     };
     # Start clean, then apply.
@@ -118,6 +120,10 @@ func run(driverArg as string, dsnArg as string) {
             "INSERT INTO post_tags (post_id, tag_id) VALUES (" + $link["post_id"] + ", " +
                 $link["tag_id"] + ")");
     }
+
+    io.printf(
+        "posts by ada: %d\n",
+        orm.countRows($sess, orm.where(orm.from($posts), "authorId", "=", "1")));
 
     # Eager load: authors + their posts in 2 queries (authors, then posts IN ...).
     def byAuthor as orm.Result init orm.load(

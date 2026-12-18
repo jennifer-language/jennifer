@@ -37,6 +37,7 @@ Runnable: [`examples/modules/sqlmigrate_demo.j`](https://github.com/jennifer-lan
 | `description` | `string` | A human-readable label, recorded in the tracking table. |
 | `up` | `list of string` | The forward DDL statements. |
 | `down` | `list of string` | The reverse DDL statements. |
+| `run` | `func(sql.Tx)` | Optional data step, given the migration's transaction after `up` (see [Data steps](#data-steps)). Left out, there is none. |
 
 Migrations are ordered by `version` **lexically**, so zero-pad numeric versions
 (`"001"`, `"002"`, ...) or use a sortable timestamp (`"20260101120000"`).
@@ -50,7 +51,8 @@ that transaction covers depends on the server (see
 [Transactions and DDL](#transactions-and-ddl)). The whole list is checked
 before anything runs: an invalid or duplicate
 version, or a description with a backslash or control character, throws kind
-`sqlmigrate` with no migration applied.
+`sqlmigrate` with no migration applied. So does a list that does not match
+what was applied (see [Checksums](#checksums)).
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
@@ -59,30 +61,80 @@ version, or a description with a backslash or control character, throws kind
 | `mig.migrationStatus(conn, migrations)` | `list of MigrationStatus` | The applied / pending state of every migration, in version order. |
 
 `MigrationStatus` is `{version as string, description as string, applied as
-bool}`. The tracking table (`version VARCHAR(255) PRIMARY KEY, description TEXT`)
-is created on first use and is accepted verbatim by both MySQL and PostgreSQL, so
-the runner needs no dialect.
+bool}`. The tracking table (`version VARCHAR(255) PRIMARY KEY, description TEXT,
+checksum VARCHAR(64)`) is created on first use and is accepted verbatim by both
+MySQL and PostgreSQL.
 
 ```jennifer
 import "orm.j" as orm;
 
 # Build the DDL with orm's helpers, or hand-write it - the runner runs strings.
+# $users is the table's orm.Schema; createIndex reads the column's kind from it.
+def email as orm.ColumnOptions init orm.ColumnOptions{maxLength: 254};
 def m2 as mig.Migration init mig.Migration{
     version: "002",
     description: "add unique email",
     up: [
-        orm.addColumn("users", "email", orm.ColumnKind.String, orm.Dialect.Postgres),
-        orm.createIndex("idxUsersEmail", "users", ["email"], true)
+        orm.addColumn("users", "email", orm.ColumnKind.String, orm.Dialect.Postgres, $email),
+        orm.createIndex(orm.column($users, "email", orm.ColumnKind.String, $email),
+            "idxUsersEmail", ["email"], true)
     ],
     down: [
         orm.dropIndex("idxUsersEmail", "users", orm.Dialect.Postgres),
-        orm.dropColumn("users", "email")
+        orm.dropColumn("users", "email", orm.Dialect.Postgres)
     ]
 };
 def plan as list of mig.Migration init [$m1, $m2];
 mig.migrate($conn, $plan);                  # applies 001 then 002
 mig.rollbackMigrations($conn, $plan, 1);    # reverses 002
 ```
+
+## Checksums
+
+Each applied migration's row records the checksum of its `up`: the hex SHA-256
+of every statement written as its UTF-8 byte length, `:` and the statement
+(`["a;", "b"]` and `["a", ";b"]` differ). `description` and `down` are not part
+of it and may change. Under the lock, before applying or reversing anything,
+`migrate` and `rollbackMigrations` throw kind `sqlmigrate`, naming the version,
+when:
+
+| Case | Message |
+| ---- | ------- |
+| an applied migration's `up` differs from the one recorded | `sqlmigrate: migration 001 changed after it was applied (...)` |
+| an applied version is not in `migrations` | `sqlmigrate: applied migration 001 is not in the migration list` |
+
+A schema change goes into a new migration, never into an applied one, and the
+list keeps every migration ever applied. `migrationStatus` does not check.
+
+A tracking table from an `sqlmigrate` before 0.31.0 has no `checksum` column.
+The first `migrate` or `rollbackMigrations` adds it (under the lock) and
+records, for each applied row without a checksum, the checksum of the `up` that
+version has in the list of that run: what ran then cannot be recovered, so the
+list in hand is taken as the record once, and every later run checks it.
+
+## Data steps
+
+`run` is called with the migration's transaction after its `up` statements and
+before the tracking row is written, under the migration lock, so a data step
+(filling a new column, moving rows) runs exactly once with its schema change.
+A `run` that throws rolls the migration back and its error reaches the caller
+as thrown; the migration stays pending.
+
+```jennifer
+def m3 as mig.Migration init mig.Migration{
+    version: "003",
+    description: "add display name",
+    up: ["ALTER TABLE users ADD COLUMN displayname TEXT"],
+    down: ["ALTER TABLE users DROP COLUMN displayname"],
+    run: func(tx as sql.Tx) {
+        sql.exec($tx, "UPDATE users SET displayname = name WHERE displayname IS NULL");
+    }
+};
+```
+
+On MySQL / MariaDB the DDL in `up` has committed by the time `run` starts (see
+below), so a failing `run` undoes only its own writes and the tracking row.
+`rollbackMigrations` runs `down` only; there is no reverse data step.
 
 ## Transactions and DDL
 
@@ -120,8 +172,8 @@ the lock; besides creating the tracking table when it is absent, it only reads.
   tracking-table SQL. The `up` / `down` DDL strings are the caller's own (built by
   `orm`'s allowlist-checked helpers or hand-written); the runner executes them
   verbatim.
-- **Atomic per migration on PostgreSQL.** A migration that fails partway leaves
-  nothing recorded and nothing half-applied. On MySQL / MariaDB only the
+- **Atomic per migration on PostgreSQL.** A migration that fails partway (its
+  `run` included) leaves nothing recorded and nothing half-applied. On MySQL / MariaDB only the
   tracking-table write is atomic; DDL that already ran stays (see above).
 
 Needs `sql`, so the **default `jennifer`** binary.

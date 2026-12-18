@@ -13,32 +13,52 @@ import "../../modules/sqlmigrate.j" as mig;
 use sql;
 
 # Migration 001 builds its DDL with orm's schema + DDL helpers.
+def idOpts as orm.ColumnOptions;
+$idOpts.autoIncrement = true;
+def nameOpts as orm.ColumnOptions;
+$nameOpts.notNull = true;
 def users as orm.Schema init orm.schema("users", "id", orm.Dialect.Postgres);
-$users = orm.autoIncrement(orm.column($users, "id", orm.ColumnKind.Int));
-$users = orm.notNull(orm.column($users, "name", orm.ColumnKind.String));
+$users = orm.column($users, "id", orm.ColumnKind.Int, $idOpts);
+$users = orm.column($users, "name", orm.ColumnKind.String, $nameOpts);
 def m1 as mig.Migration init mig.Migration{
     version: "001",
     description: "create users",
     up: [orm.createTable($users)],
-    down: [orm.dropTable("users")]
+    down: [orm.dropTable("users", orm.Dialect.Postgres)]
 };
 
 # Migration 002 mixes DDL helpers - the runner just executes the strings, so a
-# hand-written statement works exactly the same.
+# hand-written statement works exactly the same. createIndex takes the schema as
+# it is after the migration: a bounded email, so the index works on MySQL too.
+def emailOpts as orm.ColumnOptions;
+$emailOpts.maxLength = 254;
+def usersV2 as orm.Schema init orm.column($users, "email", orm.ColumnKind.String, $emailOpts);
 def m2 as mig.Migration init mig.Migration{
     version: "002",
     description: "add unique email",
     up: [
-        orm.addColumn("users", "email", orm.ColumnKind.String, orm.Dialect.Postgres),
-        orm.createIndex("idxUsersEmail", "users", ["email"], true)
+        orm.addColumn("users", "email", orm.ColumnKind.String, orm.Dialect.Postgres, $emailOpts),
+        orm.createIndex($usersV2, "idxUsersEmail", ["email"], true)
     ],
     down: [
         orm.dropIndex("idxUsersEmail", "users", orm.Dialect.Postgres),
-        orm.dropColumn("users", "email")
+        orm.dropColumn("users", "email", orm.Dialect.Postgres)
     ]
 };
 
-def plan as list of mig.Migration init [$m1, $m2];
+# Migration 003 adds a column and fills it: `run` gets the migration's
+# transaction after `up`, so the data step commits (or rolls back) with it.
+def m3 as mig.Migration init mig.Migration{
+    version: "003",
+    description: "add display name",
+    up: [orm.addColumn("users", "displayname", orm.ColumnKind.String, orm.Dialect.Postgres)],
+    down: [orm.dropColumn("users", "displayname", orm.Dialect.Postgres)],
+    run: func(tx as sql.Tx) {
+        sql.exec($tx, "UPDATE users SET displayname = name WHERE displayname IS NULL");
+    }
+};
+
+def plan as list of mig.Migration init [$m1, $m2, $m3];
 
 io.printf("migration plan (%d):\n", len($plan));
 for (def m in $plan) {
@@ -52,8 +72,9 @@ for (def m in $plan) {
 }
 
 # runMigrations applies the plan against a live connection. migrate is idempotent
-# and records each version in schema_migrations, so re-running applies only what
-# is new; rollbackMigrations reverses the newest N steps.
+# and records each version with the checksum of its `up` in schema_migrations,
+# so re-running applies only what is new and refuses an applied migration that
+# changed; rollbackMigrations reverses the newest N steps.
 func runMigrations(conn as sql.Connection) {
     io.printf("applied %d migration(s)\n", mig.migrate($conn, $plan));
     for (def st in mig.migrationStatus($conn, $plan)) {

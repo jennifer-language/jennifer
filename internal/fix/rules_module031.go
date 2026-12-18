@@ -69,6 +69,26 @@ var moduleLiteralRules = []*Rule{
 	moduleLiteral("plot", "defaults", "Options"),
 }
 
+// moduleOrmRules are orm's column setters and its count builder, which 0.31.0
+// deprecates for ColumnOptions and aggregate (M32.28), removed in 0.32.0. A
+// setter is folded into the options of the `orm.column` call it decorates;
+// one whose schema comes from elsewhere is listed.
+var moduleOrmRules = []*Rule{
+	ormSetter("notNull", 1, "notNull: true"),
+	ormSetter("unique", 1, "unique: true"),
+	ormSetter("autoIncrement", 1, "autoIncrement: true"),
+	ormSetter("withDefault", 2, "hasDefault: true, default: value"),
+	{Module: "orm", Name: "count", Arity: 2, Since: v031, Removed: v032, Kind: KindSnippet,
+		To: `{p}.aggregate(q, "COUNT", "*", alias)`, plan: planOrmCount},
+}
+
+// ormSetter is the rule folding `orm.name(orm.column(...))` into the column's
+// `orm.ColumnOptions{fields}`.
+func ormSetter(name string, arity int, fields string) *Rule {
+	return &Rule{Module: "orm", Name: name, Arity: arity, Since: v031, Removed: v032, Kind: KindSnippet,
+		To: "{p}.column(s, name, kind, {p}.ColumnOptions{" + fields + "})", plan: planColumnSetter}
+}
+
 // moduleLiteral is the rule rewriting `mod.name()` to `mod.Typ{}`.
 func moduleLiteral(module, name, typ string) *Rule {
 	return &Rule{Module: module, Name: name, Since: v031, Removed: v032, Kind: KindSnippet,

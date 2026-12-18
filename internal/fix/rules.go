@@ -120,7 +120,7 @@ var ShadowingParam = &Rule{Name: "parameter", Removed: v032, Kind: KindRename,
 	To: "the parameter renamed to `<name>Arg`", plan: planRenameParam}
 
 // Rules is every rewrite fix knows, in the order the docs list them.
-var Rules = concatRules(rules030, libWithRules, libShapeRules031, moduleWithRules, moduleDropRules)
+var Rules = concatRules(rules030, libWithRules, libShapeRules031, moduleWithRules, moduleDropRules, moduleOrmRules)
 
 func concatRules(sets ...[]*Rule) []*Rule {
 	var out []*Rule

@@ -46,10 +46,15 @@ sql.exec($conn, "DROP TABLE IF EXISTS orm_users");
 
 # A schema with column attributes: NOT NULL columns and a defaulted bool. Its
 # createTable DDL exercises the attribute rendering live.
+def notNull as orm.ColumnOptions;
+$notNull.notNull = true;
+def active as orm.ColumnOptions;
+$active.hasDefault = true;
+$active.default = "true";
 def s as orm.Schema init orm.schema("orm_users", "id", %s);
-$s = orm.notNull(orm.column($s, "id", orm.ColumnKind.Int));
-$s = orm.notNull(orm.column($s, "name", orm.ColumnKind.String));
-$s = orm.withDefault(orm.column($s, "active", orm.ColumnKind.Bool), "true");
+$s = orm.column($s, "id", orm.ColumnKind.Int, $notNull);
+$s = orm.column($s, "name", orm.ColumnKind.String, $notNull);
+$s = orm.column($s, "active", orm.ColumnKind.Bool, $active);
 sql.exec($conn, orm.createTable($s));
 
 # CRUD through an auto-committing session.
@@ -69,6 +74,7 @@ orm.insert($txn, $s, $bob);
 sql.commit($tx);
 
 testing.assertEqual(orm.find($sess, $s, "1")["name"], "ada");
+testing.assertEqual(orm.find($sess, $s, "1")["active"], "true");   # the DEFAULT, read back as a record Bool
 
 # update, then re-find.
 def edit as map of string to string init {};
@@ -138,13 +144,15 @@ def sess as orm.Session init orm.session($conn);
 sql.exec($conn, "DROP TABLE IF EXISTS el_posts");
 sql.exec($conn, "DROP TABLE IF EXISTS el_authors");
 
-# authors oneToMany posts; posts belongsTo author.
-def authors as orm.Schema init orm.oneToMany(orm.column(orm.column(
-    orm.schema("el_authors", "id", %[4]s), "id", orm.ColumnKind.Int), "name", orm.ColumnKind.String),
-    "posts", "el_posts", "authorId");
-def posts as orm.Schema init orm.belongsTo(orm.column(orm.column(orm.column(
+# authors oneToMany posts; posts belongsTo author. A relation takes the
+# target's schema (its key, dialect and column kinds).
+def authorsTable as orm.Schema init orm.column(orm.column(
+    orm.schema("el_authors", "id", %[4]s), "id", orm.ColumnKind.Int), "name", orm.ColumnKind.String);
+def postsTable as orm.Schema init orm.column(orm.column(orm.column(
     orm.schema("el_posts", "id", %[4]s), "id", orm.ColumnKind.Int), "authorId", orm.ColumnKind.Int),
-    "title", orm.ColumnKind.String), "author", "el_authors", "authorId");
+    "title", orm.ColumnKind.String);
+def authors as orm.Schema init orm.oneToMany($authorsTable, "posts", $postsTable, "authorId");
+def posts as orm.Schema init orm.belongsTo($postsTable, "author", $authorsTable, "authorId");
 
 sql.exec($conn, orm.createTable($authors));
 sql.exec($conn, orm.createTable($posts));
@@ -211,10 +219,17 @@ def sess as orm.Session init orm.session($conn);
 
 sql.exec($conn, "DROP TABLE IF EXISTS wp_items");
 
-# id auto-increments (for insertReturning); name is unique (for upsert conflict).
+# id auto-increments (for insertReturning); name is unique (for upsert conflict),
+# so it is bounded: MySQL cannot index an unbounded string.
+def idOpts as orm.ColumnOptions;
+$idOpts.autoIncrement = true;
+def nameOpts as orm.ColumnOptions;
+$nameOpts.notNull = true;
+$nameOpts.unique = true;
+$nameOpts.maxLength = 64;
 def s as orm.Schema init orm.schema("wp_items", "id", %[4]s);
-$s = orm.autoIncrement(orm.column($s, "id", orm.ColumnKind.Int));
-$s = orm.unique(orm.notNull(orm.column($s, "name", orm.ColumnKind.String)));
+$s = orm.column($s, "id", orm.ColumnKind.Int, $idOpts);
+$s = orm.column($s, "name", orm.ColumnKind.String, $nameOpts);
 $s = orm.column($s, "qty", orm.ColumnKind.Int);
 sql.exec($conn, orm.createTable($s));
 
