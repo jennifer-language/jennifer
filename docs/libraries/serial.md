@@ -9,7 +9,7 @@ build raises an error pointing at the default `jennifer` binary on Linux.
 use encoding;
 use serial;
 
-def port as serial.Port init serial.open("/dev/ttyUSB0", 115200);   # 8N1
+def port as serial.Port init serial.open("/dev/ttyUSB0", serial.Options{baud: 115200}); # 8N1
 serial.write($port, encoding.encode("utf-8", "AT\r\n"));
 def reply as bytes init serial.read($port, 64);                     # blocks for >=1 byte
 serial.close($port);
@@ -17,8 +17,8 @@ serial.close($port);
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `serial.open(path, baud)` | `serial.Port` | Opens raw 8N1 at `baud` (a standard rate: 9600 / 19200 / 115200 / ... / 4000000), no flow control, exclusive. A non-standard rate errors. |
-| `serial.openWith(path, serial.Options)` | `serial.Port` | Full configuration; see [`serial.Options`](#serialoptions). |
+| `serial.open(path, serial.Options?)` | `serial.Port` | Opens the port in raw mode with the line configuration of the options; without them 9600 8N1, no flow control, exclusive. See [`serial.Options`](#serialoptions). |
+| `serial.open(path, baud)`, `serial.openWith(path, serial.Options)` | `serial.Port` | Deprecated in 0.31.0, removed in 0.32.0: the rate goes into `serial.Options{baud: ...}`, and `openWith` is `open`. Lint reports them (L301) and `jennifer fix` rewrites them. |
 | `serial.read(port, n)` | `bytes` | Blocks until at least one byte arrives, then returns up to `n` bytes. Past a read deadline it throws `Error{kind: "timeout"}`; when another task closes the port, or the port hangs up (USB adapter unplugged, far end of a pty closed), `Error{kind: "closed"}`; `task.cancel` of the calling task wakes it with "task cancelled". With parity on, a byte received with a parity error throws `Error{kind: "serial"}` ([Parity](#parity)). An `n` over 256 MiB is `Error{kind: "limit"}`. |
 | `serial.write(port, data)` | `null` | Writes all of `data`. Past a write deadline it throws `Error{kind: "timeout"}`; on a hung-up port, `Error{kind: "closed"}`. |
 | `serial.setReadDeadline(port, ms)` | `null` | Arm a read deadline `ms` milliseconds from now; `0` clears it. A read past it fails with `Error{kind: "timeout"}` (`serial.read: read timed out`); the deadline stays until reset. The write side is untouched. |
@@ -46,7 +46,7 @@ opened.
 
 ## Line state
 
-Both open calls put the port in raw mode and reset every setting a previous
+`serial.open` puts the port in raw mode and reset every setting a previous
 program may have left behind (flow control, input parity checking, case and
 CR / LF mapping, mark / space parity), so the line is exactly what was asked
 for. The port is opened without waiting for carrier detect (CLOCAL).

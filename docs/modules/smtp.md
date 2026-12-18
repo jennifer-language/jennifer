@@ -65,7 +65,7 @@ One call runs the whole delivery, throwing a catchable `SmtpError` (kind
 2. Read the `220` greeting, send `EHLO`.
 3. For `.Starttls`: confirm the `EHLO` response advertised `STARTTLS`
    (an anti-downgrade check - a MITM that strips the capability to keep the
-   session in plaintext is refused), then `STARTTLS`, `net.startTLSWith`, and a
+   session in plaintext is refused), then `STARTTLS`, `net.startTLS`, and a
    second `EHLO`.
 4. Authenticate per `auth` (via the [`sasl`](sasl.md) mechanisms): `AUTH PLAIN`,
    the `AUTH LOGIN` two-step, `AUTH XOAUTH2` (an OAuth2 bearer token in `pass` -
@@ -190,8 +190,8 @@ connection-establishment timeout, so a slow or unreachable server fails the dial
 ## See also
 
 - [mime.md](mime.md) - build the `message` (headers, multipart, encodings).
-- [net.md](../libraries/net.md) - the transport (`connectWith` /
-  `startTLSWith`) and TLS options `smtp` builds on.
+- [net.md](../libraries/net.md) - the transport (`connect` /
+  `startTLS`) and TLS options `smtp` builds on.
 - [modules/index.md](index.md) - the module catalog and import rules.
 
 ## Academy talks

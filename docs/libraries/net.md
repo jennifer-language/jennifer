@@ -196,15 +196,15 @@ arrived yet" (`timeout`), "we closed it" (`closed`) and "the network failed"
 
 ### Connect options
 
-`net.connect(address, opts?)` and `net.startTLSWith($conn,
-net.ConnectOptions)` take a `ConnectOptions`, `net.lookup(host, opts?)` and
+`net.connect(address, opts?)` and `net.startTLS($conn, opts?)` take a
+`ConnectOptions`, `net.lookup(host, opts?)` and
 `net.reverseLookup(ip, opts?)` a `LookupOptions`; the zero value is the call
 without options (`connect`, `startTLS`, `lookup`, `reverseLookup`).
 
 ```text
 def struct net.ConnectOptions {
     timeoutMs as int,           # bound on the connect and the TLS handshake
-    tls as bool,                # connect: TLS handshake on connect (as connectTLS)
+    tls as bool,                # connect: TLS handshake on connect
     tlsOptions as net.TLSOptions
 };
 def struct net.LookupOptions {
@@ -216,8 +216,8 @@ def struct net.LookupOptions {
 | Field | Zero value | Read by | Notes |
 | --- | --- | --- | --- |
 | `timeoutMs` | the default, 30000 (30 s) | all four | `math.MAX_INT` is no deadline; a negative value throws `"runtime"`. A deadline past is kind `"timeout"`. |
-| `ConnectOptions.tls` | `false`: plaintext | `connect` | `startTLSWith` ignores it (the call is the request for TLS). |
-| `ConnectOptions.tlsOptions` | verify against the system roots | `connect` with `tls`, `startTLSWith` | See [`net.TLSOptions`](#nettlsoptions). |
+| `ConnectOptions.tls` | `false`: plaintext | `connect` | No effect on `startTLS`: the call is the request for TLS. |
+| `ConnectOptions.tlsOptions` | verify against the system roots | `connect` with `tls`, `startTLS` | See [`net.TLSOptions`](#nettlsoptions). |
 | `LookupOptions.dnsServers` | `[]`: the [configured resolver](#resolver-configuration) (hosts file, then the resolv.conf nameservers, with the search list) | `lookup` | Each entry is `"ip"` or `"ip:port"` (port 53 by default); at most 16. `lookup` asks only these, each in turn (UDP, TCP when the answer is truncated, at most 5 s each, all within `timeoutMs`): no hosts file, no search list, the IPv4 addresses then the IPv6 ones. A host name instead of an address, or more than 16 entries, throws `"runtime"`. `reverseLookup` asks the configured resolver and throws `"runtime"` for a non-empty list. |
 
 The deadline bounds the connect together with its TLS handshake (one
@@ -285,18 +285,17 @@ error (see [TinyGo compatibility](#tinygo-compatibility)).
 
 ## TLS
 
-Both entry points yield the **same `net.Conn` handle** as plaintext TCP,
-so `readBytes` / `writeBytes` / `close` / `address` work unchanged.
+Both ways yield the **same `net.Conn` handle** as plaintext TCP, so
+`readBytes` / `writeBytes` / `close` / `address` work unchanged.
 
 | Call                            | Returns    | Notes                                                                                          |
 | ------------------------------- | ---------- | ---------------------------------------------------------------------------------------------- |
-| `net.connectTLS(address[, net.TLSOptions])` | `net.Conn` | Dial `address` (`"host:port"`, same as `net.connect`) and complete a TLS handshake (implicit TLS: 465 / 993 / 995, HTTPS), both within the default 30 s. Same as `connect(address, net.ConnectOptions{tls: true, tlsOptions: ...})`. |
-| `net.startTLS($conn[, net.TLSOptions])` | `net.Conn` | Upgrade an open plaintext connection to TLS in place (STARTTLS: 587 / 143 / 110); same handle. The handshake gives up after the default 30 s. |
-| `net.startTLSWith($conn, net.ConnectOptions)` | `net.Conn` | `startTLS` with the options' `timeoutMs` and `tlsOptions`. |
+| `net.connect(address, net.ConnectOptions{tls: true, tlsOptions: ...})` | `net.Conn` | Dial `address` (`"host:port"`) and complete a TLS handshake (implicit TLS: 465 / 993 / 995, HTTPS), both within the options' `timeoutMs` (30 s by default). |
+| `net.startTLS($conn, net.ConnectOptions?)` | `net.Conn` | Upgrade an open plaintext connection to TLS in place (STARTTLS: 587 / 143 / 110); same handle. The handshake gives up after the options' `timeoutMs` (30 s by default) and uses their `tlsOptions`; their `tls` has no effect. |
+| `net.connectTLS(address[, net.TLSOptions])`, `net.startTLS($conn, net.TLSOptions)`, `net.startTLSWith($conn, net.ConnectOptions)` | `net.Conn` | Deprecated in 0.31.0, removed in 0.32.0: `connect` with `tls: true`, and `startTLS` with the TLS options in a `ConnectOptions`. Lint reports them (L301) and `jennifer fix` rewrites them. |
 
-`connectTLS` and `startTLS` take an optional trailing `net.TLSOptions` argument. The certificate
-is verified against the connection's host: for `connectTLS`, the host in
-`address` (a missing port errors); for `startTLS`, the host the
+The certificate is verified against the connection's host: for `connect`,
+the host in `address` (a missing port errors); for `startTLS`, the host the
 connection was opened with via `net.connect`. TLS is built only into the
 default `jennifer` binary; `jennifer-tiny` raises the no-network error.
 The handshake offers the hybrid post-quantum key exchange `X25519MLKEM768`
@@ -337,12 +336,12 @@ use fs;
 # secure: trust a self-signed / private-CA certificate
 def o as net.TLSOptions;                       # skipVerify false, caCert empty
 $o.caCert = fs.readBytes("server-ca.pem");
-def c as net.Conn init net.connectTLS("localhost:8443", $o);
+def c as net.Conn init net.connect("localhost:8443", net.ConnectOptions{tls: true, tlsOptions: $o});
 
 # insecure (dev / testing): skip verification entirely
 def x as net.TLSOptions;
 $x.skipVerify = true;
-def d as net.Conn init net.connectTLS("localhost:8443", $x);
+def d as net.Conn init net.connect("localhost:8443", net.ConnectOptions{tls: true, tlsOptions: $x});
 ```
 
 ### STARTTLS example
@@ -721,7 +720,7 @@ connection, also a broken pipe or an aborted connection), `"unreachable"`
 `"tls"` (a certificate that does not verify, a TLS protocol error, or
 anything else that fails a handshake), `"closed"` (only from a protocol
 module: the peer closed before any byte of its reply) or `"other"`.
-`connectTLS` reports `op` `"connect"` when the TCP dial failed and
+`connect` with `tls` reports `op` `"connect"` when the TCP dial failed and
 `"handshake"` when the TLS handshake did. `"net"` is a generic kind: a
 module that rewraps the errors it catches passes it on unchanged (see the
 [control-flow guide](../user-guide/control-flow.md#error-kinds)). On

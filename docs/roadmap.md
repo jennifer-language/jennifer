@@ -16,7 +16,7 @@ release is tagged and the section moves to [milestones](milestones.md).
 | Milestone | Release | What |
 |---|---|---|
 | [M32](#m32---0310) | 0.31.0 | allocation-free map keys, types and function values without the AST, func literals, an optional options struct (one name per operation), struct field defaults, document speed-ups, `webapi.attach` and handlers as literals, Unicode normalization, multi-key `kv.update`, secret `.env` files, single-file executables, a calibrated benchmark suite, no shadowing without exception |
-| [M33](#m33---0320) | 0.32.0 | generic functions and typed variadics, a SQL `kvstore` backend, in-memory `web` requests for tests, streaming and WebSocket in `web`, a `diff` module, `orm` locks / expressions / composite keys, auto-escaping `tengine` |
+| [M33](#m33---0320) | 0.32.0 | generic functions and typed variadics, a SQL `kvstore` backend, in-memory `web` requests for tests, streaming and WebSocket in `web`, a `diff` module, `orm` locks / expressions / composite keys, auto-escaping `tengine`, `sql` pool options |
 | [1.0.0](#requirements-for-100-stable) | 1.0.0 | the requirements for a stable release, the licence terms included |
 | [M34](#m34---project-governance-licensing-and-contribution-policy-was-m33) | after 1.0.0, or before the first outside contribution | governance, CLA vs. DCO, contribution policy |
 | [M35](#m35---multiplatform-promote-macos--windows-to-supported-was-m34) | after 1.0.0 | macOS and Windows promoted to supported platforms |
@@ -759,7 +759,7 @@ outside those blocks); `[full]` or both binaries.
 
 #### M32.22 - `kv.update`: several keys in one step
 
-**Planned.** User feedback: "index updates need a lock (`kv` has no
+**Done.** User feedback: "index updates need a lock (`kv` has no
 transactions across keys)". `kv` is atomic per call (`incr`, `add` as
 set-if-absent, a per-store mutex), but an update that reads and writes more
 than one key, an index and the record it points to, can interleave with
@@ -789,9 +789,15 @@ kv.update($store, ["index", "deck:" + $name], func(cur as map of string to strin
 - **Not a lock API.** No `kv.lock` / `unlock`: a lock the caller holds can
   be forgotten, leaked by a throw or outlive a crashed holder (`add` is
   already documented as "not a cross-process lock").
-- **Settle in the entry:** a TTL per written key (in `Update`, or the
-  store's `set` TTL rule); `setValue`'s shared values in `update`; a bound
-  on how long `fn` may hold the lock (it blocks every other writer).
+- **Settled:** `Update.ttl` applies to every key set, as `kv.set`'s does;
+  a named key holding a `setValue` value throws, as `kv.get` does; no bound
+  on how long `fn` holds the lock (the docs say it blocks every other call).
+  `fn` may set or delete only the keys `update` names, and `update` returns
+  their values after it, since a literal's captures are copies (an
+  allocated id gets out this way). A nested `kv.update` on any store is
+  refused too: two tasks nesting updates of two stores in opposite orders
+  would deadlock. Re-entry is told by the calling task's call chain
+  (`BuiltinCtx.Depth`), so another task's call waits instead.
 - **Not here:** `kvstore` and its backends (Redis `MULTI` / `EXEC`, `WATCH`
   only through `redis.command`; memcached's `gets` / `cas`): a later entry
   once this shape has users.
@@ -953,7 +959,7 @@ needs no newer release, so it adds no version pragma.
 
 #### M32.26 - `serial` and `net`: one name per operation, full options
 
-**Planned.** M32.13 merged every `x` / `xWith` pair it could append an
+**Done** (the 0.31.0 part). M32.13 merged every `x` / `xWith` pair it could append an
 options argument to, and kept two pairs whose options were "not a trailing
 addition". Both remain two names for one operation, and one of them tunes
 with a positional argument; `net.connectTLS` is a third name for `connect`.
@@ -988,7 +994,11 @@ optional options struct, and an `xWith` name only as a deprecated alias
   `startTLS` in `examples/net.j` and `modules/ldap.j`; `startTLSWith` in
   `modules/imap.j`, `pop.j` and `smtp.j`; `connectTLS` in `examples/net.j`,
   `modules/ldap.j` and an academy talk. The bundled modules and examples
-  move in this entry; the deck and the talk when their floor reaches 0.31.0.
+  moved in this entry; the deck and the talk move when their floor reaches
+  0.31.0.
+- **Lint matching `startTLS`:** both of its two-argument shapes end in a
+  struct, so the fix rule names the old one (`OldStruct: "TLSOptions"`) and
+  matches only an argument whose static type is `net.TLSOptions`.
 - **Docs:** `docs/libraries/serial.md` and `net.md`, JENNIFER.md, libsig,
   CHANGELOG, and `cli_fix.md`'s rule table. conventions.md needs no change:
   its "one name per operation" rule already covers these; they were
@@ -1021,7 +1031,8 @@ gaps in bundled modules: row locks, column expressions and composite keys in
 `orm` (M33.9), and an auto-escaping HTML mode in `tengine` (M33.10). Three small additions for
 signed and encrypted objects, which the `jose` and `cose` deck ideas need:
 ECDH on the NIST curves in `crypto.agree` (M33.11), any CBOR tag in `cbor`
-(M33.12), and JWK thumbprints in `jwt` (M33.13).
+(M33.12), and JWK thumbprints in `jwt` (M33.13). From user feedback: the
+`sql` connection pool's limits as options (M33.14).
 
 #### M33.1 - generic functions (was DRAFT#33)
 
@@ -1522,6 +1533,59 @@ no such path.
   `use`) change nothing; a missing member and an unknown `kty` throw.
 
 **Requires:** none.
+
+#### M33.14 - `sql`: the connection pool's limits as options
+
+**Planned.** `sql.open` returns a pool (Go's `database/sql`): connections
+are reused for the life of the `sql.Connection`, so a long-running program
+(an `httpd` or `web` server that opens it once at startup) already has what
+PHP's persistent connections give. But the pool runs on Go's defaults, and
+none of them can be changed: any number of open connections, two kept idle,
+no maximum lifetime. Under load one process can open more connections than
+the server allows (MySQL's `max_connections` is 151 by default, PostgreSQL's
+100, shared by every process), and a connection a proxy or failover has
+dropped stays in the pool until a query fails on it.
+
+- **Four `sql.Options` fields,** caps by the three-way zero rule (M32.12):
+  0 is the default, `math.MAX_INT` none, a negative value throws
+  `"runtime"`.
+
+| Field | Default (0) | Effect |
+|---|---|---|
+| `maxOpen` | 20 | Open connections at most, in use or idle. A query that finds all of them busy waits, within `queryTimeoutMs` (kind `"timeout"`, as today). |
+| `maxIdle` | 2 | Idle connections kept for reuse; more are closed when returned. Above `maxOpen` throws `"runtime"` (Go would lower it silently). |
+| `maxLifetimeMs` | 1,800,000 (30 min) | A connection is closed when returned after this long, so failover, DNS changes and server-side timeouts are picked up. |
+| `maxIdleTimeMs` | 300,000 (5 min) | An idle connection is closed after this long, so a quiet program does not hold connections the server could use. |
+
+- **`sql.stats(conn) -> sql.PoolStats{open, inUse, idle, waitCount,
+  waitMs}`** for a health or metrics endpoint: how often a query waited for
+  a connection, and for how long in total.
+- **The default changes:** `maxOpen` was unlimited and becomes 20, lifetime
+  and idle time were unlimited and become 30 and 5 minutes. A program that
+  needs more says so in its options; the CHANGELOG names the change.
+- **Not here:** a connection kept across separate runs (each `jennifer run`
+  is its own process; a long-running server is the way to keep one),
+  read replicas and routing, a hook run on each new connection (session
+  variables: the DSN's parameters do that).
+
+Settle in the entry: the default `maxOpen` (20 lets several processes share
+PostgreSQL's 100; measure a `web` app under load); whether `stats` belongs
+here or in a later metrics entry; whether `maxIdle` 0 should mean "none
+kept" instead of the default (it cannot, under the zero rule, without a
+separate flag).
+
+- **Docs:** `docs/libraries/sql.md` (the options table and a "Pool" section:
+  what is reused, what waits, what PHP's `pconnect` maps to), libsig,
+  `JENNIFER.md`, CHANGELOG.
+- **Tests:** against the CI databases: `maxOpen: 2` with three concurrent
+  queries makes the third wait and then run, and time out past
+  `queryTimeoutMs`; `maxIdle` above `maxOpen` and a negative value throw
+  before connecting; `maxLifetimeMs` and `maxIdleTimeMs` close a connection
+  (`stats.open` drops); `stats` counts a wait; `0` and an empty `Options`
+  give the defaults.
+
+**Requires:** none. Composes with M33.3 (`kvstore.sqlStore` shares the
+pool of its `sql.Connection`).
 
 ---
 

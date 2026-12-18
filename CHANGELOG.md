@@ -15,6 +15,10 @@ Milestone M32.
 
 ### Added
 
+- `kv.update(store, keys, fn)` reads and writes several keys in one step
+  under the store's lock, one flush on an `openFile` store: `fn` gets the
+  present values and returns a `kv.Update{set, delete, ttl}`. A call on the
+  store from inside `fn` throws instead of deadlocking (M32.22).
 - Func literals: `func(n as int) as int { return $n * $k; }` in expression
   position is an anonymous function. It captures a copy of the enclosing
   locals its body reads when the literal is evaluated (read-only in the body);
@@ -75,8 +79,15 @@ Milestone M32.
   `csv.parse(text, d?)` and the like, `oauth.discoverTls` /
   `discoverMetadataTls` become `discover` / `discoverMetadata`. The old names
   still work, are deprecated (lint L301) and are removed in 0.32.0; `jennifer
-  fix` rewrites them. `serial.openWith` and `net.startTLSWith` keep their
-  names: their options are not a trailing addition to `open` / `startTLS`.
+  fix` rewrites them.
+- `serial` and `net` follow (M32.26): `serial.open(path, serial.Options?)`
+  replaces `open(path, baud)` and `openWith` (`open(path)` is 9600 8N1),
+  `net.startTLS(conn, net.ConnectOptions?)` takes the handshake's
+  `timeoutMs` and `tlsOptions` and replaces `startTLSWith` and the
+  `startTLS(conn, net.TLSOptions)` shape, and `net.connect` with `tls: true`
+  replaces `net.connectTLS`. The old names and shapes still work, are
+  deprecated (lint L301) and are removed in 0.32.0; `jennifer fix` rewrites
+  them. `imap`, `pop`, `smtp` and `ldap` use the new forms.
 - `httpd.listen(addr)` is checked against the memory budget like
   `httpd.listen(addr, httpd.Options{})`: a budget lowered below the defaults'
   256 x 10 MiB with `setMaxBufferBudget` or `setMaxBufferBudgetFromRAM`

@@ -47,17 +47,21 @@ the removal, so code written for an older release still moves:
 
 | Kind | Rewrite | Rules (0.31.0, removed in 0.32.0) |
 |---|---|---|
-| rename | `lib.xWith(` -> `lib.x(`: the options struct becomes the optional last argument of `x` (M32.13) | `archive.unpackWith`; `asn1`, `cbor`, `json`, `msgpack`, `protobuf`, `toml`, `xml`, `yaml` `.decodeWith`; `json.encodeWith`; `xml.readerWith`; `compress.packWith` / `unpackWith` / `streamWith`; `decimal.roundWith` / `divRoundWith`; `fs.watchWith`; `heap.newWith`; `httpd.listenWith`; `images.decodeWith` / `encodeWith` / `resizeWith` / `fitWith`; `ml.logisticRegressionWith` / `kMeansWith` / `decisionTreeWith` / `decisionTreeRegressorWith` / `randomForestWith` / `randomForestRegressorWith`; `net.connectWith` / `readAllWith` / `lookupWith` / `reverseLookupWith`; `os.spawnWith`; `spi.openWith`; `sql.openWith` |
+| rename | `lib.xWith(` -> `lib.x(`: the options struct becomes the optional last argument of `x` (M32.13) | `archive.unpackWith`; `asn1`, `cbor`, `json`, `msgpack`, `protobuf`, `toml`, `xml`, `yaml` `.decodeWith`; `json.encodeWith`; `xml.readerWith`; `compress.packWith` / `unpackWith` / `streamWith`; `decimal.roundWith` / `divRoundWith`; `fs.watchWith`; `heap.newWith`; `httpd.listenWith`; `images.decodeWith` / `encodeWith` / `resizeWith` / `fitWith`; `ml.logisticRegressionWith` / `kMeansWith` / `decisionTreeWith` / `decisionTreeRegressorWith` / `randomForestWith` / `randomForestRegressorWith`; `net.connectWith` / `readAllWith` / `startTLSWith` / `lookupWith` / `reverseLookupWith`; `os.spawnWith`; `serial.openWith`; `spi.openWith`; `sql.openWith` |
 | rename | `mod.xWith(` -> `mod.x(` in the bundled modules, the same change | `acme.connectWith`; `amqp.publishWith`; `flatdb.openWith` / `saveWith` / `saveAsWith` / `lockWith` / `updateWith`; `jwt.verifyWith` / `verifyWithKeysWith` / `verifyJwksWith`; `label.cabWith`; `ldap.connectWith` / `startTlsWith`; `markdown.parseWith` / `toHtmlWith` / `toPdfWith`; `myst` and `rst` `.parseWith` / `toHtmlWith`; `ntp.queryWith`; `s3.getBytesWith` / `putWith` / `putBytesWith` / `listObjectsWith`; `snmp.clientWith`; `soap.parseWsdlWith`; `webdav.getWith` / `putWith`; `websocket.connectWith`; `zmq.connectWith` / `listenWith`; `csv.parseDialect` (and `formatDialect`, `formatSafeDialect`, `readerDialect`, `writerDialect`) -> `parse`; `oauth.discoverTls` / `discoverMetadataTls` -> `discover` / `discoverMetadata` |
 | snippet | the call rewritten to its replacement: the app first, without the guard | `webapi.install(api, app, guard)` -> `webapi.attach(app, api)` (M32.17; the guard function is left unused) |
 | snippet | a constructor without arguments to its struct's empty literal, which the declared field defaults make the default (M32.12) | `barcode.defaults()` / `plot.defaults()` -> `Options{}`, `ical.calendar()` -> `ical.Calendar{}`, `password.schema()` -> `password.Schema{}` |
 | rename | a function parameter that shares a global's name (M32.25): the parameter, its docblock `@param`, and each `$name` in the body, read or written (`$name = ...` included), interpolation slots and func literals too, to `<name>Arg` (`<name>Arg2`, ... when the word is taken); a constant-style parameter is listed for a person. Needs no newer release, so no pragma is added | `func f(token as string)` -> `func f(tokenArg as string)` |
+| options | a positional setting or a second options struct moved into the one options struct (M32.26) | `serial.open(path, baud)` -> `serial.open(path, serial.Options{baud: ...})`; `net.startTLS(conn, tls)` with a `net.TLSOptions` -> `net.startTLS(conn, net.ConnectOptions{tlsOptions: tls})` |
+| snippet | `net.connectTLS` to `connect` with TLS on (M32.26) | `net.connectTLS(a[, t])` -> `net.connect(a, net.ConnectOptions{tls: true[, tlsOptions: t]})` |
 
 A 0.29.0 rule whose target 0.31.0 deprecates is followed through: `csv.parseWith(x, d)` ends at `csv.parse(x, csv.dialect(d))`, `websocket.connectOptions` at `connect`.
 
 A shape rule whose count the options form shares (`images.resize(img, w, h,
 x)`) matches only when the last argument's static type is certainly not the
-options struct; an argument of unknown type is left alone.
+options struct; an argument of unknown type is left alone. `net.startTLS`,
+whose deprecated last argument is itself a struct (`net.TLSOptions`),
+matches only when that argument certainly is one.
 
 A rewrite keeps the prefix the call is written with (`dec.round` stays
 `dec.`), edits only the call's own tokens, and keeps everything else,

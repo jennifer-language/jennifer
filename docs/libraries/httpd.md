@@ -508,8 +508,8 @@ long handler can check before it starts work whose reply has nowhere to go.
   ml-dsa.output_formats=seed-only -out key.pem`). `crypto.privateKeyPem`
   writes that form and `crypto.csr` makes the request for a CA to sign
   ([crypto.md](crypto.md#pem-keys)); no public CA issues ML-DSA
-  certificates yet, so this is for internal PKI and tests. `net.connectTLS`
-  verifies such a server's chain (`caCert` holding the certificate); a
+  certificates yet, so this is for internal PKI and tests. `net.connect` with
+  `tls` verifies such a server's chain (`caCert` holding the certificate); a
   server that enforces `signature_algorithms_cert`, such as OpenSSL's, refuses
   Jennifer's client (see `net.md`).
 

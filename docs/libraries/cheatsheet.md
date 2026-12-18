@@ -236,6 +236,7 @@ authoritative.
 | [`kv`](kv.md)`.touch(store, key, ttl)`                | Re-arm the expiry; whether it existed (`bool`).                                                                                     |
 | [`kv`](kv.md)`.incr(store, key, delta)` | Add signed `delta`; the new value (an absent key starts at 0 and is created, without TTL). |
 | [`kv`](kv.md)`.setValue(store, key, value, ttl)` / `.getValue(store, key)` | Store / read an opaque library value (`json.Value`, ...), shared not copied; in-memory stores only; `getValue` errors when absent. |
+| [`kv`](kv.md)`.update(store, keys, fn)` | Read and write several keys in one step under the store's lock (one flush on `openFile`); `fn(cur)` returns a `kv.Update{set, delete, ttl}`; the keys' values after. |
 | [`kv`](kv.md)`.close(store)` | Close this handle (a second close does nothing; other use: `"closed"`). |
 | [`linalg`](linalg.md)`.dot(a, b)` / `.distance(a, b)` | Dot product / Euclidean distance of vectors (`list of float`) -> `float`. Length-checked.                                          |
 | [`linalg`](linalg.md)`.cross(a, b)` / `.normalize(v)` | 3-D cross product of length-3 vectors / the unit vector `v / norm(v)` (zero vector errors) -> `list of float`.                      |
@@ -316,9 +317,7 @@ authoritative.
 | [`net`](net.md)`.close($h)`                           | Polymorphic. Closes a `net.Conn`, `net.Listener`, or `net.UDPSocket`.                                                               |
 | [`net`](net.md)`.connect(address)` | TCP client: dial `"host:port"` (or a `"unix:path"` socket) and return a `net.Conn`, within the default 30 s. |
 | [`net`](net.md)`.connect(address, net.ConnectOptions)` | Connect with options: `timeoutMs` (0 = 30 s, `math.MAX_INT` = none), `tls`, `tlsOptions`. |
-| [`net`](net.md)`.connectTLS(address[, net.TLSOptions])` | TLS client: dial `"host:port"` + handshake within the default 30 s, verifying the cert against the host. `net.TLSOptions` for caCert / skipVerify / minVersion / keyExchange. |
-| [`net`](net.md)`.startTLS($conn[, net.TLSOptions])` | Upgrade an open plaintext `net.Conn` to TLS in place (STARTTLS) within the default 30 s; host reused from connect; same handle. |
-| [`net`](net.md)`.startTLSWith($conn, net.ConnectOptions)` | `startTLS` with the options' `timeoutMs` and `tlsOptions`. |
+| [`net`](net.md)`.startTLS($conn, net.ConnectOptions?)` | Upgrade an open plaintext `net.Conn` to TLS in place (STARTTLS) within the options' `timeoutMs` (30 s by default) and with their `tlsOptions`; host reused from connect; same handle. `net.TLSOptions` for caCert / skipVerify / minVersion / keyExchange. |
 | [`net`](net.md)`.fdOf($h)` | Duplicate the descriptor behind an `fs.File`, `net.Conn`, `net.Listener` or `net.UDPSocket` as a `net.Fd`; the handle stays open. |
 | [`net`](net.md)`.fdToFile($fd, mode)` | Adopt a `net.Fd` as an `fs.File` (`"read"`, `"write"`, `"append"`). |
 | [`net`](net.md)`.fdToConn($fd)` | Adopt a connected stream socket's `net.Fd` as a `net.Conn`. |
@@ -363,7 +362,7 @@ authoritative.
 | [`regex`](regex.md)`.matches(pattern, s)`             | True iff `pattern` matches somewhere in `s`.                                                                                        |
 | [`regex`](regex.md)`.replace(pattern, s, replacement)` | Replace every match. `$1`, `${name}` expand to captured groups; `$$` is a literal `$`.                                             |
 | [`regex`](regex.md)`.split(pattern, s)`               | Split `s` at every match; returns `list of string`.                                                                                 |
-| [`serial`](serial.md)`.open(path, baud)` / `.openWith(path, opts)` | Open a serial port (raw 8N1, or full `serial.Options`) -> `serial.Port`. Linux only. |
+| [`serial`](serial.md)`.open(path, serial.Options?)` | Open a serial port in raw mode (9600 8N1 by default, or the `serial.Options`) -> `serial.Port`. Linux only. |
 | [`serial`](serial.md)`.read($port, n)` / `.write($port, data)` | Read up to `n` bytes (blocks for >=1; a parity error: kind `"serial"`) / write all bytes (-> null). |
 | [`serial`](serial.md)`.flush($port)` / `.close($port)` | Discard buffered I/O / close the port. |
 | [`serial`](serial.md)`.setReadDeadline($port, ms)` / `.setWriteDeadline($port, ms)` | Arm (or with 0 clear) a read / write deadline; past it the call throws kind `"timeout"`. |

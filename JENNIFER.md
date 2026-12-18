@@ -799,9 +799,10 @@ rewrites it.
   `readByteTimeout(ms)` (`0` polls; `"closed"` at end of input, `"timeout"`).
   Not in the REPL. Output-only TUIs: `ansi` + `os.isTerminal`.
 - **`serial`**, **`spi`**, **`i2c`**, **`gpio`** `[full]`, Linux only -
-  `serial.open(path, baud) -> Port` (raw 8N1, exclusive; `read write flush
-  close`; parity error `"serial"` with offset; `openWith(path, Options)` adds
-  `flowControl` `"none"|"rtscts"|"xonxoff"`, `shared`; `setReadDeadline
+  `serial.open(path, Options{baud, dataBits, parity, stopBits, flowControl
+  "none"|"rtscts"|"xonxoff", shared}?) -> Port` (raw, 9600 8N1 exclusive by
+  default; `read write flush close`; parity error `"serial"` with offset;
+  `open(path, baud)` and `openWith` deprecated); `setReadDeadline
   setWriteDeadline` as in `net`; `"timeout"`, `"closed"` also on hangup);
   `spi.open(path, Options{mode, speedHz, bitsPerWord}?)` ->
   `Device`, `transfer(dev, bytes)` (over spidev bufsiz: `"limit"`);
@@ -856,9 +857,10 @@ rewrites it.
   setWriteDeadline` (ms, whole exchange) and `setIdleTimeout` (a stall), `0`
   clears. Errors `"timeout"`, `"closed"`, `"net"` = `NetError{kind, message, op,
   reason, sent, replied}` (reason `refused reset unreachable dns tls closed
-  other`); bad address `"runtime"`. `abort(conn)` resets. TLS `connectTLS(addr[,
-  TLSOptions])`/`startTLS(conn[, TLSOptions])`/`startTLSWith(conn,
-  ConnectOptions)` (`TLSOptions{skipVerify, caCert, minVersion, keyExchange}`,
+  other`); bad address `"runtime"`. `abort(conn)` resets. TLS: `connect` with `tls`,
+  `startTLS(conn, ConnectOptions?)` (`connectTLS`, `startTLSWith` and a
+  `TLSOptions` argument deprecated; `TLSOptions{skipVerify, caCert,
+  minVersion, keyExchange}`,
   the last two as in `httpd.Options`); UDP `listenUDP sendTo`/
   `recvFrom -> Datagram{data, peer, truncated}`/`setBroadcast bindToDevice`;
   DNS `lookup reverseLookup` (`LookupOptions{timeoutMs,
@@ -945,7 +947,11 @@ rewrites it.
 - **`kv`** - in-process key/value store with TTL: `open()`/`openFile(path)` ->
   `kv.Store`; `set(store, k, v, ttl)`/`add get has`/`keys(store[,
   prefix])`/`delete touch`/`incr(store, k, delta)`/`close`; `setValue
-  getValue` share an opaque `json.Value` uncopied (in-memory only). A `Store` is
+  getValue` share an opaque `json.Value` uncopied (in-memory only).
+  `update(store, keys, func(cur as map of string to string) as kv.Update)`
+  -> the keys' values after: one step under the lock, one flush;
+  `Update{set, delete, ttl}` names only `keys`; a call on the store, or a
+  nested update, from inside `fn` throws. A `Store` is
   a handle: copies, `spawn`ed tasks and modules share one map (thread-safe,
   `incr` atomic), the shared mutable state a `.j` module cannot hold. `"kv"`:
   malformed file, or another writer changed it (nothing written; reopen);
