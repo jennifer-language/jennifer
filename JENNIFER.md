@@ -604,7 +604,9 @@ parameters, optional last. **`[full]`** = library (or part) needing the default
 (`io` / `fs` text reads, `os.run` / `wait` output) throws on invalid UTF-8,
 naming the byte offset; read `bytes` for binary data; `httpd` answers such a
 request 400. Notation: `f(a)->T`; caps and timeouts `0=default`, `MAX_INT` (=
-`math.MAX_INT`) none, `<0 throws`. `Opts?` is an optional options struct,
+`math.MAX_INT`) none, `<0 throws`, in options and in a module handle's
+fields (`Session` / `Conn` / `Client` `timeoutMs`) alike; `httpd`'s server
+timeouts refuse `MAX_INT`. `Opts?` is an optional options struct,
 last (left out: `Opts{}`, the defaults); a setting with a declared default
 (`heap.Options.order` = `"min"`, shown by `jennifer doc`) refuses `""` / `0`;
 a parser's fixed safety bounds (size, depth, nodes) throw `"limit"`.
@@ -936,7 +938,8 @@ rewrites it.
   `parseMultipart(contentType, body)` (malformed `"encoding"`, caps `"limit"`).
 - **`uuid`** - `v4()` (crypto-grade)/`v7()` (time-ordered, not secret), `parse
   isValid version`, `NIL`.
-- **`meta`** - `VERSION BUILD SYSMODDIR CAPABILITIES`, `hasCapability(name)`
+- **`meta`** - `VERSION BUILD TOOLCHAIN SYSMODDIR CAPABILITIES` (`TOOLCHAIN`: the
+  `go version` / `tinygo version` line), `hasCapability(name)`
   (`"net" "exec" "sql"`); `call(name, args...)`/`defined(name)`, `callMain
   definedMain` (in the entry program: a module calls its host's handlers).
 - **`plugin`** - `load(path) -> Module{name, path}`: a `.j` module picked at run

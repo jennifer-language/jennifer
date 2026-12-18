@@ -78,6 +78,37 @@ Milestone M32.
 
 ### Changed
 
+- The benchmark moved from `examples/benchmark.j` to `bench/` (M32.24), with
+  `bench/run.sh` to run it under both binaries. Its new default, suite v5
+  (also `--suite all`), scales each workload to about 200 ms and reports
+  the median nanoseconds per operation with the minimum and maximum
+  (`--target-ms`, `--runs`, `--format json`): JSON, markdown to HTML, regex,
+  sorting, maps, string building, `fib` and `primes`. v1 to v4 stay frozen
+  and runnable with `--suite v1` ... v4, one file per suite
+  (`bench/v1.inc.j` ...); allocation tests now guard what v3 and v4 timed.
+  Every report names the toolchain.
+- `meta.TOOLCHAIN` and `jennifer version -v` give the toolchain that built
+  the binary, as `go version` / `tinygo version` print it (with TinyGo's Go
+  and LLVM versions) (M32.24).
+- One meaning per value across the options (M32.20). **Breaking:** a
+  `timeoutMs` of 0 on a module's handle (`memcache.Session`,
+  `redis.Session`, `s3.Client`, `ldap.Conn`, `websocket.Conn`,
+  `snmp.Client`, `zmq.Socket`) is now the module's default, as in its
+  `Options`, not "no deadline"; set `math.MAX_INT` for none. A negative
+  timeout there throws the module's kind before anything is sent. Each of
+  these now throws the module's kind for a negative instead of reading it as
+  0: `redis.Options.db`, `imap` `largerThan` / `smallerThan`,
+  `mcp` `stdioTimeoutMs`, `web` `CorsOptions.maxAge` and `App.allocBudget`,
+  `webapi` `Spec.rateLimit`; `doctree.PdfOptions.imageDpi` refuses 0 and a
+  negative instead of falling back to 96. `soap`'s `maxBytes` 0 set on a
+  `Client` is soap's 16 MiB default, as from `withMaxBytes(c, 0)` (it was
+  `http`'s 64 MiB). `zmq` takes `math.MAX_INT` for `timeoutMs`,
+  `maxMessageBytes` and `poll`, and a `Socket` with `maxMessageBytes` 0
+  uses the 64 MiB default (it refused every message). `httpd`'s
+  `respondTimeoutMs`, `bodyTimeoutMs` and `writeTimeoutMs` refuse
+  `math.MAX_INT` by name: a server timeout is always bounded.
+- `mcp`'s `stdioTimeoutMs` of `math.MAX_INT` waits without a limit; it
+  overflowed (M32.20).
 - `dotenv` reads every `.env` file with the checks of `fs.readSecretBytes`
   (mode 0600, owned by the caller or root; on a read-only mount only the
   write bits count) and refuses one that fails them with kind `"dotenv"`

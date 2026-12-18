@@ -777,6 +777,18 @@ built-ins (`http` to `net`) and because a cap's default can differ between
 the binaries (`jennifer-tiny` caps lower); a literal 0 cap would refuse
 everything. The rule is in [conventions.md](conventions.md#arguments-and-values).
 
+## Server timeouts are always bounded (M32.20)
+
+`math.MAX_INT` lifts a cap and means "no deadline" for a timeout everywhere
+(conventions.md), except `httpd.Options`' `respondTimeoutMs`,
+`bodyTimeoutMs` and `writeTimeoutMs`, which refuse it by name.
+
+| Why | |
+| --- | --- |
+| A server cannot wait forever | Each is a wait on a client: one that stalls would hold a goroutine, a connection and an in-flight slot for as long as it likes, which is the attack these timeouts exist to stop. |
+| A client can | `net`, `http` and the protocol modules wait on a server the program chose to talk to; there "none" is the caller's decision. |
+| Refused, not clamped | An explicit `math.MAX_INT` asks for something the server will not do; clamping it to a large bound would hide that. |
+
 ## No shadowing, without exception (M32.25)
 
 Stance 6 had one exception: a named function's parameter could share a

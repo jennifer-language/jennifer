@@ -704,7 +704,7 @@ store) captures it instead of reading a top-level variable.
 
 #### M32.20 - options: the inconsistencies M32.12's inventory found
 
-**Planned.** M32.12's inventory of the options structs found fields that
+**Done.** M32.12's inventory of the options structs found fields that
 mean different things for the same value, or accept what they should refuse:
 
 | Finding | Where |
@@ -715,8 +715,25 @@ mean different things for the same value, or accept what they should refuse:
 | a negative value is taken as zero | imap `largerThan` / `smallerThan`, redis `db`, memcache `timeoutMs`, mcp `stdioTimeoutMs`, web `maxAge` / `allocBudget`, webapi `rateLimit`, `PdfOptions.imageDpi` |
 | `math.MAX_INT` lifts a cap in `net`, `archive`, `compress`, `images`, `sql`, `http`; throws in the decode caps, `protobuf` and the `httpd` timeouts; has no case in `zmq` | the caps |
 
-- **Decide per row:** one meaning per value across the modules, a negative
-  refused (strict over lenient), the `MAX_INT` rule written down for caps.
+- **Decided per row:**
+  - `soap`: `maxBytes` 0 is resolved to soap's 16 MiB where the call is made,
+    so a literal and `withMaxBytes(0)` agree.
+  - `onLoss`: settled by M32.12's declared defaults ("drop" for HTML / PDF,
+    "refuse" for the text writers); `""` is refused everywhere, as the
+    suites already test.
+  - Handle timeouts: a `Session` / `Conn` / `Client` `timeoutMs` reads as its
+    `Options` does (0 the default, `math.MAX_INT` none, negative throws);
+    each module turns it into net's "0 = none" in one private helper at the
+    net call. Breaking where a caller set 0 for "no deadline": `resque`'s
+    blocking reserve and `@deckyard/discord`'s gateway reader now set
+    `math.MAX_INT`, which 0.30.0 also reads as none.
+  - Negatives: every listed field throws the module's kind; `imageDpi`, a
+    setting with a declared default, refuses 0 too. `web`'s cookie `maxAge`
+    keeps a negative (RFC 6265: expire now); the CORS `maxAge` does not.
+  - `MAX_INT`: the decode and `protobuf` caps follow the written rule (they
+    only lower); `zmq` gained it; `httpd`'s server timeouts refuse it by name,
+    a recorded exception (design-decisions.md, "Server timeouts are always
+    bounded"). conventions.md states the handle rule.
 - **Tests:** each row's fixed case.
 
 **Requires:** M32.12.
@@ -866,7 +883,7 @@ reaches 0.31.0. The other-owner and read-only-mount rules are
 
 #### M32.24 - the benchmark: its own directory and a calibrated suite
 
-**Planned.** `examples/benchmark.j` (1,569 lines, a module `tree.j` beside
+**Done** (the reference series waits for a run on the reference machine). `examples/benchmark.j` (1,569 lines, a module `tree.j` beside
 it) is the interpreter's benchmark, not an example: CI runs `--suite all` on
 both binaries of every push, `RELEASE.md` names it as a release check, the
 Makefile's TinyGo stack sizes and `value_size_test.go` refer to it, and
@@ -907,9 +924,23 @@ measure:
 - **Docs:** `benchmark.md` starts a new reference series at 0.31.0 on the
   reference machine, both binaries; the v1 to v4 figures stay as history.
 
-Settle in the entry: N and the target time per workload (CI runs the suite
-on every push, so its wall clock is a budget); whether `web` routing waits
-for M33.4's in-memory requests or drives `web`'s matcher directly.
+Settled: 5 runs at about 200 ms each by default (about 13 s per binary on
+the development host); CI runs the quick form, `--target-ms 20 --runs 3`,
+since it only checks the suite completes with every checksum right, plus
+each frozen suite once. `web` routing waits for M33.4: the matcher is
+private, and v5 freezes with its first reference numbers, so routing becomes
+v6's first row. The copy guards run on bytes allocated per call
+(`cmd/jennifer/copyfree_test.go`): the eight non-copying patterns allocate
+under 1 KB per call, the control that must copy about 480 KB. The `time`
+demonstration is `examples/stopwatch.j`. Nanoseconds come from
+`time.unixNanos(time.now())`, a wall clock: no monotonic clock is exposed,
+which a 200 ms run tolerates. The 0.31.0 reference series is recorded from a
+supplied run on the reference machine, as before. Added while doing it:
+each suite in its own file (`bench/v1.inc.j` to `v5.inc.j`, the frozen
+ones moved line for line), and `meta.TOOLCHAIN` / `jennifer version -v` with
+the `go version` / `tinygo version` line (TinyGo's recorded at build time by
+`build-tinygo.sh`, since a TinyGo binary cannot ask), which every report
+prints so two builds of one version stay comparable.
 
 - **Tests:** CI runs v5 to completion on both binaries; `--format json`
   parses and holds every workload; the allocation tests fail on a copy or
