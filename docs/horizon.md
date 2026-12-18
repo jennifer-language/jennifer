@@ -351,7 +351,7 @@ re-walking the tree. This is the big structural lever, and the big effort.
   constants at parse time and has the in-place int / bool fast path, the
   usual first wins of a VM, and Go has no computed goto, so dispatch is a
   `switch`. Estimated 1.5-3x on loop-heavy `.j`, not 10x. Before committing,
-  write a throwaway VM loop for `fib` and `primes` from `examples/benchmark.j`
+  write a throwaway VM loop for `fib` and `primes` from `bench/benchmark.j`
   and compare it with the tree-walker and with a hand-translated Go version
   (the compile-to-Go floor, see [Runtime and tooling](#runtime-and-tooling)).
 - **Its IR feeds compile-to-Go.** The lowered form (resolved slots, explicit
@@ -574,7 +574,7 @@ Ideas for decks are collected in Deckyard's [IDEAS.md](https://github.com/deckya
     bytecode IR (resolved slots, explicit copies) rather than from the AST.
     After the 1.0 language freeze, not while M28 still changes the value
     model. Before committing, hand-translate `fib` and `primes` from
-    `examples/benchmark.j` into boxed-`Value` Go and time them against the
+    `bench/benchmark.j` into boxed-`Value` Go and time them against the
     interpreter.
   - **Side effects.** TinyGo's WASM targets would give Jennifer-to-WASM nearly
     for free (`DRAFT#2`); a compiled binary has to carry the capability

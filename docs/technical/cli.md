@@ -107,13 +107,15 @@ after the file is the program's own `os.ARGS`.
   any inherited `JENNIFER_ENV`. Parsed in `main.go`'s `parseRunArgs` /
   `validRunProfile`.
 
-`jennifer version -v` (also `-vv`..., `--verbose`) reports the install
-prefix the binary was built for (`make PREFIX=`, M29.4) and every path the
-interpreter uses, each with where it came from (a flag, the environment, the
-build, or the system):
+`jennifer version -v` (also `-vv`..., `--verbose`) reports the toolchain that
+built the binary (the line `go version` or `tinygo version` prints, as
+`meta.TOOLCHAIN`), the install prefix it was built for (`make PREFIX=`, M29.4)
+and every path the interpreter uses, each with where it came from (a flag,
+the environment, the build, or the system):
 
 | Line | Layers |
 | --- | --- |
+| `toolchain` | the build: the Go runtime for `jennifer`, the line `scripts/build-tinygo.sh` records for `jennifer-tiny` |
 | `prefix` | the build |
 | `system module dir` | `--sysmoddir`, `JENNIFER_SYSMODDIR`, the build (`<PREFIX>/share/jennifer/modules`) |
 | `docs dir` | the build (`<PREFIX>/share/doc/jennifer`) |

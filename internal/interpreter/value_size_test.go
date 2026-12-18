@@ -13,7 +13,7 @@ import (
 // Every evaluation step copies a Value and every collection element is one, so
 // its size is a hot-path and a memory cost: the packed layout (value_layout.go)
 // is 48 bytes, down from 272. A field may still be added, but deliberately -
-// raise the bound here and re-run examples/benchmark.j.
+// raise the bound here and re-run bench/benchmark.j.
 func TestValueSizeBound(t *testing.T) {
 	if unsafe.Sizeof(uintptr(0)) != 8 {
 		t.Skip("size bound is for 64-bit targets")

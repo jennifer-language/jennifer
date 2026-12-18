@@ -2,9 +2,9 @@
 
 Single-binary throughput for the two builds - `jennifer` (standard Go, the
 default) and `jennifer-tiny` (TinyGo, the constrained variant) - measured with
-`examples/benchmark.j`.
+`bench/benchmark.j`.
 
-Reference numbers are from `examples/benchmark.j` on an **AMD Ryzen 5
+Reference numbers are from `bench/benchmark.j` on an **AMD Ryzen 5
 7600X3D** (6 cores, 12 threads; bare metal, desktop idle) - the machine the
 suite prints in its own header, from `os.NCPU` plus a `/proc/cpuinfo` read done
 in Jennifer. The numbers are machine-specific; the **ratios and the shape** of
@@ -16,8 +16,11 @@ on the reference machine with **Go 1.27.4** (`jennifer`) and **TinyGo 0.45.0** o
 Go 1.27.4 and LLVM 22.1.4 (`jennifer-tiny`); the toolchain is part of what is
 measured.
 
-The suite is **versioned** (`--suite v1` / `v2` / `v3` / `v4` / `all`) so its
-reference series stays comparable over time. **v1** is the interpreter-throughput
+The suite is **versioned** (`--suite v5`, the default and what `all` runs, then
+the frozen `v1` / `v2` / `v3` / `v4`) so its reference series stays comparable
+over time. **v5** is the calibrated suite of 0.31.0 ([below](#suite-v5---calibrated)).
+The sections after it are the 0.29.0 series of the frozen suites, kept as
+history. **v1** is the interpreter-throughput
 workload; **v2** is the numeric-library workload (`stats` / `linalg` / `math` /
 `ml`); **v3** is the value-semantics workload (copies, in-place updates, borrowed
 reads, spawn snapshots); **v4** is the borrow-gap workload (the read-only
@@ -40,9 +43,60 @@ Go call.
 > These are reference-machine figures, recorded from a supplied run, **not**
 > produced in CI - benchmark timings are too machine- and load-sensitive to pin
 > in a test. Regenerate them on the reference machine after a perf-relevant
-> change (`jennifer run examples/benchmark.j --suite all`); do not run the suite
+> change (`bench/run.sh` for v5, `bench/run.sh --suite v1` ... for a frozen
+> suite's series); do not run the suite
 > on other hardware for documentation numbers, and do not run it under
 > `jennifer profile`, whose instrumentation is part of what it would measure.
+
+## Suite v5 - calibrated
+
+The optimizations of 0.27.0 to 0.30.0 drained what v1 to v4 measure: most of
+their rows round to a few milliseconds, one to 0, with no warm-up and no
+spread. v5 (M32.24, `bench/v5.inc.j`) measures workloads a program does and
+keeps each row readable as the interpreter gets faster:
+
+| Step | Detail |
+| --- | --- |
+| Calibrate | double the operation count until one run takes `--target-ms` (default 200); these runs are the warm-up |
+| Measure | `--runs` runs at that count (default 5); each gives nanoseconds per operation |
+| Report | the median per operation, with the minimum and maximum; `--format json` adds the build, the toolchain (`meta.TOOLCHAIN`: `go version` / `tinygo version` with LLVM) and the host (schema `jennifer-benchmark/v5`) |
+| Check | each workload returns a checksum that must match, so a build that gets faster by computing a wrong answer fails instead of posting a number |
+
+| Workload | One operation |
+| --- | --- |
+| `fib(15), recursive` | a recursive `fib(15)`: interpreter calls |
+| `primes below 2000` | trial division up to 2000: interpreter loops and arithmetic |
+| `json decode, 7 KB` | `json.decode` of a 100-record array |
+| `json encode, 7 KB` | `json.encode` of the same document |
+| `markdown to HTML, 20 sections` | `markdown.parse` and `doctree.renderHtml` |
+| `regex findAll, 6 KB` | every number in a text, `regex.findAll` |
+| `sortBy, 1000 structs` | `lists.sortBy` with a key function |
+| `word count in a map, 6 KB` | `strings.split` and a `map of string to int` |
+| `join 1000 parts` | building 1000 strings and `strings.join` |
+
+Each suite is one file, `bench/v1.inc.j` to `v5.inc.j`, included by
+`bench/benchmark.j` (the command line, host detection, report model and
+dispatch). A frozen suite's file does not change. Every report, v1 to v4
+included, names the toolchain, so two builds of one Jennifer version stay
+comparable.
+
+`web` routing is not in v5: `web`'s matcher is private until M33.4's
+in-memory requests; it arrives as the first row of v6, since a published
+suite never gains a row.
+
+CI runs v5 on every push in its quick form (`--target-ms 20 --runs 3`) and
+each frozen suite once: a hang, a crash or a wrong checksum fails the build,
+the times are not read. What v3 and v4 guarded (no copy of a large value
+through an owned update, a borrowed read, a nested write, a module call)
+is checked by allocation, not time, in `cmd/jennifer/copyfree_test.go`: a
+copy of their 10,000-cell value is hundreds of KB per call, a call that does
+not copy under 1 KB.
+
+### Reference series, 0.31.0
+
+To be recorded on the reference machine from a supplied run of
+`bench/run.sh --format json` (both binaries, defaults), as the frozen suites'
+figures were; no other host's numbers go here.
 
 ## Suite v1 - `jennifer` (standard-Go binary, default)
 
@@ -282,7 +336,7 @@ pre-write value) and stops the run when it is wrong, so a build that got faster
 by breaking copy semantics fails instead of posting a better number. **The
 workloads use only long-standing language features** (full `Error` literals,
 complete struct literals), so every interpreter in the series can run the same
-`examples/benchmark.j --suite v3`.
+`bench/benchmark.j --suite v3`.
 
 ```
 === Jennifer benchmark suite (v3 within --suite all, jennifer) ===
@@ -350,12 +404,12 @@ microseconds and a build that copies pays one full copy per call:
 | `nested read param`    | a 100 x 100 `list of list of int` passed to a function that reads one cell, 2 000 calls: a nested-collection parameter, borrowed since M30.3. |
 | `wrapped nested read`  | the same matrix inside a struct, 2 000 calls: the control - a struct parameter is borrowed. |
 | `sortBy callee read`   | a v3 `Grid` passed to a function that reads one cell and also calls `lists.sortBy` with a named key, 2 000 calls: in a program with mutable globals, a callback builtin below a function turned its borrow off until M30.8 counted a named key as a call of that function. |
-| `module handle call`   | a 10 000-node tree struct declared in `examples/benchmark/tree.j`, passed to that module's one-lookup `has`, 200 calls: a module call with a large argument, which since M29.14 crosses without a rebuild. |
+| `module handle call`   | a 10 000-node tree struct declared in `bench/tree.j`, passed to that module's one-lookup `has`, 200 calls: a module call with a large argument, which since M29.14 crosses without a rebuild. |
 
 Read `nested read param` against `wrapped nested read`: the same work, and the
 ratio is the cost of the copy. The `sortBy` row reads against v3's
 `borrowed read param` the same way. `jennifer profile --allocs
-examples/benchmark.j --suite v4` shows any copies (eager copies) by call site.
+bench/benchmark.j --suite v4` shows any copies (eager copies) by call site.
 
 ```
 === Jennifer benchmark suite (v4 within --suite all, jennifer) ===
@@ -430,7 +484,7 @@ machine, version `0.29.0-dev+57.48f4dc96`:
 ### Against earlier figures
 
 The same `--suite all` run on the same machine: the 0.27.0 release binaries
-(their own `examples/benchmark.j`; the v1 to v4 workloads are frozen, so the
+(their own `bench/benchmark.j`; the v1 to v4 workloads are frozen, so the
 rows are the same work), the previous reference figures
 (`0.27.0-dev+60.8fbf5a01`, built with TinyGo 0.44.0), and now:
 

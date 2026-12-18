@@ -1,0 +1,2 @@
+the sleep took at least 50 ms: true
+sum 4999950000, measured in a non-negative number of ms: true

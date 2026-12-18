@@ -55,7 +55,7 @@ build-go: gen-version
 # gives concurrency without multi-core parallelism under jennifer-tiny;
 # this is deliberate. An unpinned build picks up a threads-capable
 # default that segfaults on recursive spawn bodies (the parallel fib
-# block in examples/benchmark.j), because -stack-size below does not
+# block in bench/benchmark.j), because -stack-size below does not
 # govern OS-thread stacks the way it governs the cooperative scheduler's
 # goroutine stacks. Real multi-core on jennifer-tiny is a separate piece
 # of work, not a default flip.
@@ -63,7 +63,7 @@ build-go: gen-version
 # -stack-size=4mb: TinyGo's default goroutine stack (~8KB) overflows on
 # Jennifer's tree-walking recursive evaluator. Each Jennifer-level call
 # adds many Go-stack frames (execBlock + evalCall + evalExpr + ...), so
-# even the serial fib(23) in examples/benchmark.j needs hundreds of KB -
+# even the serial fib(23) in bench/benchmark.j needs hundreds of KB -
 # and at 1MB it sat right at the edge (fib(23) fit bare but overflowed
 # nested in one more call frame, e.g. inside benchFib / an io.printf arg).
 # 4MB clears the whole example suite (serial + parallel fib) with wide

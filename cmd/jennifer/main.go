@@ -305,6 +305,7 @@ func setupSysmoddir(cliFlag string) (module.Sysmoddir, error) {
 // system.
 func printVersionVerbose() {
 	fmt.Println("jennifer " + version.Version)
+	fmt.Printf("toolchain: %s\n", version.Toolchain())
 	fmt.Printf("prefix: %s (build)\n", version.Prefix)
 
 	sm := module.ResolveSysmoddir("", os.Getenv)

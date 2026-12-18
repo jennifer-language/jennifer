@@ -20,7 +20,7 @@ prefix per project convention), `.github/workflows/release.yml`:
    release) and every golden example under the shipped
    `jennifer-tiny`. A failure blocks the release. Benchmarks are not
    run here (CI-runner numbers are too noisy); `test.yml` runs
-   `examples/benchmark.j` as a regression check on every push.
+   `bench/benchmark.j` as a regression check on every push.
 3. Packages per arch:
    - `jennifer-<TAG>-linux-<ARCH>.tar.gz`: the binaries, the bundled
      modules, man pages, the MIME definition, bash completion, the
@@ -72,8 +72,9 @@ It is independent of `release.yml` and needs no secrets beyond the built-in
 1. **Check the milestone is shippable.**
    - `go test ./...` is green locally.
    - `make build` produces both binaries cleanly.
-   - `examples/benchmark.j` runs to completion under both binaries
-     and the numbers look healthy.
+   - `bench/run.sh` (suite v5) runs to completion under both binaries
+     and the numbers look healthy; a perf-relevant release records them in
+     `docs/technical/benchmark.md` from the reference machine.
    - `grep -rPn '\xe2\x80\x94|\xe2\x80\x93'` is empty (CI also
      enforces this; doing it locally first avoids a wasted CI run).
 2. **No version markers to bump by hand.** `meta.VERSION` and the

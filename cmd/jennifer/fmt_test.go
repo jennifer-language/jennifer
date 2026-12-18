@@ -79,14 +79,6 @@ func TestFmtPreservesRuntimeBehavior(t *testing.T) {
 		}
 		name := e.Name()
 		t.Run(name, func(t *testing.T) {
-			// Examples whose output depends on wall time can't be
-			// compared between two consecutive runs. They still get
-			// the formatter applied (errors would surface as parse
-			// failures), but we skip the equality check.
-			if name == "benchmark.j" {
-				t.Skipf("%s prints wall-clock timings; output varies between runs", name)
-				return
-			}
 			// term.j drives raw-mode terminal input: run interactively it would
 			// block on a key read (and could disrupt the terminal running the
 			// tests). It guards on os.isTerminal, so it never produces golden

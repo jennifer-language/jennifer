@@ -65,6 +65,7 @@ func SetSysmoddir(dir string) { sysmoddir = dir }
 func Install(in runtime.Registry) {
 	in.RegisterNamespacedConst(LibraryName, "VERSION", runtime.StringVal(version.Version))
 	in.RegisterNamespacedConst(LibraryName, "BUILD", runtime.StringVal(buildTag()))
+	in.RegisterNamespacedConst(LibraryName, "TOOLCHAIN", runtime.StringVal(version.Toolchain()))
 	in.RegisterNamespacedConst(LibraryName, "SYSMODDIR", runtime.StringVal(sysmoddir))
 
 	// Host capabilities this interpreter was built with (the same set the

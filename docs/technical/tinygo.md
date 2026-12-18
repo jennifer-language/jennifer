@@ -205,7 +205,7 @@ modest-depth recursion (fib 23) exceeds TinyGo's default
 goroutine stack of ~8KB and segfaults. The Makefile passes
 `-stack-size=4mb` to `tinygo build` for `jennifer-tiny` so it
 can run recursive `spawn` bodies (and the parallel section of
-`examples/benchmark.j`). The default `jennifer` binary doesn't
+`bench/benchmark.j`). The default `jennifer` binary doesn't
 need this - Go's goroutine stacks grow automatically.
 
 That fixed 4 MB stack also sets a hard ceiling on how deeply the
@@ -348,5 +348,5 @@ the Go binary adds `-trimpath -ldflags "-s -w"` (down to ~20.5 MB, a
 ## Benchmarks
 
 Single-binary throughput - `jennifer` (Go) vs `jennifer-tiny` (TinyGo) across the
-serial and parallel workloads of `examples/benchmark.j`, plus the memory / page-fault
+serial and parallel workloads of `bench/benchmark.j`, plus the memory / page-fault
 trade - lives in its own doc: [benchmark.md](benchmark.md).
