@@ -15,7 +15,7 @@ release is tagged and the section moves to [milestones](milestones.md).
 
 | Milestone | Release | What |
 |---|---|---|
-| [M32](#m32---0310) | 0.31.0 | allocation-free map keys, types and function values without the AST, func literals, an optional options struct (one name per operation), struct field defaults, document speed-ups, `webapi.attach` and handlers as literals, Unicode normalization, multi-key `kv.update`, secret `.env` files, single-file executables, a calibrated benchmark suite, no shadowing without exception |
+| [M32](#m32---0310) | 0.31.0 | allocation-free map keys, types and function values without the AST, func literals, an optional options struct (one name per operation), struct field defaults, document speed-ups, `webapi.attach` and handlers as literals, Unicode normalization, multi-key `kv.update`, secret `.env` files, single-file executables, a calibrated benchmark suite, no shadowing without exception, listing environment variables |
 | [M33](#m33---0320) | 0.32.0 | generic functions and typed variadics, a SQL `kvstore` backend, in-memory `web` requests for tests, streaming and WebSocket in `web`, a `diff` module, `orm` locks / expressions / composite keys, auto-escaping `tengine`, `sql` pool options |
 | [1.0.0](#requirements-for-100-stable) | 1.0.0 | the requirements for a stable release, the licence terms included |
 | [M34](#m34---project-governance-licensing-and-contribution-policy-was-m33) | after 1.0.0, or before the first outside contribution | governance, CLA vs. DCO, contribution policy |
@@ -39,7 +39,7 @@ inventory found are M32.20. Moved from 0.32.0: Unicode normalization
 `.env` files in `dotenv` (M32.23). The benchmark moves to `bench/` with a
 calibrated suite (M32.24), the parameter exception to no-shadowing is
 deprecated (M32.25), and `serial` and `net` keep one name per operation
-(M32.26). M32.2 moved to 0.29.0 as M30.48; M32.5, the HTTP serve
+(M32.26). From user feedback: listing environment variables (M32.27). M32.2 moved to 0.29.0 as M30.48; M32.5, the HTTP serve
 loop in Go, was measured and retired.
 
 #### M32.1 - allocation-free map keys
@@ -809,7 +809,7 @@ kv.update($store, ["index", "deck:" + $name], func(cur as map of string to strin
 
 #### M32.23 - `dotenv`: refuse a secrets file others can read
 
-**Planned.** `.env` files usually hold secrets (a database password, an API
+**Done.** `.env` files usually hold secrets (a database password, an API
 token), but `dotenv`'s reading functions (`read`, `load`, `readCascade`,
 `loadCascade`, `resolve`, `autoload`) open them with a plain read: a `.env`
 that group or others can read loads silently. A careful program reads each
@@ -830,15 +830,25 @@ re-implementing the cascade to do so. conventions.md reads secrets with
   in a development checkout) and one owned by another user (root-owned in a
   container image) are refused until fixed or opted out; the error says
   which and how.
-- **Lint:** `jennifer lint` names the opt-out where a call sets
-  `allowInsecureFiles`, as for the other `allowInsecure...` options.
+- **Lint:** no check named the other `allowInsecure...` options before, so
+  L124 (info) is new: any `allowInsecure...` option or `skipVerify` set to a
+  literal `true`, in a literal or by assignment. The bundled modules'
+  `withSkipVerify` helpers and the three demos that talk to a loopback
+  server carry `# lint-disable: L124`.
 - **`*_FILE` variables:** `dotenv.resolveFiles(env, Options?)` replaces each
   `NAME_FILE` by `NAME` with the file's content (the Docker / compose secrets
   convention), under the same rules and the same opt-out; `NAME` and
   `NAME_FILE` both set throws.
 
-Settle in the entry: whether `resolveFiles` strips one trailing newline
-(compose secrets usually end in one).
+Settled: `resolveFiles` drops exactly one trailing newline (`\n` or
+`\r\n`), the one `echo` and editors leave; more could be data. A checked
+file is read with `fs.readSecretBytes` (whose only `"fs"` error is a
+refusal) and decoded, so invalid UTF-8 there is kind `"encoding"`. Found
+while migrating: git stores no mode but 644 / 755, so a committed fixture
+(`academy`'s alerting talk ships `.env.test`) is refused after checkout;
+that talk needs `allowInsecureFiles` or a `chmod 600` step when its floor
+reaches 0.31.0. The other-owner and read-only-mount rules are
+`fs.readSecretBytes`' and tested there (both need root to set up).
 
 - **Tests:** a cascade with one file mode 0644 refused, and loaded with
   `allowInsecureFiles`; a file owned by another user refused; a read-only
@@ -1011,6 +1021,58 @@ optional options struct, and an `xWith` name only as a deprecated alias
   the type error.
 
 **Requires:** M32.12 (`serial.Options`'s defaults), M32.13.
+
+#### M32.27 - `os.listEnv`: the names of the environment variables
+
+**Planned.** User feedback: "Jennifer has no way to list environment
+variables". `os` reads, sets, unsets and tests one named variable
+(`getEnv`, `getEnvBytes`, `setEnv`, `unsetEnv`, `hasEnv`); nothing tells a
+program which are set. A configuration read by prefix (every `APP_*`), a
+diagnostic dump, and M32.23's `dotenv.resolveFiles` over the real
+environment (the Docker `NAME_FILE` convention arrives in variables more
+often than in `.env` files) all need the names.
+
+- **`os.listEnv(prefix? as string) -> list of string`:** the names of the
+  set variables, sorted, only those starting with `prefix` when it is given
+  (as `kv.keys(store, prefix?)`). A variable set to `""` is listed.
+- **Names, not a map:** values stay with `getEnv` / `getEnvBytes`, so a
+  value that is not UTF-8 throws only for the variable that is read, as
+  today; a name-to-value map would throw for every caller over one stray
+  variable. A name that is not UTF-8 throws `"os"`, as `getEnv` does for a
+  value.
+- **Windows:** names are case-insensitive there; the list gives them as the
+  OS stores them, and a prefix matches case-insensitively, so `listEnv("app_")`
+  finds `APP_PORT` as `getEnv("app_port")` would read it.
+- **`jennifer-tiny`:** the same as the default binary (`os.Environ`, no
+  dependency).
+- **Not here:** a snapshot or diff of the environment, a name-to-value map
+  (a loop over `listEnv` with `getEnv` builds one), and changing several
+  variables at once.
+
+```jennifer
+use os;
+use strings;
+import "dotenv.j" as dotenv;
+
+def secrets as map of string to string init {};
+for (def name in os.listEnv()) {
+    if (strings.endsWith($name, "_FILE")) {
+        $secrets[$name] = os.getEnv($name);
+    }
+}
+def resolved as map of string to string init dotenv.resolveFiles($secrets);
+```
+
+- **Docs:** `docs/libraries/os.md` (beside `getEnv`, and the `resolveFiles`
+  recipe above in `docs/modules/dotenv.md`), libsig, `JENNIFER.md`,
+  CHANGELOG.
+- **Tests:** sorted names; the prefix; a variable set to `""` listed, an
+  unset one not; `setEnv` / `unsetEnv` seen by the next call; a non-UTF-8
+  name throws `"os"` (Unix); the Windows prefix match is a pure function
+  with its own unit test, since CI runs no tests on Windows (the release
+  workflow only builds there).
+
+**Requires:** none.
 
 ---
 

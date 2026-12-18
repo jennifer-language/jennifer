@@ -18,6 +18,13 @@ use os;
 use convert;
 use math;
 
+# writeSecret writes a .env file the way a secret is kept: mode 0600, which
+# the reading functions require (M32.23).
+func writeSecret(p as string, text as string) {
+    fs.writeString($p, $text);
+    fs.chmod($p, 0o600);
+}
+
 func testBasic() {
     def m as map of string to string init parse("A=1\nB=two");
     testing.assertEqual($m["A"], "1");
@@ -299,8 +306,8 @@ func testLoadSetsProcessEnv() {
 
 func testCascadeResolveAndLoad() {
     def dir as string init fs.makeTempDir("", "envdir-");
-    fs.writeString(path.join($dir, ".env"), "A=base\nB=base\n");
-    fs.writeString(path.join($dir, ".env.dev"), "B=dev\nC=dev\n");
+    writeSecret(path.join($dir, ".env"), "A=base\nB=base\n");
+    writeSecret(path.join($dir, ".env.dev"), "B=dev\nC=dev\n");
     # resolve / readCascade: the profile file overlays the base.
     def m as map of string to string init resolve($dir, "dev");
     testing.assertEqual($m["A"], "base");
@@ -317,9 +324,9 @@ func testCascadeResolveAndLoad() {
 
 func testAutoloadUsesEnvProfile() {
     def dir as string init fs.makeTempDir("", "envauto-");
-    fs.writeString(path.join($dir, ".env"), "AUTO_A=1\n");
+    writeSecret(path.join($dir, ".env"), "AUTO_A=1\n");
     os.setEnv("JENNIFER_ENV", "prod");
-    fs.writeString(path.join($dir, ".env.prod"), "AUTO_B=2\n");
+    writeSecret(path.join($dir, ".env.prod"), "AUTO_B=2\n");
     autoload($dir);
     os.unsetEnv("JENNIFER_ENV");
     fs.removeAll($dir);
@@ -343,7 +350,7 @@ func testInvalidProfileThrows() {
 # takes the file value.
 func testEmptyRealEnvIsSet() {
     def dir as string init fs.makeTempDir("", "envempty-");
-    fs.writeString(path.join($dir, ".env"), "DOTENV_EMPTY_SET=file\nDOTENV_UNSET=file\n");
+    writeSecret(path.join($dir, ".env"), "DOTENV_EMPTY_SET=file\nDOTENV_UNSET=file\n");
     os.setEnv("DOTENV_EMPTY_SET", "");
     os.unsetEnv("DOTENV_UNSET");
     def m as map of string to string init resolve($dir, "");
@@ -428,4 +435,106 @@ func timeBudget(ms as int) as int {
     }
     testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
     return math.ceil($ms * $f);
+}
+
+# caughtKind runs loadCascade on dir and returns the kind it throws, or "".
+func caughtKind(dir as string, opts as Options) {
+    try {
+        loadCascade($dir, "", $opts);
+    } catch (e) {
+        return $e.kind;
+    }
+    return "";
+}
+
+# M32.23: a cascade layer others can read is refused with kind "dotenv"
+# before any variable is set, and read with allowInsecureFiles.
+func testCascadeRefusesReadableFile() {
+    def dir as string init fs.makeTempDir("", "envsecure-");
+    writeSecret(path.join($dir, ".env"), "DOTENV_M3223_A=base\n");
+    fs.writeString(path.join($dir, ".env.local"), "DOTENV_M3223_B=local\n");
+    fs.chmod(path.join($dir, ".env.local"), 0o644);
+    os.unsetEnv("DOTENV_M3223_A");
+    os.unsetEnv("DOTENV_M3223_B");
+    testing.assertEqual(caughtKind($dir, Options{}), "dotenv");
+    testing.assertFalse(os.hasEnv("DOTENV_M3223_A"));
+    testing.assertEqual(caughtKind($dir, Options{allowInsecureFiles: true}), "");
+    testing.assertEqual(os.getEnv("DOTENV_M3223_B"), "local");
+    os.unsetEnv("DOTENV_M3223_A");
+    os.unsetEnv("DOTENV_M3223_B");
+    fs.removeAll($dir);
+}
+
+# read refuses a group-readable file too; a missing one keeps its filesystem
+# error, not "dotenv".
+func testReadRefusesReadableFile() {
+    def dir as string init fs.makeTempDir("", "envread-");
+    def p as string init path.join($dir, "app.env");
+    fs.writeString($p, "K=v\n");
+    fs.chmod($p, 0o640);
+    def kind as string init "";
+    try {
+        read($p);
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "dotenv");
+    testing.assertEqual(read($p, Options{allowInsecureFiles: true})["K"], "v");
+    $kind = "";
+    try {
+        read(path.join($dir, "missing.env"));
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertNotEqual($kind, "dotenv");
+    testing.assertNotEqual($kind, "");
+    fs.removeAll($dir);
+}
+
+func resolveKind(env as map of string to string) {
+    try {
+        resolveFiles($env);
+    } catch (e) {
+        return $e.kind;
+    }
+    return "";
+}
+
+# resolveFiles: NAME_FILE becomes NAME with the file's content, one trailing
+# newline dropped; both names set, a missing file and a readable file throw
+# "dotenv"; other keys pass through.
+func testResolveFiles() {
+    def dir as string init fs.makeTempDir("", "envfiles-");
+    def pw as string init path.join($dir, "pw");
+    writeSecret($pw, "s3cret\n");
+    def crlf as string init path.join($dir, "crlf");
+    writeSecret($crlf, "tok\r\n");
+    def two as string init path.join($dir, "two");
+    writeSecret($two, "line\n\n");
+    def out as map of string to string init resolveFiles({
+        "DB_PASSWORD_FILE": $pw,
+        "TOKEN_FILE": $crlf,
+        "NOTE_FILE": $two,
+        "PORT": "8080",
+        "_FILE": "kept"
+    });
+    testing.assertEqual(
+        $out,
+        {
+            "DB_PASSWORD": "s3cret",
+            "TOKEN": "tok",
+            "NOTE": "line\n",
+            "PORT": "8080",
+            "_FILE": "kept"
+        });
+    testing.assertEqual(resolveKind({"DB_PASSWORD": "x", "DB_PASSWORD_FILE": $pw}), "dotenv");
+    testing.assertEqual(resolveKind({"DB_PASSWORD_FILE": path.join($dir, "missing")}), "dotenv");
+    def open as string init path.join($dir, "open");
+    fs.writeString($open, "x\n");
+    fs.chmod($open, 0o644);
+    testing.assertEqual(resolveKind({"KEY_FILE": $open}), "dotenv");
+    testing.assertEqual(
+        resolveFiles({"KEY_FILE": $open}, Options{allowInsecureFiles: true}),
+        {"KEY": "x"});
+    fs.removeAll($dir);
 }

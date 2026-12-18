@@ -1064,7 +1064,10 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   (also `os.setEnv`). Cascade `.env` -> `.env.local` -> `.env.<profile>` ->
   `.env.<profile>.local`, real env vars win: `readCascade(dir, profile)`/
   `resolve loadCascade` (unset keys only)/`autoload(dir)` (profile from
-  `JENNIFER_ENV`).
+  `JENNIFER_ENV`). Each file read with `fs.readSecretBytes`' checks (0600,
+  own or root; read-only mount: no write bits), else `"dotenv"`;
+  `Options{allowInsecureFiles}` last on every reader. `resolveFiles(env)`:
+  `NAME_FILE` -> `NAME` = file content, one trailing newline dropped.
 - **`feed`** - RSS 2.0/Atom 1.0. `Feed{title, link, updated, entries, author,
   categories}` of `Entry` (+ `Enclosure{url, length, type}`); `feed(title,
   link)`/`entry(title, link)`/`add addAll feedUpdated entryId entryPublished

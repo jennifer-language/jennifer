@@ -27,8 +27,8 @@ Runnable: [`examples/modules/dotenv_demo.j`](https://github.com/jennifer-languag
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
 | `dotenv.parse(text)` | `map of string to string` | Parse `.env` text; touches nothing else. |
-| `dotenv.read(path)` | `map of string to string` | Read and parse one file. |
-| `dotenv.load(path)` | `map of string to string` | Read, parse, and `os.setEnv` each variable (**unconditional override**); returns the map. A key that is not a valid environment name (`[A-Za-z_][A-Za-z0-9_]*`) is a `dotenv` error. |
+| `dotenv.read(path, opts?)` | `map of string to string` | Read and parse one file. |
+| `dotenv.load(path, opts?)` | `map of string to string` | Read, parse, and `os.setEnv` each variable (**unconditional override**); returns the map. A key that is not a valid environment name (`[A-Za-z_][A-Za-z0-9_]*`) is a `dotenv` error. |
 
 `load` overwrites whatever is already in the environment. For a layered,
 real-env-wins load, use the cascade loaders below.
@@ -51,13 +51,35 @@ jennifer run app.j`), which picks the profile `autoload` reads; see
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `dotenv.readCascade(dir, profile)` | `map of string to string` | The merged file layers. **No env mutation.** |
-| `dotenv.resolve(dir, profile)` | `map of string to string` | The **effective** map: `readCascade` with the real OS env overlaid (real env wins). No env mutation. |
-| `dotenv.loadCascade(dir, profile)` | `map of string to string` | `readCascade`, then `os.setEnv` **only keys not already set** in the real env (an invalid name is an error, as in `load`). Returns the file map. |
-| `dotenv.autoload(dir)` | `map of string to string` | `loadCascade(dir, JENNIFER_ENV)`: the profile is the `JENNIFER_ENV` variable. |
+| `dotenv.readCascade(dir, profile, opts?)` | `map of string to string` | The merged file layers. **No env mutation.** |
+| `dotenv.resolve(dir, profile, opts?)` | `map of string to string` | The **effective** map: `readCascade` with the real OS env overlaid (real env wins). No env mutation. |
+| `dotenv.loadCascade(dir, profile, opts?)` | `map of string to string` | `readCascade`, then `os.setEnv` **only keys not already set** in the real env (an invalid name is an error, as in `load`). Returns the file map. |
+| `dotenv.autoload(dir, opts?)` | `map of string to string` | `loadCascade(dir, JENNIFER_ENV)`: the profile is the `JENNIFER_ENV` variable. |
 
 Value precedence, highest first: a **pre-existing OS env var** (never overwritten)
 > `.env.<profile>.local` > `.env.<profile>` > `.env.local` > `.env`.
+
+### Secret files
+
+| Call | Returns | Notes |
+| ---- | ------- | ----- |
+| `dotenv.resolveFiles(env, opts?)` | `map of string to string` | Each `NAME_FILE` in `env` replaced by `NAME` holding the content of the file it names (the Docker / Compose secrets convention: `DB_PASSWORD_FILE=/run/secrets/db`), one trailing newline (`\n` or `\r\n`) dropped. Other keys pass through. `NAME` and `NAME_FILE` both set, or a file that cannot be read, is a `dotenv` error. |
+
+```jennifer
+import "dotenv.j" as dotenv;
+use os;
+
+def cfg as map of string to string init dotenv.resolveFiles(dotenv.resolve(os.cwd(), ""));
+```
+
+### Options
+
+`dotenv.Options { allowInsecureFiles as bool }`, the optional last argument of
+every function that reads a file.
+
+| Field | Default | Effect |
+| --- | --- | --- |
+| `allowInsecureFiles` | `false` | `true` reads a file that fails the checks below, as releases before 0.31.0 did |
 
 ## Syntax
 
@@ -124,6 +146,17 @@ forward reference resolves to `""`).
 `.env*` files are **trusted local input**: the developer controls the working
 directory; dotenv is not a sandbox. Within that model:
 
+- **Secret file checks.** A `.env` file usually holds secrets, so every
+  reading function (`read`, `load`, the cascade loaders, `resolveFiles`)
+  reads each file with the checks of
+  [`fs.readSecretBytes`](../libraries/fs.md#reading-a-secret): a regular file,
+  owned by the caller or root, with no group or other permission bits; on a
+  read-only mount (`/run/secrets`, a Kubernetes secret volume) only the write
+  bits count. A file that fails them is a `dotenv` error naming the file, the
+  reason and the fix (`run chmod 600 PATH`), raised before any variable is
+  set. `dotenv.Options{allowInsecureFiles: true}` reads it anyway. A file git
+  checks out is 0644 (git stores no other modes), so a committed fixture such
+  as `.env.test` needs `chmod 600` after checkout or the option.
 - **Strict profile validation.** A profile label must match
   `^[A-Za-z0-9_-]{1,64}$` before it is spliced into `.env.<profile>`, so a
   `JENNIFER_ENV` from an untrusted upstream cannot path-traverse

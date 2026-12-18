@@ -15,6 +15,12 @@ Milestone M32.
 
 ### Added
 
+- Lint L124 (info) names each security opt-out a program sets to a literal
+  `true`: an `allowInsecure...` option or `skipVerify` (M32.23).
+- `dotenv.resolveFiles(env, Options?)` replaces each `NAME_FILE` variable by
+  `NAME` with the content of the file it names (the Docker / Compose secrets
+  convention), one trailing newline dropped, under the same file checks
+  (M32.23).
 - `kv.update(store, keys, fn)` reads and writes several keys in one step
   under the store's lock, one flush on an `openFile` store: `fn` gets the
   present values and returns a `kv.Update{set, delete, ttl}`. A call on the
@@ -67,6 +73,15 @@ Milestone M32.
 
 ### Changed
 
+- `dotenv` reads every `.env` file with the checks of `fs.readSecretBytes`
+  (mode 0600, owned by the caller or root; on a read-only mount only the
+  write bits count) and refuses one that fails them with kind `"dotenv"`
+  before any variable is set (M32.23). **Breaking:** a `.env` at 0644, the
+  usual mode in a checkout (git stores no other), or one owned by another
+  user is refused until `chmod 600` or
+  `dotenv.Options{allowInsecureFiles: true}`, the new optional last argument
+  of `read`, `load`, `readCascade`, `resolve`, `loadCascade` and `autoload`.
+  A checked file with invalid UTF-8 is kind `"encoding"` (was `"fs"`).
 - One name per operation (M32.13): a function that took tuning options under
   a second name, `x(a)` and `xWith(a, Options)`, is now `x(a, Options?)`.
   `json.decode($s, json.DecodeOptions{maxDepth: 8})`, `markdown.toPdf($md,

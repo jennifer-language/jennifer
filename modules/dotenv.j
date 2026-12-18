@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 /**
  * Read `.env` configuration files - the `KEY=VALUE` lines that keep secrets and
@@ -22,7 +22,15 @@
  * `${VAR}` interpolation in unquoted and double-quoted values (backward-reference
  * only: earlier keys -> real OS env -> empty; single quotes never interpolate;
  * no `$(...)` / backtick command substitution). Over `fs` + `strings` + `os` +
- * `path` + `regex` + `maps`; pure `.j`, both binaries.
+ * `path` + `regex` + `maps` + `encoding`; pure `.j`, both binaries.
+ *
+ * A `.env` file usually holds secrets, so every reading function reads each
+ * file with the checks of `fs.readSecretBytes` (a regular file, owned by the
+ * caller or root, no group or other permission bits; on a read-only mount
+ * only the write bits count) and refuses one that fails them with kind
+ * `"dotenv"` before any variable is set. `Options{allowInsecureFiles: true}`
+ * reads such a file anyway. `resolveFiles` reads the files `NAME_FILE`
+ * variables name (the Docker secrets convention) under the same rules.
  * @module dotenv
  * @example
  * use io;
@@ -38,6 +46,17 @@ use os;
 use path;
 use regex;
 use maps;
+use encoding;
+
+/**
+ * How the reading functions treat a file others could read or replace.
+ * @field allowInsecureFiles {bool} read a file that fails the checks of
+ *   `fs.readSecretBytes` (group or other permission bits, another owner)
+ *   instead of refusing it
+ */
+export def struct Options {
+    allowInsecureFiles as bool init false
+};
 
 # --- value parsing (private) ------------------------------------------------
 
@@ -399,14 +418,43 @@ func parseWithBase(text as string, base as map of string to string) {
     return $out;
 }
 
+# readEnvFile is the text of one file, read with the checks of
+# fs.readSecretBytes unless the options opt out. readSecretBytes throws kind
+# "fs" only for a refusal, which becomes a "dotenv" error naming the opt-out;
+# a missing file, "limit" and the other kinds pass on.
+func readEnvFile(p as string, opts as Options) {
+    if ($opts.allowInsecureFiles) {
+        return fs.readString($p);
+    }
+    def data as bytes;
+    try {
+        $data = fs.readSecretBytes($p);
+    } catch (e) {
+        if ($e.kind == "fs") {
+            throw Error{
+                kind: "dotenv",
+                message: "dotenv: " + $e.message +
+                    '; or read it anyway with dotenv.Options{allowInsecureFiles: true}',
+                file: "",
+                line: 0,
+                col: 0
+            };
+        }
+        throw $e;
+    }
+    return encoding.decode("utf-8", $data);
+}
+
 /**
  * Read and parse a `.env` file, without touching the environment.
  * @param path {string} the file path
+ * @param opts {Options} `allowInsecureFiles` reads a file others could read
  * @return {map of string to string} the parsed variables
- * @throws {Error} on a filesystem error (a positioned `fs` error)
+ * @throws {dotenv} when the file fails the checks of `fs.readSecretBytes`
+ * @throws {Error} on a filesystem error, or invalid UTF-8 (kind "encoding")
  */
-export func read(path as string) as map of string to string {
-    return parse(fs.readString($path));
+export func read(path as string, opts? as Options) as map of string to string {
+    return parse(readEnvFile($path, $opts));
 }
 
 /**
@@ -415,11 +463,12 @@ export func read(path as string) as map of string to string {
  * low-level primitive; for a real-env-wins layered load use `loadCascade` /
  * `autoload`.
  * @param path {string} the file path
+ * @param opts {Options} `allowInsecureFiles` reads a file others could read
  * @return {map of string to string} the variables that were set
  * @throws {Error} on a filesystem error, or an invalid variable name
  */
-export func load(path as string) as map of string to string {
-    def vars as map of string to string init read($path);
+export func load(path as string, opts? as Options) as map of string to string {
+    def vars as map of string to string init read($path, $opts);
     for (def key in $vars) {
         if (not validEnvName($key)) {
             throw Error{
@@ -456,10 +505,15 @@ func cascadeFiles(profile as string) {
  * @param dir {string} the single base directory (no search / no walk-up)
  * @param profile {string} the profile label, or "" for base files only
  * @return {map of string to string} the merged file variables
- * @throws {Error} kind "dotenv" on an invalid profile label; an absent layer is
- *   skipped (not an error) but an unreadable one raises the `fs` error
+ * @param opts {Options} `allowInsecureFiles` reads a file others could read
+ * @throws {Error} kind "dotenv" on an invalid profile label or a layer that
+ *   fails the checks of `fs.readSecretBytes`; an absent layer is skipped (not
+ *   an error) but an unreadable one raises the filesystem error
  */
-export func readCascade(dir as string, profile as string) as map of string to string {
+export func readCascade(
+    dir as string,
+    profile as string,
+    opts? as Options) as map of string to string {
     if (len($profile) > 0 and not validProfile($profile)) {
         throw Error{
             kind: "dotenv",
@@ -471,7 +525,7 @@ export func readCascade(dir as string, profile as string) as map of string to st
     for (def name in cascadeFiles($profile)) {
         def p as string init path.join($dir, $name);
         if (fs.exists($p)) {
-            $acc = parseWithBase(fs.readString($p), $acc);
+            $acc = parseWithBase(readEnvFile($p, $opts), $acc);
         }
     }
     return $acc;
@@ -487,10 +541,11 @@ export func readCascade(dir as string, profile as string) as map of string to st
  * Compose pass it); only an unset variable takes the file value.
  * @param dir {string} the base directory
  * @param profile {string} the profile label, or "" for base files only
+ * @param opts {Options} `allowInsecureFiles` reads a file others could read
  * @return {map of string to string} the effective values (real env wins)
  */
-export func resolve(dir as string, profile as string) as map of string to string {
-    def m as map of string to string init readCascade($dir, $profile);
+export func resolve(dir as string, profile as string, opts? as Options) as map of string to string {
+    def m as map of string to string init readCascade($dir, $profile, $opts);
     def out as map of string to string init {};
     for (def key in $m) {
         if (os.hasEnv($key)) {
@@ -511,11 +566,16 @@ export func resolve(dir as string, profile as string) as map of string to string
  * use `readCascade` + your own `os.setEnv` loop.
  * @param dir {string} the base directory
  * @param profile {string} the profile label, or "" for base files only
+ * @param opts {Options} `allowInsecureFiles` reads a file others could read
  * @return {map of string to string} the merged file variables
- * @throws {Error} kind "dotenv" on an invalid profile label or variable name
+ * @throws {Error} kind "dotenv" on an invalid profile label or variable name,
+ *   or a layer that fails the checks of `fs.readSecretBytes`
  */
-export func loadCascade(dir as string, profile as string) as map of string to string {
-    def m as map of string to string init readCascade($dir, $profile);
+export func loadCascade(
+    dir as string,
+    profile as string,
+    opts? as Options) as map of string to string {
+    def m as map of string to string init readCascade($dir, $profile, $opts);
     for (def key in $m) {
         if (not validEnvName($key)) {
             throw Error{
@@ -537,9 +597,70 @@ export func loadCascade(dir as string, profile as string) as map of string to st
  * with the profile taken from the `JENNIFER_ENV` environment variable (empty =
  * base files only). The one env var this module reads to pick a profile.
  * @param dir {string} the base directory (usually `os.cwd()`)
+ * @param opts {Options} `allowInsecureFiles` reads a file others could read
  * @return {map of string to string} the merged file variables
- * @throws {Error} kind "dotenv" on an invalid profile label or variable name
+ * @throws {Error} kind "dotenv" on an invalid profile label or variable name,
+ *   or a layer that fails the checks of `fs.readSecretBytes`
  */
-export func autoload(dir as string) as map of string to string {
-    return loadCascade($dir, os.getEnv("JENNIFER_ENV"));
+export func autoload(dir as string, opts? as Options) as map of string to string {
+    return loadCascade($dir, os.getEnv("JENNIFER_ENV"), $opts);
+}
+
+/**
+ * Replace each `NAME_FILE` variable by `NAME` holding the content of the file
+ * it names: the Docker / Compose secrets convention (`DB_PASSWORD_FILE=
+ * /run/secrets/db`). The file is read with the checks of `fs.readSecretBytes`
+ * unless the options opt out, and one trailing newline (`\n` or `\r\n`, as
+ * `echo` and most editors leave) is dropped. Other variables pass through.
+ * @param env {map of string to string} the variables, from `resolve` or
+ *   `readCascade`
+ * @param opts {Options} `allowInsecureFiles` reads a file others could read
+ * @return {map of string to string} the variables with each `NAME_FILE`
+ *   replaced by `NAME`
+ * @throws {dotenv} when `NAME` and `NAME_FILE` are both set, the file cannot
+ *   be read, or it fails the checks of `fs.readSecretBytes`
+ */
+export func resolveFiles(
+    env as map of string to string,
+    opts? as Options) as map of string to string {
+    def out as map of string to string init {};
+    for (def key in $env) {
+        if (len($key) <= 5 or not strings.endsWith($key, "_FILE")) {
+            $out[$key] = $env[$key];
+            continue;
+        }
+        def name as string init $key[0..len($key) - 5];
+        if (maps.has($env, $name)) {
+            throw Error{
+                kind: "dotenv",
+                message: "dotenv.resolveFiles: both " + $name + " and " + $key +
+                    " are set; set one",
+                file: "",
+                line: 0,
+                col: 0
+            };
+        }
+        def text as string;
+        try {
+            $text = readEnvFile($env[$key], $opts);
+        } catch (e) {
+            if ($e.kind == "runtime") {
+                throw Error{
+                    kind: "dotenv",
+                    message: "dotenv.resolveFiles: " + $key + ": " + $e.message,
+                    file: "",
+                    line: 0,
+                    col: 0
+                };
+            }
+            throw $e;
+        }
+        if (strings.endsWith($text, "\r\n")) {
+            $text = strings.trimSuffix($text, "\r\n");
+        } else {
+            $text = strings.trimSuffix($text, "\n");
+        }
+        $out[$name] = $text;
+    }
+    return $out;
 }

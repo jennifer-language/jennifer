@@ -23,7 +23,7 @@ func TestDotenv(t *testing.T) {
 		"DOTENVTESTGREETING='hello world'\n" +
 		"DOTENVTESTEMPTY=\n" +
 		"DOTENVTESTNOTE=value # inline comment\n"
-	if err := os.WriteFile(envFile, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(envFile, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -61,7 +61,7 @@ testing.assertEqual(os.getEnv("DOTENVTESTGREETING"), "hello world");`, dotenvMod
 func TestDotenvCascade(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, content string) {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
