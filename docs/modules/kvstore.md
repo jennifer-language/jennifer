@@ -40,6 +40,8 @@ export def enum Store {
 
 A `Remote` store carries a `Backend`: the connection plus one `func` value per
 verb, filled in by `memcache.kvStore` / `redis.kvStore` and run in that module.
+Its `timeoutMs` is the client session's as is (`0` that module's default,
+`math.MAX_INT` no deadline, negative throws that module's kind).
 This keeps `kvstore` free of the network modules (a module that imports one
 carries its `net` capability and does not load on `jennifer-tiny`), while
 `session` and `ratelimit` still take any backend.

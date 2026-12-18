@@ -139,7 +139,8 @@ def const DIR_KEY as string init "entries";
 /**
  * An open LDAP connection.
  * @field handle {net.Conn} the underlying TCP (or TLS) connection
- * @field timeoutMs {int} the per-read timeout in ms (0 blocks with no deadline)
+ * @field timeoutMs {int} the per-read and per-write timeout in ms (0 = the 5000 default;
+ *   `math.MAX_INT` = none; negative throws "ldap")
  * @field security {transport.Security} the protection: None until `startTls` upgrades it
  * @field allowInsecureAuth {bool} send a password over security None anyway (default false)
  */
@@ -698,17 +699,15 @@ func encodeMessage(id as int, op as asn1.Value, controls as list of asn1.Value) 
 }
 
 # readMessage reads one complete BER LDAPMessage off the stream (tag + length +
-# content) and decodes it. A client conn (timeoutMs > 0) bounds each read; a
-# server conn (0) blocks for the next request.
+# content) and decodes it, the read bounded by the conn's timeoutMs (a server
+# conn's is SERVER_IDLE_MS).
 func readMessage(conn as Conn) {
     return asn1.decode(readFrame($conn));
 }
 
 # readFrame reads the bytes of one complete BER LDAPMessage off the stream.
 func readFrame(conn as Conn) {
-    if ($conn.timeoutMs > 0) {
-        net.setReadDeadline($conn.handle, $conn.timeoutMs);
-    }
+    net.setReadDeadline($conn.handle, netTimeout($conn.timeoutMs));
     def header as bytes init net.readN($conn.handle, 2);
     def lenByte as int init $header[1];
     def contentLen as int init 0;
@@ -740,8 +739,24 @@ func readFrame(conn as Conn) {
     return $full;
 }
 
+# netTimeout turns a Conn's timeoutMs into net's deadline: 0 is the default,
+# math.MAX_INT none (net's 0), a negative value throws.
+func netTimeout(ms as int) as int {
+    if ($ms < 0) {
+        fail("Conn.timeoutMs must be >= 0 (0 = the {DEFAULT_TIMEOUT} default, " +
+            "math.MAX_INT = none), got {$ms}");
+    }
+    if ($ms == 0) {
+        return DEFAULT_TIMEOUT;
+    }
+    if ($ms == math.MAX_INT) {
+        return 0;
+    }
+    return $ms;
+}
+
 func sendOp(conn as Conn, id as int, op as asn1.Value, controls as list of asn1.Value) {
-    net.setWriteDeadline($conn.handle, $conn.timeoutMs);
+    net.setWriteDeadline($conn.handle, netTimeout($conn.timeoutMs));
     net.writeBytes($conn.handle, encodeMessage($id, $op, $controls));
 }
 
@@ -903,7 +918,7 @@ export func close(conn as Conn) as null {
  */
 export func unbind(conn as Conn) as null {
     def id as int init nextId();
-    net.setWriteDeadline($conn.handle, $conn.timeoutMs);
+    net.setWriteDeadline($conn.handle, netTimeout($conn.timeoutMs));
     net.writeBytes(
         $conn.handle,
         encodeMessage($id, asn1.retag("application", APP_UNBIND, asn1.null()), []));

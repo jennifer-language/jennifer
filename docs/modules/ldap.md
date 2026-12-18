@@ -65,7 +65,9 @@ def c as ldap.Conn init ldap.connect("dir.example.org:389", transport.Security.S
 StartTLS extended operation (or call `ldap.startTls(conn)` yourself and use the
 `Conn` it returns, whose `security` is then `Starttls`). `ldap.close` closes
 without an unbind; `ldap.unbind` sends an unbind request and closes. Each read
-and write times out after `Conn.timeoutMs` (5000 ms by default).
+and write times out after `Conn.timeoutMs` (5000 ms by default; `0` means that
+default, `math.MAX_INT` no deadline, and a negative value throws `"ldap"` at
+the next call).
 
 Both TLS modes verify the server certificate against the system roots and the
 host name. For a directory with a private CA or a self-signed certificate, pass

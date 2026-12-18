@@ -43,7 +43,7 @@ use math;
 import "./http.j" as http;
 
 # The default per-request idle timeout, so a hung S3 endpoint fails instead of
-# blocking forever (set `Client.timeoutMs` to override; 0 disables it).
+# blocking forever (`Client.timeoutMs` 0 means it; `math.MAX_INT` is no deadline).
 def const DEFAULT_TIMEOUT_MS as int init 30000;
 # The response cap for every reply except an object download: a listing page of
 # 1000 keys of up to 1024 bytes each, XML-escaped, stays well below it.
@@ -60,8 +60,8 @@ include "./s3_sigv4.inc.j";
  * @field region {string} the signing region, e.g. "us-east-1"
  * @field accessKey {string} the access key id
  * @field secretKey {string} the secret access key
- * @field timeoutMs {int} per-request idle timeout in milliseconds (0 disables it); `connect`
- *   defaults it to 30000
+ * @field timeoutMs {int} per-request idle timeout in milliseconds (0 = the 30000 default;
+ *   `math.MAX_INT` = no deadline; negative throws "s3"); `connect` sets it to 30000
  * @field allowInsecureHttp {bool} allow plain `http://` to a non-loopback host (default false)
  */
 export def struct Client {
@@ -318,14 +318,25 @@ func authorization(
 
 # --- request dispatch -------------------------------------------------------
 
+# httpTimeout turns a Client.timeoutMs into http.Options.timeoutMs: 0 is
+# DEFAULT_TIMEOUT_MS, math.MAX_INT (no deadline) passes through, a negative
+# value throws.
+func httpTimeout(ms as int) as int {
+    if ($ms < 0) {
+        throw s3Error("s3: Client.timeoutMs must not be negative (0 = the default, " +
+            "math.MAX_INT = none), got {$ms}");
+    }
+    if ($ms == 0) {
+        return DEFAULT_TIMEOUT_MS;
+    }
+    return $ms;
+}
+
 # httpOptions is the http.Options for a request of `client` with body cap
-# `maxBytes` (math.MAX_INT: none); the client's timeoutMs 0 means no timeout.
+# `maxBytes` (math.MAX_INT: none).
 func httpOptions(client as Client, maxBytes as int) {
     def o as http.Options;
-    $o.timeoutMs = $client.timeoutMs;
-    if ($client.timeoutMs == 0) {
-        $o.timeoutMs = math.MAX_INT;
-    }
+    $o.timeoutMs = httpTimeout($client.timeoutMs);
     $o.maxBytes = $maxBytes;
     return $o;
 }

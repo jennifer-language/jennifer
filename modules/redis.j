@@ -34,6 +34,7 @@ use crypto;
 use lists;
 use strings;
 use convert;
+use math;
 import "./transport.j" as transport;
 import "./kvstore.j" as kvstore;
 
@@ -45,7 +46,8 @@ import "./kvstore.j" as kvstore;
  *   `.Starttls` is rejected (Redis has no in-band upgrade)
  * @field user {string} the AUTH username ("" for password-only or no auth)
  * @field password {string} the AUTH password; "" skips AUTH
- * @field db {int} the database to SELECT (0 is the default)
+ * @field db {int} the database to SELECT (0, the server's default database, skips SELECT;
+ *   negative throws "redis")
  */
 export def struct Options {
     host as string,
@@ -57,7 +59,7 @@ export def struct Options {
 };
 
 # The default per-read idle timeout (ms), so a hung server fails instead of
-# blocking forever. `connect` sets `Session.timeoutMs`; override it or use 0 to disable.
+# blocking forever. `Session.timeoutMs` 0 means it; `math.MAX_INT` is no deadline.
 def const DEFAULT_TIMEOUT_MS as int init 30000;
 
 # MAX_REPLY_BYTES caps a single accumulated reply. A malicious / compromised
@@ -163,7 +165,8 @@ def struct PubSub {
 /**
  * An open Redis connection. Build it with `connect`.
  * @field conn {net.Conn} the underlying socket
- * @field timeoutMs {int} per-read idle timeout in milliseconds (0 disables it)
+ * @field timeoutMs {int} per-read idle timeout in milliseconds (0 = the 30000 default;
+ *   `math.MAX_INT` = no deadline; negative throws "redis")
  * @field pubsub {channel of PubSub} the shared pub/sub read state (internal)
  */
 export def struct Session {
@@ -786,6 +789,23 @@ func readReplies(conn as net.Conn, timeoutMs as int, count as int) as list of Re
     return $replies;
 }
 
+# netTimeout turns a Session.timeoutMs into net's deadline (0 = none), which the
+# readers below take as their `timeoutMs`: 0 is DEFAULT_TIMEOUT_MS, math.MAX_INT
+# none, a negative value throws.
+func netTimeout(ms as int) as int {
+    if ($ms < 0) {
+        throw redisError("redis: Session.timeoutMs must not be negative (0 = the default, " +
+            "math.MAX_INT = none), got {$ms}");
+    }
+    if ($ms == 0) {
+        return DEFAULT_TIMEOUT_MS;
+    }
+    if ($ms == math.MAX_INT) {
+        return 0;
+    }
+    return $ms;
+}
+
 # connectOptions bounds the connect (and the TLS handshake) by DEFAULT_TIMEOUT_MS.
 func connectOptions(tls as bool) {
     return net.ConnectOptions{timeoutMs: DEFAULT_TIMEOUT_MS, tls: $tls};
@@ -816,8 +836,9 @@ func dial(opts as Options) {
  * @throws {RedisError} kind "redis" on a `-ERR` reply
  */
 export func command(session as Session, args as list of string) as Reply {
+    def timeoutMs as int init netTimeout($session.timeoutMs);
     net.writeBytes($session.conn, encoding.encode("utf-8", encodeCommand($args)));
-    def reply as Reply init readReply($session.conn, $session.timeoutMs);
+    def reply as Reply init readReply($session.conn, $timeoutMs);
     if ($reply.kind == "error") {
         throw replyError($reply.str);
     }
@@ -828,10 +849,13 @@ export func command(session as Session, args as list of string) as Reply {
  * Open a session, authenticating and selecting a database when set.
  * @param opts {Options} the connection settings
  * @return {Session} the open session
- * @throws {RedisError} kind "redis" on a `port` outside 1-65535 or `.Starttls` (before
- *   connecting), or a refused AUTH / SELECT
+ * @throws {RedisError} kind "redis" on a `port` outside 1-65535, a negative `db` or
+ *   `.Starttls` (before connecting), or a refused AUTH / SELECT
  */
 export func connect(opts as Options) as Session {
+    if ($opts.db < 0) {
+        throw redisError("redis: Options.db must not be negative (0 = no SELECT), got {$opts.db}");
+    }
     def session as Session init newSession(dial($opts), DEFAULT_TIMEOUT_MS);
     # A refused AUTH / SELECT must not leak the socket; on success the caller
     # owns the open session.
@@ -887,8 +911,9 @@ export func setBytes(session as Session, key as string, value as bytes) as null 
         encoding.encode("utf-8", $key),
         $value
     ];
+    def timeoutMs as int init netTimeout($session.timeoutMs);
     net.writeBytes($session.conn, encodeCommandBytes($args));
-    def reply as Reply init readReply($session.conn, $session.timeoutMs);
+    def reply as Reply init readReply($session.conn, $timeoutMs);
     if ($reply.kind == "error") {
         throw replyError($reply.str);
     }
@@ -906,8 +931,9 @@ export func setBytes(session as Session, key as string, value as bytes) as null 
  * @throws {RedisError} kind "redis" on a `-ERR` reply
  */
 export func getBytes(session as Session, key as string) as bytes {
+    def timeoutMs as int init netTimeout($session.timeoutMs);
     net.writeBytes($session.conn, encoding.encode("utf-8", encodeCommand(["GET", $key])));
-    return readBulkReply($session.conn, $session.timeoutMs);
+    return readBulkReply($session.conn, $timeoutMs);
 }
 
 /**
@@ -1204,7 +1230,7 @@ func newSession(conn as net.Conn, timeoutMs as int) {
 # a reply arrived leaves the session usable (any other failure has closed it).
 func readPushed(session as Session, st as PubSub) {
     try {
-        return readOneValue($session.conn, $st.buf, $session.timeoutMs);
+        return readOneValue($session.conn, $st.buf, netTimeout($session.timeoutMs));
     } catch (e) {
         channel.send($session.pubsub, $st);
         throw $e;
@@ -1219,6 +1245,8 @@ func readPushed(session as Session, st as PubSub) {
 func subscribeCommand(session as Session, verb as string, names as list of string) {
     def token as string init barrierToken();
     def wire as string init encodePipeline([subscribeArgs($verb, $names), ["PING", $token]]);
+    # A bad timeoutMs throws before the command is on the wire.
+    netTimeout($session.timeoutMs);
     net.writeBytes($session.conn, encoding.encode("utf-8", $wire));
     def failed as bool init false;
     def failure as string init "";
@@ -1384,10 +1412,11 @@ export func receiveMessage(session as Session) as Message {
  * @return {list of Reply} one reply per command, in order
  */
 export func pipeline(session as Session, commands as list of list of string) as list of Reply {
+    def timeoutMs as int init netTimeout($session.timeoutMs);
     net.writeBytes($session.conn, encoding.encode("utf-8", encodePipeline($commands)));
     # Read all N replies buffered - the server may return them coalesced in one
     # TCP segment, which a per-reply read would drop past the first.
-    return readReplies($session.conn, $session.timeoutMs, len($commands));
+    return readReplies($session.conn, $timeoutMs, len($commands));
 }
 
 # --- transactions (exported) ---------------------------------------

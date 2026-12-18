@@ -33,6 +33,7 @@ use binary;
 use strings;
 use convert;
 use time;
+use math;
 import "./kvstore.j" as kvstore;
 
 /**
@@ -46,7 +47,7 @@ export def struct Options {
 };
 
 # The default per-read idle timeout (ms), so a hung server fails instead of
-# blocking forever. `connect` sets `Session.timeoutMs`; override it or use 0 to disable.
+# blocking forever. `Session.timeoutMs` 0 means it; `math.MAX_INT` is no deadline.
 def const DEFAULT_TIMEOUT_MS as int init 30000;
 
 # Cap on a server-declared value length (64 MiB, the tree-wide house rule): a
@@ -65,7 +66,8 @@ def const READ_CHUNK as int init 4096;
 /**
  * An open memcached connection.
  * @field conn {net.Conn} the underlying socket
- * @field timeoutMs {int} per-read idle timeout in milliseconds (0 disables it)
+ * @field timeoutMs {int} per-read idle timeout in milliseconds (0 = the 30000 default;
+ *   `math.MAX_INT` = no deadline; negative throws "memcache")
  */
 export def struct Session {
     conn as net.Conn,
@@ -109,7 +111,25 @@ def struct RawItem {
 # --- wire helpers (private) ----------------------------------------
 
 func writeCmd(session as Session, text as string) {
+    # A bad timeoutMs throws before the command is on the wire.
+    netTimeout($session.timeoutMs);
     net.writeBytes($session.conn, encoding.encode("utf-8", $text));
+}
+
+# netTimeout turns a Session.timeoutMs into net's deadline (0 = none): 0 is
+# DEFAULT_TIMEOUT_MS, math.MAX_INT none, a negative value throws.
+func netTimeout(ms as int) as int {
+    if ($ms < 0) {
+        fail("memcache: Session.timeoutMs must not be negative (0 = the default, " +
+            "math.MAX_INT = none), got {$ms}");
+    }
+    if ($ms == 0) {
+        return DEFAULT_TIMEOUT_MS;
+    }
+    if ($ms == math.MAX_INT) {
+        return 0;
+    }
+    return $ms;
 }
 
 # emptyBytes returns a fresh empty bytes value (a zero-length starting buffer).
@@ -160,9 +180,7 @@ func readLine(session as Session, buf as bytes) as Line {
         if ($nl >= 0) {
             return Line{text: decodeLine($b[..$nl]), rest: $b[$nl + 2..]};
         }
-        if ($session.timeoutMs > 0) {
-            net.setReadDeadline($session.conn, $session.timeoutMs);
-        }
+        net.setReadDeadline($session.conn, netTimeout($session.timeoutMs));
         def chunk as bytes init net.readBytes($session.conn, READ_CHUNK);
         if (len($chunk) == 0) {
             closedEarly();
@@ -202,9 +220,7 @@ func readAtLeast(session as Session, buf as bytes, n as int) as bytes {
     def parts as list of bytes init [$buf];
     def have as int init len($buf);
     while ($have < $n) {
-        if ($session.timeoutMs > 0) {
-            net.setReadDeadline($session.conn, $session.timeoutMs);
-        }
+        net.setReadDeadline($session.conn, netTimeout($session.timeoutMs));
         def chunk as bytes init net.readBytes($session.conn, READ_CHUNK);
         if (len($chunk) == 0) {
             closedEarly();
@@ -385,6 +401,7 @@ func storeBytes(
     def sent as int init exptimeNow($exptime);
     def header as string init "{$verb} {$key} 0 {$sent} {$n}{$extra}";
     def crlf as bytes init encoding.encode("utf-8", "\r\n");
+    netTimeout($session.timeoutMs);
     net.writeBytes(
         $session.conn,
         binary.join([encoding.encode("utf-8", $header + "\r\n"), $value, $crlf]));

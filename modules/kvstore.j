@@ -35,7 +35,9 @@ use net;
  * arguments.
  * @field name {string} the backend: "memcache" or "redis"
  * @field conn {net.Conn} the open connection
- * @field timeoutMs {int} the connection's per-reply timeout in milliseconds
+ * @field timeoutMs {int} the connection's per-reply timeout in milliseconds, the client
+ *   session's `timeoutMs` as is (0 = that module's default; `math.MAX_INT` = no deadline;
+ *   negative throws that module's kind when a verb runs)
  * @field set {func} `(Backend, key, value, ttlSec)`
  * @field get {func} `(Backend, key) -> string`
  * @field delete {func} `(Backend, key) -> bool`

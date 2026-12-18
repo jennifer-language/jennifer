@@ -370,3 +370,50 @@ func testPortRange() {
         testing.assertThrowsArgs("connectWithPort", [$p], "memcache");
     }
 }
+
+# Session.timeoutMs follows the cap rule: 0 is the default, math.MAX_INT no
+# deadline (net's 0), a negative value throws "memcache".
+func netTimeoutOf(ms as int) {
+    netTimeout($ms);
+}
+func testSessionTimeoutMeaning() {
+    testing.assertEqual(netTimeout(0), DEFAULT_TIMEOUT_MS);
+    testing.assertEqual(netTimeout(math.MAX_INT), 0);
+    testing.assertEqual(netTimeout(5000), 5000);
+    testing.assertThrowsArgs("netTimeoutOf", [-1], "memcache");
+}
+
+# A negative Session.timeoutMs throws "memcache" before the command is sent, so
+# the session stays in step.
+func getWithTimeout(conn as net.Conn, ms as int) {
+    get(Session{conn: $conn, timeoutMs: $ms}, "a");
+}
+func testNegativeSessionTimeoutThrows() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        serveEach($listener, ["VALUE a 0 1\r\nA\r\nEND\r\n"]);
+    };
+    def conn as net.Conn init net.connect(net.address($listener));
+    testing.assertThrowsArgs("getWithTimeout", [$conn, -1], "memcache");
+    testing.assertEqual(get(Session{conn: $conn, timeoutMs: math.MAX_INT}, "a"), "A");
+    net.close($conn);
+    task.wait($server);
+    net.close($listener);
+}
+
+# A kvstore over a session keeps its timeoutMs as is, so the cap rule holds
+# there too: a negative one throws "memcache" when a verb runs.
+func kvSetWithTimeout(conn as net.Conn, ms as int) {
+    kvstore.set(kvStore(Session{conn: $conn, timeoutMs: $ms}), "k", "v", 60);
+}
+func testKvStoreNegativeTimeoutThrows() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        serveEach($listener, ["STORED\r\n"]);
+    };
+    def conn as net.Conn init net.connect(net.address($listener));
+    testing.assertThrowsArgs("kvSetWithTimeout", [$conn, -1], "memcache");
+    net.close($conn);
+    task.wait($server);
+    net.close($listener);
+}

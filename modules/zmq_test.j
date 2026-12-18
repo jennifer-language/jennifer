@@ -565,3 +565,67 @@ func timeBudget(ms as int) as int {
     testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
     return math.ceil($ms * $f);
 }
+
+# Socket.timeoutMs and maxMessageBytes read like the Options fields: 0 is the
+# default, math.MAX_INT none, a negative value throws "zmq".
+func negativeSocketTimeout() {
+    netTimeout(-1);
+}
+
+func negativeSocketCap() {
+    messageCap(-1);
+}
+
+func negativeOptionsTimeout() {
+    def o as Options;
+    $o.timeoutMs = -1;
+    return normalized($o);
+}
+
+func testSocketLimitsFollowTheCapRule() {
+    testing.assertEqual(netTimeout(0), DEFAULT_TIMEOUT_MS);
+    testing.assertEqual(netTimeout(0), 5000);
+    testing.assertEqual(netTimeout(math.MAX_INT), 0);
+    testing.assertEqual(netTimeout(250), 250);
+    testing.assertEqual(messageCap(0), DEFAULT_MAX_MESSAGE_BYTES);
+    testing.assertEqual(messageCap(math.MAX_INT), math.MAX_INT);
+    testing.assertEqual(messageCap(1000), 1000);
+    testing.assertThrows("negativeSocketTimeout", "zmq");
+    testing.assertThrows("negativeSocketCap", "zmq");
+    testing.assertThrows("negativeOptionsTimeout", "zmq");
+}
+
+# math.MAX_INT is accepted for both Options fields and kept on the socket; a
+# message still arrives, poll(s, math.MAX_INT) waits with no deadline, and a
+# socket whose maxMessageBytes is 0 reads it as the default cap.
+func testMaxIntOptions() {
+    def o as Options;
+    $o.timeoutMs = math.MAX_INT;
+    $o.maxMessageBytes = math.MAX_INT;
+    def n as Options init normalized($o);
+    testing.assertEqual($n.timeoutMs, math.MAX_INT);
+    testing.assertEqual($n.maxMessageBytes, math.MAX_INT);
+    def l as Listener init listen("PAIR", "127.0.0.1:0", $o);
+    def addr as string init address($l);
+    def dial as task of Socket init spawn {
+        return connect("PAIR", $addr, $o);
+    };
+    def srv as Socket init accept($l);
+    def peer as Socket init task.wait($dial);
+    testing.assertEqual($srv.timeoutMs, math.MAX_INT);
+    testing.assertEqual($srv.maxMessageBytes, math.MAX_INT);
+    send($peer, [binary.make(2000, 7), binary.make(3000, 8)]);
+    def got as list of Message init poll($srv, math.MAX_INT);
+    testing.assertEqual(len($got), 1);
+    testing.assertEqual(len($got[0].frames[1]), 3000);
+    def zero as Socket init $srv;
+    $zero.timeoutMs = 0;
+    $zero.maxMessageBytes = 0;
+    sendText($peer, "zero");
+    testing.assertEqual(text(receive($zero)), "zero");
+    sendText($peer, "polled");
+    testing.assertEqual(text(poll($zero, 2000)[0]), "polled");
+    close($peer);
+    close($srv);
+    closeListener($l);
+}

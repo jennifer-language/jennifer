@@ -136,8 +136,9 @@ string to string`, with missing keys absent (test with `maps.has`).
 
 Every read carries an idle timeout (default 30 s), so a hung server fails with a
 catchable error instead of blocking the caller. `connect` sets
-`Session.timeoutMs` (milliseconds); lower it for a tighter bound, or set it to `0`
-to disable:
+`Session.timeoutMs` (milliseconds); lower it for a tighter bound. `0` is the
+default, `math.MAX_INT` no deadline, and a negative value throws
+`"memcache"` before the command is sent:
 
 ```jennifer
 def s as memcache.Session init memcache.connect($opts);

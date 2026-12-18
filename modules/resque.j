@@ -23,6 +23,7 @@
  * resque.enqueue($db, "email", "SendWelcome", ["user@example.com", "en"]);
  * def job as resque.Job init resque.reserve($db, ["high", "email"]);
  */
+use math;
 use strings;
 use convert;
 use json;
@@ -220,13 +221,14 @@ export func reserveBlocking(
     $args[] = convert.toString($timeoutSec);
     # `command` re-arms Session.timeoutMs as a read deadline before each read, so a
     # server block longer than it would time the client out first. Widen the
-    # deadline to outlast the BLPOP window (0 = block forever, so disable it).
+    # deadline to outlast the BLPOP window (0 = block forever, so no deadline:
+    # math.MAX_INT, since a Session.timeoutMs of 0 is redis's default, M32.20).
     # This mutates only the value-copy of the session passed in, never the
     # caller's; the widening lives for this one call.
     if ($timeoutSec > 0) {
         $session.timeoutMs = ($timeoutSec * 1000) + 5000;
     } else {
-        $session.timeoutMs = 0;
+        $session.timeoutMs = math.MAX_INT;
     }
     def r as redis.Reply init redis.command($session, $args);
     if ($r.kind == "array" and len($r.items) >= 2) {

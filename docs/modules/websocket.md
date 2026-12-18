@@ -32,7 +32,8 @@ defaults to 80 / 443 and may be overridden in the URL (`ws://host:9001/path`).
 | `websocket.defaultOptions()` | `Options` | the zero `Options`, which is what `connect` uses |
 
 A `Conn` has `socket` (the plain or TLS `net.Conn`), `timeoutMs` (the
-per-receive timeout, 0 for none) and `protocol` (the subprotocol the server chose).
+per-receive timeout: 0 = 30 s, `math.MAX_INT` = none, negative throws
+`"websocket"` at the next call) and `protocol` (the subprotocol the server chose).
 
 The handshake sends a random 16-byte `Sec-WebSocket-Key` and rejects the
 connection (throws) unless the response is `101` with `Upgrade: websocket` and

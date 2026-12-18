@@ -717,8 +717,8 @@ func testWalkCap() {
     testing.assertEqual(MAX_WALK, 400000);
 }
 
-# The zero Options are client()'s settings; the others resolve 0 to the default
-# and math.MAX_INT to none.
+# The zero Options are client()'s settings; 0 resolves to the default, and
+# math.MAX_INT is kept (Client.timeoutMs reads it as none).
 func testClientWithZeroOptionsIsClient() {
     def o as Options;
     def c as Client init client("127.0.0.1", "public", $o);
@@ -733,7 +733,7 @@ func testClientWithZeroOptionsIsClient() {
     $o.maxWalkRows = math.MAX_INT;
     $c = client("127.0.0.1", "public", $o);
     testing.assertEqual($c.version, VERSION1);
-    testing.assertEqual($c.timeoutMs, 0);
+    testing.assertEqual($c.timeoutMs, math.MAX_INT);
     testing.assertEqual($c.retries, 0);
     testing.assertEqual($c.maxWalkRows, math.MAX_INT);
 }
@@ -1030,4 +1030,29 @@ func timeBudget(ms as int) as int {
     }
     testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
     return math.ceil($ms * $f);
+}
+
+# Client.timeoutMs reads like Options.timeoutMs: 0 is the 2000 default,
+# math.MAX_INT no deadline (net's 0), a negative value throws "snmp".
+func negativeClientTimeout() {
+    netTimeout(-1);
+}
+
+func testClientTimeoutFollowsTheCapRule() {
+    testing.assertEqual(netTimeout(0), DEFAULT_TIMEOUT);
+    testing.assertEqual(netTimeout(0), 2000);
+    testing.assertEqual(netTimeout(math.MAX_INT), 0);
+    testing.assertEqual(netTimeout(50), 50);
+    testing.assertThrows("negativeClientTimeout", "snmp");
+}
+
+# A Client literal with a negative timeoutMs throws "snmp" before it sends.
+func negativeClientTimeoutGet() {
+    def c as Client init client("127.0.0.1", "public");
+    $c.timeoutMs = -5;
+    get($c, ["1.3.6.1.2.1.1.1.0"]);
+}
+
+func testNegativeClientTimeoutThrows() {
+    testing.assertThrows("negativeClientTimeoutGet", "snmp");
 }

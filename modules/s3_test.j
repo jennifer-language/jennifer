@@ -654,3 +654,31 @@ func testGetBytesWithCap() {
     }
     testing.assertEqual($bad, "s3");
 }
+
+# Client.timeoutMs follows the cap rule: 0 is the default, math.MAX_INT no
+# deadline (http's math.MAX_INT as well), a negative value throws "s3".
+func httpTimeoutOf(ms as int) {
+    httpTimeout($ms);
+}
+func testClientTimeoutMeaning() {
+    testing.assertEqual(httpTimeout(0), DEFAULT_TIMEOUT_MS);
+    testing.assertEqual(httpTimeout(math.MAX_INT), math.MAX_INT);
+    testing.assertEqual(httpTimeout(5000), 5000);
+    testing.assertThrowsArgs("httpTimeoutOf", [-1], "s3");
+    def c as Client init connect("http://127.0.0.1:9000", "us-east-1", "k", "s");
+    $c.timeoutMs = 0;
+    testing.assertEqual(httpOptions($c, 10).timeoutMs, DEFAULT_TIMEOUT_MS);
+    $c.timeoutMs = math.MAX_INT;
+    testing.assertEqual(httpOptions($c, 10).timeoutMs, math.MAX_INT);
+}
+
+# A negative Client.timeoutMs throws "s3" before a request is sent (nothing
+# listens on port 1, which would be kind "net").
+func getWithTimeout(ms as int) {
+    def c as Client init connect("http://127.0.0.1:1", "us-east-1", "k", "s");
+    $c.timeoutMs = $ms;
+    getBytes($c, "bucket", "key");
+}
+func testNegativeClientTimeoutThrows() {
+    testing.assertThrowsArgs("getWithTimeout", [-1], "s3");
+}

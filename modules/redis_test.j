@@ -351,10 +351,11 @@ func serveSlowly(listener as net.Listener, replies as list of string) {
     net.close($srv);
 }
 
-# A timeout of 0 blocks: it clears the deadline an earlier timed read left
-# armed, which has passed by now (resque.reserveBlocking(s, queues, 0) timed
-# out on it). Both the reply reader and the bulk reader.
-func testZeroTimeoutClearsAnEarlierDeadline() {
+# No deadline (Session.timeoutMs math.MAX_INT, the readers' 0) blocks: it clears
+# the deadline an earlier timed read left armed, which has passed by now
+# (resque.reserveBlocking(s, queues, 0) timed out on it). Both the reply reader
+# and the bulk reader.
+func testNoDeadlineClearsAnEarlierDeadline() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def server as task of null init spawn {
         serveSlowly($listener, ["+OK\r\n", ":7\r\n", "$3\r\nabc\r\n"]);
@@ -364,7 +365,7 @@ func testZeroTimeoutClearsAnEarlierDeadline() {
         1000);
     testing.assertEqual(command($s, ["PING"]).str, "OK"); # arms a 1 s deadline
     time.sleep(time.fromMilliseconds(800)); # with the 300 ms reply, it has passed
-    $s.timeoutMs = 0;
+    $s.timeoutMs = math.MAX_INT;
     testing.assertEqual(command($s, ["INCR", "k"]).num, 7);
     net.writeBytes($s.conn, b(encodeCommand(["GET", "k"])));
     net.setReadDeadline($s.conn, 50);
@@ -846,4 +847,77 @@ func testPortRange() {
     for (def p in [0, -1, 65536]) {
         testing.assertThrowsArgs("connectWithPort", [$p], "redis");
     }
+}
+
+# Session.timeoutMs follows the cap rule: 0 is the default, math.MAX_INT no
+# deadline (net's 0), a negative value throws "redis".
+func netTimeoutOf(ms as int) {
+    netTimeout($ms);
+}
+func testSessionTimeoutMeaning() {
+    testing.assertEqual(netTimeout(0), DEFAULT_TIMEOUT_MS);
+    testing.assertEqual(netTimeout(math.MAX_INT), 0);
+    testing.assertEqual(netTimeout(5000), 5000);
+    testing.assertThrowsArgs("netTimeoutOf", [-1], "redis");
+}
+
+# A negative Session.timeoutMs throws "redis" before the command is sent, so
+# the session stays in step for the next command.
+func commandWithTimeout(s as Session, ms as int) {
+    $s.timeoutMs = $ms;
+    command($s, ["PING"]);
+}
+func pipelineWithTimeout(s as Session, ms as int) {
+    $s.timeoutMs = $ms;
+    pipeline($s, [["PING"]]);
+}
+func testNegativeSessionTimeoutThrows() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        serveEach($listener, [b("+PONG\r\n")]);
+    };
+    def s as Session init scripted($listener, math.MAX_INT);
+    testing.assertThrowsArgs("commandWithTimeout", [$s, -1], "redis");
+    testing.assertThrowsArgs("pipelineWithTimeout", [$s, -5], "redis");
+    testing.assertEqual(command($s, ["PING"]).str, "PONG");
+    net.close($s.conn);
+    task.wait($server);
+    net.close($listener);
+}
+
+# A negative Options.db throws "redis" before connecting (port 1 is never
+# dialled); 0 is the server's default database and skips SELECT.
+func connectWithDb(db as int) {
+    def o as Options;
+    $o.host = "127.0.0.1";
+    $o.port = 1;
+    $o.db = $db;
+    connect($o);
+}
+func testNegativeDbThrows() {
+    try {
+        connectWithDb(-1);
+        throw Error{kind: "missed", message: "a negative db connected"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "redis");
+        testing.assertContains($e.message, "db");
+    }
+}
+
+# A kvstore over a session keeps its timeoutMs as is, so the cap rule holds
+# there too: a negative one throws "redis" when a verb runs.
+func kvSetWithTimeout(s as Session, ms as int) {
+    $s.timeoutMs = $ms;
+    kvstore.set(kvStore($s), "k", "v", 60);
+}
+func testKvStoreNegativeTimeoutThrows() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        serveEach($listener, [b("+OK\r\n")]);
+    };
+    def s as Session init scripted($listener, 2000);
+    testing.assertThrowsArgs("kvSetWithTimeout", [$s, -1], "redis");
+    net.close($s.conn);
+    task.wait($server);
+    net.close($listener);
 }

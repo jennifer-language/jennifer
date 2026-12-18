@@ -67,7 +67,7 @@ a `ZmqError` on both sides.
 | `zmq.sendText(sock, text)` | `null` | Send a one-frame UTF-8 message. |
 | `zmq.reply(sock, request, frames)` | `null` | Answer a request on a REP or ROUTER socket (see below). |
 | `zmq.receive(sock)` | `Message` | Block for the next message. |
-| `zmq.poll(sock, timeoutMs)` | `list of Message` | Zero or one message: empty when nothing arrived in `timeoutMs`. `0` checks without waiting; a negative value is a `ZmqError`. |
+| `zmq.poll(sock, timeoutMs)` | `list of Message` | Zero or one message: empty when nothing arrived in `timeoutMs`. `0` checks without waiting, `math.MAX_INT` waits with no deadline; a negative value is a `ZmqError`. |
 | `zmq.subscribe(sock, prefix)` / `zmq.unsubscribe(sock, prefix)` | `Socket` | A SUB socket with the topic prefix added / removed; `""` matches everything. |
 | `zmq.text(msg)` | `string` | The first frame as UTF-8. |
 | `zmq.close(sock)` / `zmq.closeListener(listener)` | `null` | Close. |
@@ -81,12 +81,12 @@ a `ZmqError` on both sides.
 | `mechanism` | `"NULL"` (the default) or `"PLAIN"`; both peers must use the same; `""` throws `"zmq"` |
 | `username`, `password` | PLAIN credentials (see [PLAIN](#plain)) |
 | `identity` (`bytes`) | the routing id a ROUTER peer sees for this REQ / DEALER / ROUTER socket; empty lets the ROUTER pick one. At most 255 bytes, not starting with a zero byte |
-| `timeoutMs` | the connect + handshake timeout, and how long the rest of a message may take once `poll` has seen its start (0 = 5000) |
-| `maxMessageBytes` | the largest message accepted, all frames together (0 = 64 MiB); a larger one throws `Error{kind: "limit"}` |
+| `timeoutMs` | the connect + handshake timeout, and how long the rest of a message may take once `poll` has seen its start (0 = 5000, `math.MAX_INT` = none) |
+| `maxMessageBytes` | the largest message accepted, all frames together (0 = 64 MiB, `math.MAX_INT` = no cap); a larger one throws `Error{kind: "limit"}` |
 
 | Type | Fields |
 | ---- | ------ |
-| `zmq.Socket` | the connection plus what the handshake learned: `kind`, `peerKind`, `peerIdentity`, `peerMinor` (the peer's ZMTP minor version), `timeoutMs`, `maxMessageBytes`, and a SUB socket's `subscriptions`. Copies share the connection |
+| `zmq.Socket` | the connection plus what the handshake learned: `kind`, `peerKind`, `peerIdentity`, `peerMinor` (the peer's ZMTP minor version), `timeoutMs` (read as in `Options`: 0 = 5000, `math.MAX_INT` = none, negative throws `"zmq"`), `maxMessageBytes`, and a SUB socket's `subscriptions`. Copies share the connection |
 | `zmq.Message` | `frames` and `envelope` (both `list of bytes`); `envelope` is set only on REP and ROUTER sockets |
 
 Since a socket is a value, the calls that change it return the new one:

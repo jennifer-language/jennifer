@@ -573,3 +573,17 @@ func testManySmallFragments() {
     testing.assertEqual($m.kind, "binary");
     testing.assertEqual(hex($m.data), hex(binary.join($want)));
 }
+
+# Conn.timeoutMs reads like Options.timeoutMs: 0 is the 30 s default,
+# math.MAX_INT no deadline (net's 0), a negative value throws "websocket".
+func negativeConnTimeout() {
+    netTimeout(-1);
+}
+
+func testConnTimeoutFollowsTheCapRule() {
+    testing.assertEqual(netTimeout(0), DEFAULT_TIMEOUT_MS);
+    testing.assertEqual(netTimeout(0), 30000);
+    testing.assertEqual(netTimeout(math.MAX_INT), 0);
+    testing.assertEqual(netTimeout(250), 250);
+    testing.assertThrows("negativeConnTimeout", "websocket");
+}

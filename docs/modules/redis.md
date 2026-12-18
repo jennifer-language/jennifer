@@ -40,7 +40,7 @@ A session is stateful: `connect`, issue commands, `quit`.
 | `redis.Reply`                        | A parsed reply: `kind`, `str`, `num`, `items` (see below).            |
 | `redis.Message`                      | A pushed pub/sub message: `kind`, `channel`, `pattern`, `payload`.    |
 | `redis.ScanResult`                   | One `scan` page: `cursor` (`int`), `keys` (`list of string`).         |
-| `redis.connect(opts)`                | Open a session; `AUTH` when `password` set, `SELECT` when `db > 0`.   |
+| `redis.connect(opts)`                | Open a session; `AUTH` when `password` set, `SELECT` when `db > 0` (negative throws `"redis"`). |
 | `redis.command(session, args)`       | Send any command (`list of string`); returns the raw `Reply`.         |
 | `redis.get(session, key)`            | `GET` - the string value, or `""` when the key is missing.            |
 | `redis.set(session, key, value)`     | `SET`.                                                                 |
@@ -73,7 +73,8 @@ A session is stateful: `connect`, issue commands, `quit`.
 `Options.security` is a [`transport.Security`](transport.md): `.None` (plaintext,
 port 6379) or `.Tls` (implicit TLS, `rediss`); `.Starttls` is rejected (Redis has
 no in-band upgrade). Needs `import "transport.j" as transport;`. `password` `""`
-skips `AUTH`; `db` `0` skips `SELECT`. When a `user` is set alongside
+skips `AUTH`; `db` `0` (the server's default database) skips `SELECT`, and a
+negative `db` throws `"redis"` before connecting. When a `user` is set alongside
 `password`, `AUTH user password` (ACL) is sent; otherwise `AUTH password`.
 
 ## The generic `command` and `Reply`
@@ -188,7 +189,7 @@ def worker as task of null init spawn {
 
 The per-read idle timeout (`Session.timeoutMs`, milliseconds) bounds each wait:
 lower it for a tighter poll and catch the `Error` a stalled read raises, or set
-it to `0` to block indefinitely.
+it to `math.MAX_INT` to block indefinitely.
 
 Copies of a `Session` share its read state, so another task may `subscribe` or
 `unsubscribe` on the session while the loop waits in `receiveMessage`: the
@@ -313,8 +314,9 @@ milliseconds).
 
 Every read carries an idle timeout (default 30 s) so a hung server fails with a
 catchable error instead of blocking the caller. `connect` sets
-`Session.timeoutMs` (milliseconds); lower it for a tighter bound, or set it to `0`
-to disable:
+`Session.timeoutMs` (milliseconds); lower it for a tighter bound. `0` is the
+default, `math.MAX_INT` no deadline, and a negative value throws `"redis"`
+before the command is sent:
 
 ```jennifer
 def s as redis.Session init redis.connect($opts);

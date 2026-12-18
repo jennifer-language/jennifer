@@ -25,7 +25,7 @@ Runnable: [`examples/modules/snmp_demo.j`](https://github.com/jennifer-language/
 ## Client
 
 A `Client` has `address` (`"host:port"`), `community`, `version`, `timeoutMs`
-(per attempt, 0 for none), `retries` (extra attempts after the first) and
+(per attempt: 0 = 2000, `math.MAX_INT` = none, negative throws `"snmp"`), `retries` (extra attempts after the first) and
 `maxWalkRows` (0 or less: the 400000 default, so a literal without it walks
 like `client`).
 

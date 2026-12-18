@@ -66,7 +66,8 @@ def const SHUTDOWN_POLL_MS as int init 250;
  * @field address {string} the agent as "host:port"
  * @field community {string} the community string (the v1 / v2c credential)
  * @field version {int} the protocol version (snmp.VERSION1 or snmp.VERSION2C)
- * @field timeoutMs {int} the per-attempt receive timeout, in milliseconds (0 = none)
+ * @field timeoutMs {int} the per-attempt receive timeout, in milliseconds (0 = the 2000 default;
+ *   `math.MAX_INT` = none; negative throws "snmp")
  * @field retries {int} the number of extra attempts after the first
  * @field maxWalkRows {int} the most rows a walk returns before it throws "limit" (0 or less:
  *   the 400000 default)
@@ -312,12 +313,9 @@ export func client(host as string, community as string, o? as Options) as Client
     if ($o.version1) {
         $c.version = VERSION1;
     }
-    # Client.timeoutMs 0 is no deadline (net's 0).
     $c.timeoutMs = $o.timeoutMs;
     if ($o.timeoutMs == 0) {
         $c.timeoutMs = DEFAULT_TIMEOUT;
-    } elseif ($o.timeoutMs == math.MAX_INT) {
-        $c.timeoutMs = 0;
     }
     def attempts as int init $o.attempts;
     if ($attempts == 0) {
@@ -915,16 +913,33 @@ def const PASSED_ON as list of string init [
 # malformed), so a flood cannot keep re-arming the read deadline forever.
 def const MAX_STRAY as int init 64;
 
+# netTimeout turns a Client's timeoutMs into net's deadline: 0 is the default,
+# math.MAX_INT none (net's 0), a negative value throws.
+func netTimeout(ms as int) as int {
+    if ($ms < 0) {
+        fail("Client.timeoutMs must be >= 0 (0 = the {DEFAULT_TIMEOUT} default, " +
+            "math.MAX_INT = none), got {$ms}");
+    }
+    if ($ms == 0) {
+        return DEFAULT_TIMEOUT;
+    }
+    if ($ms == math.MAX_INT) {
+        return 0;
+    }
+    return $ms;
+}
+
 # exchange sends the request and returns the first reply that decodes as a
 # Response PDU carrying requestId. Other datagrams on the socket are skipped, so
 # a stray or spoofed packet cannot fail (or answer) the request.
 func exchange(c as Client, payload as bytes, requestId as int) {
+    def deadline as int init netTimeout($c.timeoutMs);
     def sock as net.UDPSocket init net.listenUDP(":0");
     defer net.close($sock);
     def attempt as int init 0;
     def lastError as string init "";
     while ($attempt <= $c.retries) {
-        net.setReadDeadline($sock, $c.timeoutMs);
+        net.setReadDeadline($sock, $deadline);
         net.sendTo($sock, $c.address, $payload);
         def skipped as int init 0;
         while ($skipped < MAX_STRAY) {

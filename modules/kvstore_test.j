@@ -13,6 +13,8 @@
 # Backend checks the Remote dispatch. No network: these run on jennifer-tiny-dev.
 use testing;
 use net;
+use convert;
+use math;
 
 func testSetGetDelete() {
     def s as Store init inProcessStore();
@@ -124,4 +126,28 @@ func remoteNegativeTtl() {
 # The TTL check runs before the dispatch, for a remote backend too.
 func testRemoteNegativeTtlIsRefused() {
     testing.assertThrows("remoteNegativeTtl", "kvstore");
+}
+
+# The Backend's timeoutMs reaches the verbs as the client module set it: 0 (the
+# module's default) and math.MAX_INT (no deadline) are not converted on the way.
+func timeoutGet(b as Backend, key as string) {
+    return convert.toString($b.timeoutMs);
+}
+func timeoutStore(ms as int) {
+    def conn as net.Conn;
+    return remoteStore(Backend{
+        name: "fake",
+        conn: $conn,
+        timeoutMs: $ms,
+        set: fakeSet,
+        get: timeoutGet,
+        delete: fakeDelete,
+        touch: fakeTouch,
+        incrWindow: fakeIncrWindow
+    });
+}
+func testRemoteTimeoutPassesThrough() {
+    testing.assertEqual(get(timeoutStore(0), "k"), "0");
+    testing.assertEqual(get(timeoutStore(math.MAX_INT), "k"), convert.toString(math.MAX_INT));
+    testing.assertEqual(get(timeoutStore(5000), "k"), "5000");
 }

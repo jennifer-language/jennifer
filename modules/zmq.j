@@ -37,6 +37,7 @@ use strings;
 use crypto;
 use hash;
 use maps;
+use math;
 
 # --- types ------------------------------------------------------------------
 
@@ -51,9 +52,11 @@ use maps;
  * @field identity {bytes} the routing id a ROUTER peer sees for this REQ / DEALER / ROUTER socket
  *   (empty: the ROUTER picks one); at most 255 bytes, not starting with a zero byte
  * @field timeoutMs {int} how long to wait for a connection and its handshake, and for the rest of a
- *   message once `poll` has seen its start, in milliseconds (0 = 5000)
+ *   message once `poll` has seen its start, in milliseconds (0 = 5000; `math.MAX_INT` = none;
+ *   negative throws "zmq")
  * @field maxMessageBytes {int} the largest message accepted from the peer, all frames together (0 =
- *   64 MiB); a larger one throws `Error{kind: "limit"}`
+ *   64 MiB; `math.MAX_INT` = no cap; negative throws "zmq"); a larger one throws
+ *   `Error{kind: "limit"}`
  */
 export def struct Options {
     mechanism as string init "NULL",
@@ -73,8 +76,10 @@ export def struct Options {
  * @field peerIdentity {bytes} the peer's routing id: the identity it sent, or for a ROUTER one
  *   generated when it sent none
  * @field peerMinor {int} the peer's ZMTP minor version (0 or 1; decides how subscriptions are sent)
- * @field timeoutMs {int} the timeout from the options, in milliseconds
- * @field maxMessageBytes {int} the message size cap from the options
+ * @field timeoutMs {int} the timeout from the options, in milliseconds (0 = 5000; `math.MAX_INT` =
+ *   none; negative throws "zmq")
+ * @field maxMessageBytes {int} the message size cap from the options (0 = 64 MiB; `math.MAX_INT` =
+ *   no cap; negative throws "zmq")
  * @field subscriptions {list of bytes} a SUB socket's topic prefixes (see `subscribe`)
  */
 export def struct Socket {
@@ -239,7 +244,8 @@ func normalized(opts as Options) {
         fail("unsupported mechanism '" + $o.mechanism + "' (want NULL or PLAIN)");
     }
     if ($o.timeoutMs < 0 or $o.maxMessageBytes < 0) {
-        fail("timeoutMs and maxMessageBytes must not be negative");
+        fail("timeoutMs and maxMessageBytes must not be negative " +
+            "(0 = the default, math.MAX_INT = none)");
     }
     if ($o.timeoutMs == 0) {
         $o.timeoutMs = DEFAULT_TIMEOUT_MS;
@@ -493,10 +499,26 @@ func peerFrom(conn as net.Conn, kind as string, data as bytes, minor as int) {
     return PeerInfo{kind: $peerKind, identity: $identity, minor: $minor};
 }
 
+# netTimeout turns a Socket's or Options' timeoutMs into net's read deadline:
+# 0 is the default, math.MAX_INT none (net's 0), a negative value throws.
+func netTimeout(ms as int) as int {
+    if ($ms < 0) {
+        fail("timeoutMs must be >= 0 (0 = the {DEFAULT_TIMEOUT_MS} default, " +
+            "math.MAX_INT = none), got {$ms}");
+    }
+    if ($ms == 0) {
+        return DEFAULT_TIMEOUT_MS;
+    }
+    if ($ms == math.MAX_INT) {
+        return 0;
+    }
+    return $ms;
+}
+
 # handshake runs the ZMTP greeting and the mechanism's commands on a fresh
 # connection. asServer is true on the accepting side (the PLAIN server).
 func handshake(conn as net.Conn, kind as string, opts as Options, asServer as bool) {
-    net.setReadDeadline($conn, $opts.timeoutMs);
+    net.setReadDeadline($conn, netTimeout($opts.timeoutMs));
     net.writeBytes($conn, greeting($opts.mechanism, $asServer));
     def g as bytes init net.readN($conn, 64);
     if ($g[0] != 0xff or $g[9] != 0x7f) {
@@ -616,6 +638,8 @@ export func defaultOptions() as Options {
 export func connect(kind as string, address as string, opts? as Options) as Socket {
     checkKind($kind);
     def o as Options init normalized($opts);
+    # ConnectOptions.timeoutMs already reads 0 as net's default and math.MAX_INT
+    # as none; normalized has replaced 0 with this module's default.
     def conn as net.Conn init net.connect(
         stripScheme($address),
         net.ConnectOptions{timeoutMs: $o.timeoutMs});
@@ -873,12 +897,25 @@ func sendSubscription(s as Socket, prefix as bytes, on as bool) {
 
 # --- receiving ----------------------------------------------------------------
 
+# messageCap reads a Socket's maxMessageBytes: 0 is the default, a negative
+# value throws; math.MAX_INT is no cap (the budget is only ever lowered).
+func messageCap(n as int) as int {
+    if ($n < 0) {
+        fail("maxMessageBytes must be >= 0 (0 = the {DEFAULT_MAX_MESSAGE_BYTES} default, " +
+            "math.MAX_INT = no cap), got {$n}");
+    }
+    if ($n == 0) {
+        return DEFAULT_MAX_MESSAGE_BYTES;
+    }
+    return $n;
+}
+
 # readRest reads the rest of a message whose first frame's flags byte is in
 # hand. A command between messages is answered (PING) or rejected (ERROR) and
 # skipped; it returns an empty list when only a command came.
 func readRest(s as Socket, firstFlags as int) {
     def frames as list of bytes init [];
-    def budget as int init $s.maxMessageBytes;
+    def budget as int init messageCap($s.maxMessageBytes);
     def flags as int init $firstFlags;
     while (true) {
         def f as Frame init readFrameAfter($s.conn, $flags, $budget);
@@ -994,7 +1031,8 @@ export func receive(s as Socket) as Message {
  * it must come within the socket's `timeoutMs` option. A `timeoutMs` of 0 is a
  * non-blocking check: it returns what has already arrived (waiting at most 1 ms).
  * @param s {Socket} the socket
- * @param timeoutMs {int} how long to wait, in milliseconds (0 = do not wait)
+ * @param timeoutMs {int} how long to wait, in milliseconds (0 = do not wait; `math.MAX_INT` = no
+ *   deadline)
  * @return {list of Message} zero or one message
  * @throws {ZmqError} kind "zmq" for a negative timeoutMs or a socket type that cannot receive
  */
@@ -1008,9 +1046,12 @@ export func poll(s as Socket, timeoutMs as int) as list of Message {
     def none as list of Message init [];
     # A read deadline of 0 clears it (a blocking read), so 0 arms the shortest
     # one: a byte already received is still read, an idle socket times out.
+    # math.MAX_INT waits with no deadline (net's 0).
     def wait as int init $timeoutMs;
     if ($wait == 0) {
         $wait = 1;
+    } elseif ($wait == math.MAX_INT) {
+        $wait = 0;
     }
     net.setReadDeadline($s.conn, $wait);
     def first as int init 0;
@@ -1023,7 +1064,7 @@ export func poll(s as Socket, timeoutMs as int) as list of Message {
         }
         throw $e;
     }
-    net.setReadDeadline($s.conn, $s.timeoutMs);
+    net.setReadDeadline($s.conn, netTimeout($s.timeoutMs));
     def frames as list of bytes init readRest($s, $first);
     net.setReadDeadline($s.conn, 0);
     if (len($frames) == 0) {

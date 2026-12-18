@@ -913,3 +913,18 @@ func testFilterBinaryValueIsBytes() {
         asn1.encode(parseFilter("(cn=a*b*c)")),
         asn1.encode(substrings("cn", "a", ["b"], "c")));
 }
+
+# Conn.timeoutMs reads like an option: 0 is the 5000 default, math.MAX_INT no
+# deadline (net's 0), a negative value throws "ldap" at the net call.
+func negativeConnTimeout() {
+    netTimeout(-1);
+}
+
+func testConnTimeoutFollowsTheCapRule() {
+    testing.assertEqual(netTimeout(0), DEFAULT_TIMEOUT);
+    testing.assertEqual(netTimeout(0), 5000);
+    testing.assertEqual(netTimeout(math.MAX_INT), 0);
+    testing.assertEqual(netTimeout(250), 250);
+    testing.assertEqual(netTimeout(SERVER_IDLE_MS), SERVER_IDLE_MS);
+    testing.assertThrows("negativeConnTimeout", "ldap");
+}

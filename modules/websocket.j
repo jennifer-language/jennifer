@@ -70,7 +70,8 @@ def const OP_PONG as int init 10;
 /**
  * An open WebSocket connection.
  * @field socket {net.Conn} the underlying (plain or TLS) connection
- * @field timeoutMs {int} the per-receive read timeout in milliseconds, 0 for none
+ * @field timeoutMs {int} the per-receive read timeout in milliseconds (0 = the 30 s default;
+ *   `math.MAX_INT` = none; negative throws "websocket")
  * @field protocol {string} the subprotocol the server chose from those offered, "" for none
  */
 export def struct Conn {
@@ -544,12 +545,9 @@ export func connect(url as string, options? as Options) as Conn {
     }
     def t as Target init parseUrl($url);
     checkOptions($options);
-    # Conn.timeoutMs 0 is no deadline (net's 0).
     def timeoutMs as int init $options.timeoutMs;
     if ($timeoutMs == 0) {
         $timeoutMs = DEFAULT_TIMEOUT_MS;
-    } elseif ($timeoutMs == math.MAX_INT) {
-        $timeoutMs = 0;
     }
     def addr as string init "{$t.host}:{$t.port}";
     def socket as net.Conn;
@@ -589,9 +587,25 @@ export func connectWith(url as string, options as Options) as Conn {
     return connect($url, $options);
 }
 
+# netTimeout turns a Conn's timeoutMs into net's deadline: 0 is the default,
+# math.MAX_INT none (net's 0), a negative value throws.
+func netTimeout(ms as int) as int {
+    if ($ms < 0) {
+        fail("Conn.timeoutMs must be >= 0 (0 = the {DEFAULT_TIMEOUT_MS} default, " +
+            "math.MAX_INT = none), got {$ms}");
+    }
+    if ($ms == 0) {
+        return DEFAULT_TIMEOUT_MS;
+    }
+    if ($ms == math.MAX_INT) {
+        return 0;
+    }
+    return $ms;
+}
+
 # sendFrame writes one masked frame, bounded by the connection timeout.
 func sendFrame(c as Conn, opcode as int, payload as bytes) {
-    net.setWriteDeadline($c.socket, $c.timeoutMs);
+    net.setWriteDeadline($c.socket, netTimeout($c.timeoutMs));
     net.writeBytes($c.socket, encodeFrame($opcode, $payload));
     net.setWriteDeadline($c.socket, 0);
 }
@@ -648,7 +662,7 @@ func fragmentGuard(c as Conn, frames as int) as null {
  * @throws {Error} kind "websocket" on a protocol error, "closed" for a connection dropped mid-frame
  */
 export func receive(c as Conn) as Message {
-    net.setReadDeadline($c.socket, $c.timeoutMs);
+    net.setReadDeadline($c.socket, netTimeout($c.timeoutMs));
     # Data fragments collect in a list and join once (binary.join, a native Go
     # copy) when the message completes; accLen tracks the reassembled size.
     # Every FRAGMENT_BATCH fragments are joined into one entry of `fragments`,
