@@ -840,13 +840,18 @@ func makeHandler(st *serverState) http.Handler {
 
 // resolveMsOption turns a millisecond httpd.Options timeout into a duration: 0
 // selects def, a positive value is milliseconds, and a negative value is an
-// error (an unbounded wait would leak a goroutine and a connection).
+// error. math.MAX_INT, "no deadline" for every other timeout, is refused
+// here: a server timeout is always bounded, or a client that stalls holds a
+// goroutine and a connection forever (a recorded exception to the cap rule,
+// M32.20).
 func resolveMsOption(name string, ms int64, def time.Duration) (time.Duration, error) {
 	switch {
 	case ms < 0:
 		return 0, fmt.Errorf("%s must be >= 0 (0 selects the %d s default), got %d", name, int64(def/time.Second), ms)
 	case ms == 0:
 		return def, nil
+	case ms == math.MaxInt64:
+		return 0, fmt.Errorf("%s cannot be math.MAX_INT (no deadline): a server timeout is always bounded, so a stalled client cannot hold a connection forever; give a number of milliseconds", name)
 	case ms > int64(math.MaxInt64/time.Millisecond):
 		return 0, fmt.Errorf("%s %d is too large", name, ms)
 	}

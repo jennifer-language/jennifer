@@ -19,6 +19,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"net"
 	"net/http"
@@ -1395,6 +1396,11 @@ func TestRespondTimeoutOption(t *testing.T) {
 	// A negative value is rejected (an unbounded wait would leak per request).
 	if _, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsValRespond(0, 0, -1)}); err == nil {
 		t.Error("respondTimeoutMs < 0 should be rejected")
+	}
+	// math.MAX_INT, "none" for other timeouts, is refused by name (M32.20).
+	_, err = listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsValRespond(0, 0, math.MaxInt64)})
+	if err == nil || !strings.Contains(err.Error(), "cannot be math.MAX_INT (no deadline)") {
+		t.Errorf("respondTimeoutMs math.MAX_INT: err %v, want the bounded-timeout refusal", err)
 	}
 }
 
