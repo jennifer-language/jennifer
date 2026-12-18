@@ -2133,6 +2133,9 @@ func layoutWith(field as string, v as int) {
     if ($field == "tablePad") {
         $o.tablePad = $v;
     }
+    if ($field == "imageDpi") {
+        $o.imageDpi = $v;
+    }
     if ($field == "pageWidth") {
         $o.pageWidth = $v;
     }
@@ -2141,8 +2144,9 @@ func layoutWith(field as string, v as int) {
     }
     layoutPdf(tDoc([tPara("some words")]), $o);
 }
-# A zero or negative body size, negative spacing and a tiny page laid out
-# without complaint (or failed deep in pdf with kind "pdf").
+# A zero or negative body size or image dpi, negative spacing and a tiny page
+# laid out without complaint (or failed deep in pdf with kind "pdf"). imageDpi
+# has a declared default, so its 0 is refused, not read as 96 (M32.20).
 func testLayoutPdfChecksOptions() {
     for (def c in [
         ["bodySize", 0],
@@ -2150,6 +2154,8 @@ func testLayoutPdfChecksOptions() {
         ["margin", -10],
         ["margin", 400],
         ["tablePad", -3],
+        ["imageDpi", 0],
+        ["imageDpi", -96],
         ["pageWidth", 100],
         ["pageHeight", 50],
         ["pageHeight", 10]

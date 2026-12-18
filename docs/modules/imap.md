@@ -165,7 +165,7 @@ headers or structure (never full bodies):
 | `subject` / `from` / `to` / `text` | server | case-insensitive **substring** (`text` covers headers + body) |
 | `since` / `before` | server | an inclusive-since / exclusive-before range of `time.Time` values (a zero-value time, the default, ignores the bound) |
 | `seen` / `unseen` / `flagged` / `answered` | server | flag state |
-| `largerThan` / `smallerThan` | server | size in bytes |
+| `largerThan` / `smallerThan` | server | size in bytes (0 ignores the bound; a negative throws `"imap"`) |
 | `subjectRegex` / `fromRegex` | client | an [RE2](../libraries/regex.md) pattern against the decoded `Subject` / `From` header |
 | `hasAttachments` | client | messages whose `BODYSTRUCTURE` shows an `attachment` content-disposition (a heuristic that downloads no body; an unusual message may fool it) |
 

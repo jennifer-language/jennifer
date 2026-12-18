@@ -87,7 +87,7 @@ export def struct Route {
  * @field onErrorClient {bool} whether the error handler also sees client faults
  *   (answered 4xx): true for web.onError, false for web.onServerError
  * @field allocBudget {int} the per-request allocation budget in bytes (0 = none); see
- *   web.allocBudget
+ *   web.allocBudget; a negative one makes `web.serveOn` / `web.run` throw kind "web"
  */
 export def struct App {
     routes as list of Route,
@@ -110,7 +110,8 @@ export def struct App {
  * @field allowMethods {string} the `Access-Control-Allow-Methods` value ("" omits it)
  * @field allowHeaders {string} the `Access-Control-Allow-Headers` value ("" omits it)
  * @field allowCredentials {bool} add `Access-Control-Allow-Credentials: true`
- * @field maxAge {int} the `Access-Control-Max-Age` in seconds (0 omits it)
+ * @field maxAge {int} the `Access-Control-Max-Age` in seconds (0 omits it; a negative throws
+ *   kind "web" from `web.cors` and `web.serveOn`)
  */
 export def struct CorsOptions {
     allowOrigin as string,
@@ -1476,8 +1477,11 @@ export func etag(ctx as Context, tag as string) as bool {
  * @param app {App} the router to configure
  * @param opts {CorsOptions} the CORS policy
  * @return {App} a new App with the policy set
+ * @throws {WebError} kind "web", status 500, for a negative `opts.maxAge`, or credentials
+ *   with a wildcard origin
  */
 export func cors(app as App, opts as CorsOptions) as App {
+    checkCorsMaxAge($opts);
     # A wildcard origin with credentials is forbidden by the Fetch spec and
     # every browser hard-rejects it; catch the misconfiguration at setup.
     if ($opts.allowCredentials and $opts.allowOrigin == "*") {
@@ -1491,6 +1495,35 @@ export func cors(app as App, opts as CorsOptions) as App {
     def out as App init $app;
     $out.cors = $opts;
     return $out;
+}
+
+# checkCorsMaxAge refuses a negative Access-Control-Max-Age: the header is
+# delta-seconds, and 0 already omits it.
+func checkCorsMaxAge(opts as CorsOptions) {
+    if ($opts.maxAge < 0) {
+        throw WebError{
+            kind: "web",
+            message: "web.cors: maxAge must be 0 (omit the header) or a positive number of " +
+                "seconds, got {$opts.maxAge}",
+            status: 500
+        };
+    }
+    return null;
+}
+
+# checkApp refuses an App whose fields were set to a negative value directly
+# (past web.allocBudget / web.cors) before serving it.
+func checkApp(app as App) {
+    if ($app.allocBudget < 0) {
+        throw WebError{
+            kind: "web",
+            message: "web.serveOn: allocBudget must be 0 (none) or a positive number of bytes, " +
+                "got {$app.allocBudget}",
+            status: 500
+        };
+    }
+    checkCorsMaxAge($app.cors);
+    return null;
 }
 
 # corsEnabled reports whether a CORS policy is set (a non-empty allow-origin).
@@ -1567,8 +1600,10 @@ func handleOne(app as App, req as httpd.Request) {
  * `spawn`. `web.run` is the listen-and-serve convenience over it.
  * @param app {App} the router
  * @param srv {httpd.Server} the already-listening server handle
+ * @throws {WebError} kind "web", status 500, for a negative `allocBudget` or `cors.maxAge`
  */
 export func serveOn(app as App, srv as httpd.Server) as null {
+    checkApp($app);
     # At most maxInFlight workers run at once. The engine frees a request's
     # in-flight slot when it answers 503 after the respond timeout, but the
     # worker handling it keeps running; without this bound, slow handlers under

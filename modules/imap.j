@@ -1319,8 +1319,8 @@ export func status(session as Session, folder as string) as Status {
  * @field unseen {bool} only unseen messages
  * @field flagged {bool} only `\Flagged` messages
  * @field answered {bool} only `\Answered` messages
- * @field largerThan {int} `LARGER` than n bytes (0 ignores it)
- * @field smallerThan {int} `SMALLER` than n bytes (0 ignores it)
+ * @field largerThan {int} `LARGER` than n bytes (0 ignores it, a negative throws)
+ * @field smallerThan {int} `SMALLER` than n bytes (0 ignores it, a negative throws)
  * @field subjectRegex {string} RE2 pattern on the `Subject` header (client-side, "" ignores it)
  * @field fromRegex {string} RE2 pattern on the `From` header (client-side)
  * @field hasAttachments {bool} keep only messages with an attachment (client-side heuristic)
@@ -1401,6 +1401,15 @@ func buildSearchCommand(c as Criteria) {
     if ($hasSince and $hasBefore and time.before($c.before, $c.since)) {
         throw imapError("imap.search: `since` must be on or before `before` (the date " +
             "range is inverted)");
+    }
+    # A size bound of 0 is unset; a negative one is refused, never read as unset.
+    if ($c.largerThan < 0) {
+        throw imapError("imap.search: `largerThan` must be 0 (unset) or a positive byte " +
+            "count, got {$c.largerThan}");
+    }
+    if ($c.smallerThan < 0) {
+        throw imapError("imap.search: `smallerThan` must be 0 (unset) or a positive byte " +
+            "count, got {$c.smallerThan}");
     }
     if ($hasSince) {
         # SINCE is inclusive on the calendar date, already a superset of an

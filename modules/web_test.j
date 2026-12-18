@@ -332,6 +332,44 @@ func testCorsRegisters() {
     testing.assertFalse(corsEnabled($app));
 }
 
+# M32.20: a negative CORS maxAge is refused by web.cors and, set directly on
+# the App, by serveOn, as is a negative allocBudget set directly.
+func corsNegativeMaxAge() {
+    def opts as CorsOptions;
+    $opts.allowOrigin = "*";
+    $opts.maxAge = -1;
+    cors(new(), $opts);
+}
+func serveNegativeField(app as App) {
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    httpd.shutdown($srv);
+    serveOn($app, $srv);
+}
+func serveNegativeAllocBudget() {
+    def app as App init new();
+    $app.allocBudget = -1;
+    serveNegativeField($app);
+}
+func serveNegativeCorsMaxAge() {
+    def app as App init new();
+    $app.cors.allowOrigin = "*";
+    $app.cors.maxAge = -60;
+    serveNegativeField($app);
+}
+func testNegativeCorsMaxAgeAndBudgetThrow() {
+    testing.assertThrows("corsNegativeMaxAge", "web");
+    testing.assertThrows("serveNegativeAllocBudget", "web");
+    testing.assertThrows("serveNegativeCorsMaxAge", "web");
+    # 0 stays valid (no header, no budget): it gets past the check to the
+    # shut-down server, which throws kind "closed".
+    try {
+        serveNegativeField(new());
+        throw Error{kind: "missed", message: "a closed server"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "closed");
+    }
+}
+
 # ---- CRLF injection in cookie Path / Domain ----
 
 func injectCookiePath() {

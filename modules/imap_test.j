@@ -165,6 +165,22 @@ func testBuildSearchMultiField() {
     testing.assertFalse(hasClientFilter($c));
 }
 
+# A negative size bound throws instead of being read as unset (M32.20).
+func largerNegative() {
+    def c as Criteria;
+    $c.largerThan = -1;
+    buildSearchCommand($c);
+}
+func smallerNegative() {
+    def c as Criteria;
+    $c.smallerThan = -5;
+    buildSearchCommand($c);
+}
+func testNegativeSizeBoundThrows() {
+    testing.assertThrows("largerNegative", "imap");
+    testing.assertThrows("smallerNegative", "imap");
+}
+
 # The date range comes from time.Time values rendered internally, so a zero-value
 # date is simply omitted (no SINCE / BEFORE token) and there is no date string to
 # validate or inject.

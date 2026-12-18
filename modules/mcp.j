@@ -928,7 +928,8 @@ func encodeError(id as json.Value, code as int, message as string) {
  * @field allowInsecureHttp {bool} allow an `Authorization` header over plain `http://` to a
  *   non-loopback host (HTTP transport; default false)
  * @field stdioTimeoutMs {int} how long one stdio exchange may take, launch to reply, before the
- *   server is killed (0 = 60 s)
+ *   server is killed (0 = 60 s, `math.MAX_INT` = no limit; a negative throws kind "mcp",
+ *   reason "invalid")
  */
 export def struct Client {
     rpc as jsonrpc.Client,
@@ -987,7 +988,8 @@ export func withHeader(c as Client, name as string, value as string) as Client {
  * server sees a complete short session per call. Once the reply is in, a server
  * that does not exit by itself is stopped (SIGTERM, then SIGKILL, 2 s apart);
  * one that has not replied within `stdioTimeoutMs` (default 60 s) is stopped the
- * same way and the call throws kind `"timeout"`. Needs the default binary
+ * same way and the call throws kind `"timeout"` (`math.MAX_INT` waits without a
+ * limit; a negative throws kind `"mcp"`, reason `"invalid"`). Needs the default binary
  * (`os.spawn`) and a POSIX `/bin/sh`, which feeds the server its stdin.
  * @param argv {list of string} the server command line (`["python", "srv.py"]`, ...)
  * @return {Client} a configured stdio client
@@ -1343,7 +1345,7 @@ func stdioNotification(method as string) {
 }
 
 # STDIO_TIMEOUT_MS bounds one stdio exchange, launch to reply, when the
-# client sets no stdioTimeoutMs; EXIT_GRACE_MS is how long a server that has
+# client sets stdioTimeoutMs to 0; EXIT_GRACE_MS is how long a server that has
 # replied (or was sent SIGTERM) gets to exit before the next step; the stdout
 # a server may write in one exchange is capped like os.run's capture.
 def const STDIO_TIMEOUT_MS as int init 60000;
@@ -1381,7 +1383,8 @@ def struct StdioLine {
 # stdin read from that file and stdout written to another, and reads stdout as
 # it arrives until the operation's reply is in. A server that then does not exit
 # is stopped (SIGTERM, then SIGKILL); one that does not reply within timeoutMs
-# is stopped and the call throws kind "timeout". `initialize` itself needs no
+# is stopped and the call throws kind "timeout" (0 is STDIO_TIMEOUT_MS,
+# math.MAX_INT none, a negative is refused). `initialize` itself needs no
 # extra op line, so its own reply (id 1) is returned. A launch failure,
 # non-zero exit or a stdout that is not JSON-RPC throws an McpError.
 func stdioCall(argv as list of string, method as string, params as json.Value, timeoutMs as int) {
@@ -1399,8 +1402,15 @@ func stdioCall(argv as list of string, method as string, params as json.Value, t
         $lines[] = stdioNotification("notifications/initialized");
         $lines[] = stdioRequest($method, $params, 2);
     }
+    if ($timeoutMs < 0) {
+        throw mcpError(
+            "invalid",
+            "mcp: `stdioTimeoutMs` must be 0 (the 60 s default), a positive number of " +
+                "milliseconds or math.MAX_INT (no limit), got {$timeoutMs}",
+            0);
+    }
     def limitMs as int init $timeoutMs;
-    if ($limitMs <= 0) {
+    if ($limitMs == 0) {
         $limitMs = STDIO_TIMEOUT_MS;
     }
     def dir as string init fs.makeTempDir("", "jennifer-mcp");
@@ -1454,11 +1464,16 @@ func nowMs() {
 
 # awaitReply reads the server's stdout file as it grows, until the reply to
 # opId is in or the server has exited (its whole output read, a last line
-# without a newline too). Past limitMs it throws kind "timeout"; past
-# MAX_STDOUT_BYTES kind "limit". The caller stops the server either way.
+# without a newline too). Past limitMs it throws kind "timeout" (math.MAX_INT,
+# or any limit past the clock's range, never does); past MAX_STDOUT_BYTES kind
+# "limit". The caller stops the server either way.
 func awaitReply(p as os.Process, outPath as string, opId as int, limitMs as int) {
     def scan as StdioScan init StdioScan{consumed: 0, found: false, reply: NULL_VALUE};
-    def deadline as int init nowMs() + $limitMs;
+    def started as int init nowMs();
+    def deadline as int init math.MAX_INT;
+    if ($limitMs < math.MAX_INT - $started) {
+        $deadline = $started + $limitMs;
+    }
     def pause as int init 2;
     while (true) {
         def exited as bool init os.poll($p);

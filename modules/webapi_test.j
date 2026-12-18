@@ -319,6 +319,19 @@ func testDeprecateRejectsBadDates() {
     testing.assertThrows("sunsetBeforeDeprecation", "webapi");
 }
 
+# M32.20: a negative rateLimit is refused at registration, never read as
+# unlimited; 0 stays unlimited.
+func negativeRateLimit() {
+    def spec as Spec init public();
+    $spec.rateLimit = -1;
+    post(mount(new(), 1, "/v1"), "/deck", getDeck, $spec);
+}
+
+func testNegativeRateLimitThrows() {
+    testing.assertThrows("negativeRateLimit", "webapi");
+    get(mount(new(), 1, "/v1"), "/deck", getDeck, public()); # 0 registers
+}
+
 # Deprecating a version before its mount exists would silently mark nothing.
 func deprecateBeforeMount() {
     deprecate(new(), 1, "2027-01-01");

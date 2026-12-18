@@ -83,7 +83,7 @@ scopes, rules, or rate limit.
 | `auth` | `Auth` | `Auth.None` (public) or `Auth.Bearer` |
 | `scopes` | `list of string` | the permissions the identity needs |
 | `rules` | `map of string to list of validate.Rule` | request validation |
-| `rateLimit` | `int` | requests per identity per window; 0 = none |
+| `rateLimit` | `int` | requests per identity per window; 0 = none, a negative throws kind `webapi` at registration |
 | `produces` | `Produces` | `Produces.Json`, `Html` or `Negotiate` |
 
 An `Identity` (from the authenticator) has `ok` (false = rejected), `subject`

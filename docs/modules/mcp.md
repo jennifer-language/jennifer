@@ -217,8 +217,9 @@ be run), `"exit"` (it exited non-zero; `exitCode` holds the code),
 the stdio transport allows nothing else there, so log to stderr - a
 malformed reply, or a result without the members MCP gives it) or `"noreply"` (no reply for the request). Every error of
 kind `"mcp"` is one. A server that has not replied within the client's
-`stdioTimeoutMs` (default 60 s) is stopped and the call throws kind
-`"timeout"`; stdout past 16 MiB, or a reply line past `json`'s decoding caps,
+`stdioTimeoutMs` (0 is the default, 60 s; `math.MAX_INT` waits without a
+limit) is stopped and the call throws kind `"timeout"`; a negative
+`stdioTimeoutMs` throws kind `"mcp"`, reason `"invalid"`, before launching; stdout past 16 MiB, or a reply line past `json`'s decoding caps,
 is kind `"limit"`.
 
 ```text
@@ -227,7 +228,7 @@ struct mcp.Client {
     argv as list of string,      # the stdio server command line
     isStdio as bool,
     allowInsecureHttp as bool,   # credentials over plain http:// to another host
-    stdioTimeoutMs as int        # one stdio exchange, launch to reply; 0 = 60 s
+    stdioTimeoutMs as int        # one stdio exchange, launch to reply; 0 = 60 s, math.MAX_INT none
 }
 ```
 

@@ -486,7 +486,9 @@ $app = web.cors($app, $opts);
 
 `opts` is a `web.CorsOptions` - `allowOrigin` (`"*"` or a specific origin; `""`
 leaves CORS off), `allowMethods`, `allowHeaders`, `allowCredentials` (bool), and
-`maxAge` (int seconds, `0` omits it). A zero-value struct is CORS off, so
+`maxAge` (int seconds, `0` omits it; a negative throws kind `web`, from
+`web.cors` or, set on the App directly, from `web.serveOn` / `web.run`). A
+zero-value struct is CORS off, so
 `web.new()` starts with no policy.
 
 ## Caching
@@ -580,6 +582,9 @@ answered `500` and written to stderr, and every other request goes on.
 ```jennifer
 $app = web.allocBudget($app, 64 * 1024 * 1024);   # 64 MiB per request
 ```
+
+An `App.allocBudget` of 0 is no budget; a negative one, set on the struct
+directly, makes `web.serveOn` / `web.run` throw kind `web` before serving.
 
 The answer is `500`, not the `413` of a parser cap: the request may be small,
 it is the server that declines to spend more on it, and retrying it trips again

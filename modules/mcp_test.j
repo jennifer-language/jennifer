@@ -552,6 +552,41 @@ func testStdioServerThatNeverAnswers() {
     testing.assertTrue($took >= 300 and $took < timeBudget(10000));
 }
 
+# A negative stdioTimeoutMs is refused before launching (M32.20): kind "mcp",
+# reason "invalid".
+func stdioNegativeTimeout() {
+    def c as Client init connectStdio(["true"]);
+    $c.stdioTimeoutMs = -1;
+    listTools($c);
+}
+func testStdioNegativeTimeoutThrows() {
+    testing.assertThrows("stdioNegativeTimeout", "mcp");
+    try {
+        stdioNegativeTimeout();
+        throw Error{kind: "missed", message: "a negative timeout"};
+    } catch (e) {
+        testing.assertEqual($e.reason, "invalid");
+    }
+}
+
+# math.MAX_INT lifts the deadline: a server that answers is used as usual.
+func testStdioTimeoutMaxIntIsNone() {
+    def dir as string init fs.makeTempDir();
+    defer fs.removeAll($dir);
+    def srv as string init writeServer(
+        $dir,
+        strings.join(
+            [
+                'cat >/dev/null',
+                shEcho('{"jsonrpc":"2.0","result":{},"id":1}'),
+                shEcho('{"jsonrpc":"2.0","result":{"tools":[]},"id":2}')
+            ],
+            "\n"));
+    def c as Client init connectStdio([$srv]);
+    $c.stdioTimeoutMs = math.MAX_INT;
+    testing.assertEqual(json.length(listTools($c), ""), 0);
+}
+
 # A server that replies and exits, with a log line on stderr, works as before.
 func testStdioServerRoundTrip() {
     def dir as string init fs.makeTempDir();

@@ -74,7 +74,8 @@ export def enum Produces {
  * @field auth {Auth} the authentication requirement
  * @field scopes {list of string} the permissions the identity must hold
  * @field rules {map of string to list of validate.Rule} per-field request validation
- * @field rateLimit {int} allowed requests per identity per window (0 = unlimited)
+ * @field rateLimit {int} allowed requests per identity per window (0 = unlimited; a negative
+ *   throws kind "webapi" when the route is registered)
  * @field produces {Produces} the response content type policy
  */
 export def struct Spec {
@@ -439,7 +440,12 @@ export func limitKey(a as Api, handler as func) as Api {
 # "METHOD /pattern" (a func value has no name to borrow) and appends. An
 # undefined handler is already a parse-time error at the call site (a bare name
 # that is not a top-level function), so no runtime existence check is needed.
+# A negative rateLimit is refused here rather than read as unlimited.
 func addRoute(a as Api, method as string, pattern as string, handler as func, spec as Spec) {
+    if ($spec.rateLimit < 0) {
+        apiFail("webapi: Spec.rateLimit must be 0 (unlimited) or a positive request count, " +
+            "got {$spec.rateLimit} for " + $method + " " + $pattern);
+    }
     def out as Api init $a;
     $out.routes[] = RouteDef{
         method: $method,
@@ -458,6 +464,7 @@ func addRoute(a as Api, method as string, pattern as string, handler as func, sp
  * @param handler {func} the entry-program handler func value
  * @param spec {Spec} the route's specification
  * @return {Api} a new Api with the route added
+ * @throws {Error} kind "webapi" for a negative `spec.rateLimit`
  */
 export func get(a as Api, pattern as string, handler as func, spec as Spec) as Api {
     return addRoute($a, "GET", $pattern, $handler, $spec);
@@ -470,6 +477,7 @@ export func get(a as Api, pattern as string, handler as func, spec as Spec) as A
  * @param handler {func} the entry-program handler func value
  * @param spec {Spec} the route's specification
  * @return {Api} a new Api with the route added
+ * @throws {Error} kind "webapi" for a negative `spec.rateLimit`
  */
 export func post(a as Api, pattern as string, handler as func, spec as Spec) as Api {
     return addRoute($a, "POST", $pattern, $handler, $spec);
@@ -482,6 +490,7 @@ export func post(a as Api, pattern as string, handler as func, spec as Spec) as 
  * @param handler {func} the entry-program handler func value
  * @param spec {Spec} the route's specification
  * @return {Api} a new Api with the route added
+ * @throws {Error} kind "webapi" for a negative `spec.rateLimit`
  */
 export func put(a as Api, pattern as string, handler as func, spec as Spec) as Api {
     return addRoute($a, "PUT", $pattern, $handler, $spec);
@@ -494,6 +503,7 @@ export func put(a as Api, pattern as string, handler as func, spec as Spec) as A
  * @param handler {func} the entry-program handler func value
  * @param spec {Spec} the route's specification
  * @return {Api} a new Api with the route added
+ * @throws {Error} kind "webapi" for a negative `spec.rateLimit`
  */
 export func patch(a as Api, pattern as string, handler as func, spec as Spec) as Api {
     return addRoute($a, "PATCH", $pattern, $handler, $spec);
@@ -506,6 +516,7 @@ export func patch(a as Api, pattern as string, handler as func, spec as Spec) as
  * @param handler {func} the entry-program handler func value
  * @param spec {Spec} the route's specification
  * @return {Api} a new Api with the route added
+ * @throws {Error} kind "webapi" for a negative `spec.rateLimit`
  */
 export func delete(a as Api, pattern as string, handler as func, spec as Spec) as Api {
     return addRoute($a, "DELETE", $pattern, $handler, $spec);

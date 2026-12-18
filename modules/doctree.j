@@ -3660,7 +3660,8 @@ export func headingStyle(background as Fill) as HeadingStyle {
  * @field images {map of string to pdf.Image} pictures to draw, keyed by the image URL
  *   exactly as written in the source (empty = every `![alt](url)` stays `[alt]` text);
  *   load each with `pdf.loadImage`, each with a unique resource name
- * @field imageDpi {int} pixels-to-points scale for a drawn image (default 96)
+ * @field imageDpi {int} pixels-to-points scale for a drawn image (default 96; 0 or a
+ *   negative throws kind "doctree")
  * @field bodyFace {pdf.LoadedFont} embedded face for body text (no name = use `bodyFont`)
  * @field boldFace {pdf.LoadedFont} embedded face for `**strong**` (no name = use `boldFont`)
  * @field italicFace {pdf.LoadedFont} embedded face for `*emphasis*` (no name = use `italicFont`)
@@ -4636,12 +4637,16 @@ func lineH(size as int) {
 }
 
 # checkPdfOptions rejects page geometry no layout can use: a non-positive body
-# size, negative spacing, or a text area (inside the margins) narrower or lower
+# size or image dpi, negative spacing, or a text area (inside the margins) narrower or lower
 # than MIN_PDF_COLUMN or lower than one body line.
 func checkPdfOptions(opts as PdfOptions) {
     if ($opts.bodySize < 1) {
         treeFail("doctree: PdfOptions.bodySize must be at least 1, got " +
             convert.toString($opts.bodySize));
+    }
+    if ($opts.imageDpi < 1) {
+        treeFail("doctree: PdfOptions.imageDpi must be at least 1 (default 96), got " +
+            convert.toString($opts.imageDpi));
     }
     if ($opts.margin < 0) {
         treeFail("doctree: PdfOptions.margin must not be negative, got " +
@@ -4674,14 +4679,9 @@ func usableHeight(opts as PdfOptions) {
 }
 
 # pxToPoints converts a pixel length to whole points at the given dpi (72 pt per
-# inch). A non-positive dpi falls back to 96 so a caller that left imageDpi unset
-# on a hand-built PdfOptions never divides by zero.
+# inch). checkPdfOptions has refused a dpi under 1.
 func pxToPoints(px as int, dpi as int) {
-    def d as int init $dpi;
-    if ($d <= 0) {
-        $d = 96;
-    }
-    return $px * 72 // $d;
+    return $px * 72 // $dpi;
 }
 
 # headingSize maps a heading level (1-6) to a point size.
@@ -6516,8 +6516,8 @@ func layoutNodes(state as Layout, blocks as list of Node) as LaidOut {
  * @param opts? {PdfOptions} the page geometry and fonts (`PdfOptions{}` when
  *   left out)
  * @return {PdfResult} the laid-out document and the characters it could not draw
- * @throws {Error} kind "doctree": a `bodySize` under 1, a negative `margin` or
- *   `tablePad`, a page whose area inside the margins is under 72pt in width or
+ * @throws {Error} kind "doctree": a `bodySize` or `imageDpi` under 1, a negative
+ *   `margin` or `tablePad`, a page whose area inside the margins is under 72pt in width or
  *   height or lower than one body line, two images or two different faces
  *   under one resource name, a face without a name or named like a standard-14
  *   font, a heading whose level is not 1-6, a `toc` or `ref` as `render`
