@@ -131,7 +131,7 @@ a column of the current row by **name (string) or 0-based index (int)**.
 
 | Accessor | Accepts | Throws `"sql"` for |
 | --- | --- | --- |
-| `asString` | text that is valid UTF-8; numbers, bools and datetimes (RFC 3339) as text | text that is not UTF-8, naming the column and the byte offset; read it with `asBytes` |
+| `asString` | text that is valid UTF-8; numbers, bools and datetimes as RFC 3339 text (fractional seconds kept) | text that is not UTF-8, naming the column and the byte offset; read it with `asBytes` |
 | `asFloat` | a finite number | NaN, `Infinity`, `-Infinity` |
 | `asBool` | a bool, or an integer column holding 0 or 1 (MySQL `BOOL` is `TINYINT(1)`) | any other integer |
 

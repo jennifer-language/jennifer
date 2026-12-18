@@ -921,7 +921,7 @@ func asStringFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	case bool:
 		return runtime.StringVal(strconv.FormatBool(x)), nil
 	case time.Time:
-		return runtime.StringVal(x.Format(time.RFC3339)), nil
+		return runtime.StringVal(x.Format(time.RFC3339Nano)), nil
 	case nil:
 		return runtime.Null(), fmt.Errorf("sql.asString: column is NULL (check sql.isNull first)")
 	default:
