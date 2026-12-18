@@ -592,11 +592,11 @@ func TestUnusedImport(t *testing.T) {
 }
 
 func TestKnownIDs(t *testing.T) {
-	if n := len(lint.KnownIDs()); n != 35 {
-		t.Fatalf("expected 35 known IDs (4 source + 31 checks), got %d", n)
+	if n := len(lint.KnownIDs()); n != 36 {
+		t.Fatalf("expected 36 known IDs (4 source + 32 checks), got %d", n)
 	}
-	if len(lint.Catalog()) != 35 {
-		t.Fatalf("catalog should list all 35 IDs")
+	if len(lint.Catalog()) != 36 {
+		t.Fatalf("catalog should list all 36 IDs")
 	}
 }
 

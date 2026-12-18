@@ -118,6 +118,7 @@ func init() {
 		{id: "L121", desc: "unknown-type: a bare type name in a declaration that names no struct or enum of the file or what it includes (often a module's struct written without its alias)", severity: SeverityWarning, selectable: true, run: checkUnknownType},
 		{id: "L122", desc: "default-cycle: a struct or enum variant field whose default builds itself without end (a literal in it leaves out a field whose default leads back); `run` refuses the program at load", severity: SeverityError, selectable: true, run: checkDefaultCycle},
 		{id: "L123", desc: "unknown-field: a field access `$v.f` where `$v`'s static type is a struct lint knows and it has no field `f` (`run` throws there)", severity: SeverityWarning, selectable: true, run: checkFieldAccess},
+		{id: "L124", desc: "insecure-opt-out: an option that turns a security check off, an `allowInsecure...` field or `skipVerify`, set to a literal `true` in a struct literal or by assignment; info, so every opt-out is visible in review (a value computed at run time is not reported)", severity: SeverityInfo, selectable: true, run: checkInsecureOptOut},
 		// L2nn - complexity & style.
 		{id: "L201", desc: "function-too-long: function body exceeds the statement-count threshold", severity: SeverityInfo, selectable: true, run: checkMethodTooLong},
 		{id: "L202", desc: "nesting-too-deep: block nesting exceeds the depth threshold", severity: SeverityInfo, selectable: true, run: checkNestingTooDeep},

@@ -21,7 +21,7 @@ def opts as imap.Options init imap.Options{
     user: "demo",
     pass: "demo",
     # plaintext LOGIN to the local demo server only; a real account uses .Tls
-    allowInsecureAuth: true
+    allowInsecureAuth: true # lint-disable: L124
 };
 
 try {

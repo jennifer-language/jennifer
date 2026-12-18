@@ -24,7 +24,7 @@ recorded in [design-decisions.md](design-decisions.md) and named here.
 | A variant that returns or takes `bytes` instead of `string` is the base name plus `Bytes` (or a `String` / `Bytes` pair). | `fetch` / `fetchBytes`, `readString` / `readBytes` | review |
 | A quantity carries its unit in its name: durations in milliseconds as `...Ms`; seconds as `...Sec` only where the protocol counts seconds; sizes as `...Bytes`. Never a bare `timeout`. A value typed `time.Duration` carries its unit in the type. | `timeoutMs`, `ttlSec`, `maxBytes` | survey |
 | A count has one name per kind of value: `len(x)` (the language construct) for a string, list, map or bytes; `LIB.length(v[, ptr])` for the children of a document node; `LIB.size(c)` for the items a container holds now, with `capacity` its limit. No library adds a `length` for a language type. | `len($xs)`, `json.length($doc, "/items")`, `heap.size($h)`, `channel.size($ch)` / `channel.capacity($ch)` | review |
-| An option that weakens security says so: `allowInsecure...` for a flag, `skipVerify` for TLS certificate checks, and nothing shorter. | `allowInsecureAuth`, `allowInsecureHttp`, `TLSOptions.skipVerify` | survey |
+| An option that weakens security says so: `allowInsecure...` for a flag, `skipVerify` for TLS certificate checks, and nothing shorter. | `allowInsecureAuth`, `allowInsecureHttp`, `TLSOptions.skipVerify` | survey; lint L124 names each literal `true` |
 
 ## Arguments and values
 

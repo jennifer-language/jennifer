@@ -1107,7 +1107,7 @@ export func withCA(c as Client, pem as bytes) as Client {
  * @return {Client} the changed copy
  */
 export func withSkipVerify(c as Client) as Client {
-    $c.tlsOptions.skipVerify = true;
+    $c.tlsOptions.skipVerify = true; # lint-disable: L124
     return $c;
 }
 

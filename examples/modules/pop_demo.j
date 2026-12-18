@@ -21,7 +21,7 @@ def opts as pop.Options init pop.Options{
     security: transport.Security.None,
     user: "demo",
     pass: "demo",
-    allowInsecureAuth: true # plaintext USER / PASS to the local test server only
+    allowInsecureAuth: true # plaintext USER / PASS to the local test server only # lint-disable: L124
 };
 
 try {

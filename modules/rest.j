@@ -193,7 +193,7 @@ export func withCA(c as Client, pem as bytes) as Client {
  */
 export func withSkipVerify(c as Client) as Client {
     def nc as Client init $c;
-    $nc.options.tlsOptions.skipVerify = true;
+    $nc.options.tlsOptions.skipVerify = true; # lint-disable: L124
     return $nc;
 }
 
