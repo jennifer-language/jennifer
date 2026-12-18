@@ -64,6 +64,8 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespacedOwned(LibraryName, "split", splitFn)
 	in.RegisterNamespacedOwned(LibraryName, "chars", charsFn)
 	in.RegisterNamespacedOwned(LibraryName, "graphemes", graphemesFn)
+	in.RegisterNamespacedOwned(LibraryName, "normalize", normalizeFn)
+	in.RegisterNamespaced(LibraryName, "isNormalized", isNormalizedFn)
 	in.RegisterNamespaced(LibraryName, "join", joinFn)
 }
 

@@ -672,7 +672,9 @@ rewrites it.
   (any rune of `cutset`); rune-indexed (`indexOf(s, sub[, from])`); empty `sub
   sep old` throws. `graphemes(s)`: user-perceived characters (UAX #29, "e" +
   U+0301 or a flag is one). `fold` strips Latin diacritics, keeps case: compare
-  `lower(fold(a)) == lower(fold(b))`.
+  `lower(fold(a)) == lower(fold(b))`. `normalize(form, s)` (`"nfc" "nfd"
+  "nfkc" "nfkd"`, Unicode 17.0.0) / `isNormalized(form, s)`: use `nfc` for
+  identifiers, so `é` and `e` + U+0301 are one key.
 - **`lists`** - `push first last reverse sort contains indexOf mismatch concat
   replicate shuffle unique`, `range(a, b, step)` (stepped/counting down; consecutive
   ints: `a..b`); higher-order `map filter reduce find any all sortBy sortWith`

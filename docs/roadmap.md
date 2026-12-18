@@ -722,7 +722,7 @@ mean different things for the same value, or accept what they should refuse:
 **Requires:** M32.12.
 #### M32.21 - `strings.normalize`: Unicode normalization forms
 
-**Planned.** A precomposed `é` (U+00E9) and `e` + U+0301 are two different
+**Done.** A precomposed `é` (U+00E9) and `e` + U+0301 are two different
 strings to `==`, map keys and `strings.indexOf`, though they look the same.
 An app that uses text as an identifier (a page or file name, a user name, a
 tag) cannot make the two one without normalizing, and Jennifer has no way to:
@@ -747,9 +747,16 @@ every combining mark.
   decomposed input, `idna.toUnicode` (UTS #46 maps to NFC), and names a
   filesystem stores decomposed (macOS).
 
-Settle in the entry: whether `fold` normalizes with NFKD first (it already
-drops the common combining marks; NFKD adds compatibility forms and marks
-outside those blocks); `[full]` or both binaries.
+Settled: both binaries (`jennifer-tiny` grows by 285 KB, 1.4 %; the
+default binary already linked the tables). `fold` stays as it is: NFKD
+first would change existing keys (`ﬁ`, full-width letters, superscripts)
+that programs have stored, and `fold` is documented as Latin
+accent-folding, not normalization; a program wanting both writes
+`fold(normalize("nfkd", s))`. Form names are lower-case, as every other
+algorithm name (`"NFC"` is unknown). A result over the string cap throws
+`"limit"` while it is built (NFKD makes U+FDFA eleven times longer). The
+conformance file is committed gzipped (455 KB), and a test fails when Go's
+`unicode.Version` moves past it.
 
 - **Tests:** the four forms over the Unicode `NormalizationTest.txt` cases;
   idempotence; `isNormalized` against `normalize(s, f) == s`; an unknown

@@ -61,6 +61,8 @@ io.printf("%s\n", "hello"[1..4]);                      # "ell" (a slice)
 | `strings.split(s, sep)`                       | list of string | Split on a non-empty separator; preserves empty segments. More than 4194304 parts (262144 on `jennifer-tiny`) is an error |
 | `strings.chars(s)`                            | list of string | One single-rune string per Unicode code point; same part limit as `split` |
 | `strings.graphemes(s)`                        | list of string | The extended grapheme clusters of Unicode UAX #29 (Unicode 17.0.0): the user-perceived characters; same part limit as `split` |
+| `strings.normalize(form, s)`                  | string         | `s` in the Unicode normalization form (UAX #15, Unicode 17.0.0) named by `form`: `"nfc"`, `"nfd"`, `"nfkc"` or `"nfkd"` (see [Normalization](#normalization)); an unknown form throws `"runtime"`, a result over the string cap `"limit"` |
+| `strings.isNormalized(form, s)`               | bool           | Whether `s` is already in the form, without building a copy |
 | `strings.join(parts[, sep])`                  | string         | Concatenate a `list of string` with `sep` between entries; without `sep` the parts are joined with `""`, as `binary.join` does. A result over 256 MiB (32 MiB on `jennifer-tiny`) is an error |
 
 `strings.chars(s)` breaks a string into runes (one entry per code point),
@@ -182,6 +184,35 @@ Two things cost O(n) in the size of a value:
 
 Keep the big value in one place and pass helpers only small things (an
 index, a short piece).
+
+## Normalization
+
+A precomposed `é` (U+00E9) and `e` followed by the combining acute (U+0301)
+look the same but are different strings to `==`, map keys and `indexOf`.
+`strings.normalize` makes them one:
+
+| Form | Effect | Use |
+| --- | --- | --- |
+| `"nfc"` | canonical composition: `e` + U+0301 becomes `é` | text used as an identifier (a page, file or user name, a tag, a map key), the form the web and most input methods produce |
+| `"nfd"` | canonical decomposition: `é` becomes `e` + U+0301 | processing marks separately; macOS stores file names close to this |
+| `"nfkc"` | compatibility composition: also `ﬁ` to `fi`, full-width `Ａ` to `A`, `²` to `2` | matching what a user typed against stored text (loses formatting distinctions) |
+| `"nfkd"` | compatibility decomposition | the same, decomposed |
+
+```jennifer
+use io;
+use strings;
+
+def typed as string init "cafe\u0301"; # e + combining acute
+def key as string init strings.normalize("nfc", $typed);
+io.printf("%t\n", $key == "caf\u00e9"); # true
+```
+
+`strings.isNormalized(form, s)` checks without building a copy. The tables
+follow Unicode 17.0.0, the version of `graphemes` and of `regex`'s `\p{...}`.
+The canonical forms (`nfc`, `nfd`) only change how a string is encoded, never
+what it says; the compatibility forms (`nfkc`, `nfkd`) do change it, so keep
+the original beside a compatibility key. `fold` (below) is a third, lossy
+operation for sorting and search, not a normalization.
 
 ## Accent-folding for sorting and search
 

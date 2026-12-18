@@ -505,6 +505,7 @@ authoritative.
 | [`strings`](strings.md)`.endsWith(s, suffix)`         | True if `s` ends with `suffix`.                                                                                                     |
 | [`strings`](strings.md)`.fold(s)`                     | Remove common Latin diacritics for a sort / search key (`Österreich` -> `Osterreich`); case preserved. Not full Unicode collation. |
 | [`strings`](strings.md)`.graphemes(s)`                | Split `s` into extended grapheme clusters (UAX #29): the characters a reader sees. |
+| [`strings`](strings.md)`.normalize(form, s)` / `.isNormalized(form, s)` | Unicode normalization (`"nfc"`, `"nfd"`, `"nfkc"`, `"nfkd"`); `nfc` makes `é` and `e` + U+0301 one string. |
 | [`strings`](strings.md)`.indexOf(s, sub [, from])`    | Rune index of first `sub` in `s` at/after `from` (default `0`), or `-1`.                                                            |
 | [`strings`](strings.md)`.lastIndexOf(s, sub)`         | Rune index of the last `sub` in `s`, or `-1` if absent.                                                                             |
 | [`strings`](strings.md)`.join(parts[, sep])`          | Concatenate `list of string` `parts` with `sep` (default `""`) between them. Inverse of `strings.split`.                         |

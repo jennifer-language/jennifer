@@ -15,6 +15,9 @@ Milestone M32.
 
 ### Added
 
+- `strings.normalize(form, s)` and `strings.isNormalized(form, s)`: Unicode
+  normalization forms NFC, NFD, NFKC and NFKD (Unicode 17.0.0), in both
+  binaries (M32.21).
 - `os.listEnv(prefix?)` returns the names of the set environment variables,
   sorted, optionally only those starting with a prefix (M32.27).
 - Lint L124 (info) names each security opt-out a program sets to a literal

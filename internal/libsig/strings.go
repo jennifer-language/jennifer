@@ -27,6 +27,8 @@ replicate(string, int) string -- Returns the string repeated a non-negative numb
 owned split(string, string) list of string -- Splits the string at every occurrence of the non-empty separator, keeping empty segments.
 owned chars(string) list of string -- Returns one single-rune string per Unicode code point of the string.
 owned graphemes(string) list of string -- Returns the extended grapheme clusters (UAX #29) of the string, the user-perceived characters.
+owned normalize(string, string) string -- Returns the string in the Unicode normalization form ("nfc", "nfd", "nfkc" or "nfkd"); a result over the string cap throws "limit".
+isNormalized(string, string) bool -- Reports whether the string is already in the Unicode normalization form, without building a copy.
 join(list of string, string?) string -- Concatenates the list of strings with the optional separator (default empty) between entries.
 `)
 }
