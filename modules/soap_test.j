@@ -538,6 +538,41 @@ func testSendRespectsMaxBytes() {
     finish($f);
 }
 
+# M32.20: maxBytes 0 set on the Client itself (as a literal leaves it) is
+# soap's 16 MiB default, as withMaxBytes(0) is, not http's 64 MiB.
+func testZeroMaxBytesIsSoapDefault() {
+    def big as string init envelope(
+        "1.1",
+        [],
+        [
+            xml.setText(
+                xml.elementNS("urn:x", "m:R"),
+                strings.replicate("x", DEFAULT_MAX_BYTES + 1024))
+        ]);
+    def f as Fake init fake([canned(200, $big)]);
+    def c as Client init connect($f.url);
+    $c.maxBytes = 0;
+    try {
+        send($c, "", addOp());
+        missed();
+    } catch (e) {
+        testing.assertEqual($e.kind, "limit");
+    }
+    finish($f);
+}
+
+func negativeFieldCap() {
+    def c as Client init connect("https://h/svc");
+    $c.maxBytes = -1;
+    send($c, "", addOp());
+}
+
+# A negative cap set on the field is refused with soap's kind before any
+# request, as withMaxBytes(-1) is.
+func testNegativeMaxBytesField() {
+    testing.assertThrows("negativeFieldCap", "soap");
+}
+
 /**
  * Accept one request and answer it as told: "silent" waits without a word
  * until `release` says the client gave up, "short" promises more body than

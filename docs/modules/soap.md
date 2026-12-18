@@ -31,7 +31,10 @@ Runnable: [`examples/modules/soap_demo.j`](https://github.com/jennifer-language/
 The `Client` is a value; the `with*` functions return a changed copy. Its
 fields are `endpoint`, `version`, `headers`, `soapHeaders`, `tlsOptions`,
 `timeoutMs`, `maxBytes`, `digest` (a `DigestCredentials{user, password}`,
-set by `withDigestAuth`) and `allowInsecureHttp`.
+set by `withDigestAuth`) and `allowInsecureHttp`. A `maxBytes` of 0, in a
+literal or set on the field, is the 16 MiB default, as `withMaxBytes(c, 0)`
+is; `math.MAX_INT` is none, and a negative throws `"soap"` when the call is
+made.
 
 | Function | Returns | Does |
 |---|---|---|

@@ -190,7 +190,8 @@ export def struct DigestCredentials {
  * @field soapHeaders {list of xml.Value} header blocks sent with every call
  * @field tlsOptions {net.TLSOptions} certificate checking
  * @field timeoutMs {int} the idle timeout of each call
- * @field maxBytes {int} the response-body cap
+ * @field maxBytes {int} the response-body cap: 0 for the default, 16 MiB;
+ *   `math.MAX_INT` for none
  * @field digest {DigestCredentials} HTTP Digest credentials (`withDigestAuth`);
  *   an empty user for none
  * @field allowInsecureHttp {bool} allow credentials (Basic, bearer, Digest,
@@ -1140,14 +1141,21 @@ export func withTimeout(c as Client, ms as int) as Client {
  * @throws {Error} kind "soap" for a negative `n`
  */
 export func withMaxBytes(c as Client, n as int) as Client {
+    $c.maxBytes = responseCap($n);
+    return $c;
+}
+
+# responseCap is a Client's maxBytes as http.Options takes it: 0 is soap's
+# own default (16 MiB, not http's 64 MiB), so a literal Client and one from
+# connect or withMaxBytes(0) cap a reply alike (M32.20); a negative throws.
+func responseCap(n as int) as int {
     if ($n < 0) {
         fail("response cap must not be negative, got {$n}");
     }
-    $c.maxBytes = $n;
     if ($n == 0) {
-        $c.maxBytes = DEFAULT_MAX_BYTES;
+        return DEFAULT_MAX_BYTES;
     }
-    return $c;
+    return $n;
 }
 
 /**
@@ -1186,7 +1194,7 @@ export func send(c as Client, action as string, body as xml.Value) as Reply {
     def o as http.Options;
     $o.tlsOptions = $c.tlsOptions;
     $o.timeoutMs = $c.timeoutMs;
-    $o.maxBytes = $c.maxBytes;
+    $o.maxBytes = responseCap($c.maxBytes);
     def request as string init envelope($c.version, $c.soapHeaders, [$body]);
     def r as http.Response;
     try {
