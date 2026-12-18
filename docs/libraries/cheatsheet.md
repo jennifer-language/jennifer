@@ -429,6 +429,7 @@ authoritative.
 | [`os`](os.md)`.setEnv(name, value)`                   | Set environment variable `name` for this process (and children it spawns). Invalid name errors.                                     |
 | [`os`](os.md)`.unsetEnv(name)`                        | Remove environment variable `name` (not the same as setting it to `""`); no-op when unset.                                         |
 | [`os`](os.md)`.hasEnv(name)`                          | Whether `name` is set, even to `""` (`bool`).                                                                                       |
+| [`os`](os.md)`.listEnv(prefix?)` | The set variables' names, sorted, optionally only those starting with `prefix` (`list of string`). |
 | [`os`](os.md)`.isTerminal(stream)`                    | Is `stream` (`"stdout"`/`"stderr"`/`"stdin"`) an interactive terminal? Pipe/file -> false.                                         |
 | [`os`](os.md)`.cwd()`                                 | Absolute path of the current working directory.                                                                                     |
 | [`os`](os.md)`.homeDir()`                             | Current user's home directory (`$HOME` / `%USERPROFILE%`).                                                                          |

@@ -700,6 +700,7 @@ rewrites it.
   `intersect(a, b)` (a's entries with a key in b). `has` before reading a
   maybe-missing key. A set is a `map of K to bool`.
 - **`os`** - `getEnv setEnv unsetEnv hasEnv` (true for `""`), `getEnvBytes`,
+  `listEnv(prefix?)` (sorted names),
   `argsBytes()` (`getEnv ARGS` throw `"os"` on non-UTF-8; flags: `args` module),
   `isTerminal`, `cwd homeDir tempDir`. Blocking `run(argv[, stdin]) ->
   Result{exitCode, stdout, stderr}`; `spawn(argv,

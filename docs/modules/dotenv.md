@@ -72,6 +72,23 @@ use os;
 def cfg as map of string to string init dotenv.resolveFiles(dotenv.resolve(os.cwd(), ""));
 ```
 
+The convention more often arrives in real environment variables than in a
+`.env` file; `os.listEnv` finds them:
+
+```jennifer
+import "dotenv.j" as dotenv;
+use os;
+use strings;
+
+def files as map of string to string init {};
+for (def name in os.listEnv()) {
+    if (strings.endsWith($name, "_FILE")) {
+        $files[$name] = os.getEnv($name);
+    }
+}
+def secrets as map of string to string init dotenv.resolveFiles($files);
+```
+
 ### Options
 
 `dotenv.Options { allowInsecureFiles as bool }`, the optional last argument of

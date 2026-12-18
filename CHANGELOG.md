@@ -15,6 +15,8 @@ Milestone M32.
 
 ### Added
 
+- `os.listEnv(prefix?)` returns the names of the set environment variables,
+  sorted, optionally only those starting with a prefix (M32.27).
 - Lint L124 (info) names each security opt-out a program sets to a literal
   `true`: an `allowInsecure...` option or `skipVerify` (M32.23).
 - `dotenv.resolveFiles(env, Options?)` replaces each `NAME_FILE` variable by

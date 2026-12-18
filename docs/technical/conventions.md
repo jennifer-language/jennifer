@@ -30,7 +30,7 @@ recorded in [design-decisions.md](design-decisions.md) and named here.
 
 | Rule | Example | Checked by |
 |---|---|---|
-| Argument order: a handle first, then an algorithm / format / codec name, then the subject, then other parameters, optional ones last. | `crypto.encrypt(algo, plaintext, key, nonce, aad)`, `fs.readBytes($f, n)` | survey |
+| Argument order: a handle first, then an algorithm / format / codec name, then the subject, then other parameters, optional ones last. A built-in library function (not a module) may end in one optional data argument with a neutral value ([design decision](design-decisions.md#a-builtin-may-end-in-one-optional-data-argument-m3227)). | `crypto.encrypt(algo, plaintext, key, nonce, aad)`, `fs.readBytes($f, n)` | survey |
 | An algorithm, format or codec is a string argument, not a separate function per choice; an unknown name is an error listing the known ones, a weak one (offered for interop only, never as a default) tagged `(weak)` ([design decision](design-decisions.md#weak-algorithms-by-name-never-by-default)). | `hash.compute("sha256", b)` | survey |
 | Builders are value-semantic: they return the updated value, which the caller threads. | `$f = feed.add($f, $e);` | the language |
 | A result that holds no operating-system resource is an immutable value the garbage collector frees, not a handle into a registry with a `free`. | `json.Value`, `ml.Model` | review |

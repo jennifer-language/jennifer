@@ -1024,7 +1024,7 @@ optional options struct, and an `xWith` name only as a deprecated alias
 
 #### M32.27 - `os.listEnv`: the names of the environment variables
 
-**Planned.** User feedback: "Jennifer has no way to list environment
+**Done.** User feedback: "Jennifer has no way to list environment
 variables". `os` reads, sets, unsets and tests one named variable
 (`getEnv`, `getEnvBytes`, `setEnv`, `unsetEnv`, `hasEnv`); nothing tells a
 program which are set. A configuration read by prefix (every `APP_*`), a
@@ -1035,6 +1035,10 @@ often than in `.env` files) all need the names.
 - **`os.listEnv(prefix? as string) -> list of string`:** the names of the
   set variables, sorted, only those starting with `prefix` when it is given
   (as `kv.keys(store, prefix?)`). A variable set to `""` is listed.
+- **The optional prefix** is a builtin's optional data argument, which the
+  user-function rule (the options struct only, M32.13) does not allow a
+  `.j` function; the exception for builtins, not modules, is now recorded
+  in design-decisions.md.
 - **Names, not a map:** values stay with `getEnv` / `getEnvBytes`, so a
   value that is not UTF-8 throws only for the variable that is read, as
   today; a name-to-value map would throw for every caller over one stray
@@ -1042,7 +1046,9 @@ often than in `.env` files) all need the names.
   value.
 - **Windows:** names are case-insensitive there; the list gives them as the
   OS stores them, and a prefix matches case-insensitively, so `listEnv("app_")`
-  finds `APP_PORT` as `getEnv("app_port")` would read it.
+  finds `APP_PORT` as `getEnv("app_port")` would read it. The hidden
+  per-drive entries (`=C:=C:\\dir`) are left out: no program reads or sets
+  them by name.
 - **`jennifer-tiny`:** the same as the default binary (`os.Environ`, no
   dependency).
 - **Not here:** a snapshot or diff of the environment, a name-to-value map

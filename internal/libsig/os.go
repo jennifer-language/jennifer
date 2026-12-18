@@ -12,6 +12,7 @@ owned argsBytes() list of bytes -- Returns the command-line arguments of os.ARGS
 setEnv(string, string) null -- Sets the environment variable for this process and the children it later spawns.
 unsetEnv(string) null -- Removes the environment variable from this process and later children; a no-op when it is not set.
 hasEnv(string) bool -- Reports whether the environment variable is set, even to "".
+listEnv(string?) list of string -- Returns the names of the set environment variables, sorted, only those starting with the prefix when one is given.
 owned run(list of string, string|bytes?) os.Result -- Runs the command to completion with the optional stdin, blocking, and returns its UTF-8 output and exit code.
 owned runBytes(list of string, string|bytes?) os.BytesResult -- Runs the command like os.run, returning stdout and stderr as unchecked bytes.
 spawn(list of string, os.SpawnOptions?) os.Process -- Starts the command without blocking; the options route the streams (captured by default) and set directory, environment and group.

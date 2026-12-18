@@ -63,6 +63,7 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "setEnv", setEnvFn)
 	in.RegisterNamespaced(LibraryName, "unsetEnv", unsetEnvFn)
 	in.RegisterNamespaced(LibraryName, "hasEnv", hasEnvFn)
+	in.RegisterNamespaced(LibraryName, "listEnv", listEnvFn)
 	in.RegisterNamespacedOwned(LibraryName, "run", runFn)
 	in.RegisterNamespacedOwned(LibraryName, "runBytes", runBytesFn)
 	in.RegisterNamespaced(LibraryName, "spawn", spawnFn)

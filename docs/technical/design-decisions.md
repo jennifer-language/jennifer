@@ -744,6 +744,23 @@ without fields, its declared defaults else zero values, the same value as
 | Not named parameters | One more call syntax ([rejected](rejected.md#named-parameters-fa-maxdepth-10)); a struct literal already names each setting at the call site, and a struct can be kept and passed on. |
 | Replaces `xWith` | One name per operation: `x(a)` and `x(a, T{})` are one function, and the old `xWith` names are deprecated aliases. |
 
+## A builtin may end in one optional data argument (M32.27)
+
+A built-in library function (Go, `internal/libsig`) may end in one optional
+argument that is data, not tuning: a prefix, a path, an offset, a fill
+byte. Left out, it takes a neutral value under which the call means what it
+says without it: `kv.keys(store)` and `os.listEnv()` list everything (an
+empty prefix), `asn1.get(v)` is the node itself (an empty path), `binary.indexOf(b,
+sub)` searches all of `b`. A bundled or deck module is `.j` and follows the
+user-function rule: its only optional parameter is the options struct.
+
+| Why | |
+| --- | --- |
+| Data, not tuning | Tuning (a cap, a mode, a timeout) still goes in the options struct (conventions.md); what the call works on stays an argument, as the subject does. |
+| A neutral value, not a sentinel | An empty prefix or path, or the end of the input, is the value the call already means; nothing reads "not given" as a special case. A setting with no such value belongs in the options struct. |
+| Builtins only | User functions get the struct slot alone ([above](#the-optional-last-parameter-is-one-struct-m3213)): a general optional `int` or `string` would need a sentinel. The gap between the two is recorded here rather than closed: closing it from the builtin side would turn about 80 signatures into options structs for no caller's benefit. |
+| Where it already was | About 80 builtin signatures used it before it was written down (`asn1`, `cbor`, `binary`, `kv`, ...); `binary.indexOf` ends in two, from before this record, and a new one takes one. |
+
 ## What an explicit zero means (M32.12)
 
 A field's zero (`0`, `""`, `false`, empty) means one of three things, and
