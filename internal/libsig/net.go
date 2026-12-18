@@ -8,9 +8,10 @@ func init() {
 	add("net", `
 connect(string, net.ConnectOptions?) net.Conn -- Opens a TCP connection to the "host:port" (or "unix:path") address within the options' timeout (30 s by default, kind "timeout"), with TLS when they ask for it.
 connectWith(string, net.ConnectOptions) net.Conn -- Deprecated alias of net.connect with the options (removed in 0.32.0).
-connectTLS(string, net.TLSOptions?) net.Conn -- Opens a TCP connection to the address and completes a TLS handshake, both within 30 s.
-startTLS(net.Conn, net.TLSOptions?) net.Conn -- Upgrades the open plaintext connection to TLS in place (STARTTLS), giving up after 30 s.
-startTLSWith(net.Conn, net.ConnectOptions) net.Conn -- Upgrades the open connection to TLS in place with the options' timeoutMs and tlsOptions.
+connectTLS(string, net.TLSOptions?) net.Conn -- Deprecated: net.connect with tls: true in its options (removed in 0.32.0).
+startTLS(net.Conn, net.ConnectOptions?) net.Conn -- Upgrades the open plaintext connection to TLS in place (STARTTLS) within the options' timeoutMs (30 s by default), with their tlsOptions.
+startTLS(net.Conn, net.TLSOptions) net.Conn -- Deprecated shape: the TLS options go into net.ConnectOptions (removed in 0.32.0).
+startTLSWith(net.Conn, net.ConnectOptions) net.Conn -- Deprecated alias of net.startTLS with the options (removed in 0.32.0).
 listen(string) net.Listener -- Binds and listens on the address; ":0" picks an ephemeral port and "unix:path" a unix socket.
 accept(net.Listener) net.Conn -- Blocks until the listener accepts a connection and returns it.
 owned readBytes(net.Conn, int) bytes -- Blocks for at least one byte and returns what is available, up to the count; empty once the peer has closed.

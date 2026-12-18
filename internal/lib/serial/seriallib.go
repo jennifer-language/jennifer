@@ -35,9 +35,9 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "Port", []types.Field{
 		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
-	// Full line configuration for openWith; open() is the 8N1 shorthand. The
-	// defaults are 9600 8N1, no flow control, exclusive; an explicit 0 or ""
-	// is an invalid setting.
+	// The line configuration of open's optional options. The defaults are
+	// 9600 8N1, no flow control, exclusive; an explicit 0 or "" is an invalid
+	// setting.
 	in.RegisterNamespacedStruct(LibraryName, "Options", []types.Field{
 		{Name: "baud", Type: types.PrimitiveType(types.TypeInt), Default: "9600"},
 		{Name: "dataBits", Type: types.PrimitiveType(types.TypeInt), Default: "8"},

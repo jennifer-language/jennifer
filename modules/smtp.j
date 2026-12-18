@@ -689,7 +689,7 @@ export func open(opts as Options) as Session {
         expect(command($conn, "STARTTLS"), 220, 220, "STARTTLS");
         # The handle id survives net.startTLS (the upgrade swaps the registry
         # entry in place), so the Session keeps referring to the same conn.
-        $conn = net.startTLSWith($conn, net.ConnectOptions{timeoutMs: CONNECT_TIMEOUT_MS});
+        $conn = net.startTLS($conn, net.ConnectOptions{timeoutMs: CONNECT_TIMEOUT_MS});
         $caps = greet($conn, $opts);
     }
     authenticate($conn, $opts, $caps.text);

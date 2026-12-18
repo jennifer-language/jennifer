@@ -792,7 +792,9 @@ export func connect(
     tls? as net.TLSOptions) as Conn {
     if ($security == transport.Security.Tls) {
         return Conn{
-            handle: net.connectTLS(ensurePort($address, DEFAULT_TLS_PORT), $tls),
+            handle: net.connect(
+                ensurePort($address, DEFAULT_TLS_PORT),
+                net.ConnectOptions{tls: true, tlsOptions: $tls}),
             timeoutMs: DEFAULT_TIMEOUT,
             security: transport.Security.Tls,
             allowInsecureAuth: false
@@ -870,7 +872,7 @@ export func startTls(conn as Conn, tls? as net.TLSOptions) as Conn {
             diagnostic: ""
         };
     }
-    net.startTLS($conn.handle, $tls);
+    net.startTLS($conn.handle, net.ConnectOptions{tlsOptions: $tls});
     $conn.security = transport.Security.Starttls;
     return $conn;
 }

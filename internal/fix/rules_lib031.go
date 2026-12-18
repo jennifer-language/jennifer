@@ -34,12 +34,55 @@ var libWithRules = []*Rule{
 	libWith("net", "readAllWith", "readAll"),
 	libWith("net", "lookupWith", "lookup"),
 	libWith("net", "reverseLookupWith", "reverseLookup"),
+	libWith("net", "startTLSWith", "startTLS"),
 	libWith("os", "spawnWith", "spawn"),
 	libWith("protobuf", "decodeWith", "decode"),
 	libWith("spi", "openWith", "open"),
+	libWith("serial", "openWith", "open"),
 	libWith("sql", "openWith", "open"),
 	libWith("toml", "decodeWith", "decode"),
 	libWith("xml", "decodeWith", "decode"),
 	libWith("xml", "readerWith", "reader"),
 	libWith("yaml", "decodeWith", "decode"),
+}
+
+// libShapeRules031 are the call shapes and names M32.26 deprecates in serial
+// and net, removed in 0.32.0: a positional setting or a second options struct
+// moves into the one options struct, and connectTLS into connect.
+var libShapeRules031 = []*Rule{
+	{Lib: "serial", Name: "open", Arity: 2, Shape: true, Opts: "Options", Since: v031, Removed: v032, Kind: KindOptions,
+		To:   "{p}.open(..., {p}.Options{baud: ...})",
+		Old:  "`{p}.open(path, baud)`",
+		Use:  "`{p}.open(path, {p}.Options{baud: ...})`",
+		plan: planOptions("open", "Options", "baud")},
+	{Lib: "net", Name: "startTLS", Arity: 2, Shape: true, Opts: "ConnectOptions", OldStruct: "TLSOptions",
+		Since: v031, Removed: v032, Kind: KindOptions,
+		To:   "{p}.startTLS(..., {p}.ConnectOptions{tlsOptions: ...})",
+		Old:  "`{p}.startTLS(conn, {p}.TLSOptions{...})`",
+		Use:  "`{p}.startTLS(conn, {p}.ConnectOptions{tlsOptions: ...})`",
+		plan: planOptions("startTLS", "ConnectOptions", "tlsOptions")},
+	{Lib: "net", Name: "connectTLS", Since: v031, Removed: v032, Kind: KindSnippet,
+		To:   "{p}.connect(address, {p}.ConnectOptions{tls: true[, tlsOptions: ...]})",
+		plan: planConnectTLS},
+}
+
+// planConnectTLS rewrites connectTLS(a[, t]) to connect(a,
+// ConnectOptions{tls: true[, tlsOptions: t]}).
+func planConnectTLS(c *planCtx) ([]Edit, error) {
+	args := c.site.Call.Args
+	switch len(args) {
+	case 1:
+		e, err := c.calleeEdit("connect")
+		if err != nil {
+			return nil, err
+		}
+		_, b, err := c.src.span(args[0])
+		if err != nil {
+			return nil, err
+		}
+		return []Edit{e, {b, b, ", " + c.p + ".ConnectOptions{tls: true}"}}, nil
+	case 2:
+		return c.wrapLast("connect", c.p+".ConnectOptions{tls: true, tlsOptions: ", "}")
+	}
+	return nil, unplaceable("connectTLS takes 1 or 2 arguments")
 }

@@ -488,7 +488,7 @@ export func connect(opts as Options) as Session {
     expectOK($greeting, "greeting");
     if ($opts.security == transport.Security.Starttls) {
         expectOK(command($conn, "STLS"), "STLS");
-        $conn = net.startTLSWith($conn, net.ConnectOptions{timeoutMs: TIMEOUT_MS});
+        $conn = net.startTLS($conn, net.ConnectOptions{timeoutMs: TIMEOUT_MS});
     }
     authenticate($conn, $opts, $greeting);
     return Session{conn: $conn};

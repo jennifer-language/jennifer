@@ -1,4 +1,4 @@
 client received: hello, net
 server received: hello, net
-connectTLS rejects a missing port
-connectTLS rejects an invalid caCert PEM
+connect with tls rejects a missing port
+connect with tls rejects an invalid caCert PEM

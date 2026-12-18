@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
+# pragma-jennifer-version: >=0.31.0
 
 # The device-I/O libraries: serial / spi / i2c / gpio, all over the Linux
 # /dev + ioctl interface. Each block is guarded so this demo runs on any machine
@@ -18,7 +19,7 @@ use io;
 
 # serial: open a port at 115200 8N1, write a command, read a reply.
 try {
-    def port as serial.Port init serial.open("/dev/ttyUSB0", 115200);
+    def port as serial.Port init serial.open("/dev/ttyUSB0", serial.Options{baud: 115200});
     defer serial.close($port); # closed however this block exits
     serial.write($port, encoding.encode("utf-8", "AT\r\n"));
     def reply as bytes init serial.read($port, 64);

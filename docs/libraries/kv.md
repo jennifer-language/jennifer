@@ -37,6 +37,7 @@ io.printf("%s\n", kv.get($store, "greeting"));
 | `kv.incr(store, key, delta)` | `int` | add `delta` (signed: **negative decrements**, no separate `decr`) to the numeric value and return the new value; an absent or expired key starts at 0 and is created without expiry |
 | `kv.setValue(store, key, value, ttl)` | | store an **opaque library value** (`json.Value`, `toml.Value`, `yaml.Value`, `xml.Value`, ...), shared, not copied; in-memory stores only (see [Values](#values-shared-parsed-data)) |
 | `kv.getValue(store, key)` | the stored value | the value `setValue` stored, shared with every other reader; an error when absent / expired (check `kv.has` first) |
+| `kv.update(store, keys, fn)` | `map of string to string` | read and write the named `keys` in one step under the store's lock: `fn` gets the present ones and returns a `kv.Update`; the named keys' values after the update (see **Several keys in one step**) |
 | `kv.close(store)` | | drop the handle; the store goes when its last handle is closed. A second `close` does nothing |
 
 ## Semantics
@@ -88,6 +89,42 @@ io.printf("%s\n", kv.get($store, "greeting"));
   `add` is **not** a cross-process lock. For state shared across processes
   (multiple workers, a web fleet), use `memcache` / `redis`; the
   [`kvstore`](../modules/kvstore.md) selector switches backends behind one API.
+
+### Several keys in one step
+
+`kv.update` holds the store's lock while it reads the named keys, calls `fn`,
+and applies the `kv.Update` `fn` returns, so another task's call waits and
+never sees half of it. On a `kv.openFile` store the whole update is one
+flush: the file holds all of it or none of it.
+
+```jennifer
+use kv;
+use maps;
+
+def store as kv.Store init kv.openFile("decks.kv");
+def name as string init "fsm";
+kv.update($store, ["index", "deck:" + $name], func(cur as map of string to string) as kv.Update {
+    def index as string init "";
+    if (maps.has($cur, "index")) {
+        $index = $cur["index"] + ",";
+    }
+    return kv.Update{set: {"index": $index + $name, "deck:" + $name: "published"}};
+});
+```
+
+`kv.Update { set as map of string to string, delete as list of string, ttl as int }`
+
+| Rule | Detail |
+|---|---|
+| What `fn` gets | the named keys that are present and unexpired; an absent key is not in the map, so `maps.has` tells it from a stored `""` |
+| What `fn` returns | keys to `set` and to `delete`, each one of the named keys and none in both; the rest stay as they are. `ttl` (seconds, `0` = never) applies to every key set, as in `kv.set` |
+| Result | the named keys' values after the update, absent ones left out: a value `fn` computed (an allocated id) reaches the caller this way, since a func literal's captures are copies |
+| `fn` throws | nothing is written and its error passes on |
+| Inside `fn` | a call on the same store (a captured handle), `kv.close` of it, or another `kv.update` on any store throws `"runtime"` instead of deadlocking. Another task's call waits until the update ends, so `fn` should not wait for a task that uses the store |
+| Not a lock API | there is no `kv.lock`: a lock a caller holds can be forgotten, leaked by a throw, or outlive a crashed holder. `fn` holds the lock only while it runs, and blocks every other call on the store meanwhile |
+
+Across processes the lost-update rule below applies: an update flushed from
+an older read is refused as a whole.
 
 ### Lost updates
 
@@ -162,6 +199,7 @@ separate keys) rather than telling them apart by the message:
 | `kv.get` | the key holds a `setValue` value (an absent key is no error: `""`) |
 | `kv.getValue` | the key is absent or expired, or holds a string |
 | `kv.setValue` | the value is no opaque library value (a string, list, map or struct), or the store is a `kv.openFile` store |
+| `kv.update` | `keys` is empty or names a key twice, `fn` sets or deletes a key it did not name or one both ways, its `ttl` is negative, a named key holds a `setValue` value, or the call comes from inside an update's `fn` (`kv.set: called from inside kv.update on the store it holds; ...`) |
 | any mutation of a `kv.openFile` store | the flush fails (`kv.set: open /dir/x.kv.tmp...: no such file or directory`); the store is left unchanged |
 
 ```jennifer

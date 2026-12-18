@@ -128,6 +128,8 @@ func TestDefaultDeadlineApplies(t *testing.T) {
 		fmt.Sprintf(`def c as net.Conn init net.connectTLS(%q);`, addr),
 		fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.startTLS($c);`, strings.Replace(addr, "127.0.0.1", "localhost", 1)),
 		fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.startTLSWith($c, net.ConnectOptions{});`, strings.Replace(addr, "127.0.0.1", "localhost", 1)),
+		fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.startTLS($c, net.ConnectOptions{});`, strings.Replace(addr, "127.0.0.1", "localhost", 1)),
+		fmt.Sprintf(`def o as net.TLSOptions; def c as net.Conn init net.connect(%q); net.startTLS($c, $o);`, strings.Replace(addr, "127.0.0.1", "localhost", 1)),
 	} {
 		start := time.Now()
 		if got := kindOf(t, body); got != "timeout" {
@@ -258,8 +260,8 @@ func TestRemovedTimeoutShapesRefused(t *testing.T) {
 		{fmt.Sprintf(`def c as net.Conn init net.connect(%q, 200);`, addr), "net.connect: options must be a net.ConnectOptions, got int"},
 		{fmt.Sprintf(`def c as net.Conn init net.connectTLS(%q, 200);`, addr), "net.connect(address, net.ConnectOptions{timeoutMs: ..., tls: true"},
 		{fmt.Sprintf(`def o as net.TLSOptions; def c as net.Conn init net.connectTLS(%q, $o, 200);`, addr), "net.connect(address"},
-		{fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.startTLS($c, 200);`, addr), "net.startTLSWith(conn, net.ConnectOptions{timeoutMs: ..."},
-		{fmt.Sprintf(`def o as net.TLSOptions; def c as net.Conn init net.connect(%q); net.startTLS($c, $o, 200);`, addr), "net.startTLSWith(conn"},
+		{fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.startTLS($c, 200);`, addr), "net.startTLS(conn, net.ConnectOptions{timeoutMs: ..."},
+		{fmt.Sprintf(`def o as net.TLSOptions; def c as net.Conn init net.connect(%q); net.startTLS($c, $o, 200);`, addr), "net.startTLS(conn, net.ConnectOptions"},
 		{fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.readN($c, 4, 200);`, addr), "net.setIdleTimeout(conn, ms)"},
 		{fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.readAll($c, 100, 200);`, addr), "net.setIdleTimeout(conn, ms)"},
 		{fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.readAll($c, 100);`, addr), "net.readAll: options must be a net.ReadOptions, got int"},
@@ -421,4 +423,16 @@ func TestOptionalOptions(t *testing.T) {
 			t.Errorf("%s: err = %v, want %q", tc.body, err, tc.want)
 		}
 	}
+}
+
+// TestStartTLSOptionsTimeout (M32.26): startTLS with a net.ConnectOptions
+// gives up after its timeoutMs, not the 30 s default.
+func TestStartTLSOptionsTimeout(t *testing.T) {
+	addr := strings.Replace(stalledListener(t), "127.0.0.1", "localhost", 1)
+	start := time.Now()
+	body := fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.startTLS($c, net.ConnectOptions{timeoutMs: 150});`, addr)
+	if got := kindOf(t, body); got != "timeout" {
+		t.Fatalf("kind = %q, want timeout", got)
+	}
+	within(t, start, 5*time.Second)
 }

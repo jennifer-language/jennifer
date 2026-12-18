@@ -6,8 +6,9 @@ package libsig
 func init() {
 	addDataKind("serial", "serial")
 	add("serial", `
-open(string, int) serial.Port -- Opens the serial device exclusively in raw 8N1 at the standard baud rate, without flow control.
-openWith(string, serial.Options) serial.Port -- Opens the serial device with the full configuration of the options.
+open(string, serial.Options?) serial.Port -- Opens the serial device with the line configuration of the options (9600 8N1, no flow control, exclusive by default).
+open(string, int) serial.Port -- Deprecated shape: the baud rate goes into serial.Options (removed in 0.32.0).
+openWith(string, serial.Options) serial.Port -- Deprecated alias of serial.open with the options (removed in 0.32.0).
 read(serial.Port, int) bytes -- Blocks until at least one byte arrives, then returns up to the count; throws kind "timeout" past a read deadline.
 write(serial.Port, bytes) null -- Writes all of the bytes to the port; throws kind "timeout" past a write deadline.
 flush(serial.Port) null -- Discards the port's buffered input and output.

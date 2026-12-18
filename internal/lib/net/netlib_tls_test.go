@@ -355,30 +355,38 @@ func TestConnectWithTLSOptions(t *testing.T) {
 	}
 }
 
-// startTLSWith upgrades in place with the options' tlsOptions; the tls flag
-// is ignored.
+// startTLS with a net.ConnectOptions (M32.26) and its deprecated alias
+// startTLSWith upgrade in place with the options' tlsOptions (the server's CA
+// is only in them); the tls flag is ignored.
 func TestStartTLSWithUpgrades(t *testing.T) {
-	ResetForTest()
-	cert, _, caPEM := genCert(t)
-	port := startTLSEchoServer(t, cert)
-	testRootCAs = nil
+	for _, c := range []struct {
+		name string
+		fn   func(runtime.BuiltinCtx, []Value) (Value, error)
+	}{{"startTLS", startTLSFn}, {"startTLSWith", startTLSWithFn}} {
+		t.Run(c.name, func(t *testing.T) {
+			ResetForTest()
+			cert, _, caPEM := genCert(t)
+			port := startTLSEchoServer(t, cert)
+			testRootCAs = nil
 
-	conn, err := connectWithFn(ctx(), []Value{runtime.StringVal("localhost:" + strconv.Itoa(port)), connectOpts(0, false, tlsOpts(false, nil))})
-	if err != nil {
-		t.Fatalf("connectWith: %v", err)
+			conn, err := connectWithFn(ctx(), []Value{runtime.StringVal("localhost:" + strconv.Itoa(port)), connectOpts(0, false, tlsOpts(false, nil))})
+			if err != nil {
+				t.Fatalf("connectWith: %v", err)
+			}
+			if _, err := writeBytesFn(ctx(), []Value{conn, runtime.BytesVal([]byte("STARTTLS\n"))}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := readBytesFn(ctx(), []Value{conn, runtime.IntVal(8)}); err != nil {
+				t.Fatal(err)
+			}
+			up, err := c.fn(ctx(), []Value{conn, connectOpts(5000, false, tlsOpts(false, caPEM))})
+			if err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			echoes(t, up, "secret")
+			closeFn(ctx(), []Value{up})
+		})
 	}
-	if _, err := writeBytesFn(ctx(), []Value{conn, runtime.BytesVal([]byte("STARTTLS\n"))}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := readBytesFn(ctx(), []Value{conn, runtime.IntVal(8)}); err != nil {
-		t.Fatal(err)
-	}
-	up, err := startTLSWithFn(ctx(), []Value{conn, connectOpts(5000, false, tlsOpts(false, caPEM))})
-	if err != nil {
-		t.Fatalf("startTLSWith: %v", err)
-	}
-	echoes(t, up, "secret")
-	closeFn(ctx(), []Value{up})
 }
 
 // startTLS restores the read and write deadlines the caller armed once its

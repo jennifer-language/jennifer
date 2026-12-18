@@ -692,7 +692,7 @@ func testSearchBytesAreCapped() {
 # --- TLS options reach net (connect / startTls) ---
 # net has no TLS listener for a .j test, so these prove the options are passed
 # on: a caCert that is not a PEM certificate makes net refuse the handshake setup,
-# which only happens when the options reach net.connectTLS / net.startTLS.
+# which only happens when the options reach net.connect / net.startTLS.
 
 def const NOT_A_PEM as string init "not a certificate";
 

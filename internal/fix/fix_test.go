@@ -163,7 +163,14 @@ func TestLibWithRules(t *testing.T) {
 		}
 		old := libsig.Lookup(r.Lib, r.Name)
 		to := strings.TrimPrefix(r.To, "{p}.")
-		cur := libsig.Lookup(r.Lib, to)
+		// The current form: x may also list a deprecated shape of its own
+		// (M32.26) while it is accepted, which has no optional last parameter.
+		var cur []libsig.Sig
+		for _, s := range libsig.Lookup(r.Lib, to) {
+			if n := len(s.Params); n > 0 && s.Params[n-1].Optional {
+				cur = append(cur, s)
+			}
+		}
 		if len(old) != 1 || len(cur) != 1 {
 			t.Errorf("%s: %d signature(s), %s: %d, want one each", r.ID(), len(old), to, len(cur))
 			continue

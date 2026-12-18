@@ -37,6 +37,18 @@ func libCallRule(t *typer, lib string, qc *parser.QualifiedCallExpr, resolve fun
 	if r == nil || !r.Shape || r.Opts == "" {
 		return r
 	}
+	if r.OldStruct != "" {
+		// Both shapes end in a struct: the deprecated one only when the last
+		// argument certainly is the old struct.
+		if resolve == nil {
+			resolve = func(string) *binding { return nil }
+		}
+		ty, ok := t.typeOf(qc.Args[len(qc.Args)-1], resolve)
+		if !ok || ty.Kind != types.TypeStruct || ty.StructNS != lib || ty.StructName != r.OldStruct {
+			return nil
+		}
+		return r
+	}
 	if !lastArgNotOptions(t, lib, qc, resolve) {
 		return nil
 	}

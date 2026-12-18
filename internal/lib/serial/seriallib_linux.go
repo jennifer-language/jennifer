@@ -330,27 +330,34 @@ func openPort(fn, path string, c lineConfig) (Value, error) {
 // maxPorts bounds the open-port registry.
 const maxPorts = 256
 
-// serial.open(path, baud) -> serial.Port, the 8N1 shorthand.
+// serial.open(path, serial.Options?) -> serial.Port (M32.26): without
+// options 9600 8N1, no flow control, exclusive. The deprecated
+// open(path, baud) shape (removed in 0.32.0) is 8N1 at that rate.
 func openFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
-	if err := devio.WantArgs("serial.open", args, 2); err != nil {
-		return runtime.Null(), err
+	if len(args) < 1 || len(args) > 2 {
+		return runtime.Null(), fmt.Errorf("serial.open expects 1 or 2 arguments (path, options?), got %d", len(args))
 	}
 	path, err := devio.StringArg("serial.open", args, 0, "path")
 	if err != nil {
 		return runtime.Null(), err
 	}
-	baud, err := devio.IntArg("serial.open", args, 1, "baud")
-	if err != nil {
-		return runtime.Null(), err
+	var c lineConfig
+	switch {
+	case len(args) == 1:
+		c, err = optionsConfig("serial.open", runtime.Null())
+	case args[1].Kind == runtime.KindInt:
+		c, err = newLineConfig("serial.open", args[1].Int(), 8, "none", 1, "none", false)
+	default:
+		c, err = optionsConfig("serial.open", args[1])
 	}
-	c, err := newLineConfig("serial.open", baud, 8, "none", 1, "none", false)
 	if err != nil {
 		return runtime.Null(), err
 	}
 	return openPort("serial.open", path, c)
 }
 
-// serial.openWith(path, serial.Options) -> serial.Port.
+// serial.openWith(path, serial.Options) -> serial.Port, the deprecated
+// alias of open with options (removed in 0.32.0).
 func openWithFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := devio.WantArgs("serial.openWith", args, 2); err != nil {
 		return runtime.Null(), err
@@ -359,37 +366,43 @@ func openWithFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return runtime.Null(), err
 	}
-	opts := args[1]
-	if opts.Kind != runtime.KindStruct || opts.StructNS() != LibraryName || opts.StructName() != "Options" {
-		return runtime.Null(), fmt.Errorf("serial.openWith: second argument must be a serial.Options, got %s", opts.Kind)
-	}
-	// The fields declare their defaults (9600 8N1, no flow control,
-	// exclusive), which a literal leaving one out gets; an explicit 0 or ""
-	// is an invalid setting. The values here stand in for a struct built
-	// without a field.
-	baud, dataBits, stopBits := int64(9600), int64(8), int64(1)
-	parity, flow, shared := "none", "none", false
-	for _, f := range opts.Fields() {
-		switch f.Name {
-		case "baud":
-			baud = f.Value.Int()
-		case "dataBits":
-			dataBits = f.Value.Int()
-		case "parity":
-			parity = f.Value.Str()
-		case "stopBits":
-			stopBits = f.Value.Int()
-		case "flowControl":
-			flow = f.Value.Str()
-		case "shared":
-			shared = f.Value.Bool()
-		}
-	}
-	c, err := newLineConfig("serial.openWith", baud, dataBits, parity, stopBits, flow, shared)
+	c, err := optionsConfig("serial.openWith", args[1])
 	if err != nil {
 		return runtime.Null(), err
 	}
 	return openPort("serial.openWith", path, c)
+}
+
+// optionsConfig is the line configuration of a serial.Options, or of none
+// (a null opts). The fields declare their defaults (9600 8N1, no flow
+// control, exclusive), which a literal leaving one out gets; an explicit 0
+// or "" is an invalid setting. The values here stand in for a struct built
+// without a field.
+func optionsConfig(fn string, opts Value) (lineConfig, error) {
+	baud, dataBits, stopBits := int64(9600), int64(8), int64(1)
+	parity, flow, shared := "none", "none", false
+	if opts.Kind != runtime.KindNull {
+		if opts.Kind != runtime.KindStruct || opts.StructNS() != LibraryName || opts.StructName() != "Options" {
+			return lineConfig{}, fmt.Errorf("%s: second argument must be a serial.Options, got %s", fn, opts.Kind)
+		}
+		for _, f := range opts.Fields() {
+			switch f.Name {
+			case "baud":
+				baud = f.Value.Int()
+			case "dataBits":
+				dataBits = f.Value.Int()
+			case "parity":
+				parity = f.Value.Str()
+			case "stopBits":
+				stopBits = f.Value.Int()
+			case "flowControl":
+				flow = f.Value.Str()
+			case "shared":
+				shared = f.Value.Bool()
+			}
+		}
+	}
+	return newLineConfig(fn, baud, dataBits, parity, stopBits, flow, shared)
 }
 
 // serial.read(port, n) -> bytes. Blocks until at least one byte arrives (VMIN=1),

@@ -44,11 +44,15 @@ type Rule struct {
 	// last argument then being the library's options struct of this name
 	// (M32.13): the shape is the deprecated one only when that argument is
 	// certainly something else, which the caller tells by its static type.
-	Opts    string
-	Since   string // deprecated, and the replacement available
-	Removed string // the deprecated form removed
-	Kind    Kind
-	To      string // the replacement, as Help shows it
+	Opts string
+	// OldStruct is set when the deprecated shape's last argument is itself a
+	// struct of the library, this one (net.startTLS's TLSOptions, M32.26): the
+	// shape matches only when that argument certainly is one.
+	OldStruct string
+	Since     string // deprecated, and the replacement available
+	Removed   string // the deprecated form removed
+	Kind      Kind
+	To        string // the replacement, as Help shows it
 	// Old and Use spell a call-shape rule's deprecated shape and its
 	// replacement for lint's message; `{p}` stands for the prefix the call is
 	// written with.
@@ -116,7 +120,7 @@ var ShadowingParam = &Rule{Name: "parameter", Removed: v032, Kind: KindRename,
 	To: "the parameter renamed to `<name>Arg`", plan: planRenameParam}
 
 // Rules is every rewrite fix knows, in the order the docs list them.
-var Rules = concatRules(rules030, libWithRules, moduleWithRules, moduleDropRules)
+var Rules = concatRules(rules030, libWithRules, libShapeRules031, moduleWithRules, moduleDropRules)
 
 func concatRules(sets ...[]*Rule) []*Rule {
 	var out []*Rule

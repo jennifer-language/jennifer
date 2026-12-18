@@ -945,7 +945,7 @@ export func connect(opts as Options) as Session {
         if (len(channel.recv($session.rx)) > 0) {
             throw imapError("imap: data after the STARTTLS reply (possible injection)");
         }
-        $conn = net.startTLSWith($conn, net.ConnectOptions{timeoutMs: TIMEOUT_MS});
+        $conn = net.startTLS($conn, net.ConnectOptions{timeoutMs: TIMEOUT_MS});
         $session = newSession($conn);
     }
     authenticate($session, $opts);

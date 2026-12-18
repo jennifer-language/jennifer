@@ -19,6 +19,7 @@ incr(kv.Store, string, int) int -- Adds the signed delta to the numeric value of
 # value: any opaque library value (json.Value, toml.Value, ...)
 setValue(kv.Store, string, any, int) null -- Stores an opaque library value, shared rather than copied, under the key with a TTL; in-memory stores only.
 getValue(kv.Store, string) any -- Returns the shared value setValue stored under the key; an absent or expired key is an error.
+update(kv.Store, list of string, func) map of string to string -- Reads the named keys and writes the kv.Update the function returns in one step under the store's lock; returns their values after.
 close(kv.Store) null -- Drops the store handle; the store goes when its last handle is closed, and a second close does nothing.
 `)
 }

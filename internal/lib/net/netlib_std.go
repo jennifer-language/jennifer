@@ -752,7 +752,7 @@ type bufferedConn struct {
 func (b *bufferedConn) Read(p []byte) (int, error) { return b.r.Read(p) }
 
 // connectTLSFn implements `net.connectTLS(address[, net.TLSOptions]) ->
-// net.Conn`, connect with `tls: true`: dial `address` (host:port) and
+// net.Conn`, deprecated (removed in 0.32.0) for connect with `tls: true`: dial `address` (host:port) and
 // complete a TLS handshake within the default deadline, verifying the server
 // certificate against the address's host.
 func connectTLSFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
@@ -997,11 +997,17 @@ func readNFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	return runtime.BytesVal(buf), nil
 }
 
-// startTLSFn implements `net.startTLS(conn[, net.TLSOptions]) -> net.Conn`:
-// upgrade an open plaintext connection to TLS in place (for STARTTLS) within
-// the default handshake deadline.
+// startTLSFn implements `net.startTLS(conn, net.ConnectOptions?) ->
+// net.Conn` (M32.26): upgrade an open plaintext connection to TLS in place
+// (for STARTTLS) within the options' timeoutMs (30 s by default) and with
+// their tlsOptions. The tls flag is ignored: the call is the request for TLS.
+// The deprecated startTLS(conn, net.TLSOptions) shape (removed in 0.32.0)
+// keeps the default deadline.
 func startTLSFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	if err := tlsArity("net.startTLS", "net.Conn", "net.startTLSWith(conn, net.ConnectOptions{timeoutMs: ..., tlsOptions: ...})", args); err != nil {
+	if len(args) == 2 && isConnectOptions(args[1]) {
+		return startTLSWithOptions(ctx, "net.startTLS", args)
+	}
+	if err := tlsArity("net.startTLS", "net.Conn", "net.startTLS(conn, net.ConnectOptions{timeoutMs: ..., tlsOptions: ...})", args); err != nil {
 		return runtime.Null(), err
 	}
 	id, err := extractID("net.startTLS", "Conn", args[0])
@@ -1016,21 +1022,31 @@ func startTLSFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 }
 
 // startTLSWithFn implements `net.startTLSWith(conn, net.ConnectOptions) ->
-// net.Conn`: startTLS with the options' timeoutMs and tlsOptions. The tls
-// flag is ignored: the call is the request for TLS.
+// net.Conn`, the deprecated alias of startTLS with options (removed in
+// 0.32.0).
 func startTLSWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("net.startTLSWith expects 2 arguments (net.Conn, net.ConnectOptions), got %d", len(args))
 	}
-	id, err := extractID("net.startTLSWith", "Conn", args[0])
+	return startTLSWithOptions(ctx, "net.startTLSWith", args)
+}
+
+// isConnectOptions reports whether v is a net.ConnectOptions.
+func isConnectOptions(v Value) bool {
+	return v.Kind == runtime.KindStruct && v.StructNS() == LibraryName && v.StructName() == "ConnectOptions"
+}
+
+// startTLSWithOptions upgrades args[0] with the net.ConnectOptions args[1].
+func startTLSWithOptions(ctx runtime.BuiltinCtx, fn string, args []Value) (Value, error) {
+	id, err := extractID(fn, "Conn", args[0])
 	if err != nil {
 		return runtime.Null(), err
 	}
-	o, err := connectOptions("net.startTLSWith", args[1])
+	o, err := connectOptions(fn, args[1])
 	if err != nil {
 		return runtime.Null(), err
 	}
-	return upgradeTLS(ctx, "net.startTLSWith", id, o)
+	return upgradeTLS(ctx, fn, id, o)
 }
 
 // upgradeTLS runs the client handshake on connection id within o.timeout (0 =
