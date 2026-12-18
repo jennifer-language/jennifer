@@ -15,7 +15,7 @@ release is tagged and the section moves to [milestones](milestones.md).
 
 | Milestone | Release | What |
 |---|---|---|
-| [M32](#m32---0310) | 0.31.0 | allocation-free map keys, types and function values without the AST, func literals, an optional options struct (one name per operation), struct field defaults, document speed-ups, `webapi.attach` and handlers as literals, Unicode normalization, multi-key `kv.update`, secret `.env` files, single-file executables, a calibrated benchmark suite, no shadowing without exception, listing environment variables |
+| [M32](#m32---0310) | 0.31.0 | allocation-free map keys, types and function values without the AST, func literals, an optional options struct (one name per operation), struct field defaults, document speed-ups, `webapi.attach` and handlers as literals, Unicode normalization, multi-key `kv.update`, secret `.env` files, single-file executables, a calibrated benchmark suite, no shadowing without exception, listing environment variables, `orm` on MySQL as on PostgreSQL |
 | [M33](#m33---0320) | 0.32.0 | generic functions and typed variadics, a SQL `kvstore` backend, in-memory `web` requests for tests, streaming and WebSocket in `web`, a `diff` module, `orm` locks / expressions / composite keys, auto-escaping `tengine`, `sql` pool options |
 | [1.0.0](#requirements-for-100-stable) | 1.0.0 | the requirements for a stable release, the licence terms included |
 | [M34](#m34---project-governance-licensing-and-contribution-policy-was-m33) | after 1.0.0, or before the first outside contribution | governance, CLA vs. DCO, contribution policy |
@@ -39,7 +39,8 @@ inventory found are M32.20. Moved from 0.32.0: Unicode normalization
 `.env` files in `dotenv` (M32.23). The benchmark moves to `bench/` with a
 calibrated suite (M32.24), the parameter exception to no-shadowing is
 deprecated (M32.25), and `serial` and `net` keep one name per operation
-(M32.26). From user feedback: listing environment variables (M32.27). M32.2 moved to 0.29.0 as M30.48; M32.5, the HTTP serve
+(M32.26). From user feedback: listing environment variables (M32.27), and
+`orm` schemas that run on MySQL as on PostgreSQL (M32.28). M32.2 moved to 0.29.0 as M30.48; M32.5, the HTTP serve
 loop in Go, was measured and retired.
 
 #### M32.1 - allocation-free map keys
@@ -1117,6 +1118,115 @@ def resolved as map of string to string init dotenv.resolveFiles($secrets);
   workflow only builds there).
 
 **Requires:** none.
+
+#### M32.28 - `orm`: MySQL as PostgreSQL, the review's findings, the API reshaped
+
+**Done.** `orm` promises one schema for both dialects, but a schema that
+works on PostgreSQL fails on MySQL 8.4 (all checked against MySQL 8.4.13,
+MariaDB 11.8 and PostgreSQL 17 in Docker): a `String` key, unique column or
+index is `TEXT` (`Error 1170`); bare names a server reserves (`groups`,
+`rank`, `key`, `longtext`) are syntax errors (`1064`); `TEXT` / `BLOB` hold
+64 KB (`1406`); a `Bool` written `"true"` is refused (`1366`) and read back
+`1` / `0`. A review of the whole module (bugs, guards, and how `apps/lore`
+and the web-api talk work around it) found the rest below. Its database
+tests never ran in CI; they do now, against all three servers (`test-db`),
+and `TestOrmWritePath` failed on MySQL until this entry.
+
+**MySQL as PostgreSQL**
+
+| Change | Detail |
+|---|---|
+| Bounded strings | `ColumnOptions.maxLength` (below): `VARCHAR(n)` on both dialects. On MySQL a primary-key, `unique` or indexed `String` without one throws `"orm"` naming the column; a key over 3,072 bytes (`utf8mb4`: 4 per character, all its columns together) throws before any SQL. MariaDB follows the MySQL rules |
+| Unbounded values | a `String` without `maxLength` is `LONGTEXT` on MySQL, `Bytes` `LONGBLOB`; PostgreSQL keeps `TEXT` / `BYTEA`. Existing tables keep their type (the CHANGELOG gives `ALTER TABLE ... MODIFY`) |
+| Every identifier quoted | in DDL and queries, by the dialect (backticks, double quotes); `qi` no longer leaves a lowercase name bare |
+| `Bool` per dialect | `"true"` / `"false"` in a record on both, `1` / `0` on the wire for MySQL, read back `"true"` / `"false"` (PostgreSQL's `t` / `f` too), in `where` values as well |
+| Migration builders | `createIndex(s, name, columns, isUnique)` takes the Schema (dialect, kinds, the length check); `dropTable(table, dialect, opts?)`, `dropColumn(table, name, dialect)`, `renameColumn(table, from, to, dialect)` and `addForeignKey(table, name, column, refTable, refColumn, dialect, opts?)` take a dialect last, as `addColumn` and `dropIndex` do; `addColumn(table, name, kind, dialect, opts? as ColumnOptions)` renders the whole definition. Changed in place (a `.j` module has no overloads): a breaking change, lint's L109 / L110 point at every old call; `checkFolded` goes |
+| Defaults on MySQL | a `String` / `Bytes` default on an unbounded column is refused by MySQL (`1101`): bounded strings take it, an unbounded one throws `"orm"`; a `Bytes` default renders `DEFAULT ('...')` |
+
+**Bugs and guards (reproduced unless marked)**
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 | `offset` without `limit` is a syntax error on MySQL | `LIMIT 18446744073709551615 OFFSET n` there |
+| 2 | `SUM(*)` / `AVG(*)` ... accepted, refused by the server | `*` only with `COUNT`, at build and render |
+| 3 | many-to-many eager loading returns the join table's `id` as the target's | select `target.*` plus the join key under a reserved alias |
+| 4 | duplicate result column names collapse (last wins): `SELECT *` over a join, `load` with a join | `all` / `first` / `load` throw `"orm"` on a duplicate name: project with `select` / `selectAs` |
+| 5 | `insertReturning` on MySQL returns `"0"` when the record sets the key | the record's key when it has one; `"orm"` when `lastId` is 0 |
+| 6 | `upsert`'s conflict columns are not checked, and MySQL ignores them (any unique key fires) | checked against the schema; MySQL's rule documented: the columns choose what is not updated |
+| 7 | `autoIncrement` on a non-`Int` column (PostgreSQL makes it `SERIAL`), or with a default | refused |
+| 8 | the placeholders of a caller's query have no cap (MySQL `1390`; PostgreSQL's 65,535 reaches the caller as `"runtime"`) | `toSql` / `updateWhere` / `deleteWhere` throw `"limit"` over `MAX_QUERY_PARAMS` |
+| 9 | `page` with a huge page number overflows as a runtime error | checked, `"orm"` |
+| 10 | relations on schema-qualified tables (`app.authors`) throw, though the docs allow them | `schema.table.col` references accepted |
+| 11 | `find` throws `"orm"` for no row, the kind of misuse too | returns `{}`, as `first` / `findBy` do |
+| 12 | `updateWhere` assignment keys are not checked against the schema | checked, as `insert` / `update` |
+| 13 | `pluck` / `load` miss a qualified column (`authors.id` comes back as `id`) | matched without the qualifier |
+| 14 | (suspected) names longer than the servers keep: MySQL 64, PostgreSQL truncates at 63 | refused over 63 |
+| 15 | `with()` checks the relation only at `load`; `save` with an empty key updates nothing silently | checked when called; refused |
+| 16 | `select(q, [])` is a silent no-op (the web-api talk relies on it) | refused |
+| 17 | `exists` fetches whole rows | `SELECT 1 ... LIMIT 1` |
+| 18 | a `Bytes` column holding binary data makes every read throw (`asString`) | `Bytes` values are base64 in records, both ways (breaking for text kept in `Bytes`) |
+| 19 | MySQL's upsert uses `VALUES(col)`, deprecated since 8.0.20 | kept: MariaDB has no row alias, and `orm` has one MySQL dialect for both; revisited when MySQL removes it |
+
+**The API, from how callers work around it**
+
+| Change | Replaces |
+|---|---|
+| `column(s, name, kind, opts? as ColumnOptions{notNull, unique, autoIncrement, maxLength, hasDefault, default, defaultNow, references as ForeignKey{table, column, onDelete, onUpdate}})`: one call per column (M32.13); `notNull`'s zero keeps today's nullable default | the setters `notNull` / `unique` / `autoIncrement` / `withDefault` (deprecated, L301, removed in 0.32.0) and the planned `maxLength` setter |
+| foreign keys in `createTable` with `onDelete` / `onUpdate` (`"cascade"`, `"set null"`, `"restrict"`) | lore's manual cascades over four tables |
+| `upsert(..., opts? as UpsertOptions{keep, doNothing, nulls})`: columns left as they are on a conflict, or insert-if-absent (`affected` tells which) | lore's six update-then-insert-then-retry blocks, the talk's raw `ON CONFLICT DO NOTHING` |
+| `countRows(session, q) as int`, dropping order / limit / offset | `len(pluck(...))`, the talk's separate count query; the `count(q, alias)` builder is deprecated for `aggregate(q, "COUNT", "*", alias)` |
+| `WriteOptions{nulls as list of string}` last on `insert` / `update` / `save` / `insertReturning` (`upsert` and `updateWhere` carry `nulls` in their own options): those columns written NULL | lore's `""` as a second "none" |
+| `insertMany` rows may differ: a column a row lacks is written `DEFAULT` | lore's one `insert` per row |
+| `WhereOptions{allRows}` last on `deleteWhere`, `UpdateWhereOptions{nulls, allRows}` on `updateWhere`: no condition, every row, on request | lore's fake `whereNotNull(pk)` |
+| `JoinOptions{pairs as map of string to string}` last on `join` / `leftJoin` / `rightJoin`: more column pairs in `ON`; `selectAs(q, col, alias)` | lore's N+1 loop over revisions |
+| `selectLength(q, col, alias)`: a column's length in bytes (`OCTET_LENGTH` / `LENGTH`) | lore fetching every revision body to measure it |
+| relations take the target `Schema` (`belongsTo(s, name, target as Schema, foreignKey)` ...), its primary key and dialect | the hard-coded `id` target key, which no lore table has; changed in place |
+| `ColumnKind.Time`: `TIMESTAMP(6) WITH TIME ZONE` / `DATETIME(6)`, values ISO 8601 in UTC (`2026-12-17T10:00:00.000000Z`), `defaultNow` | `TIMESTAMPTZ DEFAULT now()` written by hand in the talk |
+| `createTable(s, opts? as CreateOptions{ifNotExists})`, `dropTable(..., opts? as DropOptions{ifExists})` | lore's `catch` around `dropTable` |
+
+**`sqlmigrate`**
+
+| Change | Replaces |
+|---|---|
+| each applied migration's checksum (of its `up`) recorded; a changed one is refused | both callers' frozen copies of their schemas |
+| an applied version the list does not have is refused | lore's own schema for `schema_migrations` |
+| `Migration.run as func(sql.Tx)`, run after `up` in the same transaction under the lock | lore's data step between two `migrate` calls, outside the lock |
+
+**Kept, with the reason:** `orm.transaction(tx)` wraps a transaction the
+caller began (one way to make a `Session`); `find` beside `findBy` (the
+key lookup every program needs); typed rows (rejected.md). **Not planned**
+(no caller needs them): OR grouping, a LIKE-escaping helper, soft delete, a
+default row cap on `all`, a transaction-callback helper. M33.9 keeps row
+locks, column expressions in `SET` and composite keys.
+
+- **Docs:** `docs/modules/orm.md` (a "MySQL and PostgreSQL" section, the
+  options structs, the breaking changes), `docs/modules/sqlmigrate.md`,
+  `JENNIFER.md`, CHANGELOG.
+- **Tests:** each finding's case in `orm_test.j`; against MySQL, MariaDB and
+  PostgreSQL in CI (`test-db`): a table named `groups` keyed by a bounded
+  string, created, written and queried; a 100 KB string and binary `Bytes`
+  round-trip; `Bool` and `Time` written and read alike; an unbounded string
+  key refused before any SQL; upsert keep / do-nothing; NULL writes; the
+  sqlmigrate checksum and unknown-version refusals.
+
+**Requires:** M32.4 (`Migration.run`), M32.13. Composes with M33.9.
+
+Settled while implementing: one options struct per function (M32.13), so
+`upsert` and `updateWhere` merge theirs as above; `keep` with `doNothing`,
+`allRows` with a condition, a `nulls` column the record also sets, a relation
+declared twice and a target of another dialect are refused. Foreign keys are
+table constraints (MySQL ignores an inline `REFERENCES`), unnamed in
+`createTable`. `Time` on MySQL defaults to `UTC_TIMESTAMP(6)`, since its
+`DATETIME` holds no zone. `Bytes` are bound as base64 text the server
+decodes (`decode(..., 'base64')`, `FROM_BASE64`), since one `sql` parameter
+list holds strings only. `selectLength` is `OCTET_LENGTH` on both dialects.
+`exists` keeps an aggregate projection. `jennifer fix` folds a setter only
+when its argument is a direct `orm.column(...)` call and lists every other
+site. `sql.asString` now keeps a timestamp's fractional seconds, which `Time`
+needs on PostgreSQL. CI runs the database tests on MySQL 8.4, MariaDB 11 and
+PostgreSQL 17 (`test-db`). `sqlmigrate` checksums are SHA-256 over each `up`
+statement's length and text; a tracking table from an older release takes
+the checksums of the list given on its first run, and is checked after.
 
 ---
 

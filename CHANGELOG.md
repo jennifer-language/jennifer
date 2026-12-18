@@ -15,6 +15,19 @@ Milestone M32.
 
 ### Added
 
+- `orm` (M32.28): `ColumnOptions` (`notNull`, `unique`, `autoIncrement`,
+  `maxLength` for `VARCHAR(n)`, `hasDefault` / `default`, `defaultNow`,
+  `references` a `ForeignKey` with `onDelete` / `onUpdate`) as `column`'s
+  optional last argument; `ColumnKind.Time`; `CreateOptions{ifNotExists}`,
+  `DropOptions{ifExists}`, `ForeignKeyOptions`; `upsert` options
+  (`keep`, `doNothing`), `WriteOptions{nulls}` for writing NULL,
+  `WhereOptions{allRows}` / `UpdateWhereOptions`, `JoinOptions{pairs}` for
+  more column pairs in a join, `selectAs`, `selectLength`, `countRows`.
+- `sqlmigrate` (M32.28): the SHA-256 of each applied migration's `up` is
+  recorded, and `Migration.run as func(sql.Tx)` is a data step run after
+  `up` in the same transaction under the lock.
+- CI runs the `orm` and `sqlmigrate` database tests against MySQL 8.4,
+  MariaDB 11 and PostgreSQL 17 (`test-db`); they never ran there before.
 - `strings.normalize(form, s)` and `strings.isNormalized(form, s)`: Unicode
   normalization forms NFC, NFD, NFKC and NFKD (Unicode 17.0.0), in both
   binaries (M32.21).
@@ -78,6 +91,40 @@ Milestone M32.
 
 ### Changed
 
+- `orm` runs one schema on MySQL / MariaDB as on PostgreSQL, and its review's
+  findings are fixed (M32.28). **Breaking:**
+  - SQL and DDL: every identifier is quoted (index and constraint names
+    too); on MySQL an unbounded `String` is `LONGTEXT` and `Bytes`
+    `LONGBLOB` (existing tables keep their type: `ALTER TABLE t MODIFY c
+    LONGTEXT`); a MySQL key, unique, indexed or foreign-key column must be
+    a `String` with `maxLength` (not `Bytes`), a key at most 3,072 bytes,
+    and an unbounded `String` takes no default, all refused before any SQL;
+    names over 63 characters and `autoIncrement` on a non-`Int` column or
+    with a default are refused.
+  - Values: `Bool` is `"true"` / `"false"` both ways on both dialects (MySQL
+    no longer returns `1` / `0`); `Bytes` values are base64 in records (text
+    kept in `Bytes` must be encoded).
+  - Signatures, changed in place: `createIndex(schema, name, columns,
+    isUnique)`; `dropTable(table, dialect, opts?)`, `dropColumn(table, name,
+    dialect)`, `renameColumn(table, from, to, dialect)`,
+    `addForeignKey(..., dialect, opts?)`; relations take the target
+    `Schema` (`belongsTo` / `manyToMany` no longer assume a key named `id`).
+  - Behaviour: `find` returns `{}` when no row matches; `select(q, [])`,
+    `SUM(*)` and the like, duplicate result column names, `save` without a
+    key, an unchecked `upsert` conflict column or `updateWhere` key, and an
+    unknown relation in `with` throw; over 60,000 bound values is `"limit"`;
+    many-to-many related rows hold the target's columns only (the join
+    table's `id` no longer replaces the target's); `insertReturning` on MySQL
+    returns the record's own key; `offset` without `limit` works on MySQL.
+  - Deprecated, removed in 0.32.0 (`jennifer fix` folds or lists them):
+    `notNull`, `unique`, `autoIncrement`, `withDefault`, `count`.
+- `sqlmigrate` refuses an applied migration whose `up` changed and an
+  applied version missing from the list, before anything runs (kind
+  `"sqlmigrate"`); a tracking table from an older release gets its checksum
+  column on the next run (M32.28). **Breaking** for a list that no longer
+  holds every applied migration.
+- `sql.asString` of a timestamp keeps its fractional seconds (RFC 3339 with
+  nanoseconds).
 - The benchmark moved from `examples/benchmark.j` to `bench/` (M32.24), with
   `bench/run.sh` to run it under both binaries. Its new default, suite v5
   (also `--suite all`), scales each workload to about 200 ms and reports

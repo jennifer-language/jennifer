@@ -1256,18 +1256,31 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `jwtBearer(cfg, jwtAssertion(...))`, `discover[Metadata](issuer, ..., net.TLSOptions?)`;
   `Config.tlsOptions` (`net.TLSOptions`, private CA); `isExpired`, `save`/`load`
   (0600). Presets: `@deckyard/oauthext`. Feeds `sasl`.
-- **`orm`** `[full]` - data mapper over `sql` (structs have no methods). Schema:
-  `schema(table, pk, dialect)` + `column(s, name, kind)` (`Dialect.Mysql
-  Postgres`; `ColumnKind.Int String Float Bool Bytes`), with `notNull unique
-  autoIncrement withDefault`. CRUD on a `Session` (`session(conn)`/
-  `transaction(tx)`): `insert find update delete all`; records are `map of
-  string to string`, a NULL column absent (`maps.has`), an unknown key throws. Queries: `from($schema)` -> `select count aggregate` ->
-  `where orWhere whereIn whereNull whereBetween ...` -> `join leftJoin` ->
-  `groupBy having orderBy limit offset page` -> `toSql($q) -> Rendered{sql,
-  params}`; identifiers and operators allowlisted.
-  Also DDL (`createTable` ...), relations (`belongsTo oneToMany manyToMany`,
-  eager `with` + `load`), `upsert insertMany updateWhere deleteWhere save first
-  exists findBy pluck`.
+- **`orm`** `[full]` - data mapper over `sql` (structs have no methods); one
+  schema runs on MySQL / MariaDB and PostgreSQL alike. Schema: `schema(table,
+  pk, dialect)` + `column(s, name, kind, ColumnOptions{notNull unique
+  autoIncrement maxLength hasDefault default defaultNow references}?)`
+  (`Dialect.Mysql Postgres`; `ColumnKind.Int String Float Bool Bytes Time`;
+  the setters `notNull unique autoIncrement withDefault` deprecated). A MySQL
+  key / unique / indexed `String` needs `maxLength` (`VARCHAR(n)`); unbounded
+  is `LONGTEXT`. Every identifier quoted, names <= 63. Records are `map of
+  string to string`: Bool `"true"`/`"false"`, Time ISO 8601 UTC, Bytes
+  base64; a NULL column absent (`maps.has`), an unknown key throws. CRUD on a
+  `Session` (`session(conn)`/`transaction(tx)`): `insert find update delete
+  save` (`WriteOptions{nulls}?`; `find` -> `{}` when no row), `upsert(...,
+  conflictCols, UpsertOptions{keep doNothing nulls}?)`, `insertMany` (rows may
+  differ: DEFAULT), `insertReturning`, `updateWhere(...,
+  UpdateWhereOptions{nulls allRows}?)`, `deleteWhere(..., WhereOptions{allRows}?)`.
+  Queries: `from($schema)` -> `select selectAs selectLength aggregate` ->
+  `where orWhere whereIn whereNull whereBetween ...` -> `join leftJoin
+  rightJoin(..., JoinOptions{pairs}?)` -> `groupBy having orderBy limit offset
+  page` -> `all first exists pluck countRows` or `toSql($q) -> Rendered{sql,
+  params}`; identifiers and operators allowlisted, a duplicate result column
+  or over 60,000 values (`"limit"`) refused. Relations take the target
+  `Schema` (`belongsTo oneToOne oneToMany manyToMany`, eager `with` + `load`).
+  DDL: `createTable(s, CreateOptions{ifNotExists}?)`, `createIndex(s, name,
+  cols, unique)`, `dropTable(t, dialect, DropOptions{ifExists}?)`,
+  `addColumn dropColumn renameColumn addForeignKey dropIndex` (dialect last).
 - **`password`** - `schema()` (16 chars, four classes) with `withLength(s, lo,
   hi)`/`withClasses withMinimums withSymbolSet withoutAmbiguous`;
   `generate(schema)` (crypto-grade, length <= 4096), `validate(schema, pw) ->
@@ -1389,10 +1402,13 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   faultEnvelope`. WSDL 1.1: `parseWsdl(text, WsdlOptions{imports, maxDocuments}?)`
   -> `Wsdl`, `wsdlCall wsdlCallAt wsdlCallTo -> WsdlCall`, `wsdlConnect
   wsdlRequest`.
-- **`sqlmigrate`** `[full]` - `Migration{version, description, up, down}` (DDL
-  strings); `migrate(conn, migrations)` (lexical version order, one transaction
-  each, tracked in `schema_migrations`), `rollbackMigrations(conn, migrations,
-  steps)`, `migrationStatus`.
+- **`sqlmigrate`** `[full]` - `Migration{version, description, up, down, run}`
+  (DDL strings; `run as func(sql.Tx)` optional, a data step after `up` in the
+  same transaction); `migrate(conn, migrations)` (lexical version order, one
+  transaction each, tracked in `schema_migrations` with the SHA-256 of each
+  `up`), `rollbackMigrations(conn, migrations, steps)`, `migrationStatus`. An
+  applied migration whose `up` changed, or one the list lacks, throws
+  `"sqlmigrate"` before anything runs.
 - **`sse`** `[full]` - server-sent events over `http.openStream`: `open(method,
   url, headers, body, http.Options) -> Stream` (non-200 or not
   `text/event-stream`: `SseError{kind: "sse", message, status, headers,

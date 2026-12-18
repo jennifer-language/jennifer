@@ -393,6 +393,79 @@ jobs:
             exit 1
           fi
 
+  test-db:
+    # The orm and sqlmigrate tests that need a live server (ORM_TEST_DRIVER /
+    # ORM_TEST_DSN), which the jobs above skip: the Go integration tests and
+    # the live checks of modules/orm_test.j, once per server orm supports.
+    # MySQL and MariaDB differ where orm's schemas meet keys (MariaDB takes a
+    # TEXT UNIQUE column, MySQL refuses it), so both run. The services bind
+    # the runner's loopback, which sql exempts from its TLS rule.
+    name: db ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: mysql 8.4
+            image: mysql:8.4
+            driver: mysql
+            port: '3306'
+            dsn: 'root:pw@tcp(127.0.0.1:3306)/test'
+            health: 'mysqladmin ping -h 127.0.0.1 -ppw'
+          - name: mariadb 11
+            image: mariadb:11
+            driver: mysql
+            port: '3306'
+            dsn: 'root:pw@tcp(127.0.0.1:3306)/test'
+            health: 'healthcheck.sh --connect --innodb_initialized'
+          - name: postgres 17
+            image: postgres:17-alpine
+            driver: postgres
+            port: '5432'
+            dsn: 'postgres://postgres:pw@127.0.0.1:5432/test?sslmode=disable'
+            health: 'pg_isready -U postgres'
+    services:
+      db:
+        image: ${{ matrix.image }}
+        # Each image reads its own variables and ignores the others'.
+        env:
+          MYSQL_ROOT_PASSWORD: pw
+          MYSQL_DATABASE: test
+          MARIADB_ROOT_PASSWORD: pw
+          MARIADB_DATABASE: test
+          POSTGRES_PASSWORD: pw
+          POSTGRES_DB: test
+        ports:
+          - ${{ matrix.port }}:${{ matrix.port }}
+        options: >-
+          --health-cmd "${{ matrix.health }}"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      ORM_TEST_DRIVER: ${{ matrix.driver }}
+      ORM_TEST_DSN: ${{ matrix.dsn }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.27'
+          cache: true
+
+      - name: Go integration tests (orm, sqlmigrate)
+        run: go test -count=1 -v -run 'TestOrm|TestSqlmigrate' ./cmd/jennifer
+
+      - name: Live checks of the module suites
+        run: |
+          go build -o jennifer ./cmd/jennifer
+          JENNIFER_SYSMODDIR="$PWD/modules" ./jennifer test modules/orm_test.j
+          JENNIFER_SYSMODDIR="$PWD/modules" ./jennifer test modules/sqlmigrate_test.j
+
   test-386:
     # The Go suite as linux/386, natively on the amd64 runner: a 32-bit Go
     # `int` (lengths, caps, atomics alignment) is the one thing the amd64 run
