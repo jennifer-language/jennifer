@@ -87,6 +87,7 @@ are checked before any SQL is sent (MariaDB follows the MySQL rules):
 | `Time` | `TIMESTAMP(6) WITH TIME ZONE` | `DATETIME(6)`, holding UTC |
 | A key: the primary key, a `unique` column, a foreign-key column, an index | any column | a `String` needs `maxLength`, `Bytes` is refused, and the columns of one key together stay within 3,072 bytes (`utf8mb4`: 4 per character; `Int` 4, `Float` 8, `Bool` 1, `Time` 8) |
 | A `DEFAULT` on a `String` | any | only with `maxLength` (MySQL refuses one on `LONGTEXT`) |
+| Comparing text | the database's collation: `=` and keys are exact, the sort order the locale's | the database's collation, by default case- and accent-insensitive (`utf8mb4_0900_ai_ci`): `"Ada" = "ada"`, and a unique key refuses the second; `exact` makes a column compare by code point |
 | `defaultNow` | `DEFAULT CURRENT_TIMESTAMP` | `DEFAULT (UTC_TIMESTAMP(6))` |
 | `offset` without `limit` | `OFFSET n` | `LIMIT 18446744073709551615 OFFSET n` (MySQL has no `OFFSET` alone) |
 | `upsert` | `ON CONFLICT (conflictCols) DO UPDATE` | `ON DUPLICATE KEY UPDATE`: **any** unique key fires it, whichever columns are named; the conflict columns only choose what is not updated |
@@ -141,6 +142,7 @@ default or constraint.
 | `hasDefault` + `default` | `DEFAULT value`, the value in the record form of the kind | a value the kind does not take; a `default` without `hasDefault` |
 | `defaultNow` | a `Time` column defaulting to the current time (UTC) | on a kind other than `Time`; with `hasDefault` |
 | `references` | an `orm.ForeignKey{table, column, onDelete, onUpdate}`: `FOREIGN KEY (col) REFERENCES table (column)` | a `table` without a `column`; actions without a `table`; `"set null"` on a `notNull` column |
+| `exact` | the text compared and sorted by code point on either server: `COLLATE "C"` (PostgreSQL), `CHARACTER SET utf8mb4 COLLATE utf8mb4_bin` (MySQL / MariaDB) | on a kind other than `String` |
 
 A foreign key's `onDelete` / `onUpdate` is `""` (the server's default), `"cascade"`,
 `"set null"` or `"restrict"`. `createTable` renders it as a table constraint
@@ -182,6 +184,7 @@ dialect.
 | ---- | --------- |
 | `orm.dropTable(table, dialect, opts?)` | `DROP TABLE [IF EXISTS] table`; `opts` is `orm.DropOptions{ifExists}` |
 | `orm.addColumn(table, name, kind, dialect, opts?)` | `ALTER TABLE ... ADD COLUMN` with the whole definition from `orm.ColumnOptions` (a foreign key as a second `ADD FOREIGN KEY` action); the MySQL key rules apply to a `unique` or foreign-key column |
+| `orm.alterColumn(table, name, kind, dialect, opts?)` | changes a column to a new definition (kind, `maxLength`, `exact`, `notNull`, the default) in one statement: `ALTER COLUMN ... TYPE ... USING name::type`, `SET` / `DROP NOT NULL`, `SET` / `DROP DEFAULT` (PostgreSQL), `MODIFY COLUMN` with the whole definition (MySQL); `unique`, `autoIncrement` and `references` are refused (`createIndex`, `addForeignKey`) |
 | `orm.dropColumn(table, name, dialect)` | `ALTER TABLE ... DROP COLUMN name` |
 | `orm.renameColumn(table, fromName, toName, dialect)` | `ALTER TABLE ... RENAME COLUMN fromName TO toName` |
 | `orm.createIndex(schema, name, columns, isUnique)` | `CREATE [UNIQUE] INDEX name ON table (...)`; each column must be the schema's, and on MySQL they form one key (the rules above) |

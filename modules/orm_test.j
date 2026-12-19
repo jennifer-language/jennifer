@@ -1381,7 +1381,8 @@ func dottedLiteral() {
                 autoIncrement: false,
                 maxLength: 0,
                 defaultNow: false,
-                references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+                references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+                exact: false
             }
         ],
         primaryKey: "users.id",
@@ -1445,7 +1446,8 @@ func groupsSchema(dialect as Dialect) {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
     $s = column(
         $s,
@@ -1459,7 +1461,8 @@ func groupsSchema(dialect as Dialect) {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
     $s = column($s, "note", ColumnKind.String);
     return $s;
@@ -1502,7 +1505,8 @@ func unboundedUniqueMysql() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         }));
 }
 func unboundedIndexMysql() {
@@ -1526,7 +1530,8 @@ func longKeyMysql() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         }));
 }
 func longIndexMysql() {
@@ -1543,7 +1548,8 @@ func longIndexMysql() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
     $s = column(
         $s,
@@ -1557,7 +1563,8 @@ func longIndexMysql() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
     createIndex($s, "idxAb", ["a", "b"], true);
 }
@@ -1576,7 +1583,8 @@ func unboundedFkMysql() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: $fk
+            references: $fk,
+            exact: false
         }));
 }
 func unboundedUniqueAddColumnMysql() {
@@ -1593,7 +1601,8 @@ func unboundedUniqueAddColumnMysql() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
 }
 func indexUnknownColumn() {
@@ -1624,7 +1633,8 @@ func testMysqlKeyRules() {
                 hasDefault: false,
                 default: "",
                 defaultNow: false,
-                references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+                references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+                exact: false
             })),
         "`name` VARCHAR(768)");
     # 380 + 380 characters and an Int: 3,044 bytes
@@ -1641,7 +1651,8 @@ func testMysqlKeyRules() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
     $m = column(
         $m,
@@ -1655,7 +1666,8 @@ func testMysqlKeyRules() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
     testing.assertEqual(
         createIndex($m, "idxAb", ["a", "b", "id"], true),
@@ -1726,7 +1738,8 @@ func eventsSchema(dialect as Dialect) {
             hasDefault: false,
             default: "",
             defaultNow: true,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
     return column($s, "due", ColumnKind.Time);
 }
@@ -1796,7 +1809,8 @@ func testTimeKind() {
             hasDefault: true,
             default: "2000-01-01T00:00:00Z",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
     testing.assertContains(
         createTable($d),
@@ -1848,7 +1862,8 @@ func testBytesBase64() {
         hasDefault: true,
         default: "aGk=",
         defaultNow: false,
-        references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+        references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+        exact: false
     };
     def m as Schema init column(schema("t", "id", Dialect.Mysql), "id", ColumnKind.Int);
     testing.assertContains(
@@ -1875,7 +1890,8 @@ func unboundedDefaultMysql() {
             hasDefault: true,
             default: "x",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         }));
 }
 func testMysqlDefaults() {
@@ -1893,7 +1909,8 @@ func testMysqlDefaults() {
             hasDefault: true,
             default: "it's",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
     testing.assertContains(createTable($s), "`note` VARCHAR(20) DEFAULT 'it''s'");
     def p as Schema init column(schema("t", "id", Dialect.Postgres), "id", ColumnKind.Int);
@@ -1909,7 +1926,8 @@ func testMysqlDefaults() {
             hasDefault: true,
             default: "x",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
     testing.assertContains(createTable($p), "\"note\" TEXT DEFAULT 'x'");
 }
@@ -1930,7 +1948,8 @@ func testColumnOptions() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
     $s = column(
         $s,
@@ -1944,7 +1963,8 @@ func testColumnOptions() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
     $s = column(
         $s,
@@ -1958,7 +1978,8 @@ func testColumnOptions() {
             hasDefault: true,
             default: "true",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
     testing.assertEqual(
         createTable($s),
@@ -1983,7 +2004,8 @@ func testColumnOptions() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
     $neu = column(
         $neu,
@@ -1997,7 +2019,8 @@ func testColumnOptions() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
     $neu = column(
         $neu,
@@ -2011,7 +2034,8 @@ func testColumnOptions() {
             hasDefault: true,
             default: "true",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
     testing.assertEqual($old, $neu);
 }
@@ -2029,7 +2053,8 @@ func autoIncrementString() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
 }
 func autoIncrementDefault() {
@@ -2045,7 +2070,8 @@ func autoIncrementDefault() {
             hasDefault: true,
             default: "1",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
 }
 func autoIncrementSetterFloat() {
@@ -2064,7 +2090,8 @@ func maxLengthOnInt() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
 }
 func maxLengthNegative() {
@@ -2080,7 +2107,8 @@ func maxLengthNegative() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
 }
 func defaultNowOnString() {
@@ -2096,7 +2124,8 @@ func defaultNowOnString() {
             hasDefault: false,
             default: "",
             defaultNow: true,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
 }
 func defaultNowAndDefault() {
@@ -2112,7 +2141,8 @@ func defaultNowAndDefault() {
             hasDefault: true,
             default: "2026-01-01T00:00:00Z",
             defaultNow: true,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
 }
 func defaultWithoutHasDefault() {
@@ -2128,7 +2158,8 @@ func defaultWithoutHasDefault() {
             hasDefault: false,
             default: "x",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
 }
 func autoIncrementLiteral() {
@@ -2143,7 +2174,8 @@ func autoIncrementLiteral() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
     createTable(Schema{
         table: "t",
@@ -2215,7 +2247,8 @@ func postsFkSchema(dialect as Dialect) {
                 column: "id",
                 onDelete: "cascade",
                 onUpdate: ""
-            }
+            },
+            exact: false
         });
     return column(
         $s,
@@ -2234,7 +2267,8 @@ func postsFkSchema(dialect as Dialect) {
                 column: "id",
                 onDelete: "set null",
                 onUpdate: "restrict"
-            }
+            },
+            exact: false
         });
 }
 func fkBadAction() {
@@ -2250,7 +2284,8 @@ func fkBadAction() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "u", column: "id", onDelete: "CASCADE", onUpdate: ""}
+            references: ForeignKey{table: "u", column: "id", onDelete: "CASCADE", onUpdate: ""},
+            exact: false
         });
 }
 func fkSetNullNotNull() {
@@ -2266,7 +2301,8 @@ func fkSetNullNotNull() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "u", column: "id", onDelete: "set null", onUpdate: ""}
+            references: ForeignKey{table: "u", column: "id", onDelete: "set null", onUpdate: ""},
+            exact: false
         });
 }
 func fkNoColumn() {
@@ -2282,7 +2318,8 @@ func fkNoColumn() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "u", column: "", onDelete: "", onUpdate: ""}
+            references: ForeignKey{table: "u", column: "", onDelete: "", onUpdate: ""},
+            exact: false
         });
 }
 func fkNoTable() {
@@ -2298,7 +2335,8 @@ func fkNoTable() {
             hasDefault: false,
             default: "",
             defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "cascade", onUpdate: ""}
+            references: ForeignKey{table: "", column: "", onDelete: "cascade", onUpdate: ""},
+            exact: false
         });
 }
 func fkInjectedTable() {
@@ -2319,7 +2357,8 @@ func fkInjectedTable() {
                 column: "id",
                 onDelete: "",
                 onUpdate: ""
-            }
+            },
+            exact: false
         });
 }
 func addForeignKeyBadAction() {
@@ -2363,7 +2402,8 @@ func testForeignKeys() {
                     column: "id",
                     onDelete: "cascade",
                     onUpdate: ""
-                }
+                },
+                exact: false
             }),
         "ALTER TABLE `posts` ADD COLUMN `reviewerId` INTEGER, ADD FOREIGN KEY (`reviewerId`) " +
             "REFERENCES `authors` (`id`) ON DELETE CASCADE");
@@ -2409,7 +2449,8 @@ func testCreateAndDropOptions() {
                 hasDefault: true,
                 default: "",
                 defaultNow: false,
-                references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""}
+                references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+                exact: false
             }),
         "ALTER TABLE `users` ADD COLUMN `email` VARCHAR(120) NOT NULL DEFAULT '' UNIQUE");
 }
@@ -3477,4 +3518,141 @@ func timeBudget(ms as int) as int {
     }
     testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
     return math.ceil($ms * $f);
+}
+
+# ColumnOptions.exact: code-point comparison on both servers, a String only.
+func testExactColumn() {
+    def opts as ColumnOptions init ColumnOptions{
+        notNull: true,
+        unique: false,
+        autoIncrement: false,
+        maxLength: 255,
+        hasDefault: false,
+        default: "",
+        defaultNow: false,
+        references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+        exact: true
+    };
+    def pg as Schema init column(
+        column(schema("pages", "id", Dialect.Postgres), "id", ColumnKind.Int),
+        "name",
+        ColumnKind.String,
+        $opts);
+    testing.assertEqual(
+        createTable($pg),
+        "CREATE TABLE \"pages\" (\"id\" INTEGER, \"name\" VARCHAR(255) COLLATE \"C\" NOT NULL, " +
+            "PRIMARY KEY (\"id\"))");
+    def my as Schema init column(
+        column(schema("pages", "id", Dialect.Mysql), "id", ColumnKind.Int),
+        "name",
+        ColumnKind.String,
+        $opts);
+    testing.assertEqual(
+        createTable($my),
+        "CREATE TABLE `pages` (`id` INTEGER, `name` VARCHAR(255) CHARACTER SET utf8mb4 COLLATE " +
+            "utf8mb4_bin NOT NULL, PRIMARY KEY (`id`))");
+    testing.assertEqual(
+        addColumn(
+            "pages",
+            "slug",
+            ColumnKind.String,
+            Dialect.Mysql,
+            ColumnOptions{
+                notNull: false,
+                unique: false,
+                autoIncrement: false,
+                maxLength: 0,
+                hasDefault: false,
+                default: "",
+                defaultNow: false,
+                references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+                exact: true
+            }),
+        "ALTER TABLE `pages` ADD COLUMN `slug` LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
+    testing.assertThrowsArgs("exactInt", [], "orm");
+}
+func exactInt() {
+    column(
+        schema("t", "id", Dialect.Postgres),
+        "n",
+        ColumnKind.Int,
+        ColumnOptions{
+            notNull: false,
+            unique: false,
+            autoIncrement: false,
+            maxLength: 0,
+            hasDefault: false,
+            default: "",
+            defaultNow: false,
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: true
+        });
+}
+
+func testAlterColumn() {
+    def opts as ColumnOptions init ColumnOptions{
+        notNull: true,
+        unique: false,
+        autoIncrement: false,
+        maxLength: 255,
+        hasDefault: false,
+        default: "",
+        defaultNow: false,
+        references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+        exact: true
+    };
+    testing.assertEqual(
+        alterColumn("tokens", "user_name", ColumnKind.String, Dialect.Mysql, $opts),
+        "ALTER TABLE `tokens` MODIFY COLUMN `user_name` VARCHAR(255) CHARACTER SET utf8mb4 " +
+            "COLLATE utf8mb4_bin NOT NULL");
+    testing.assertEqual(
+        alterColumn("tokens", "user_name", ColumnKind.String, Dialect.Postgres, $opts),
+        "ALTER TABLE \"tokens\" ALTER COLUMN \"user_name\" TYPE VARCHAR(255) COLLATE \"C\" " +
+            "USING \"user_name\"::VARCHAR(255), ALTER COLUMN \"user_name\" SET NOT NULL, " +
+            "ALTER COLUMN \"user_name\" DROP DEFAULT");
+    testing.assertEqual(
+        alterColumn(
+            "t",
+            "n",
+            ColumnKind.Int,
+            Dialect.Postgres,
+            ColumnOptions{
+                notNull: false,
+                unique: false,
+                autoIncrement: false,
+                maxLength: 0,
+                hasDefault: true,
+                default: "0",
+                defaultNow: false,
+                references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+                exact: false
+            }),
+        "ALTER TABLE \"t\" ALTER COLUMN \"n\" TYPE INTEGER USING \"n\"::INTEGER, ALTER COLUMN " +
+            "\"n\" DROP NOT NULL, ALTER COLUMN \"n\" SET DEFAULT 0");
+    testing.assertEqual(
+        alterColumn("t", "n", ColumnKind.Int, Dialect.Mysql),
+        "ALTER TABLE `t` MODIFY COLUMN `n` INTEGER");
+    testing.assertThrowsArgs("alterUnique", [], "orm");
+    testing.assertThrowsArgs("alterBadName", [], "orm");
+}
+func alterUnique() {
+    alterColumn(
+        "t",
+        "n",
+        ColumnKind.Int,
+        Dialect.Mysql,
+        ColumnOptions{
+            notNull: false,
+            unique: true,
+            autoIncrement: false,
+            maxLength: 0,
+            hasDefault: false,
+            default: "",
+            defaultNow: false,
+            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
+            exact: false
+        });
+}
+func alterBadName() {
+    alterColumn("t", "n; DROP", ColumnKind.Int, Dialect.Mysql);
 }

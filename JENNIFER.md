@@ -869,7 +869,7 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
 - **`docblock`** - parse; structs: ConstDoc Diagnostic EnumDoc FileDoc FuncDoc
   ModuleDoc ParamDoc ReturnDoc StructDoc ThrowDoc. Reports, never enforces:
   drift and orphaned comments are `Diagnostic`s; an unknown tag is ignored.
-- **`doctree`** - attr checkLinks children difference extensionName
+- **`doctree`** - attr checkLinks children difference dropAt extensionName
   externalLinks findAll fitTo fromHtml fromJson get gray has headingStyle
   layoutPdf level losses noFill normalize number pageBreak pdfDefaults render
   renderHtml renderPdf renderPdfDoc renderText rgb text textOf toJson transform
@@ -987,15 +987,15 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   jwtAssertion jwtBearer load refresh save; structs: AuthRequest Config
   DeviceAuth DevicePoll Discovery OAuthError Token. Provider presets:
   `@deckyard/oauthext`.
-- **`orm`** `[full]` - addColumn addForeignKey aggregate all belongsTo column
-  countRows createIndex createTable delete deleteWhere distinct dropColumn
-  dropForeignKey dropIndex dropTable exists find findBy first from groupBy
-  having insert insertMany insertReturning join joinRelation leftJoin limit load
-  manyToMany offset oneToMany oneToOne orHaving orWhere orWhereIn orderBy page
-  pluck related relatedOne renameColumn rightJoin rows save schema select
-  selectAs selectLength session toSql transaction update updateWhere upsert
-  where whereBetween whereIn whereNotIn whereNotNull whereNull with; structs:
-  Column ColumnOptions Condition CreateOptions DropOptions ForeignKey
+- **`orm`** `[full]` - addColumn addForeignKey aggregate all alterColumn
+  belongsTo column countRows createIndex createTable delete deleteWhere distinct
+  dropColumn dropForeignKey dropIndex dropTable exists find findBy first from
+  groupBy having insert insertMany insertReturning join joinRelation leftJoin
+  limit load manyToMany offset oneToMany oneToOne orHaving orWhere orWhereIn
+  orderBy page pluck related relatedOne renameColumn rightJoin rows save schema
+  select selectAs selectLength session toSql transaction update updateWhere
+  upsert where whereBetween whereIn whereNotIn whereNotNull whereNull with;
+  structs: Column ColumnOptions Condition CreateOptions DropOptions ForeignKey
   ForeignKeyOptions Having Join JoinOptions Order Query Relation RelationData
   Rendered Result Schema SelectItem Session UpdateWhereOptions UpsertOptions
   WhereOptions WriteOptions; enums: ColumnKind Dialect RelationKind. Records are

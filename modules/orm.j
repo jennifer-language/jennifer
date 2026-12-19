@@ -171,6 +171,9 @@ export def struct ForeignKey {
  * @field default {string} the `DEFAULT` value, in the record form of the column's kind
  * @field defaultNow {bool} a `Time` column defaulting to the current time
  * @field references {ForeignKey} the foreign key this column carries, if any
+ * @field exact {bool} a `String` compared and sorted by code point, as on any
+ *   server: `COLLATE "C"` on PostgreSQL, `CHARACTER SET utf8mb4 COLLATE
+ *   utf8mb4_bin` on MySQL, whose default collation ignores case and accents
  */
 export def struct ColumnOptions {
     notNull as bool,
@@ -180,7 +183,8 @@ export def struct ColumnOptions {
     hasDefault as bool,
     default as string,
     defaultNow as bool,
-    references as ForeignKey
+    references as ForeignKey,
+    exact as bool
 };
 
 /**
@@ -197,6 +201,7 @@ export def struct ColumnOptions {
  * @field maxLength {int} a `String`'s length in characters (`VARCHAR(n)`), 0 for unbounded
  * @field defaultNow {bool} whether a `Time` column defaults to the current time
  * @field references {ForeignKey} the foreign key (a zero `table` for none)
+ * @field exact {bool} whether a `String` compares by code point (`ColumnOptions.exact`)
  */
 export def struct Column {
     name as string,
@@ -208,7 +213,8 @@ export def struct Column {
     autoIncrement as bool,
     maxLength as int,
     defaultNow as bool,
-    references as ForeignKey
+    references as ForeignKey,
+    exact as bool
 };
 
 /**
@@ -927,7 +933,8 @@ func columnFrom(name as string, kind as ColumnKind, opts as ColumnOptions) as Co
         autoIncrement: $opts.autoIncrement,
         maxLength: $opts.maxLength,
         defaultNow: $opts.defaultNow,
-        references: $opts.references
+        references: $opts.references,
+        exact: $opts.exact
     };
 }
 
@@ -943,6 +950,9 @@ func checkColumn(c as Column) {
     }
     if ($c.maxLength > 0 and $c.kind != ColumnKind.String) {
         fail($col + ": maxLength applies to a String column only");
+    }
+    if ($c.exact and $c.kind != ColumnKind.String) {
+        fail($col + ": exact applies to a String column only");
     }
     if ($c.autoIncrement and $c.kind != ColumnKind.Int) {
         fail($col + ": autoIncrement applies to an Int column only");
@@ -2387,6 +2397,20 @@ func renderDefault(c as Column, dialect as Dialect) as string {
     return "";
 }
 
+# collateClause is an exact String's collation after its type: byte order on
+# PostgreSQL ("C"), utf8mb4_bin on MySQL (with its character set, which a
+# database whose default is another would otherwise mismatch); "" otherwise.
+func collateClause(c as Column, dialect as Dialect) as string {
+    if (not $c.exact) {
+        return "";
+    }
+    match ($dialect) {
+        when Postgres { return " COLLATE \"C\""; }
+        when Mysql { return " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"; }
+    }
+    return "";
+}
+
 # renderColumnDef renders one column's DDL fragment: `name TYPE [NOT NULL]
 # [DEFAULT x] [UNIQUE]`, with auto-increment spelled per dialect (SERIAL replaces
 # the type on Postgres; AUTO_INCREMENT follows it on MySQL). The column's foreign
@@ -2401,7 +2425,7 @@ func renderColumnDef(c as Column, dialect as Dialect) as string {
             when Mysql { $out = $out + " " + sqlType($c, $dialect) + " AUTO_INCREMENT"; }
         }
     } else {
-        $out = $out + " " + sqlType($c, $dialect);
+        $out = $out + " " + sqlType($c, $dialect) + collateClause($c, $dialect);
     }
     if (not $c.nullable) {
         $out = $out + " NOT NULL";
@@ -2533,6 +2557,67 @@ export func dropColumn(table as string, name as string, dialect as Dialect) as s
     checkTable($table, "table name");
     checkBare($name, "column name");
     return "ALTER TABLE " + qi($table, $dialect) + " DROP COLUMN " + qi($name, $dialect);
+}
+
+/**
+ * The DDL that changes an existing column to a new definition: its kind, its
+ * length, its collation (`exact`), `NOT NULL` and its default, from `opts` as
+ * `orm.addColumn` takes them (left out, a nullable column without a default).
+ * PostgreSQL gets `ALTER COLUMN` actions (the type with a `USING` cast of the
+ * old values, `SET` / `DROP NOT NULL`, `SET` / `DROP DEFAULT`), MySQL a
+ * `MODIFY COLUMN` with the whole definition; either is one statement. A
+ * constraint is not a column change: `unique`, `autoIncrement` and
+ * `references` are refused (`createIndex`, `addForeignKey`). The server
+ * refuses values the new definition cannot hold (a longer text, a NULL).
+ * @param table {string} the table name
+ * @param name {string} the column to change
+ * @param kind {ColumnKind} its new value kind
+ * @param dialect {Dialect} the SQL dialect
+ * @param opts? {ColumnOptions} its new attributes
+ * @return {string} the ALTER TABLE statement
+ * @throws {Error} kind "orm" for a bad name or option, or a constraint among them
+ * @example
+ *   orm.alterColumn("tokens", "user_name", orm.ColumnKind.String, orm.Dialect.Mysql,
+ *       orm.ColumnOptions{notNull: true, maxLength: 255, exact: true});
+ *   # ALTER TABLE `tokens` MODIFY COLUMN `user_name` VARCHAR(255) CHARACTER SET
+ *   #   utf8mb4 COLLATE utf8mb4_bin NOT NULL
+ */
+export func alterColumn(
+    table as string,
+    name as string,
+    kind as ColumnKind,
+    dialect as Dialect,
+    opts? as ColumnOptions) as string {
+    checkTable($table, "table name");
+    def c as Column init columnFrom($name, $kind, $opts);
+    checkColumn($c);
+    if ($c.unique or $c.autoIncrement or $c.references.table != "") {
+        fail("alterColumn: column " + $name + ": unique, autoIncrement and references are " +
+            "constraints, not a column change (orm.createIndex, orm.addForeignKey)");
+    }
+    def head as string init "ALTER TABLE " + qi($table, $dialect);
+    if ($dialect == Dialect.Mysql) {
+        return $head + " MODIFY COLUMN " + renderColumnDef($c, $dialect);
+    }
+    def col as string init " ALTER COLUMN " + qi($name, $dialect);
+    def typ as string init sqlType($c, $dialect);
+    def actions as list of string init [
+        $col + " TYPE " + $typ + collateClause($c, $dialect) + " USING " + qi($name, $dialect) +
+            "::" + $typ
+    ];
+    if ($c.nullable) {
+        $actions[] = $col + " DROP NOT NULL";
+    } else {
+        $actions[] = $col + " SET NOT NULL";
+    }
+    if ($c.hasDefault) {
+        $actions[] = $col + " SET DEFAULT " + renderDefault($c, $dialect);
+    } elseif ($c.defaultNow) {
+        $actions[] = $col + " SET DEFAULT CURRENT_TIMESTAMP";
+    } else {
+        $actions[] = $col + " DROP DEFAULT";
+    }
+    return $head + strings.join($actions, ",");
 }
 
 /**

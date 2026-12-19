@@ -286,3 +286,83 @@ sql.exec($conn, "DROP TABLE IF EXISTS wp_items");`, ormMod, driver, dsn, dialect
 		t.Fatalf("orm write-path program failed with code %d", code)
 	}
 }
+
+// TestOrmExactAndAlter runs ColumnOptions.exact and orm.alterColumn on the
+// server: an exact unique column holds "Ada" and "ada" and finds only the one
+// asked for (MySQL's default collation would refuse the second and find both);
+// an unbounded nullable column altered to a bounded exact NOT NULL one takes a
+// unique index, which MySQL refuses on the LONGTEXT before, and then refuses a
+// NULL.
+func TestOrmExactAndAlter(t *testing.T) {
+	driver := os.Getenv("ORM_TEST_DRIVER")
+	dsn := os.Getenv("ORM_TEST_DSN")
+	if driver == "" || dsn == "" {
+		t.Skip("set ORM_TEST_DRIVER and ORM_TEST_DSN to run the orm exact / alterColumn test")
+	}
+	dialect := "orm.Dialect.Postgres"
+	if driver == "mysql" {
+		dialect = "orm.Dialect.Mysql"
+	}
+	ormMod, err := filepath.Abs(filepath.Join("..", "..", "modules", "orm.j"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prog := fmt.Sprintf(`use testing;
+use sql;
+import %q as orm;
+
+def conn as sql.Connection init sql.open(%q, %q);
+defer sql.close($conn);
+def sess as orm.Session init orm.session($conn);
+def d as orm.Dialect init %[4]s;
+
+sql.exec($conn, orm.dropTable("ex_names", $d, orm.DropOptions{ifExists: true}));
+def nameOpts as orm.ColumnOptions;
+$nameOpts.notNull = true;
+$nameOpts.unique = true;
+$nameOpts.maxLength = 64;
+$nameOpts.exact = true;
+def s as orm.Schema init orm.column(orm.column(orm.schema("ex_names", "id", $d), "id", orm.ColumnKind.Int), "name", orm.ColumnKind.String, $nameOpts);
+sql.exec($conn, orm.createTable($s));
+orm.insert($sess, $s, {"id": "1", "name": "Ada"});
+orm.insert($sess, $s, {"id": "2", "name": "ada"});
+testing.assertEqual(len(orm.all($sess, orm.where(orm.from($s), "name", "=", "ada"))), 1);
+testing.assertEqual(orm.all($sess, orm.where(orm.from($s), "name", "=", "Ada"))[0]["id"], "1");
+sql.exec($conn, orm.dropTable("ex_names", $d));
+
+sql.exec($conn, orm.dropTable("ex_owned", $d, orm.DropOptions{ifExists: true}));
+def loose as orm.Schema init orm.column(orm.column(orm.schema("ex_owned", "id", $d), "id", orm.ColumnKind.Int), "owner", orm.ColumnKind.String);
+sql.exec($conn, orm.createTable($loose));
+orm.insert($sess, $loose, {"id": "1", "owner": "ada"});
+def ownerOpts as orm.ColumnOptions;
+$ownerOpts.notNull = true;
+$ownerOpts.maxLength = 64;
+$ownerOpts.exact = true;
+sql.exec($conn, orm.alterColumn("ex_owned", "owner", orm.ColumnKind.String, $d, $ownerOpts));
+def tight as orm.Schema init orm.column(orm.column(orm.schema("ex_owned", "id", $d), "id", orm.ColumnKind.Int), "owner", orm.ColumnKind.String, $ownerOpts);
+sql.exec($conn, orm.createIndex($tight, "ex_owned_owner", ["owner"], true));
+testing.assertEqual(orm.all($sess, orm.from($tight))[0]["owner"], "ada");
+def refused as bool init false;
+try {
+    sql.exec($conn, "INSERT INTO ex_owned (id) VALUES (2)");
+} catch (e) {
+    $refused = true;
+}
+testing.assertTrue($refused);
+def withDefault as orm.ColumnOptions init $ownerOpts;
+$withDefault.hasDefault = true;
+$withDefault.default = "nobody";
+sql.exec($conn, orm.alterColumn("ex_owned", "owner", orm.ColumnKind.String, $d, $withDefault));
+sql.exec($conn, "INSERT INTO ex_owned (id) VALUES (3)");
+testing.assertEqual(orm.all($sess, orm.where(orm.from($tight), "id", "=", "3"))[0]["owner"], "nobody");
+sql.exec($conn, orm.dropTable("ex_owned", $d));`, ormMod, driver, dsn, dialect)
+
+	dir := t.TempDir()
+	progPath := filepath.Join(dir, "exact.j")
+	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, code := loadForTest(progPath); code != testExitPass {
+		t.Fatalf("orm exact / alterColumn program failed with code %d", code)
+	}
+}
