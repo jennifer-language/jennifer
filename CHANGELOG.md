@@ -15,6 +15,11 @@ Milestone M32.
 
 ### Added
 
+- `jennifer doc NAME` prints a symbol's signatures, summary, parameters,
+  errors and examples, or a library's or module's surface, from the
+  `symbols.json` installed with the binary (`--index FILE` for another):
+  an exact name, else a unique prefix, else the candidates and exit 1
+  (M32.14).
 - `orm` (M32.28): `ColumnOptions` (`notNull`, `unique`, `autoIncrement`,
   `maxLength` for `VARCHAR(n)`, `hasDefault` / `default`, `defaultNow`,
   `references` a `ForeignKey` with `onDelete` / `onUpdate`) as `column`'s
@@ -91,6 +96,14 @@ Milestone M32.
 
 ### Changed
 
+- JENNIFER.md is generated (M32.14): the hand-written language reference
+  from `docs/jennifer-md/JENNIFER.template.md`, the library and module lists
+  as an index of current names built from `symbols.json`, with a short note
+  each where a trap or convention needs stating (`-- note:` in
+  `internal/libsig`, `@note` in a module's docblock). 70 KB instead of
+  97 KB, and it cannot drift: `make jennifer-md` writes it, and CI and the
+  release fail on a stale copy. `jennifer doc NAME` gives the signatures the
+  index leaves out.
 - `orm` runs one schema on MySQL / MariaDB as on PostgreSQL, and its review's
   findings are fixed (M32.28). **Breaking:**
   - SQL and DDL: every identifier is quoted (index and constraint names

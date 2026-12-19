@@ -528,7 +528,7 @@ nearly every call (`json.decode` 1,539 sites against 6 for `decodeWith`,
 
 #### M32.14 - JENNIFER.md: a generated API index and `jennifer doc <name>`
 
-**Planned.** JENNIFER.md, the language reference every deck carries, is
+**Done.** JENNIFER.md, the language reference every deck carries, is
 about 94 KB: 32 KB of hand-written language reference and 61 KB of
 hand-curated library and module lists. The lists are where it grows and is
 cut back, and where it goes stale, since every new function is added by hand
@@ -545,7 +545,9 @@ the symbol index (M31.21), with their summaries about 310 KB.
   marker, its error kinds). The note lives with the code so it cannot drift
   from it: a `-- note: ...` line in `internal/libsig/<lib>.go` for a
   library, a `@note` tag in the file docblock for a module. Target:
-  JENNIFER.md about 60 KB, read in one page.
+  JENNIFER.md about 70 KB (from 97 KB); one Read page (about 53 KB at this
+  file's density) would need the hand-written language part cut too, which
+  was decided against.
 - **The hand-written part** is a template under `docs/jennifer-md/` with an
   include marker where the generated index goes.
 - **`jennifer doc <name>`** prints from the running interpreter's own index:
@@ -563,7 +565,22 @@ the symbol index (M31.21), with their summaries about 310 KB.
   fails when the committed JENNIFER.md differs from a fresh build.
 - **Deck copies** keep the sync procedure; the file only gets smaller.
 
-Settle in the entry: the index line format.
+Settled: the index line format is one Markdown list item per library or
+module, `- **`name`** `[full]` - functions; structs: ...; enums: ...;
+types: ...; constants: .... note`, names only (`jennifer doc` gives the
+signatures), wrapped at 80 columns, libraries then modules, sorted. Current
+symbols only: deprecated and removed names are left out (lint reports their
+use). `jennifer doc <name>` reads the `symbols.json` installed with the
+binary (`--index FILE` for another); builtins fall back to the live table
+when there is none, module symbols need it. Measured before the work: the
+language part is 33.5 KB and a names-only index of the 120 libraries and
+modules 25 KB, so about 64 KB with short notes. Built: JENNIFER.md is 70 KB (from 97 KB),
+two Read pages, with notes on 30 of 48 libraries and 48 of 72 modules; the
+`[full]` marker is declared by `-- full` in libsig for the eight wholly
+stubbed libraries (a test checks each has a TinyGo-only file) and computed
+for modules from their capability pragma, imports included. CI and the
+release fail on a stale file; the Docker image and the git package generate
+it, the others ship the committed one.
 
 - **Tests:** the generated index covers every current export and no removed
   one; `jennifer doc` for a builtin, a module function, a struct, a constant,
