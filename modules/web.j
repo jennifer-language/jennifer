@@ -1423,22 +1423,32 @@ export func csrfToken(ctx as Context, secret as string) as string {
  * header, else the `csrf` form field) must equal the CSRF cookie and its
  * signature must verify. Guard unsafe methods (POST / PUT / PATCH / DELETE) with
  * a `web.before` middleware that calls this and rejects on false.
+ *
+ * The form field is read from a urlencoded body and from a
+ * `multipart/form-data` one (an upload form, which cannot send the header):
+ * there it is the first part named `csrf` that is not a file. A malformed
+ * multipart body carries no token (false); the handler's own
+ * `web.multipartForm` then reports it.
  * @param ctx {Context} the request context
  * @param secret {string} the app's CSRF secret
  * @return {bool} true when the request carries a valid token
  * @throws {Error} kind "web" when `secret` is empty and the request carries a
  *   token matching its CSRF cookie (the signature check needs the secret); a
  *   request without one is refused (false) before that
+ * @throws {WebError} kind "limit", status 413, for a multipart body past the
+ *   part caps
  */
 export func csrfCheck(ctx as Context, secret as string) as bool {
     def submitted as string init header($ctx, "X-CSRF-Token");
     if ($submitted == "") {
-        # Only fall back to the form field for an actual urlencoded body: a
-        # multipart or JSON body is not a form to parse, and trying makes every
-        # such request fail the check for the wrong reason.
+        # Only fall back to the form field for an actual form body: a JSON
+        # body is not a form to parse, and trying makes every such request
+        # fail the check for the wrong reason.
         def ct as string init strings.lower(header($ctx, "Content-Type"));
         if (strings.startsWith($ct, "application/x-www-form-urlencoded")) {
             $submitted = formValue($ctx, "csrf");
+        } elseif (strings.startsWith($ct, "multipart/form-data")) {
+            $submitted = multipartCsrf($ctx);
         }
     }
     if ($submitted == "") {
@@ -1448,6 +1458,27 @@ export func csrfCheck(ctx as Context, secret as string) as bool {
         return false;
     }
     return csrfValid($secret, $submitted);
+}
+
+# multipartCsrf is the `csrf` field of a multipart form: the first part of that
+# name that is not a file, "" for none or for a malformed body. A reached cap
+# passes on (413).
+func multipartCsrf(ctx as Context) as string {
+    def parts as list of multipart.Part;
+    try {
+        $parts = multipartForm($ctx);
+    } catch (e) {
+        if ($e.kind == "limit") {
+            throw $e;
+        }
+        return "";
+    }
+    for (def p in $parts) {
+        if ($p.name == "csrf" and not formdata.isFile($p)) {
+            return formdata.text($p);
+        }
+    }
+    return "";
 }
 
 # --- caching ----------------------------------------------------------------

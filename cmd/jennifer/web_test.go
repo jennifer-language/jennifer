@@ -758,6 +758,111 @@ task.wait($server);`, webMod, httpMod)
 	}
 }
 
+// TestWebCsrfMultipart: an upload form cannot send X-CSRF-Token, so the
+// check reads the "csrf" field of a multipart/form-data body; a file part of
+// that name, a body without the field and a malformed body are refused.
+func TestWebCsrfMultipart(t *testing.T) {
+	webMod, err := filepath.Abs(filepath.Join("..", "..", "modules", "web.j"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpMod, err := filepath.Abs(filepath.Join("..", "..", "modules", "http.j"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	prog := fmt.Sprintf(`use testing;
+use httpd;
+use task;
+use strings;
+use convert;
+import %q as web;
+import %q as http;
+
+def const SECRET as string init "topsecret";
+def const TYPE as string init "multipart/form-data; boundary=B";
+
+func mint(ctx as web.Context) { web.text($ctx, 200, web.csrfToken($ctx, SECRET)); }
+func upload(ctx as web.Context) {
+    if (web.csrfCheck($ctx, SECRET)) {
+        web.text($ctx, 200, "ok " + convert.toString(len(web.multipartForm($ctx))));
+        return;
+    }
+    web.text($ctx, 403, "forbidden");
+}
+
+func field(name as string, value as string) as string {
+    return "--B\r\nContent-Disposition: form-data; name=\"" + $name + "\"\r\n\r\n" + $value +
+        "\r\n";
+}
+
+func file(name as string, value as string) as string {
+    return "--B\r\nContent-Disposition: form-data; name=\"" + $name +
+        "\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\n" + $value + "\r\n";
+}
+
+def app as web.App init web.new();
+$app = web.get($app, "/form", mint);
+$app = web.post($app, "/upload", upload);
+def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+def addr as string init httpd.address($srv);
+def server as task of null init spawn { web.serveOn($app, $srv); };
+def base as string init "http://" + $addr;
+
+def minted as http.Response init http.get($base + "/form", {});
+def token as string init $minted.body;
+def sc as string init http.header($minted, "Set-Cookie");
+def h as map of string to string init {"Cookie": $sc[..strings.indexOf($sc, ";")]};
+
+def ok as http.Response init http.post(
+    $base + "/upload",
+    TYPE,
+    field("title", "x") + field("csrf", $token) + file("doc", "hello") + "--B--\r\n",
+    $h);
+testing.assertEqual($ok.status, 200);
+testing.assertEqual($ok.body, "ok 3");
+
+def asFile as http.Response init http.post(
+    $base + "/upload",
+    TYPE,
+    file("csrf", $token) + "--B--\r\n",
+    $h);
+testing.assertEqual($asFile.status, 403);
+
+def without as http.Response init http.post(
+    $base + "/upload",
+    TYPE,
+    field("title", "x") + "--B--\r\n",
+    $h);
+testing.assertEqual($without.status, 403);
+
+def malformed as http.Response init http.post(
+    $base + "/upload",
+    "multipart/form-data",
+    field("csrf", $token) + "--B--\r\n",
+    $h);
+testing.assertEqual($malformed.status, 403);
+
+# The token must still match the cookie.
+def noCookie as http.Response init http.post(
+    $base + "/upload",
+    TYPE,
+    field("csrf", $token) + "--B--\r\n",
+    {});
+testing.assertEqual($noCookie.status, 403);
+
+httpd.shutdown($srv);
+task.wait($server);`, webMod, httpMod)
+
+	progPath := filepath.Join(dir, "csrf_multipart.j")
+	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, code := loadForTest(progPath); code != testExitPass {
+		t.Fatalf("web csrf multipart program failed with code %d", code)
+	}
+}
+
 // TestWebCsrfMultiForm pins the multi-form fix: a handler that mints a token
 // once per form (here, twice in one request) must get the SAME token both times
 // and emit exactly ONE csrf cookie, so every form on the page validates - not

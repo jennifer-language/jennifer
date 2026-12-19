@@ -369,9 +369,11 @@ size; more than 10000 fields throw a `web.WebError` of kind `"limit"`, status
 413, answered `413`. With `csrfCheck` as middleware the form is parsed before
 any route or login check, and a malformed form body is answered `400` there.
 `web.cookie` reads the `Cookie` header the same way (`encoding.parseCookies`).
-`web.csrfCheck` falls back to the `csrf` form field only for an actual
-urlencoded body; a JSON or multipart request must send the `X-CSRF-Token`
-header.
+`web.csrfCheck` falls back to the `csrf` form field only for an actual form
+body: urlencoded, or `multipart/form-data` (an upload form, which cannot send
+a header), where it is the first non-file part named `csrf`. A JSON request
+must send the `X-CSRF-Token` header. A malformed multipart body carries no
+token (false); one past the part caps throws the `"limit"` `WebError` (413).
 
 ## Authentication
 
