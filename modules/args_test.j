@@ -168,6 +168,36 @@ func testSubcommand() {
     testing.assertTrue(asBool($r, "quiet"));
 }
 
+# Nested subcommands: `command` is the outermost word, `commands` the whole
+# path, and each level's arguments land in the one Result.
+func testNestedSubcommandPath() {
+    def add as Parser init positional(parser("tool user add", ""), "name", "");
+    def user as Parser init command(parser("tool user", ""), "add", "add a user", $add);
+    $user = command($user, "list", "list users", parser("tool user list", ""));
+    def top as Parser init command(parser("tool", ""), "user", "users", $user);
+    $top = command($top, "version", "print the version", parser("tool version", ""));
+    def r as Result init parse($top, ["tool", "user", "add", "ada"]);
+    testing.assertEqual($r.command, "user");
+    testing.assertEqual($r.commands, ["user", "add"]);
+    testing.assertEqual(asString($r, "name"), "ada");
+    testing.assertEqual(parse($top, ["tool", "version"]).commands, ["version"]);
+    testing.assertEqual(parse($top, ["tool"]).commands, []);
+    def h as map of string to func init {
+        "user add": func(got as Result) as string {
+            return "add " + asString($got, "name");
+        },
+        "user": func(got as Result) as string {
+            return "user " + $got.commands[1];
+        },
+        "version": func(got as Result) as string {
+            return "0";
+        }
+    };
+    testing.assertEqual(dispatch($r, $h), "add ada");
+    testing.assertEqual(dispatch(parse($top, ["tool", "user", "list"]), $h), "user list");
+    testing.assertEqual(dispatch(parse($top, ["tool", "version"]), $h), "0");
+}
+
 # The parent's flags keep their defaults and required checks when a subcommand
 # runs.
 func testSubcommandFinalizesParentFlags() {

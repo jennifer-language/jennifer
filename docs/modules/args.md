@@ -98,8 +98,11 @@ $p = args.choices(args.required(args.flag($p, "mode", "m", "", "build mode")), [
 | `args.usage(p)`             | `string`         | the generated help text (what `--help` prints)  |
 
 The `Result` also exposes fields directly: `$r.command` (the chosen subcommand,
-`""` if none), `$r.done`, and `$r.helpText` (the raw `values`, `lists`,
-`counts` and `present` maps are there too; prefer the accessors).
+`""` if none; with nested subcommands the outermost), `$r.commands` (every
+subcommand word chosen, outermost first: `["user", "add"]` for `prog user add`),
+`$r.done`, and `$r.helpText` (the raw `values`, `lists`, `counts` and `present`
+maps are there too; prefer the accessors). Each level's own arguments land in
+the one `Result`.
 
 ## Help output
 
@@ -134,7 +137,9 @@ args with the accessors above) and its return value is passed back, so a handler
 can return an exit code. A `Result` whose `done` is set (a handled `--help` /
 `--version`) dispatches nothing and returns `null`; check `$r.done` and print
 `$r.helpText` first. A selection of no subcommand, or one with no
-matching handler, is a catchable `Error{kind: "args"}`.
+matching handler, is a catchable `Error{kind: "args"}`. With nested
+subcommands a handler may be keyed by the path, `$r.commands` joined by spaces
+(`"user add"`): the longest path with a handler wins, down to `$r.command`.
 
 ```jennifer
 use io;

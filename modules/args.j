@@ -109,7 +109,10 @@ export def struct Parser {
  * The outcome of a parse. Read it with the typed accessors rather than poking the
  * maps directly. When `done` is true the parser handled `-h`/`--help`/`--version`:
  * print `helpText` and stop.
- * @field command {string} the chosen subcommand name ("" if none)
+ * @field command {string} the chosen subcommand name ("" if none); with nested
+ *     subcommands, the outermost
+ * @field commands {list of string} every subcommand word chosen, outermost
+ *     first (`["user", "add"]` for `prog user add`; empty if none)
  * @field values {map of string to string} store-action values (string form)
  * @field lists {map of string to list of string} append-action and variadic-positional values
  * @field counts {map of string to int} count-action tallies
@@ -119,6 +122,7 @@ export def struct Parser {
  */
 export def struct Result {
     command as string,
+    commands as list of string,
     values as map of string to string,
     lists as map of string to list of string,
     counts as map of string to int,
@@ -687,6 +691,7 @@ export func parse(p as Parser, argv as list of string) as Result {
     }
     def r as Result init Result{
         command: "",
+        commands: [],
         values: {},
         lists: {},
         counts: {},
@@ -906,9 +911,10 @@ func run(p as Parser, toks as list of string, r as Result) {
 }
 
 # runCommand hands the rest of the tokens after the subcommand word toks[i] to
-# that subcommand's parser and records which command ran. The parent's own flags
-# then get their defaults and required checks, as without a subcommand; a
-# handled --help / --version inside the subcommand skips them.
+# that subcommand's parser and records which command ran: `command` is this
+# word, and `commands` this word before those a nested parser chose. The
+# parent's own flags then get their defaults and required checks, as without a
+# subcommand; a handled --help / --version inside the subcommand skips them.
 func runCommand(p as Parser, toks as list of string, i as int, r as Result) {
     def word as string init $toks[$i];
     def ci as int init findCommand($p, $word);
@@ -917,6 +923,11 @@ func runCommand(p as Parser, toks as list of string, i as int, r as Result) {
     }
     def subR as Result init run($p.commands[$ci].parser, $toks[$i + 1..], $r);
     $subR.command = $word;
+    def path as list of string init [$word];
+    for (def w in $subR.commands) {
+        $path[] = $w;
+    }
+    $subR.commands = $path;
     if ($subR.done) {
         return $subR;
     }
@@ -1109,6 +1120,10 @@ export func has(r as Result, name as string) as bool {
  * `r.done` and prints `r.helpText` before calling this. A missing handler for
  * the selected subcommand, or a selection of none, is a catchable error.
  *
+ * With nested subcommands, a handler may be keyed by the whole path, the words
+ * of `r.commands` joined by spaces (`"user add"`); the longest path with a
+ * handler wins, down to `r.command` alone.
+ *
  * The handlers are ordinary `func` values, not names: named functions or func
  * literals, which can capture a setting computed before dispatch. A func value
  * called here runs in the entry program's own context, so it resolves its own
@@ -1128,6 +1143,15 @@ export func dispatch(r as Result, handlers as map of string to func) { # lint-di
     if ($r.command == "") {
         fail("dispatch: no subcommand was selected " +
             "(check r.command, or the parser declares no commands)");
+    }
+    def n as int init len($r.commands);
+    while ($n > 1) {
+        def key as string init strings.join($r.commands[..$n], " ");
+        if (maps.has($handlers, $key)) {
+            def nested as func init $handlers[$key];
+            return $nested($r);
+        }
+        $n = $n - 1;
     }
     if (not maps.has($handlers, $r.command)) {
         fail("dispatch: no handler for subcommand \"" + $r.command + "\"");
