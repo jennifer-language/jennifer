@@ -5,6 +5,7 @@ package libsig
 
 func init() {
 	addDataKind("kv", "kv")
+	add("kv", "-- note: A `Store` is a handle shared by copies, tasks and modules: the shared mutable state a module cannot hold.")
 	add("kv", `
 open() kv.Store -- Returns a fresh, empty in-memory key-value store.
 openFile(string) kv.Store -- Opens a store persisted to the file, loaded on open and rewritten after every mutation.

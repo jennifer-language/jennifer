@@ -5,6 +5,7 @@ package libsig
 
 func init() {
 	add("path", `
+-- note: No I/O; not a filename sanitizer.
 base(string) string -- Returns the last element of the path, dropping a trailing slash; "" gives ".".
 dir(string) string -- Returns the path without its last element, cleaned; a bare name gives ".".
 ext(string) string -- Returns the extension of the path including the leading dot, or "" when there is none.

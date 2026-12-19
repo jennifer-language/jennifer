@@ -19,6 +19,8 @@
  * (and `--version`) set the result's `done` flag with `helpText` to print, rather
  * than exiting the process, so it composes with `try` / `catch`.
  * @module args
+ * @note `-h`, `--help` and `--version` set `Result.done` and `helpText` instead
+ *   of exiting.
  * @example
  * use io;
  * use os;

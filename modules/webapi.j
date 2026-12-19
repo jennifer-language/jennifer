@@ -21,6 +21,7 @@
  * `(Spec, Identity, data)`, testable without a server. Needs the default
  * `jennifer` binary (`web` needs `net`); unavailable under `jennifer-tiny`.
  * @module webapi
+ * @note Read checked input only via `validated(a, ctx)`.
  * @example
  * use json;
  * import "web.j" as web;

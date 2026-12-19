@@ -4,6 +4,7 @@
 package libsig
 
 func init() {
+	add("math", "-- note: `rand` is not crypto-grade (`crypto.randInt`); `floor ceil round trunc` return int; no NaN: undefined results throw.")
 	add("math", `
 abs(int|float) int|float -- Returns the absolute value, keeping int or float; throws for math.MIN_INT.
 min(int|float, int|float) int|float -- Returns the smaller of two numbers, as an int when both are ints and a float otherwise.

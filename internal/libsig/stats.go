@@ -5,6 +5,7 @@ package libsig
 
 func init() {
 	// Data lists accept int and float elements mixed, so they are `list of any`.
+	add("stats", "-- note: Population statistics unless `sample*`; `kurtosis` is excess.")
 	add("stats", `
 mean(list of any) float -- Returns the arithmetic mean of the numbers; throws for an empty list.
 median(list of any) float -- Returns the middle value, the mean of the two middles for an even count; throws for an empty list.

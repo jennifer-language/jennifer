@@ -48,6 +48,9 @@
  *
  * Needs `sql`, so the default `jennifer` binary.
  * @module sqlmigrate
+ * @note Versions sort lexically (zero-pad). An applied migration whose `up`
+ *   changed, or one missing from the list, throws before anything runs. On
+ *   MySQL keep one DDL statement per migration.
  * @example
  * use sql;
  * import "sqlmigrate.j" as mig;

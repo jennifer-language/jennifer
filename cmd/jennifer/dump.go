@@ -31,6 +31,7 @@ func printDevUsage(w io.Writer) {
 	fmt.Fprintln(w, "  jennifer lint <file>...  report compile-legal but suspect patterns")
 	fmt.Fprintln(w, "  jennifer fix [-w] <path>...  rewrite uses of deprecated APIs (diff; -w writes)")
 	fmt.Fprintln(w, "  jennifer lsp             language server on stdin / stdout, for editors")
+	fmt.Fprintln(w, "  jennifer doc <name>      print a symbol (strings.split) or a library's / module's surface (csv)")
 	fmt.Fprintln(w, "  jennifer doc --json      dump the libraries' symbols (signatures, summaries) as JSON")
 	fmt.Fprintln(w, "  jennifer profile <file>  run with the evaluator instrumented; write a profile")
 	fmt.Fprintln(w, "  jennifer debug <file>    run under the debugger: breakpoints, stepping, print")

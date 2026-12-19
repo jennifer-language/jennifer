@@ -50,6 +50,8 @@
  * `allowInsecureHttp` field is set.
  *
  * @module mcp
+ * @note Stateless: no SSE or sessions; handlers are top-level `func NAME(arg as
+ *   json.Value)`.
  * @example
  * import "mcp.j" as mcp;
  * use json;

@@ -5,6 +5,7 @@ package libsig
 
 func init() {
 	add("term", `
+-- full
 makeRaw(string) term.State -- Puts the terminal of the stream (must be "stdin") into raw mode and returns the state to restore.
 restore(term.State) null -- Restores the terminal to the state saved by term.makeRaw; the state is single-use.
 size(string) term.Size -- Returns the rows and columns of the terminal on the stream; throws when it has no size.

@@ -19,6 +19,7 @@
  * `smtp.Options{security: transport.Security.Starttls, ...}` - which needs
  * `import "transport.j" as transport;` alongside the client module.
  * @module transport
+ * @note `redis`, `amqp` and `mqtt` refuse `Starttls`.
  * @example
  * import "transport.j" as transport;
  * import "smtp.j" as smtp;

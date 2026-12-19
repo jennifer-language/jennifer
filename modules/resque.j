@@ -13,6 +13,7 @@
  * positional arguments; the class string is resolved on the worker's side.
  * Built on the `redis` module, so it needs the default `jennifer` binary.
  * @module resque
+ * @note `reserve` returns an empty `class` once drained.
  * @example
  * import "resque.j" as resque;
  * import "redis.j" as redis;

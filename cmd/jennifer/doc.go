@@ -32,11 +32,20 @@ const docFormat = 1
 type docDump struct {
 	Format     int           `json:"format"`
 	Version    string        `json:"version"`
+	Libraries  []docLibrary  `json:"libraries"`
 	Builtins   []docBuiltin  `json:"builtins"`
 	Constants  []docConstant `json:"constants"`
 	Structs    []docStruct   `json:"structs"`
 	Deprecated []docRetired  `json:"deprecated"`
 	Removed    []docRetired  `json:"removed"`
+}
+
+// docLibrary is one library's own entry (M32.14): Full is its libsig `--
+// full` marker (default binary only), Note its `-- note:` text.
+type docLibrary struct {
+	Name string `json:"name"`
+	Full bool   `json:"full"`
+	Note string `json:"note"`
 }
 
 type docBuiltin struct {
@@ -81,16 +90,20 @@ type docRetired struct {
 	Release string `json:"release"`
 }
 
-// runDoc implements `jennifer doc --json`.
+// runDoc implements `jennifer doc --json` and `jennifer doc [--index FILE]
+// NAME` (doc_name.go).
 func runDoc(args []string) int {
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
 		docUsage(os.Stdout)
 		return 0
 	}
-	if len(args) != 1 || args[0] != "--json" {
-		docUsage(os.Stderr)
-		return 2
+	if len(args) == 1 && args[0] == "--json" {
+		return runDocJSON()
 	}
+	return runDocName(args, stdout, os.Stderr)
+}
+
+func runDocJSON() int {
 	dump, err := buildDocDump()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "jennifer doc: %v\n", err)
@@ -108,11 +121,22 @@ func runDoc(args []string) int {
 
 // docUsage prints `jennifer doc`'s usage to w.
 func docUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: jennifer doc --json")
+	fmt.Fprintln(w, "usage: jennifer doc [--index FILE] NAME")
+	fmt.Fprintln(w, "       jennifer doc --json")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Print the library side of the symbol index as JSON: every builtin with its")
-	fmt.Fprintln(w, "signatures and summary, the constants, the structs, and the deprecated and")
-	fmt.Fprintln(w, "removed names.")
+	fmt.Fprintln(w, "NAME is a library or module (`csv`: its surface, one line per symbol) or a")
+	fmt.Fprintln(w, "symbol (`strings.split`: its signatures, summary, parameters, result, errors,")
+	fmt.Fprintln(w, "fields and examples). A name matches exactly, else by a unique prefix;")
+	fmt.Fprintln(w, "otherwise the candidates are listed and the exit status is 1.")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "The symbol index (symbols.json) is read from --index FILE, else from beside")
+	fmt.Fprintf(w, "the jennifer binary, else from %s. Without one only the\n", defaultDocIndex())
+	fmt.Fprintln(w, "library builtins are known (from the interpreter's own table); module symbols")
+	fmt.Fprintln(w, "need the index.")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "--json prints the library side of the symbol index as JSON: every library")
+	fmt.Fprintln(w, "with its note, every builtin with its signatures and summary, the constants,")
+	fmt.Fprintln(w, "the structs, and the deprecated and removed names.")
 }
 
 // buildDocDump collects the dump from a fresh interpreter with every library
@@ -124,9 +148,12 @@ func buildDocDump() (*docDump, error) {
 	}
 	in := interpreter.New()
 	stdlib.InstallAll(in)
-	d := &docDump{Format: docFormat, Version: version.Version,
+	d := &docDump{Format: docFormat, Version: version.Version, Libraries: []docLibrary{},
 		Builtins: []docBuiltin{}, Constants: []docConstant{}, Structs: []docStruct{},
 		Deprecated: []docRetired{}, Removed: []docRetired{}}
+	for _, lib := range libsig.Libraries() {
+		d.Libraries = append(d.Libraries, docLibrary{Name: lib, Full: libsig.Full(lib), Note: libsig.Note(lib)})
+	}
 	for k := range in.NSBuiltins {
 		sigs := libsig.Lookup(k.NS, k.Name)
 		summary := libsig.Summary(k.NS, k.Name)

@@ -33,6 +33,8 @@
  * Coordinates are in PDF points (1/72 inch), origin bottom-left, y upward.
  * Common page sizes: US Letter 612 x 792, A4 595 x 842. Colours are 0-255 RGB.
  * @module pdf
+ * @note Points, origin bottom-left; `text` takes the standard-14 fonts, other
+ *   scripts `loadFont` + `textUnicode`.
  * @example
  * import "pdf.j" as pdf;
  * def p as pdf.Page init pdf.page(612, 792);

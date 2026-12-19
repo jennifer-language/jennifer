@@ -73,8 +73,9 @@ build() {
     # module path); /usr is where package() installs.
     make build GOBUILDFLAGS=-trimpath PREFIX=/usr
     make build-tinygo-dev PREFIX=/usr
-    # The symbol index of the built interpreter (M31.21), next to JENNIFER.md.
-    make symbols
+    # The symbol index of the built interpreter (M31.21), next to JENNIFER.md,
+    # and JENNIFER.md regenerated from it (M32.14; `jennifer-md` runs `symbols`).
+    make jennifer-md
 }
 
 check() {

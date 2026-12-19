@@ -18,6 +18,7 @@
  * `jennifer` binary (`net` via `http`).
  *
  * @module soap
+ * @note `call` throws on a fault, `send` returns it in the `Reply`.
  * @example
  * def c as soap.Client init soap.connect("https://example.com/Calculator.asmx");
  * def args as map of string to string init {"intA": "2", "intB": "3"};

@@ -6,7 +6,9 @@ package libsig
 func init() {
 	addErrorStruct("sql", "SqlError")
 	addDataKind("sql", "sql")
+	add("sql", "-- note: MySQL / MariaDB and PostgreSQL, no SQLite. A remote host gets verified TLS (`allowInsecure` to weaken); values bind only through placeholders.")
 	add("sql", `
+-- full
 open(string, string, sql.Options?) sql.Connection -- Opens a connection pool for the driver ("mysql" or "postgres") and DSN with the options, applying the TLS rules and pinging the server.
 openWith(string, string, sql.Options) sql.Connection -- Deprecated alias of sql.open with the options (removed in 0.32.0).
 close(sql.Connection) null -- Closes the connection pool and the statements prepared on it; a second close does nothing.

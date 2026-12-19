@@ -5,6 +5,7 @@ package libsig
 
 func init() {
 	addDataKind("fs", "fs")
+	add("fs", "-- note: Whole-file reads over 256 MiB (tiny 32 MiB) throw: use a `File`. `writeNew` fails if the file exists (a lock).")
 	add("fs", `
 readString(string) string -- Reads the whole file at the path as UTF-8 text; invalid UTF-8 or a file over 256 MiB throws.
 owned readSecretBytes(string) bytes -- Reads the whole file at the path as bytes, refusing it if group or others have access or another user owns it.

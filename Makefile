@@ -25,7 +25,7 @@
 # silently ignores -X. The floor is 0.43.0 now (Go 1.27 needs it); codegen
 # works identically on every toolchain.
 
-.PHONY: build build-tinygo build-tinygo-dev build-go symbols test clean version gen-version docker
+.PHONY: build build-tinygo build-tinygo-dev build-go symbols jennifer-md test clean version gen-version docker
 
 # Default: build both binaries so the user always has both variants
 # side by side for local A/B comparison.
@@ -109,6 +109,14 @@ build-tinygo-dev: gen-version
 symbols:
 	@test -x ./jennifer || { echo "make symbols: build ./jennifer first (make build-go)" >&2; exit 2; }
 	JENNIFER=./jennifer JENNIFER_SYSMODDIR=$(CURDIR)/modules ./jennifer run scripts/gen-symbols.j symbols.json
+
+# JENNIFER.md (M32.14): docs/jennifer-md/JENNIFER.template.md with its library
+# and module indexes built from symbols.json (so after `symbols`). The file
+# records no version or anything else that changes per commit, so every build
+# of a commit writes the same bytes; it is committed, and CI fails when the
+# committed file differs from a fresh one. The packages ship the committed file.
+jennifer-md: symbols
+	./jennifer run scripts/gen-jennifer-md.j symbols.json JENNIFER.md
 
 test:
 	go test ./...

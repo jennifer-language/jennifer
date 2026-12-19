@@ -26,6 +26,8 @@
  * as admonitions; `{#id .class key="v"}` attribute lists on headings, links
  * and images. Raw inline HTML is recognised but kept as text. Pure Jennifer.
  * @module markdown
+ * @note Maths and front matter are off by default (`ParseOptions`); `toHtml`
+ *   escapes raw HTML unless `allowRawHtml`.
  * @example
  * use io;
  * import "markdown.j" as markdown;

@@ -22,6 +22,8 @@
  * `"timeout"`, a connection the broker drops mid-frame kind `"closed"`. Needs the default
  * `jennifer` binary (`net`).
  * @module amqp
+ * @note `qos` before `consume`; `get` sets `empty` when no message is ready;
+ *   after `confirmSelect`, `waitConfirm` once per publish.
  * @example
  * import "amqp.j" as amqp;
  * def c as amqp.Conn init amqp.connect(amqp.options("localhost", "guest", "guest"));

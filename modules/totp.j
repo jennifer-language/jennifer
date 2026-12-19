@@ -16,6 +16,7 @@
  * +/-1-step clock-skew window. `uri` builds the `otpauth://` provisioning
  * string an authenticator app scans as a QR code.
  * @module totp
+ * @note Zero `Options` = 6 digits, 30 s, SHA-1; secrets of at least 10 bytes.
  * @example
  * import "totp.j" as totp;
  * def o as totp.Options;                      # the defaults: 6 digits, 30 s, SHA-1

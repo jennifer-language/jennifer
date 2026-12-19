@@ -5,6 +5,7 @@ package libsig
 
 func init() {
 	addDataKind("yaml", "yaml")
+	add("yaml", "-- note: YAML 1.2: 1.1 numbers (`012`, `0b11`, `1_000`) throw, quote them.")
 	add("yaml", `
 # shared document surface (internal/lib/doctree)
 typeOf(yaml.Value, string?) string -- Returns the type name of the node at the optional JSON Pointer path ("int", "map", ...), or "missing" when a well-formed path does not resolve.

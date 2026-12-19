@@ -5,6 +5,7 @@ package libsig
 
 func init() {
 	addDataKind("crypto", "crypto")
+	add("crypto", "-- note: On `jennifer-tiny` RSA, ECDSA, ML-KEM, ML-DSA, HPKE, PEM, JWK and `csr` throw. `deriveKey` has no defaults; never reuse an AEAD nonce.")
 	add("crypto", `
 owned randBytes(int) bytes -- Returns the given number of cryptographically secure random bytes (0 to 64 MiB).
 randInt(int, int) int -- Returns a cryptographically secure uniform random int in the inclusive range from the low to the high bound.

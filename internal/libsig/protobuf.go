@@ -6,6 +6,7 @@ package libsig
 func init() {
 	addDataKind("protobuf", "protobuf")
 	addErrorStruct("protobuf", "ProtobufError")
+	add("protobuf", "-- note: No schema: `decode` reads one level (nested: `decode($f.data)`).")
 	add("protobuf", `
 owned decode(bytes, protobuf.DecodeOptions?) list of protobuf.Field -- Decodes one message level into its fields in wire order under the options' lower maxFields; malformed wire data throws kind "protobuf".
 owned decodeWith(bytes, protobuf.DecodeOptions) list of protobuf.Field -- Deprecated alias of protobuf.decode with the options (removed in 0.32.0).

@@ -34,6 +34,7 @@
  * errors freely without leaking internals.
  *
  * @module jsonrpc
+ * @note `handle` dispatches to top-level `func NAME(params as json.Value)`.
  * @example
  * use json;
  * import "jsonrpc.j" as jsonrpc;

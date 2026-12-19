@@ -48,6 +48,27 @@ func testModuleDeprecated() {
     testing.assertEqual($doc.module.deprecated, "deprecated");
 }
 
+# A preamble's @note (M32.14) keeps its continuation lines; a file without one
+# has an empty note.
+func testModuleNote() {
+    def doc as FileDoc init parse("/**\n * Lib.\n * @module lib\n * @note Strict: `x` throws,\n" +
+        " *   never clamps.\n * @author edv\n */\nuse io;");
+    testing.assertEqual($doc.module.note, "Strict: `x` throws, never clamps.");
+    testing.assertEqual($doc.module.author, "edv");
+    testing.assertEqual(len($doc.diagnostics), 0);
+    $doc = parse("/**\n * Lib.\n * @module lib\n */\nuse io;");
+    testing.assertEqual($doc.module.note, "");
+}
+
+# A @note outside the preamble is a diagnostic; the construct is still read.
+func testNoteOutsidePreambleWarns() {
+    def doc as FileDoc init parse("/**\n * F.\n * @note misplaced\n */\nexport func f() \{ \}");
+    testing.assertEqual(len($doc.funcs), 1);
+    testing.assertEqual(len($doc.diagnostics), 1);
+    testing.assertContains($doc.diagnostics[0].message, "@note");
+    testing.assertEqual($doc.module.note, "");
+}
+
 # A wrapped @param / @return description (continuation lines) is captured, not
 # truncated to its first line.
 func testParamContinuationLines() {

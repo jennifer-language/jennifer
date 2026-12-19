@@ -5,6 +5,7 @@ package libsig
 
 func init() {
 	addDataKind("encoding", "encoding")
+	add("encoding", "-- note: Text and bytes convert only via `encode` / `decode` (exact codec names); the decoders accept canonical input only.")
 	add("encoding", `
 isAscii(bytes) bool -- Reports whether every byte is below 0x80; empty data is ASCII.
 lenBytes(string) int -- Returns the byte length of the string's UTF-8 encoding.

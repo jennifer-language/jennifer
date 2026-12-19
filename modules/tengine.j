@@ -28,6 +28,7 @@
  * `len`. Over the compiled-in `json` / `strings` / `lists` / `maps` / `convert`
  * libraries, so it runs on **both** binaries.
  * @module tengine
+ * @note Not auto-escaped: pipe HTML through `html`.
  * @example
  * use json;
  * import "tengine.j" as tengine;

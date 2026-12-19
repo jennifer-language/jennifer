@@ -21,6 +21,8 @@
  * sent, unless the client sets `allowInsecureHttp`.
  *
  * @module s3
+ * @note Calls return the `http.Response`: check `status`, `errorOf` builds the
+ *   `S3Error`.
  * @example
  * use os;
  * import "s3.j" as s3;

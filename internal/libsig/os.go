@@ -5,6 +5,7 @@ package libsig
 
 func init() {
 	addDataKind("os", "os")
+	add("os", "-- note: `run spawn` and signals need the default binary. `getEnv` and `ARGS` throw on non-UTF-8 (`getEnvBytes argsBytes`); flags: the `args` module.")
 	add("os", `
 getEnv(string) string -- Returns the value of the environment variable, or "" when it is unset; a value that is not UTF-8 throws.
 owned getEnvBytes(string) bytes -- Returns the raw value of the environment variable as bytes, empty when it is unset.

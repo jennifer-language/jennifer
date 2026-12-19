@@ -17,6 +17,8 @@
  * line break, doubles an embedded quote, and joins records with CRLF without a
  * trailing line break, so parse(format(rows)) returns the rows.
  * @module csv
+ * @note `formatSafe` / `writeRowSafe` defuse spreadsheet formulas in untrusted
+ *   cells.
  * @example
  * import "csv.j" as csv;
  * def rows as list of list of string init csv.parse("a,b\n1,\"x,y\"");

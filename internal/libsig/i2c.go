@@ -5,6 +5,8 @@ package libsig
 
 func init() {
 	add("i2c", `
+-- note: Linux only.
+-- full
 open(string, int) i2c.Bus -- Opens the I2C bus device and selects the 7-bit slave address (0 to 127).
 read(i2c.Bus, int) bytes -- Reads up to the count of raw bytes (at most 8192) from the selected slave.
 write(i2c.Bus, bytes) int -- Writes the raw bytes (at most 8192) to the selected slave and returns the count written.

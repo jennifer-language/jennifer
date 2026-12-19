@@ -118,6 +118,19 @@ jobs:
       - name: make build (both binaries)
         run: make build
 
+      - name: JENNIFER.md is the generated one (M32.14)
+        # JENNIFER.md is docs/jennifer-md/JENNIFER.template.md with the library
+        # and module indexes from the symbol index (scripts/gen-jennifer-md.j).
+        # Regenerate it from this build (make jennifer-md runs make symbols) and
+        # fail when the committed file differs: a new or removed export, a note
+        # or a template edit without the regenerated file.
+        run: |
+          make jennifer-md
+          git diff --exit-code -- JENNIFER.md || {
+            echo "::error file=JENNIFER.md::JENNIFER.md is stale: run 'make build-go jennifer-md' and commit the result (edit docs/jennifer-md/JENNIFER.template.md, libsig '-- note:' lines or module @note tags, never JENNIFER.md itself)"
+            exit 1
+          }
+
       - name: Smoke-test the Go binary (default)
         run: ./jennifer run examples/hello.j
 

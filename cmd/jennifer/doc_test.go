@@ -293,4 +293,8 @@ func TestSymbolIndex(t *testing.T) {
 	if err == nil || !strings.Contains(out, "not a symbols.json of format 1") {
 		t.Errorf("format 2 accepted: %v\n%s", err, out)
 	}
+
+	// The two readers of this index added by M32.14 (doc_name_test.go).
+	t.Run("doc name", func(t *testing.T) { checkDocName(t, indexPath) })
+	t.Run("jennifer-md", func(t *testing.T) { checkJenniferMD(t, bin, indexPath) })
 }

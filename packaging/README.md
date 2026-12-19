@@ -36,7 +36,9 @@ Two more assets ship in the packages but live outside `packaging/`
 (they are also used standalone): the Vim/Neovim syntax from
 `editors/vim/` installs to `usr/share/vim/vimfiles/{syntax,ftdetect}/`
 (on Vim's default runtimepath, so `.j` highlights with no setup), and
-the root `JENNIFER.md` language reference installs to
+the root `JENNIFER.md` language reference (generated from
+`docs/jennifer-md/JENNIFER.template.md` and the symbol index, `make
+jennifer-md`; the committed copy is the generated one) installs to
 `usr/share/doc/jennifer/`, and beside it `symbols.json`, the symbol index of
 the packaged version (`make symbols`, `scripts/gen-symbols.j`): every builtin
 and module symbol with its signature and summary, for local tools.

@@ -5,6 +5,7 @@ package libsig
 
 func init() {
 	addDataKind("time", "time")
+	add("time", "-- note: A `Time` keeps its offset, not its zone (`inZone(t, \"Europe/Vienna\")` for DST); `sleep` takes a `Duration`.")
 	add("time", `
 owned now() time.Time -- Returns the current instant in the host's local zone.
 owned utc() time.Time -- Returns the current instant in UTC.

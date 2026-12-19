@@ -9,6 +9,7 @@
  * Colour is gated on stdout being a terminal, with the NO_COLOR / FORCE_COLOR
  * overrides, so redirected output stays clean.
  * @module ansi
+ * @note Off unless a TTY; honours `NO_COLOR` and `FORCE_COLOR`.
  * @example
  * use io;
  * import "ansi.j" as ansi;

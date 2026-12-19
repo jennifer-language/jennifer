@@ -15,6 +15,7 @@
  * needs the default `jennifer` binary; the console / file sinks work on both).
  * Over `io` / `fs` + `json` + `strings` + `time` + `os` (+ `net` for syslog).
  * @module log
+ * @note `toSyslog` needs the default binary; `fatal` exits 1.
  * @example
  * import "log.j" as log;
  * def lg as log.Logger init log.new("logfmt", "info");

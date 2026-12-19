@@ -6,6 +6,8 @@ package libsig
 func init() {
 	addDataKind("serial", "serial")
 	add("serial", `
+-- note: Linux only.
+-- full
 open(string, serial.Options?) serial.Port -- Opens the serial device with the line configuration of the options (9600 8N1, no flow control, exclusive by default).
 open(string, int) serial.Port -- Deprecated shape: the baud rate goes into serial.Options (removed in 0.32.0).
 openWith(string, serial.Options) serial.Port -- Deprecated alias of serial.open with the options (removed in 0.32.0).

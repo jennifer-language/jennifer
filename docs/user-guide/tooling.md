@@ -158,6 +158,11 @@ and a checklist of the mistakes an assistant most often makes. It describes the
 *language*, not the interpreter internals. Its first lines tell the assistant how
 to keep the copy in sync with the installed `jennifer version`.
 
+The library and module lists name every current function, struct and
+constant; `jennifer doc NAME` prints the rest from the installed interpreter:
+`jennifer doc csv` a module's surface, `jennifer doc strings.split` one
+function's signatures, parameters and errors.
+
 It doubles as a quick reference for people. For per-function detail, see the
 [library reference](../libraries/index.md) and
 [cheatsheet](../libraries/cheatsheet.md).

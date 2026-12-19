@@ -39,6 +39,8 @@
  * a trusted LAN only). Default `jennifer` binary only (net-backed via `http` /
  * `rest`).
  * @module graphql
+ * @note An `errors` array throws even on 200 (`tryQuery` returns it); mutations
+ *   are never retried.
  * @example
  * def gql as graphql.Client init graphql.bearer(
  *     graphql.client("https://api.example.com/graphql"), $token);

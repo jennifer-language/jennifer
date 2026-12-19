@@ -5,6 +5,7 @@ package libsig
 
 func init() {
 	addDataKind("io", "io")
+	add("io", "-- note: No C flags: `%-20s` is `%s|pad=20|align=left`; quote other modifier values: `%a|sep=\" | \"`.")
 	add("io", `
 # the first argument is always the format (one non-string value: lint L302)
 printf(string, any...) null -- Formats the arguments with the format string and writes the result to stdout.

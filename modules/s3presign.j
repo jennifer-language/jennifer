@@ -16,6 +16,7 @@
  * `connect` only validates the endpoint and builds the value; nothing is
  * contacted.
  * @module s3presign
+ * @note `s3`'s presigning without the network: swap the import.
  * @example
  * use os;
  * import "s3presign.j" as s3;

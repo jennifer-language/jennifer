@@ -49,6 +49,9 @@
  *
  * Needs `sql`, so the default `jennifer` binary.
  * @module orm
+ * @note Records are `map of string to string` (Bool `"true"` / `"false"`, Time
+ *   ISO 8601 UTC, Bytes base64); a NULL column is absent, an unknown key
+ *   throws. On MySQL a key `String` needs `maxLength`.
  * @example
  * import "orm.j" as orm;
  * def s as orm.Schema init orm.column(orm.column(

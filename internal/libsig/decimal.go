@@ -5,6 +5,7 @@ package libsig
 
 func init() {
 	addDataKind("decimal", "decimal")
+	add("decimal", "-- note: Operands are Decimal, int or decimal string; a float only via `from`. `<` throws (`compare`); `div` is exact or throws. Over 1,000,000 digits (tiny 100,000): \"limit\".")
 	add("decimal", `
 from(string|int|float) decimal.Decimal -- Returns a decimal.Decimal from a decimal string, an int, or a float by its shortest printed form.
 add(decimal.Decimal|int|string, decimal.Decimal|int|string) decimal.Decimal -- Returns the exact sum, with the larger of the two scales.

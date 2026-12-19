@@ -27,6 +27,9 @@
  * `"runtime"`. Keep state shared between requests in a `kv` store, the `session`
  * module or a channel.
  * @module web
+ * @note Handlers run concurrently: they read globals live, assigning one throws
+ *   "runtime"; share state via `kv`, `session` or a channel. A throw is a
+ *   logged 500.
  * @example
  * import "web.j" as web;
  *

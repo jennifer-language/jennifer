@@ -26,6 +26,8 @@
  * writers serialize and no update is lost. Prefer `update` when more than one
  * writer (separate processes, or `spawn`ed tasks) can touch one store.
  * @module flatdb
+ * @note Thread `$db = flatdb.save($db)`; a conflicting writer makes `save`
+ *   throw: several writers use `update`.
  * @example
  * use json;
  * import "flatdb.j" as flatdb;

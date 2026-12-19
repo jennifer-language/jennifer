@@ -16,6 +16,7 @@
  * Build and render are pure and run on both binaries; only `send` needs the
  * default `jennifer` binary.
  * @module label
+ * @note Units are mm; `send` (port 9100) needs the default binary.
  * @example
  * use io;
  * import "label.j" as label;

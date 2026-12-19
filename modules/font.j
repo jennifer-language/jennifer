@@ -23,6 +23,7 @@
  * and `name`.
  *
  * @module font
+ * @note No shaping, CFF2, variable axes or hinting.
  * @example
  * use io;
  * import "font.j" as font;

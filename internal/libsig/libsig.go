@@ -40,6 +40,21 @@
 // has one on at least one of its lines (the coverage test refuses a builtin
 // without); a `#` inside the summary is text, not a comment.
 //
+// Two directive lines describe the library itself rather than one builtin
+// (M32.14); JENNIFER.md's generated library index prints them:
+//
+//	-- note: <text>
+//	-- full
+//
+// `-- note:` is a short curated note on a trap or convention of the library;
+// several such lines (in one block or across a library's blocks) join with a
+// space; the text is Markdown, a `#` in it is text. A raw string cannot hold
+// the backticks of a code span, so a note that needs them is its own block, a
+// double-quoted string: add("httpd", "-- note: ... `accept` ..."). `-- full` marks a library that only the default binary provides:
+// jennifer-tiny registers it as stubs that throw (a test checks the library
+// has a TinyGo-only source file). A library only partly available on
+// jennifer-tiny says so in its note instead.
+//
 // A signature must never be stricter than the builtin: lint reports a call
 // only when no line could accept it, so an over-narrow type would turn a
 // working call into a false finding. When in doubt, widen to `any`.
@@ -150,46 +165,107 @@ func add(lib, text string) {
 var (
 	once   sync.Once
 	table  map[string]map[string][]Sig
+	notes  map[string]string
+	fulls  map[string]bool
 	errs   []error
 	libSet []string
 )
 
+// block is one parsed signature text block.
+type block struct {
+	fns  map[string][]Sig
+	note []string
+	full bool
+	errs []error
+}
+
+// parseBlock parses one library's signature text into b, appending to what
+// earlier blocks of the same library left there.
+func parseBlock(lib, text string, b *block) {
+	for n, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(line, "-- "); ok || line == "--" {
+			directive(lib, n+1, strings.TrimSpace(rest), b)
+			continue
+		}
+		line, summary, hasSummary := strings.Cut(line, " -- ")
+		if i := strings.IndexByte(line, '#'); i >= 0 {
+			line = line[:i]
+		}
+		line = strings.TrimSpace(line)
+		summary = strings.TrimSpace(summary)
+		if hasSummary && summary == "" {
+			b.errs = append(b.errs, fmt.Errorf("libsig %s line %d: %q: empty summary after ` -- `", lib, n+1, line))
+			continue
+		}
+		name, sig, err := parseLine(lib, line)
+		if err != nil {
+			b.errs = append(b.errs, fmt.Errorf("libsig %s line %d: %q: %v", lib, n+1, line, err))
+			continue
+		}
+		sig.Summary = summary
+		sig.Text = strings.TrimSpace(strings.TrimPrefix(line, "owned "))
+		b.fns[name] = append(b.fns[name], sig)
+	}
+}
+
+// directive applies a `-- note: <text>` or `-- full` line; anything else
+// after a leading `-- ` is an error.
+func directive(lib string, line int, d string, b *block) {
+	switch {
+	case d == "full":
+		if b.full {
+			b.errs = append(b.errs, fmt.Errorf("libsig %s line %d: `-- full` given twice", lib, line))
+		}
+		b.full = true
+	case strings.HasPrefix(d, "note:"):
+		text := strings.TrimSpace(strings.TrimPrefix(d, "note:"))
+		if text == "" {
+			b.errs = append(b.errs, fmt.Errorf("libsig %s line %d: empty `-- note:`", lib, line))
+			return
+		}
+		b.note = append(b.note, text)
+	default:
+		b.errs = append(b.errs, fmt.Errorf("libsig %s line %d: %q: unknown directive (want `-- note: <text>` or `-- full`)", lib, line, "-- "+d))
+	}
+}
+
 func load() {
 	once.Do(func() {
 		table = map[string]map[string][]Sig{}
+		notes = map[string]string{}
+		fulls = map[string]bool{}
 		for lib, texts := range sources {
-			fns := map[string][]Sig{}
+			b := &block{fns: map[string][]Sig{}}
 			for _, text := range texts {
-				for n, line := range strings.Split(text, "\n") {
-					line = strings.TrimSpace(line)
-					if line == "" || line[0] == '#' {
-						continue
-					}
-					line, summary, hasSummary := strings.Cut(line, " -- ")
-					if i := strings.IndexByte(line, '#'); i >= 0 {
-						line = line[:i]
-					}
-					line = strings.TrimSpace(line)
-					summary = strings.TrimSpace(summary)
-					if hasSummary && summary == "" {
-						errs = append(errs, fmt.Errorf("libsig %s line %d: %q: empty summary after ` -- `", lib, n+1, line))
-						continue
-					}
-					name, sig, err := parseLine(lib, line)
-					if err != nil {
-						errs = append(errs, fmt.Errorf("libsig %s line %d: %q: %v", lib, n+1, line, err))
-						continue
-					}
-					sig.Summary = summary
-					sig.Text = strings.TrimSpace(strings.TrimPrefix(line, "owned "))
-					fns[name] = append(fns[name], sig)
-				}
+				parseBlock(lib, text, b)
 			}
-			table[lib] = fns
+			errs = append(errs, b.errs...)
+			table[lib] = b.fns
+			if len(b.note) > 0 {
+				notes[lib] = strings.Join(b.note, " ")
+			}
+			fulls[lib] = b.full
 			libSet = append(libSet, lib)
 		}
 		sort.Strings(libSet)
 	})
+}
+
+// Note returns lib's curated note (its `-- note:` lines), or "".
+func Note(lib string) string {
+	load()
+	return notes[lib]
+}
+
+// Full reports whether lib is marked `-- full`: only the default binary
+// provides it.
+func Full(lib string) bool {
+	load()
+	return fulls[lib]
 }
 
 // Lookup returns the call shapes of `lib.name`, or nil when the table has no

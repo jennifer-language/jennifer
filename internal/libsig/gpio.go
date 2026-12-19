@@ -5,6 +5,8 @@ package libsig
 
 func init() {
 	add("gpio", `
+-- note: Linux only.
+-- full
 open(string) gpio.Chip -- Opens the gpiochip device at the path; a node that is not a gpiochip throws.
 close(gpio.Chip) null -- Releases every line set up on the chip and closes it; a second close does nothing.
 setup(gpio.Chip, int, string) null -- Requests the line at the offset as input or output (gpio.IN or gpio.OUT); throws if already set up.

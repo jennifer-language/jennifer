@@ -29,6 +29,8 @@
  * (after its first byte) leaves the stream out of step, so it also closes the
  * connection: later calls on the Client throw instead of misreading.
  * @module mqtt
+ * @note Messages arriving during an ack wait queue on the `Client`; past
+ *   `maxPending` / `maxPendingBytes`: "limit".
  * @example
  * import "transport.j" as transport;
  * def c as mqtt.Client init mqtt.connect(mqtt.Options{

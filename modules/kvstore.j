@@ -24,6 +24,8 @@
  * This module imports no network module: `use net;` names only the
  * `net.Conn` type, so it loads on `jennifer-tiny` too.
  * @module kvstore
+ * @note `ttlSec` 0 never expires; the memcache / redis backends need the
+ *   default binary.
  */
 use kv;
 use net;

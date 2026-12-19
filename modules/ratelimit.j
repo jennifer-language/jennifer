@@ -15,6 +15,7 @@
  * - **sliding window** - a weighted blend of the current and previous window
  *   counts, which smooths that boundary burst.
  * @module ratelimit
+ * @note `check` counts the request, `peek` does not.
  * @example
  * def store as kvstore.Store init redis.kvStore($rc);
  * def lim as ratelimit.Limiter init ratelimit.slidingWindow($store, 100, 60);

@@ -5,6 +5,7 @@ package libsig
 
 func init() {
 	add("strings", `
+-- note: Rune-indexed; an empty substring, separator or old string throws.
 upper(string) string -- Returns the string converted to upper case (Unicode-aware).
 lower(string) string -- Returns the string converted to lower case (Unicode-aware).
 fold(string) string -- Returns the string with common Latin diacritics removed for a sort or search key, keeping case.

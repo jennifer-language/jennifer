@@ -4,7 +4,11 @@
 package libsig
 
 func init() {
+	// A note needs backticks, so it is its own block in a double-quoted string.
+	add("httpd", "-- note: A pull loop: `accept` a Request, `respond` to it; `spawn` several loops for a pool.\n"+
+		"-- note: After `shutdown`, and on a finished request, calls throw \"closed\".")
 	add("httpd", `
+-- full
 listen(string, httpd.Options?) httpd.Server -- Starts an HTTP server on the TCP address or "unix:" socket path, with the options' limits, HTTPS certificate and key, TLS settings and ETags.
 listenWith(string, httpd.Options) httpd.Server -- Deprecated alias of httpd.listen with the options (removed in 0.32.0).
 setMaxBufferBudget(int) null -- Sets the process-wide memory budget in bytes that httpd.listen with options enforces (default 4 GiB).

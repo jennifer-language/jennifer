@@ -22,6 +22,8 @@
  * `ensureValue` throw `Error{kind: "validation"}` instead of returning failures,
  * for a factory that must not build an invalid value.
  * @module validate
+ * @note Absent or blank fields pass every rule but `required`; anchor
+ *   `pattern`s.
  * @example
  * use io;
  * import "validate.j" as validate;

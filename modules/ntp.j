@@ -19,6 +19,7 @@
  * generic kind `"timeout"` (an `Error`); a socket failure (an unresolvable
  * host) is a `net.NetError` (kind `"net"`).
  * @module ntp
+ * @note Never sets the clock.
  * @example
  * import "ntp.j" as ntp;
  * use io; use time;

@@ -5,6 +5,7 @@ package libsig
 
 func init() {
 	addDataKind("images", "images")
+	add("images", "-- note: Immutable: edit `pixels`, rebuild with `fromPixels`. A `Color{}` without `a` is transparent.")
 	add("images", `
 decode(bytes, images.DecodeOptions?) images.Image -- Decodes PNG, JPEG or GIF bytes (format detected, first GIF frame), refusing images over the pixel cap (default or the options').
 decodeWith(bytes, images.DecodeOptions) images.Image -- Deprecated alias of images.decode with options (removed in 0.32.0).

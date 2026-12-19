@@ -187,6 +187,12 @@ jobs:
             "$RUNNER_TEMP/jennifer-host" run scripts/gen-symbols.j symbols.json
           grep -q "\"version\": \"${GITHUB_REF_NAME}\"" symbols.json \
             || { echo "::error::symbols.json does not record version ${GITHUB_REF_NAME}"; exit 1; }
+          # JENNIFER.md (M32.14) from the template and this index: the archives
+          # and the .deb staged below ship the regenerated file, and a tag whose
+          # committed copy (the one decks fetch by tag) differs fails here.
+          "$RUNNER_TEMP/jennifer-host" run scripts/gen-jennifer-md.j symbols.json JENNIFER.md
+          git diff --exit-code -- JENNIFER.md \
+            || { echo "::error file=JENNIFER.md::the committed JENNIFER.md is not the generated one (make build-go jennifer-md)"; exit 1; }
 
       - name: Name resolution against a loopback DNS fake (no network)
         # M29.5 on every arch: net.lookupWith with dnsServers asks a DNS

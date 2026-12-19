@@ -30,6 +30,8 @@
  * `bind` does not throw on bad credentials: it returns the `Result`.
  *
  * @module ldap
+ * @note Escape filter values with `escapeFilterValue`; an empty bind password
+ *   is refused.
  * @example
  * import "ldap.j" as ldap;
  * import "transport.j" as transport;

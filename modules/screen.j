@@ -17,6 +17,8 @@
  * Coordinates are 0-based with the origin at the top-left `(0, 0)`; `x` is the
  * column, `y` the row. Drawing that runs past an edge is clipped, not an error.
  * @module screen
+ * @note Output runs on both binaries, input needs the default one (`term`);
+ *   coordinates are 0-based and clipped.
  * @example
  * use io;
  * import "screen.j" as screen;

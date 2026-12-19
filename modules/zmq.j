@@ -22,6 +22,8 @@
  * the handshake with an `ERROR` command puts its reason in `peerReason`. A
  * frame over the size cap is kind `"limit"`.
  * @module zmq
+ * @note One socket per peer connection; SUB receives nothing until
+ *   `$s = zmq.subscribe($s, prefix)`; no CURVE, ipc, inproc or reconnect.
  * @example
  * import "zmq.j" as zmq;
  * def s as zmq.Socket init zmq.connect("REQ", "127.0.0.1:5555");

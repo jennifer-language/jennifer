@@ -31,6 +31,7 @@ use lists;
 use maps;
 use json;
 use meta;
+use regex;
 
 import "../modules/docblock.j" as docblock;
 
@@ -138,6 +139,11 @@ def struct Symbol {
  * @field release {string} the release that removed it
  * @field prose {string} its prose page, or ""
  * @field api {string} its generated API page, or ""
+ * @field full {bool} only the default binary provides it: a library's libsig
+ *   `-- full`, a module that needs a capability (its own
+ *   `# pragma-jennifer-capability:` or a bundled module's it imports)
+ * @field note {string} its curated note (a library's libsig `-- note:`, a
+ *   module's `@note`), or ""
  */
 def struct Source {
     source as string,
@@ -149,7 +155,9 @@ def struct Source {
     instead as string,
     release as string,
     prose as string,
-    api as string
+    api as string,
+    full as bool,
+    note as string
 };
 
 /**
@@ -205,7 +213,9 @@ func blankSource(source as string, kind as string, name as string) as Source {
         instead: "",
         release: "",
         prose: "",
-        api: ""
+        api: "",
+        full: false,
+        note: ""
     };
 }
 
@@ -247,6 +257,23 @@ func libraryPage(lib as string) as Source {
         $s.summary = strings.trim($title[$cut + 3..]);
     }
     return $s;
+}
+
+# libraryNotes copies each library's `-- full` marker and `-- note:` text from
+# the doc dump's `libraries` into its source.
+func libraryNotes(d as json.Value, srcs as map of string to Source) as map of string to Source {
+    def out as map of string to Source init $srcs;
+    for (def i in 0..json.length($d, "/libraries")) {
+        def lib as json.Value init json.get($d, "/libraries/{$i}");
+        def key as string init "lib:" + json.asString($lib, "/name");
+        if (not maps.has($out, $key)) {
+            fail("library " + json.asString($lib, "/name") +
+                " has a libsig table but registers nothing");
+        }
+        $out[$key].full = json.asBool($lib, "/full");
+        $out[$key].note = json.asString($lib, "/note");
+    }
+    return $out;
 }
 
 func librarySymbols(d as json.Value, srcs as map of string to Source) as list of Symbol {
@@ -354,6 +381,60 @@ func withPartials(src as string) as string {
         }
     }
     return strings.join($out, "\n");
+}
+
+# moduleImports returns the bundled modules a module's source imports
+# (`import "x.j"` or `import "./x.j"`, with or without `as`).
+func moduleImports(src as string) as list of string {
+    def out as list of string;
+    for (def line in strings.split($src, "\n")) {
+        def m as regex.Match init regex.find('^\s*import "(?:\./)?([a-z][a-z0-9_]*)\.j"', $line);
+        if ($m.start >= 0) {
+            $out[] = $m.groups[0];
+        }
+    }
+    return $out;
+}
+
+# hasCapability reports whether a module's source declares a capability
+# (`# pragma-jennifer-capability: net`), which jennifer-tiny refuses to load.
+func hasCapability(src as string) as bool {
+    for (def line in strings.split($src, "\n")) {
+        if (strings.startsWith($line, "# pragma-jennifer-capability:")) {
+            return true;
+        }
+    }
+    return false;
+}
+
+# fullModules returns the modules only the default binary loads: those that
+# declare a capability, and those that import one (to any depth).
+func fullModules(sources as map of string to string) as map of string to bool {
+    def full as map of string to bool;
+    for (def mod in maps.keys($sources)) {
+        $full[$mod] = hasCapability($sources[$mod]);
+    }
+    def changed as bool init true;
+    while ($changed) {
+        $changed = false;
+        for (def mod in maps.keys($sources)) {
+            if (not $full[$mod] and importsFull($sources[$mod], $full)) {
+                $full[$mod] = true;
+                $changed = true;
+            }
+        }
+    }
+    return $full;
+}
+
+# importsFull reports whether a module's source imports a module marked full.
+func importsFull(src as string, full as map of string to bool) as bool {
+    for (def dep in moduleImports($src)) {
+        if (maps.has($full, $dep) and $full[$dep]) {
+            return true;
+        }
+    }
+    return false;
 }
 
 func moduleParams(ps as list of docblock.ParamDoc) as list of Param {
@@ -577,14 +658,20 @@ func generate(out as string) {
             }
         }
     }
+    $srcs = libraryNotes($d, $srcs);
     def syms as list of Symbol init librarySymbols($d, $srcs);
+    def texts as map of string to string;
     for (def mod in entryModules()) {
-        def doc as docblock.FileDoc init docblock.parse(withPartials(fs.readString(path.join(
-            MODDIR,
-            $mod + ".j"))));
+        $texts[$mod] = withPartials(fs.readString(path.join(MODDIR, $mod + ".j")));
+    }
+    def full as map of string to bool init fullModules($texts);
+    for (def mod in entryModules()) {
+        def doc as docblock.FileDoc init docblock.parse($texts[$mod]);
         def s as Source init blankSource("module:" + $mod, "module", $mod);
         $s.summary = $doc.module.summary;
         $s.doc = $doc.module.description;
+        $s.full = $full[$mod];
+        $s.note = $doc.module.note;
         $s.api = "docs/api/" + $mod + ".md";
         if (fs.exists("docs/modules/" + $mod + ".md")) {
             $s.prose = "docs/modules/" + $mod + ".md";

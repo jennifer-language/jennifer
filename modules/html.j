@@ -12,6 +12,7 @@
  * node passes through verbatim for already-trusted markup. Void elements (`br`,
  * `img`, ...) render without a closing tag and drop children.
  * @module html
+ * @note `raw` is unescaped; pass data-driven `href` / `src` through `safeUrl`.
  * @example
  * use io;
  * import "html.j" as html;

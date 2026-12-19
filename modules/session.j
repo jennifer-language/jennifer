@@ -17,6 +17,8 @@
  * the session's bearer token. Sessions are volatile (a cache of soft state, not a
  * store of record - memcache / kv evict, so treat expiry as expected).
  * @module session
+ * @note `save` returns false for a destroyed, rotated or expired id and never
+ *   adopts a client's; `rotate` (on login and logout) returns the new id.
  * @example
  * use json;
  * import "session.j" as session;

@@ -19,6 +19,7 @@
  * A pure calculator over `time` - no clock, no sleeping. A scheduler is the
  * caller's loop (`spawn` + `time.sleep` until `cron.next`). Both binaries.
  * @module cron
+ * @note A calculator only: run your own `spawn` + `time.sleep` loop.
  * @example
  * use io;
  * use time;

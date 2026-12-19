@@ -11,6 +11,7 @@
  * so it runs on **both** binaries. To deliver a webhook, POST the body with the
  * `signedHeaders` map through `http` (default binary).
  * @module webhook
+ * @note Sign and verify the raw body; an empty secret throws.
  * @example
  * def sig as string init webhook.sign('{"event":"ping"}', "topsecret");
  * def ok as bool init webhook.verify('{"event":"ping"}', $sig, "topsecret");

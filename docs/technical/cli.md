@@ -10,6 +10,7 @@ jennifer fmt [-w|-l] <file.j>...  format source per style-guide.md (-w rewrites 
 jennifer lint <file.j>...  report compile-legal but suspect patterns
 jennifer fix [-w] <path>...  rewrite uses of deprecated APIs (diff; -w writes)
 jennifer lsp               language server on stdin / stdout, for editors
+jennifer doc <name>        print a symbol (strings.split) or a library's / module's surface (csv)
 jennifer doc --json        dump the libraries' symbols (signatures, summaries) as JSON
 jennifer profile <file.j>  run with the evaluator instrumented; write a profile
 jennifer debug <file.j>    run under the debugger: breakpoints, stepping, print
@@ -65,7 +66,8 @@ carry it; the release archives and the other packages do not (see
 | `lint <file.j>...` | Report compile-legal but suspect patterns.              | [Linter](cli_lint.md)                                     |
 | `fix [-w] <path>...` | Rewrite uses of deprecated APIs into their replacements (a diff; `-w` writes and formats). | [Fixer](cli_fix.md)                                       |
 | `lsp`              | Language server (LSP over stdio) for editors: diagnostics, formatting, navigation, completion, rename, `fix` code actions. | [Language server](cli_lsp.md)                             |
-| `doc --json`       | Dump the libraries' builtins (signatures, summaries), constants, structs, deprecated and removed names as JSON; the source of the symbol index. | [Symbol index](cli_doc.md) |
+| `doc <name>`       | Print one symbol (`strings.split`: signatures, summary, parameters, result, errors, examples) or a library's or module's surface (`csv`: one line per symbol) from the installed symbol index (`--index FILE` for another); a unique prefix is enough. | [Symbol index](cli_doc.md#jennifer-doc-name) |
+| `doc --json`       | Dump the libraries (notes, `[full]` markers), builtins (signatures, summaries), constants, structs, deprecated and removed names as JSON; the source of the symbol index. | [Symbol index](cli_doc.md) |
 | `profile <file.j>` | Run the program instrumented; per-statement or per-function hits and timings, or sampled shares (`--sample`). | [Profiler](cli_profile.md)                                |
 | `debug <file.j>`   | Run the program under a terminal debugger: breakpoints by line or function, step / next / finish, print, locals, stack, tasks, catch. `debug --dap` serves the Debug Adapter Protocol for editors. | [Debugger](cli_debug.md)                                  |
 | `test <file.j>`    | Discover and run the file's test functions.             | [Test runner](cli_test.md)                                |

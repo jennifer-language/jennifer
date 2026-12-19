@@ -5,6 +5,7 @@ package libsig
 
 func init() {
 	addDataKind("xml", "xml")
+	add("xml", "-- note: Path indices `name[k]` are 1-based; namespaced names need a prefix map argument.")
 	add("xml", `
 decode(string, xml.DecodeOptions?) xml.Value -- Parses an XML document into its root element under the options' caps and root prefix bindings; malformed XML throws kind "xml" with line and column.
 decodeWith(string, xml.DecodeOptions) xml.Value -- Deprecated alias of xml.decode with the options (removed in 0.32.0).

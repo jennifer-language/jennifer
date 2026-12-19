@@ -21,6 +21,9 @@
  * RS* / PS* / ES* need the `crypto` library's RSA / ECDSA surface, which is on
  * the default `jennifer` binary; HS* and `EdDSA` run on both binaries.
  * @module jwt
+ * @note `decode` / `header` do not verify. Without a `Policy`, `iss` / `aud` go
+ *   unchecked and a token without `exp` passes. RS, PS, ES need the default
+ *   binary.
  * @example
  * use json;
  * use crypto;

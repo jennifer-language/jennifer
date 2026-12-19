@@ -28,6 +28,7 @@
  * "timeout", a reply cut short "closed". `devicePoll`, `exchangeCodeRaw` and
  * `discoverMetadata` serve a server that relays sign-ins for its own clients.
  * @module oauth
+ * @note Provider presets: `@deckyard/oauthext`.
  * @example
  * use httpd;
  * use io;

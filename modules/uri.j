@@ -22,6 +22,7 @@
  * literal host keeps its brackets in `host` (`[::1]`) with the port split out;
  * everything else follows RFC 3986.
  * @module uri
+ * @note `parse` splits without validating; bad `%` escapes throw.
  */
 
 use strings;

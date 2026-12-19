@@ -19,6 +19,8 @@
  * no real parameter, a parameter with no doc) and orphaned comments surface as
  * Diagnostic values, and the caller decides what is fatal.
  * @module docblock
+ * @note Reports, never enforces: drift and orphaned comments are `Diagnostic`s;
+ *   an unknown tag is ignored.
  * @example
  * import "docblock.j" as db;
  * def doc as db.FileDoc init db.parse(fs.readString("mymod.j"));
@@ -95,6 +97,9 @@ export def struct ThrowDoc {
  * @field license {string} the documented license
  * @field deprecated {string} the deprecation note, or "" if the module is not deprecated
  * @field see {list of string} the cross-references
+ * @field note {string} the `@note` text: a short note on a trap or convention,
+ *   which JENNIFER.md's module index prints after the module's names; ""
+ *   when there is none
  */
 export def struct ModuleDoc {
     summary as string,
@@ -103,7 +108,8 @@ export def struct ModuleDoc {
     version as string,
     license as string,
     deprecated as string,
-    see as list of string
+    see as list of string,
+    note as string
 };
 /**
  * The documentation of one constant.
@@ -269,6 +275,7 @@ def struct Parsed {
     author as string,
     version as string,
     license as string,
+    note as string,
     isModule as bool
 };
 
@@ -294,7 +301,8 @@ export func parse(source as string) as FileDoc {
         version: "",
         license: "",
         deprecated: "",
-        see: []
+        see: [],
+        note: ""
     };
     def funcs as list of FuncDoc init [];
     def structs as list of StructDoc init [];
@@ -306,7 +314,14 @@ export func parse(source as string) as FileDoc {
         def p as Parsed init parseBody($raw.body);
         if ($p.isModule) {
             $module = buildModule($p);
-        } else {
+        } elseif ($p.note != "") {
+            $diags[] = Diagnostic{
+                severity: "warning",
+                line: $raw.line,
+                message: "@note belongs in the module doc comment (the one with @module)"
+            };
+        }
+        if (not $p.isModule) {
             # Match against a bounded window past the doc comment, not the whole
             # remaining source: a per-block `substring(... len(source))` copy is
             # O(doc-count * file-size). The window clears any construct's head; a
@@ -509,7 +524,8 @@ func buildModule(p as Parsed) {
         version: $p.version,
         license: $p.license,
         deprecated: $p.deprecated,
-        see: $p.see
+        see: $p.see,
+        note: $p.note
     };
 }
 
@@ -724,6 +740,7 @@ func parseBody(body as string) {
     def author as string init "";
     def version as string init "";
     def license as string init "";
+    def note as string init "";
     def internal as bool init false;
     def isModule as bool init false;
 
@@ -828,6 +845,11 @@ func parseBody(body as string) {
                         $license = $rest;
                         $i = $i + 1;
                     }
+                    when "note" {
+                        def tb as TagBody init tagBody($lines, $rest, $i + 1, $cnt);
+                        $note = $tb.text;
+                        $i = $tb.next;
+                    }
                     else { $i = $i + 1; }
                 }
             }
@@ -847,6 +869,7 @@ func parseBody(body as string) {
         author: $author,
         version: $version,
         license: $license,
+        note: $note,
         isModule: $isModule
     };
 }

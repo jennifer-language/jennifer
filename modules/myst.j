@@ -30,6 +30,7 @@
  * `Options{strict: true}` turns the first problem into a catchable `"myst"`
  * error. There is no file I/O: `include` and `:file:` options are refused.
  * @module myst
+ * @note Write MyST in raw `'...'` strings: cooked ones interpolate `{...}`.
  * @example
  * use io;
  * import "myst.j" as myst;

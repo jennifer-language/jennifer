@@ -20,6 +20,7 @@
  * `session` and `ratelimit` take. Needs the default `jennifer` binary (uses
  * `net`).
  * @module memcache
+ * @note Absent keys: `get` returns `""`, `incr` / `decr` -1.
  * @example
  * def mc as memcache.Session init memcache.connect(
  *     memcache.Options{host: "127.0.0.1", port: 11211});

@@ -81,6 +81,7 @@ unambiguous.
 | `@internal` | any | Not part of the public surface. |
 | `@module name` | preamble | Marks the file preamble (module doc). |
 | `@author` / `@version` / `@license` | preamble | Module metadata. |
+| `@note text` | preamble | A short note on a trap or convention of a bundled module, printed after its names in JENNIFER.md's generated module index (continuation lines join with a space). Elsewhere it is a diagnostic. |
 
 The reference layout is **`jennifer fmt` output**: fmt preserves doc comments
 and normalises layout deterministically, so a comment reliably attaches to the
@@ -111,7 +112,7 @@ are exported:
 | Struct | Fields |
 | ------ | ------ |
 | `FileDoc` | `module`, `funcs`, `structs`, `enums`, `consts`, `diagnostics` |
-| `ModuleDoc` | `summary`, `description`, `author`, `version`, `license`, `deprecated`, `see` |
+| `ModuleDoc` | `summary`, `description`, `author`, `version`, `license`, `deprecated`, `see`, `note` |
 | `FuncDoc` | `name`, `exported`, `summary`, `description`, `params`, `returns`, `throws`, `examples`, `since`, `deprecated`, `see`, `internal` |
 | `StructDoc` | `name`, `exported`, `summary`, `description`, `fields`, `since`, `deprecated`, `see`, `internal` |
 | `EnumDoc` | `name`, `exported`, `summary`, `description`, `since`, `deprecated`, `see`, `internal` (variants are described in prose, so there is no field list) |
@@ -128,7 +129,7 @@ is `""`; a file with no preamble has an empty `module`.
 ## Diagnostics: it reports, it never enforces
 
 `docblock` never fails on a documentation error: problems come back as
-`Diagnostic` values and the caller decides what is fatal. Four are reported:
+`Diagnostic` values and the caller decides what is fatal. Five are reported:
 
 | Diagnostic | Meaning |
 | ---------- | ------- |
@@ -136,6 +137,7 @@ is `""`; a file with no preamble has an empty `module`.
 | real parameter / field with no `@param` / `@field` | docs drifting behind the code, the commonest doc bug; names are cross-checked against the declaration |
 | orphaned doc comment | it precedes neither a documentable construct nor a preamble |
 | enum doc with `@param` / `@field` / `@return` | see [Documenting an enum](#documenting-an-enum-variants-in-prose) |
+| `@note` outside the preamble | a module's note goes in the doc comment that carries `@module` |
 
 ```text
 [warning] line 36: @param "typo" is not a param of drifted

@@ -78,6 +78,7 @@ for raising them.
 | Every export has a docblock; every built-in function has its signature in `internal/libsig` and an entry in its `docs/libraries` page. | lint, `jvc publish`, the deck gate |
 | Every page names the error kinds its functions throw, and its caps. | survey |
 | A deck's exports are listed in its cheatsheet, and the calls in its docs are checked against the code. | the deck gate (`tools/check-docs.sh`) |
+| A trap or convention of a library or module that a caller must know is stated once, in its note: a `-- note:` line in `internal/libsig/<lib>.go`, an `@note` in the module's `@module` docblock. JENNIFER.md's generated index prints it. | review; CI regenerates `JENNIFER.md` and fails on a diff |
 | A deprecated library function is marked in `internal/libsig` (`deprecate`), a deprecated module or deck export by `@deprecated <what to use>; removed in X` in its docblock; lint reports each call (L301) with that text, and the release after removes it (L302). | lint L301 / L302 |
 
 ## Known deviations

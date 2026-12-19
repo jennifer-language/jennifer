@@ -20,6 +20,7 @@
  * failure) is a `net.NetError` (kind `"net"`).
  *
  * @module snmp
+ * @note v1 / v2c only, no v3 or traps.
  * @example
  * import "snmp.j" as snmp;
  * use io;

@@ -5,6 +5,7 @@ package libsig
 
 func init() {
 	add("binary", `
+-- note: A value outside the size's range throws, never truncates.
 owned make(int, int?) bytes -- Returns a buffer of the given length filled with zero bytes or the optional fill byte; at most 256 MiB (32 MiB on jennifer-tiny).
 owned concat(bytes, bytes) bytes -- Returns the two byte sequences joined into one.
 owned join(list of bytes, bytes?) bytes -- Concatenates every element of the list in O(n), with the optional separator between adjacent pieces.

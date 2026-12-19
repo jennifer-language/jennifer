@@ -5,6 +5,7 @@ package libsig
 
 func init() {
 	add("regex", `
+-- note: RE2: no backreferences or lookaround; indices count runes.
 matches(string, string) bool -- Reports whether the RE2 pattern matches anywhere in the string.
 owned find(string, string) regex.Match -- Returns the first match of the pattern in the string, or a Match with start -1 when there is none.
 owned findAll(string, string) list of regex.Match -- Returns every non-overlapping match of the pattern in the string, left to right.

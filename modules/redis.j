@@ -17,6 +17,7 @@
  * `session` and `ratelimit` take. Needs the default `jennifer` binary (uses
  * `net`).
  * @module redis
+ * @note `subscribe` returns once confirmed; messages meanwhile stay queued.
  * @example
  * import "transport.j" as transport;
  * def db as redis.Session init redis.connect(redis.Options{

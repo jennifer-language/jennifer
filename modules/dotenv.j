@@ -32,6 +32,8 @@
  * reads such a file anyway. `resolveFiles` reads the files `NAME_FILE`
  * variables name (the Docker secrets convention) under the same rules.
  * @module dotenv
+ * @note Each file must pass `fs.readSecretBytes`' checks (0600, yours) unless
+ *   `allowInsecureFiles`; real env vars win.
  * @example
  * use io;
  * use os;

@@ -5,7 +5,9 @@ package libsig
 
 func init() {
 	addErrorStruct("net", "NetError")
+	add("net", "-- note: `timeoutMs` bounds connect and handshake only: bound reads with `setReadDeadline` / `setIdleTimeout`. `readBytes` is empty once the peer closed.")
 	add("net", `
+-- full
 connect(string, net.ConnectOptions?) net.Conn -- Opens a TCP connection to the "host:port" (or "unix:path") address within the options' timeout (30 s by default, kind "timeout"), with TLS when they ask for it.
 connectWith(string, net.ConnectOptions) net.Conn -- Deprecated alias of net.connect with the options (removed in 0.32.0).
 connectTLS(string, net.TLSOptions?) net.Conn -- Deprecated: net.connect with tls: true in its options (removed in 0.32.0).

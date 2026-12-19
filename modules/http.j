@@ -20,6 +20,8 @@
  * builds on them); `sendFile` / `sendParts` send a body from
  * disk a piece at a time.
  * @module http
+ * @note Only `send` and `sendBytes` follow redirects and retry; a text body must
+ *   be UTF-8 (`getBytes` for binary). Transport failures are `net.NetError`.
  * @example
  * use io;
  * import "http.j" as http;

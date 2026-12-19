@@ -49,6 +49,8 @@
  * nests too deep or holds too many nodes is a kind `"limit"` error. There is no
  * file I/O: nothing in a document can read from the host.
  * @module rst
+ * @note Lenient by default: `check` lists the problems, `strict: true` throws
+ *   the first.
  * @example
  * use io;
  * import "rst.j" as rst;

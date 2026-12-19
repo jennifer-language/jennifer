@@ -22,6 +22,9 @@
  * `$e.status` instead of parsing the message. Every error of kind `"rest"`
  * is an `HttpError`.
  * @module rest
+ * @note Plain verbs return a 4xx / 5xx as a `Response`; `getJson` and
+ *   `paginate*` throw `HttpError`. Paths are not escaped: `uri.encode` each
+ *   segment.
  * @example
  * use json;
  * import "rest.j" as rest;
