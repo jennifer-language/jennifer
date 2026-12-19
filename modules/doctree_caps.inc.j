@@ -732,6 +732,57 @@ func reducedAt(
     return $out.children;
 }
 
+# membersFit reports whether a target writes every field and attribute `n`
+# sets: losses' memberLosses finding none, without building them. The common
+# fields are compared directly; the metadata only when it holds anything.
+func membersFit(n as Node, kcs as KindCaps) as bool {
+    if (($n.level != 0 and not lists.contains($kcs.fields, "level")) or
+        ($n.text != "" and not lists.contains($kcs.fields, "text")) or
+        ($n.lang != "" and not lists.contains($kcs.fields, "lang")) or
+        ($n.ordered and not lists.contains($kcs.fields, "ordered")) or
+        ($n.url != "" and not lists.contains($kcs.fields, "url")) or
+        ($n.title != "" and not lists.contains($kcs.fields, "title")) or
+        (fieldSet($n, "align") and not lists.contains($kcs.fields, "align"))) {
+        return false;
+    }
+    if (metaSet($n.meta)) {
+        for (def f in CAP_FIELDS[7..]) {
+            if (fieldSet($n, $f) and not lists.contains($kcs.fields, $f)) {
+                return false;
+            }
+        }
+    }
+    for (def name in $n.attrs) {
+        if (not (($name == "info" and $n.attrs[$name] == $n.lang) or attrKept($kcs, $name))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+# fitsWhole reports whether a target writes all of `n`, so fitTo has nothing
+# to take out: the cheap pass before reducedAt, which rebuilds every node. A
+# kind the target unwraps or limits the descendants of (`inner`) counts as not
+# fitting, and the full fit handles it.
+func fitsWhole(n as Node, caps as Caps) as bool {
+    if ($caps.extensions != "kind" and extensionName($n) != "") {
+        return $caps.extensions == "whole";
+    }
+    if (not maps.has($caps.kinds, $n.kind)) {
+        return false;
+    }
+    def kcs as KindCaps init $caps.kinds[$n.kind];
+    if ($kcs.unwrapped or len($kcs.inner) > 0 or not membersFit($n, $kcs)) {
+        return false;
+    }
+    for (def c in $n.children) {
+        if (not fitsWhole($c, $caps)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /**
  * A tree as a writer writes it, for a writer of another module or a deck
  * that has a capability table. The tree is checked as `losses` checks it;
@@ -753,6 +804,12 @@ func reducedAt(
  */
 export func fitTo(tree as Node, caps as Caps, onLoss as string, where as string) as Node {
     checkRender($tree, 1, MAX_JSON_NODES);
+    if ($onLoss == "drop" or $onLoss == "refuse") {
+        checkCapsTable($caps);
+        if (fitsWhole($tree, $caps)) {
+            return normalize($tree);
+        }
+    }
     applyOnLoss($where, $onLoss, $tree, $caps);
     if ($onLoss == "refuse") {
         return normalize($tree);
@@ -886,4 +943,90 @@ func differenceAt(want as Node, got as Node, at as string, depth as int) as stri
  */
 export func difference(want as Node, got as Node) as string {
     return differenceAt($want, $got, "/root", 1);
+}
+
+/**
+ * The tree without the member a pointer names (as `losses` and `difference`
+ * report them): a child, an attribute, a metadata `extra` key, or a field
+ * (`title`, `align`, `text`, `url`, `lang`, `level`) set to its zero. When
+ * that leaves the tree as it was, the node holding the member goes instead.
+ * The text writers drop what they cannot write this way under `onLoss:
+ * "drop"`. The result is not normalized.
+ * @param tree {Node} the tree
+ * @param at {string} a pointer below the root (`/root/children/2/attrs/id`)
+ * @return {Node} the tree without that member, or `tree` itself when the
+ *   pointer names nothing that can go
+ * @throws {Error} kind "value": a pointer that does not start with `/root`
+ */
+export func dropAt(tree as Node, at as string) as Node {
+    if ($at == "/root") {
+        return $tree;
+    }
+    if (not strings.startsWith($at, "/root/")) {
+        throw Error{kind: "value", message: "doctree: dropAt: not a pointer below /root: " + $at};
+    }
+    def segs as list of string init strings.split($at[len("/root/")..], "/");
+    def out as Node init dropPath($tree, $segs, 0);
+    if ($out != $tree) {
+        return $out;
+    }
+    # The node holding the member: the path up to its last child step.
+    def k as int init len($segs) - 2;
+    while ($k >= 0 and $segs[$k] != "children") {
+        $k = $k - 1;
+    }
+    if ($k < 0) {
+        return $tree;
+    }
+    return dropPath($tree, $segs[..$k + 2], 0);
+}
+
+func dropPath(n as Node, segs as list of string, i as int) as Node {
+    if ($i >= len($segs)) {
+        return $n;
+    }
+    def seg as string init $segs[$i];
+    def key as string init "";
+    if ($i + 1 < len($segs)) {
+        $key = strings.replace(strings.replace($segs[$i + 1], "~1", "/"), "~0", "~");
+    }
+    def out as Node init $n;
+    match ($seg) {
+        when "children" {
+            if (not regex.matches('^[0-9]+$', $key)) {
+                return $n;
+            }
+            def k as int init convert.toInt($key);
+            if ($k >= len($n.children)) {
+                return $n;
+            }
+            if ($i + 2 == len($segs)) {
+                def kids as list of Node init $n.children[..$k];
+                for (def c in $n.children[$k + 1..]) {
+                    $kids[] = $c;
+                }
+                $out.children = $kids;
+            } else {
+                $out.children[$k] = dropPath($n.children[$k], $segs, $i + 2);
+            }
+        }
+        when "attrs" {
+            if (maps.has($n.attrs, $key)) {
+                $out.attrs = maps.delete($out.attrs, $key);
+            }
+        }
+        when "meta" {
+            if ($key == "extra" and $i + 2 < len($segs) and
+                maps.has($n.meta.extra, $segs[$i + 2])) {
+                $out.meta.extra = maps.delete($out.meta.extra, $segs[$i + 2]);
+            }
+        }
+        when "title" { $out.title = ""; }
+        when "align" { $out.align = ""; }
+        when "text" { $out.text = ""; }
+        when "url" { $out.url = ""; }
+        when "lang" { $out.lang = ""; }
+        when "level" { $out.level = 0; }
+    }
+    return $out;
 }

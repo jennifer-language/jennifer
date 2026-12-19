@@ -3509,3 +3509,173 @@ func testWriteOptionsOptional() {
         [twKind("line_block", [twKind("line", [twText("x")])])],
         "doctree");
 }
+
+# --- writing in linear time (M32.9) ---
+
+# twTextRef is mwText as it was before M32.9, one character at a time: the
+# reference the regex pass must match byte for byte.
+func twTextRef(s as string, ctx as MwCtx) as string {
+    def cs as list of string init strings.chars($s);
+    def n as int init len($cs);
+    def out as list of string init [];
+    for (def k in 0..$n) {
+        def c as string init $cs[$k];
+        def before as string init "";
+        def after as string init "";
+        if ($k > 0) {
+            $before = $cs[$k - 1];
+        }
+        if ($k + 1 < $n) {
+            $after = $cs[$k + 1];
+        }
+        match ($c) {
+            when "\\", "`", "*", "[", "]", "<", "&", "~", "^" { $out[] = "\\" + $c; }
+            when "_" {
+                if (mwIsAlnum($before) and mwIsAlnum($after)) {
+                    $out[] = $c;
+                } else {
+                    $out[] = "\\_";
+                }
+            }
+            when "=" {
+                if ($before == "=" or $after == "=" or $k == 0 or $k == $n - 1) {
+                    $out[] = "\\=";
+                } else {
+                    $out[] = $c;
+                }
+            }
+            when "!" {
+                if ($k == $n - 1) {
+                    $out[] = "\\!";
+                } else {
+                    $out[] = $c;
+                }
+            }
+            when "$" {
+                if ($ctx.math or $ctx.myst) {
+                    $out[] = "\\$";
+                } else {
+                    $out[] = $c;
+                }
+            }
+            when '{' {
+                if ($ctx.heading) {
+                    $out[] = "&#123;";
+                } else {
+                    $out[] = '\{';
+                }
+            }
+            when '}' {
+                if ($ctx.heading) {
+                    $out[] = "&#125;";
+                } else {
+                    $out[] = $c;
+                }
+            }
+            when "#" {
+                if ($ctx.heading) {
+                    $out[] = "\\#";
+                } else {
+                    $out[] = $c;
+                }
+            }
+            when "\n", "\r", "\uE000" { $out[] = mwEntity($c); }
+            when " " {
+                if ($k > 0 and $k + 1 < $n and not mwIsSpace($before) and not mwIsSpace($after)) {
+                    $out[] = MW_BREAK;
+                } else {
+                    $out[] = $c;
+                }
+            }
+            else { $out[] = $c; }
+        }
+    }
+    return strings.join($out, "");
+}
+
+# mwText writes what the character walk wrote: every string of up to three
+# characters from the escapable ones, white space, U+E000 and letters, in
+# running text and in a heading with maths, and long texts whose chunks
+# (MW_TEXT_CHUNK) split a neighbour rule.
+func testWriteTextMatchesCharWalk() {
+    def abc as list of string init strings.chars('\`*[]<&~^_=!${}#' + " a\u00e9\u00a0\n\r\uE000");
+    def plain as MwCtx;
+    def head as MwCtx;
+    $head.heading = true;
+    $head.math = true;
+    def texts as list of string init [""];
+    for (def a in $abc) {
+        $texts[] = $a;
+        for (def b in $abc) {
+            $texts[] = $a + $b;
+            for (def c in $abc) {
+                $texts[] = $a + $b + $c;
+            }
+        }
+    }
+    for (def mid in ["a_b", "x y", "=a=", "a!", " a ", "\uE000 \uE000", "==", "_ _"]) {
+        for (def shift in 0..3) {
+            $texts[] = strings.replicate("a", MW_TEXT_CHUNK - $shift) + $mid +
+                strings.replicate("b c ", 5) + "!";
+        }
+    }
+    $texts[] = strings.replicate("a_b c=d! \uE000 *x* ", 3000) + "=";
+    def bad as list of string init [];
+    for (def s in $texts) {
+        for (def ctx in [$plain, $head]) {
+            if (mwText($s, $ctx) != twTextRef($s, $ctx) and len($bad) < 5) {
+                $bad[] = $s[..10];
+            }
+        }
+    }
+    testing.assertEqual($bad, []);
+}
+
+# twWriteMillis is the time `write` takes for a tree, in milliseconds.
+func twWriteMillis(t as doctree.Node) as int {
+    def t0 as time.Time init time.now();
+    write($t, twDefault());
+    return time.milliseconds(time.sub(time.now(), $t0));
+}
+
+# twLongPara is a paragraph of `n` runs of text holding every character the
+# writer escapes, between emphasis, strong, code and link nodes.
+func twLongPara(n as int) as doctree.Node {
+    def link as doctree.Node init twKind("link", [twText("l_1")]);
+    $link.url = "https://x.dev/a_b";
+    def kids as list of doctree.Node init [];
+    for (def k in 0..$n) {
+        $kids[] = twText(
+            'all \ ` * [ ] < & ~ ^ _ x_y = a==b c=d ! $ { } # ' + "line\nend\r\uE000 and ");
+        $kids[] = twKind("emphasis", [twText("em")]);
+        $kids[] = twText(" ");
+        $kids[] = twKind("strong", [twText("st!")]);
+        $kids[] = twText(" ");
+        $kids[] = doctree.Node{kind: "codespan", text: "c`d"};
+        $kids[] = twText(" ");
+        $kids[] = $link;
+        $kids[] = twText(" ok! ");
+    }
+    return doctree.normalize(twPara($kids));
+}
+
+# A paragraph is written in time linear in its length: a run passed whole to
+# the writer of each inline node was copied at every node (400 sentences took
+# 16 s). The paragraph of 800 runs is 64 KiB of text. Timing is noisy on a
+# loaded machine: up to three attempts, one within the bound passes; a
+# quadratic cost fails all three.
+func testWriteLongParagraphLinearTime() {
+    def small as doctree.Node init twLongPara(100);
+    def big as doctree.Node init twLongPara(800);
+    testing.assertTrue(len(doctree.textOf($big)) > 65536);
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def a as int init twWriteMillis($small);
+        def b as int init twWriteMillis($big);
+        if ($b < 16 * $a + 500) {
+            break;
+        }
+        $tries[] = "100 in {$a} ms, 800 in {$b} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
+}

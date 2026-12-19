@@ -265,41 +265,118 @@ func mwQuoteLines(s as string) as string {
 
 # --- text ------------------------------------------------------------------
 
+# The characters mwText may write otherwise than as themselves, but for a
+# space and U+E000: one regex pass finds them, and the runs between are
+# copied whole.
+def const MW_SPECIAL as string init '[\\`*\[\]<&~^_=!$\{\}#\n\r]';
+# A single space between two characters that are not white space (MW_SPACE),
+# written as a wrap marker. Matches do not overlap, so a space between two
+# one-letter words needs a second pass; a marker never stands next to another
+# space that may become one, so the second pass reads no marker as a word.
+def const MW_BREAK_AT as string init '([^\t\n\x0b\f\r\x{85}\pZ]) ([^\t\n\x0b\f\r\x{85}\pZ])';
+def const MW_BREAK_TO as string init '${1}' + MW_BREAK + '${2}';
+# The longest piece mwTextPiece takes at once: it bounds the matches of one
+# regex.findAll well below its cap (a sixteenth of it on jennifer-tiny).
+def const MW_TEXT_CHUNK as int init 32768;
+
 # mwText writes text so it reads back as itself: every character inline
 # markup could take is escaped, a line end is an entity, and a single space
-# between two words is a wrap marker.
+# between two words is a wrap marker. A real U+E000 is an entity, so the text
+# is split at it, and a long text into chunks; mwTextPiece writes each with
+# the characters around it.
 func mwText(s as string, ctx as MwCtx) as string {
-    def cs as list of string init strings.chars($s);
-    def n as int init len($cs);
+    if (len($s) <= MW_TEXT_CHUNK and not strings.contains($s, MW_BREAK)) {
+        return mwTextPiece($s, $ctx, "", "");
+    }
     def out as list of string init [];
-    for (def k in 0..$n) {
-        def c as string init $cs[$k];
+    def parts as list of string init strings.split($s, MW_BREAK);
+    for (def k in 0..len($parts)) {
+        def p as string init $parts[$k];
         def before as string init "";
         def after as string init "";
         if ($k > 0) {
-            $before = $cs[$k - 1];
+            $out[] = mwEntity(MW_BREAK);
+            $before = MW_BREAK;
         }
-        if ($k + 1 < $n) {
-            $after = $cs[$k + 1];
+        if ($k + 1 < len($parts)) {
+            $after = MW_BREAK;
         }
+        def n as int init len($p);
+        def a as int init 0;
+        while ($a < $n) {
+            def b as int init $a + MW_TEXT_CHUNK;
+            if ($b > $n) {
+                $b = $n;
+            }
+            def bef as string init $before;
+            def aft as string init $after;
+            if ($a > 0) {
+                $bef = $p[$a - 1..$a];
+            }
+            if ($b < $n) {
+                $aft = $p[$b..$b + 1];
+            }
+            $out[] = mwTextPiece($p[$a..$b], $ctx, $bef, $aft);
+            $a = $b;
+        }
+    }
+    return strings.join($out, "");
+}
+
+# mwTextPiece is mwText of `s`, which holds no U+E000, between the characters
+# `before` and `after` ("" at an end of the text). The rules that look at a
+# neighbour (`_` between alphanumerics, `=` next to `=` or at an end, a final
+# `!`) apply at the characters MW_SPECIAL finds only.
+func mwTextPiece(s as string, ctx as MwCtx, before as string, after as string) as string {
+    # Padded with its neighbours (a space for an end, which is white space
+    # to the wrap rule) so the wrap pass sees them; the pads are not written.
+    def pb as string init $before;
+    def pa as string init $after;
+    if ($pb == "") {
+        $pb = " ";
+    }
+    if ($pa == "") {
+        $pa = " ";
+    }
+    def t as string init $pb + $s + $pa;
+    if (strings.contains($s, " ")) {
+        $t = regex.replace(MW_BREAK_AT, regex.replace(MW_BREAK_AT, $t, MW_BREAK_TO), MW_BREAK_TO);
+    }
+    def last as int init len($t) - 1;
+    def out as list of string init [];
+    def from as int init 1;
+    for (def m in regex.findAll(MW_SPECIAL, $t)) {
+        def k as int init $m.start;
+        if ($k == 0 or $k == $last) {
+            continue;
+        }
+        if ($k > $from) {
+            $out[] = $t[$from..$k];
+        }
+        $from = $k + 1;
+        def c as string init $m.text;
         match ($c) {
             when "\\", "`", "*", "[", "]", "<", "&", "~", "^" { $out[] = "\\" + $c; }
-            when "_" {
-                if (mwIsAlnum($before) and mwIsAlnum($after)) {
-                    $out[] = $c;
-                } else {
-                    $out[] = "\\_";
+            when "_", "=" {
+                def bef as string init $before;
+                def aft as string init $after;
+                if ($k > 1) {
+                    $bef = $t[$k - 1..$k];
                 }
-            }
-            when "=" {
-                if ($before == "=" or $after == "=" or $k == 0 or $k == $n - 1) {
-                    $out[] = "\\=";
-                } else {
+                if ($k < $last - 1) {
+                    $aft = $t[$k + 1..$k + 2];
+                }
+                if ($c == "_" and mwIsAlnum($bef) and mwIsAlnum($aft)) {
                     $out[] = $c;
+                } elseif ($c == "=" and $bef != "=" and $aft != "=" and $bef != "" and
+                    $aft != "") {
+                    $out[] = $c;
+                } else {
+                    $out[] = "\\" + $c;
                 }
             }
             when "!" {
-                if ($k == $n - 1) {
+                if ($k == $last - 1 and $after == "") {
                     $out[] = "\\!";
                 } else {
                     $out[] = $c;
@@ -333,16 +410,11 @@ func mwText(s as string, ctx as MwCtx) as string {
                     $out[] = $c;
                 }
             }
-            when "\n", "\r", "\uE000" { $out[] = mwEntity($c); }
-            when " " {
-                if ($k > 0 and $k + 1 < $n and not mwIsSpace($before) and not mwIsSpace($after)) {
-                    $out[] = MW_BREAK;
-                } else {
-                    $out[] = $c;
-                }
-            }
-            else { $out[] = $c; }
+            else { $out[] = mwEntity($c); }
         }
+    }
+    if ($from < $last) {
+        $out[] = $t[$from..$last];
     }
     return strings.join($out, "");
 }
@@ -423,7 +495,13 @@ func mwAttrList(attrs as map of string to string) as MwAttrs {
 # text.
 func mwEdgeOf(n as doctree.Node, ctx as MwCtx) as string {
     match ($n.kind) {
-        when "text" { return mwFirst(mwText($n.text, $ctx)); }
+        when "text" {
+            # The first character written depends on the first two only.
+            if (len($n.text) > 2) {
+                return mwFirst(mwText($n.text[..2], $ctx));
+            }
+            return mwFirst(mwText($n.text, $ctx));
+        }
         when "link" { return "["; }
         when "image" { return "!"; }
         when "line_break" { return "\\"; }
@@ -481,7 +559,11 @@ func mwInlines(
         def seen as list of string init [];
         def inner as map of string to string init {};
         if (not mwIsStyled($ns[$k], $ctx)) {
-            def piece as string init mwInline($ns, $k, $ctx, "", $after, $here);
+            def before as string init "";
+            if ($k > 0 and $ns[$k - 1].kind == "text") {
+                $before = $ns[$k - 1].text;
+            }
+            def piece as string init mwInline($ns[$k], $before, $k + 1 == $n, $ctx, $after, $here);
             $pieces[] = $piece;
             for (def w in 0..len($cur)) {
                 def last as string init $cur[$w].last;
@@ -791,15 +873,17 @@ func mwMathInline(n as doctree.Node, ctx as MwCtx, next as string, at as string)
     return "$" + $t + "$";
 }
 
-# mwInline writes the inline node ns[k], between `prev` and `next`.
+# mwInline writes the inline node `n` before `next`. `prevText` is the text of
+# the node before it when that is a text node, `last` whether it ends its run.
+# It takes the node, not the run and an index: it reaches the caller's hook,
+# so a list passed to it would be copied at every call.
 func mwInline(
-    ns as list of doctree.Node,
-    k as int,
+    n as doctree.Node,
+    prevText as string,
+    last as bool,
     ctx as MwCtx,
-    prev as string,
     next as string,
     at as string) as string {
-    def n as doctree.Node init $ns[$k];
     if ($ctx.o.hook != null and doctree.extensionName($n) != "") {
         return mwHook($n, $ctx);
     }
@@ -824,8 +908,7 @@ func mwInline(
             mwFail($ctx.where, "internal: a styled run is written by mwInlines");
         }
         when "codespan" {
-            if ($ctx.myst and $k > 0 and $ns[$k - 1].kind == "text" and
-                regex.matches('\{[A-Za-z][A-Za-z0-9_:+.-]*\}$', $ns[$k - 1].text)) {
+            if ($ctx.myst and regex.matches('\{[A-Za-z][A-Za-z0-9_:+.-]*\}$', $prevText)) {
                 mwLose($ctx, $at, 'myst reads a code span after {name} as a role');
                 return "";
             }
@@ -844,7 +927,7 @@ func mwInline(
             # Last in a run, it ends a block or a styled run (whose closer a
             # line end before it keeps from closing); a link's `]` may follow.
             if ($ctx.cell or ($ctx.heading and $ctx.o.headingStyle != "setext") or
-                ($k == len($ns) - 1 and $next != "]")) {
+                ($last and $next != "]")) {
                 mwLose($ctx, $at, "a line break cannot be written here");
                 return "";
             }
@@ -1837,77 +1920,13 @@ func mwWrite(
     return "";
 }
 
-# mwDropAt is the tree without the member a loss names: a child, an
-# attribute, a metadata key, or a field set to its zero. When that leaves the
-# tree as it was, the node holding the member goes instead.
+# mwDropAt is the tree without the member a loss names (doctree.dropAt).
 func mwDropAt(t as doctree.Node, l as MwLoss) as doctree.Node {
-    def segs as list of string init strings.split($l.at[len("/root/")..], "/");
-    def out as doctree.Node init mwDropPath($t, $segs, 0);
+    def out as doctree.Node init doctree.dropAt($t, $l.at);
     if ($out == $t) {
-        # The node holding the member: the path up to its last child step.
-        def k as int init len($segs) - 2;
-        while ($k >= 0 and $segs[$k] != "children") {
-            $k = $k - 1;
-        }
-        if ($k < 0) {
-            mwFail($l.message, "nothing to leave out");
-        }
-        $out = mwDropPath($t, $segs[..$k + 2], 0);
-        if ($out == $t) {
-            mwFail($l.message, "nothing to leave out");
-        }
+        mwFail($l.message, "nothing to leave out");
     }
     return doctree.normalize($out);
-}
-
-func mwDropPath(n as doctree.Node, segs as list of string, i as int) as doctree.Node {
-    if ($i >= len($segs)) {
-        return $n;
-    }
-    def seg as string init $segs[$i];
-    def key as string init "";
-    if ($i + 1 < len($segs)) {
-        $key = strings.replace(strings.replace($segs[$i + 1], "~1", "/"), "~0", "~");
-    }
-    def out as doctree.Node init $n;
-    match ($seg) {
-        when "children" {
-            if (not regex.matches('^[0-9]+$', $key)) {
-                return $n;
-            }
-            def k as int init convert.toInt($key);
-            if ($k >= len($n.children)) {
-                return $n;
-            }
-            if ($i + 2 == len($segs)) {
-                def kids as list of doctree.Node init $n.children[..$k];
-                for (def c in $n.children[$k + 1..]) {
-                    $kids[] = $c;
-                }
-                $out.children = $kids;
-            } else {
-                $out.children[$k] = mwDropPath($n.children[$k], $segs, $i + 2);
-            }
-        }
-        when "attrs" {
-            if (maps.has($n.attrs, $key)) {
-                $out.attrs = maps.delete($out.attrs, $key);
-            }
-        }
-        when "meta" {
-            if ($key == "extra" and $i + 2 < len($segs) and
-                maps.has($n.meta.extra, $segs[$i + 2])) {
-                $out.meta.extra = maps.delete($out.meta.extra, $segs[$i + 2]);
-            }
-        }
-        when "title" { $out.title = ""; }
-        when "align" { $out.align = ""; }
-        when "text" { $out.text = ""; }
-        when "url" { $out.url = ""; }
-        when "lang" { $out.lang = ""; }
-        when "level" { $out.level = 0; }
-    }
-    return $out;
 }
 
 # mwWriteFitted writes a fitted tree and reads the output back.
