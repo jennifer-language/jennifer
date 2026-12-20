@@ -3788,6 +3788,37 @@ func testDifference() {
     testing.assertEqual(difference($cell, $none), "");
 }
 
+func testDropAt() {
+    def h as Node init tHeading(1, "T");
+    $h.attrs = {"id": "t", "class": "c"};
+    def a as Node init tDoc([$h, tPara("x"), tPara("y")]);
+    # A child goes.
+    testing.assertEqual(dropAt($a, "/root/children/1"), tDoc([$h, tPara("y")]));
+    # An attribute goes, the others stay.
+    def noId as Node init $h;
+    $noId.attrs = {"class": "c"};
+    testing.assertEqual(
+        dropAt($a, "/root/children/0/attrs/id"),
+        tDoc([$noId, tPara("x"), tPara("y")]));
+    # A field is set to its zero.
+    def flat as Node init $h;
+    $flat.level = 0;
+    testing.assertEqual(
+        dropAt($a, "/root/children/0/level"),
+        tDoc([$flat, tPara("x"), tPara("y")]));
+    # A member already absent: the node holding it goes.
+    testing.assertEqual(dropAt($a, "/root/children/2/attrs/id"), tDoc([$h, tPara("x")]));
+    # Nothing to drop: the tree itself.
+    testing.assertEqual(dropAt($a, "/root"), $a);
+    testing.assertEqual(dropAt($a, "/root/children/9"), $a);
+    testing.assertEqual(dropAt($a, "/root/meta/title"), $a);
+    testing.assertThrows("dropAtOutsideRoot", "value");
+}
+
+func dropAtOutsideRoot() {
+    dropAt(tDoc([tPara("x")]), "/doc/children/0");
+}
+
 # --- extensions (M31.9) ---
 
 func xCallout() as Node {

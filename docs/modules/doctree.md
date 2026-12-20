@@ -87,6 +87,7 @@ Checking what a target writes (see [Capabilities and losses](#capabilities-and-l
 | `doctree.losses(tree, caps)` | `list of Loss` | What `tree` has that the target of `caps` lacks (`HTML_CAPS`, `ANSI_CAPS`, `PDF_CAPS`, `TEXT_CAPS`, a writer's own), before anything is written. |
 | `doctree.fitTo(tree, caps, onLoss, where)` | `Node` | The tree a writer writes: `"refuse"` throws on the first loss, `"drop"` takes out what `caps` lacks, anything else (`""` too) is a `"doctree"` error; normal form either way. |
 | `doctree.difference(want, got)` | `string` | The JSON Pointer of the first member of `want` that `got` lacks or holds differently, `""` for none; what a reader adds is not a difference. |
+| `doctree.dropAt(tree, at)` | `Node` | The tree without the member a pointer names (a child, an attribute, a metadata `extra` key, or a field set to its zero), else without the node holding it; `tree` itself when the pointer names nothing that can go. Not normalized. Throws `"value"` for a pointer not below `/root`. |
 | `doctree.extensionName(node)` | `string` | The `x-<owner>-<name>` class of an extension `container` or `span`, else `""` ([Extensions](#extensions)). |
 
 Saving and loading (see [The JSON form](#the-json-form)):
@@ -942,7 +943,7 @@ a `WriteOptions` (line width, bullet, the delimiters or heading characters,
 | ---- | ------------ |
 | fit | `fitTo` with the writer's table: under `onLoss` `"refuse"` (the default) a loss is a `"doctree"` error naming the first, under `"drop"` it is left out |
 | write | text is escaped wherever markup could take it; a shape the table cannot say (an emphasis no delimiter opens where it stands, inline reST markup holding markup, a section title below the top level) is refused naming the node, or left out under `"drop"` |
-| check | the output is read back and compared with `difference`: a member that does not come back is refused (`rst.write: /root/children/1/level: does not read back as written`). `markdown.write` and `myst.write` do this under `"drop"` too, after leaving out what they report; `rst.write` only under `"refuse"` |
+| check | the output is read back and compared with `difference`: a member that does not come back is refused (`rst.write: /root/children/1/level: does not read back as written`). Under `"drop"` too, after leaving out what they report (`dropAt`) |
 
 Pointers name nodes of the tree's normal form. A reader may add what it
 derives (a heading's `id` in reST, a code block's `info` in Markdown, the
