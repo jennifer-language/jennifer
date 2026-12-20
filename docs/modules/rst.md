@@ -69,14 +69,20 @@ Blocks:
   is promoted to the document title (`class="title"`), and a lone subtitle under
   it; `noTitlePromotion` turns that off. Each section gets an `id` slug
   (duplicates are numbered). Nesting past six levels renders at level 6, with a
-  warning.
+  warning. A title or transition in a nested body (a list item, a quote, a
+  definition) is an error and leaves nothing, as in docutils.
 - **Transitions** (`----`), **paragraphs**, **block quotes** (nesting) with
   `-- attribution`, **line blocks** (`| line`), **doctest blocks** (`>>>`).
 - **Literal blocks** after `::` (the `Paragraph::`, `Paragraph ::` and lone `::`
   forms), indented or quoted.
 - **Lists**: bullet (`-`, `*`, `+`, ...); enumerated - arabic, alphabetic and
   roman, in the `1.` / `1)` / `(1)` forms, with a start value and auto-numbered
-  `#.`; definition lists with `: classifiers`; field lists; option lists.
+  `#.`; definition lists with `: classifiers`; field lists; option lists. A
+  list item with text after its marker is indented to that text, as in
+  docutils: lines indented further keep the difference (`- a::` opens an
+  indented literal block), and a line indented less ends the item. A line
+  that opens another body element (a bullet, a field, `..`) ends a definition
+  list.
 - **Docinfo**: a field list at the top (after any title) becomes the
   bibliographic `docinfo`; its `dedication` and `abstract` fields become topics.
   The promoted title and subtitle and the docinfo fields also fill the root's
@@ -95,7 +101,8 @@ Blocks:
   paragraph renders without the `<p>`. A table that cannot be read (ragged
   lines, no bottom border, text in a column margin) is kept as a literal block
   and reported.
-- **Comments** (`.. text`) are dropped.
+- **Comments** (`.. text`) are dropped, and so are a paragraph or block quote
+  left with nothing (a lone `\`, an indented `----`).
 
 Directives:
 
@@ -165,10 +172,11 @@ is filtered: the link renders with `href="#"`.
 
 `write(tree, opts)` turns a tree into reStructuredText that `parse` reads back
 as the same tree. What reST cannot express is refused with a `"doctree"`
-error naming the node's JSON Pointer, or left out when `onLoss` is `"drop"`;
-under `"refuse"` the output is read back before it is returned, and what the
-reader derives on its own (a section's `id`, the class and metadata of a lone
-title, a table's `headerRows`) is allowed (see
+error naming the node's JSON Pointer, or left out when `onLoss` is `"drop"`.
+Either way the output is read back before it is returned: it must hold the
+tree, less what `"drop"` left out, or the write is refused. What the reader
+derives on its own (a section's `id`, the class and metadata of a lone title,
+a table's `headerRows`) is allowed (see
 [doctree](doctree.md#writing-markdown-rest-and-myst)).
 
 | `WriteOptions` field | Default | Meaning |
@@ -183,19 +191,24 @@ title, a table's `headerRows`) is allowed (see
 | --------- | ---------- |
 | section | the title over an underline; levels follow the order the characters first appear, so the first heading is level 1 and none skips a level |
 | inline markup | `*`, `**`, ``` `` ```, roles (`:sub:`, `:sup:`, `:abbr:`, `:math:`, `:literal:`), `` `text <url>`__ ``, with an escaped space (`\ `) where the context needs one |
-| code | `::` for a `literal-block`, its lines for a `doctest-block` (`pycon`), `.. code:: lang` otherwise |
-| blocks | lists, definition and field lists (an empty comment `..` between two in a row), quotes with attributions, line blocks, grid tables, notes, and the directives `parse` reads |
+| code | `::` for a `literal-block`, its lines for a `doctest-block` (`pycon`), `.. code:: lang` (with its `:class:`) otherwise |
+| blocks | lists, definition, field and option lists (an empty comment `..` between two in a row, and as an empty definition), quotes with attributions, line blocks, grid tables, notes, and the directives `parse` reads |
+| maths | a run of `math` nodes with the same class as one `.. math::`, a blank line between them (so a node indented past another keeps its indent) |
+| a block's `id` | `.. _id:` before it, when the reader's rule gives the id back from that name (lowercase letters, digits and hyphens, starting with a letter); a target ending a body for an empty container holding only an `id` |
+| a block's classes | the part its own markup does not write (a paragraph's, a list's, a table's, a field list's after `field-list`) as `.. class::` before it |
 | contents list | `.. contents:: Title` with its `:depth:` |
 
 `WRITE_CAPS` lists what `write` expresses. Refused besides what it lacks:
 inline markup holding markup or starting or ending with a space, text holding
 a tab or line end or a URL or email address (the reader links it), a
-paragraph starting or ending with a space or written as a line of one
+paragraph starting or ending with white space other than a space (a space is
+kept by an escape) or written as a line of one
 repeated punctuation character (allowed when it is the only line and shorter
 than 4 characters), a doctest block whose text does not start with `>>>` or
 holds a blank line, a section title or transition below the top level, a code block,
 maths or raw HTML whose lines are all indented or end in spaces, an
-enumerator reST has no form for, cell spans. A heading's, figure's or
+enumerator reST has no form for, cell spans, an empty block (a quote, a
+paragraph, a list). A heading's, figure's or
 table's [`number`](doctree.md#numbering) is a loss: the reader has no
 `sectnum`.
 

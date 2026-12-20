@@ -490,12 +490,54 @@ func indentedBlock(lines as list of string, start as int, firstIndent as int) {
     };
 }
 
+# itemBlock cuts out a list item's body, its marker `indent` columns wide. With
+# text after the marker the indent is known, as in docutils: every line is cut
+# at that column, and a line indented less ends the item, so deeper lines keep
+# their extra indent (`- a::` opens an indented literal block). A marker
+# alone on its line leaves the indent to the lines after it (indentedBlock).
+func itemBlock(lines as list of string, start as int, indent as int) {
+    if (len($lines[$start]) <= $indent) {
+        return indentedBlock($lines, $start, $indent);
+    }
+    def n as int init len($lines);
+    def pad as string init strings.replicate(" ", $indent);
+    def out as list of string init [$lines[$start][$indent..]];
+    def last as int init $start + 1;
+    def j as int init $start + 1;
+    while ($j < $n) {
+        def line as string init $lines[$j];
+        if (len($line) > 0) {
+            if (not strings.startsWith($line, $pad)) {
+                break;
+            }
+            $last = $j + 1;
+        }
+        $j = $j + 1;
+    }
+    for (def k in $start + 1..$last) {
+        def line as string init $lines[$k];
+        if (len($line) == 0) {
+            $out[] = "";
+        } else {
+            $out[] = $line[$indent..];
+        }
+    }
+    return IndentBlock{
+        lines: $out,
+        next: $last,
+        blankFinish: $last >= $n or len($lines[$last]) == 0,
+        indent: $indent,
+        restIndent: $indent,
+        col: 0
+    };
+}
+
 # --- the block parser ----------------------------------------------
 
 # parseBlocks parses a run of lines that starts at column 0 (a whole document, or
 # the dedented content of a list item, quote or field) into block nodes. `base` is
 # the source line number of lines[0], for diagnostics. Section titles are only
-# read at the top level (`top`); anywhere else they are reported and kept as text.
+# read at the top level (`top`); anywhere else they are an error and left out.
 # A section heading carries its nesting depth in `level` here; `promote` maps
 # depths to heading levels once the whole document is known. `col` is the
 # source column (0-based) of the lines' column 0, so a block starting at line i
@@ -532,13 +574,12 @@ func parseBlocks(lines as list of string, base as int, col as int, depth as int,
         }
         def ts as TitleScan init titleAt($lines, $i);
         if ($ts.found and not $top) {
-            $out[] = diagNode("error", $base + $i, "Unexpected section title or transition.");
-            if (not $ts.transition) {
-                $out[] = placed(
-                    withChildren("paragraph", inlineNodes($ts.text, $base + $i)),
-                    $base + $i,
-                    $col + 1);
+            # As in docutils, the title (or transition) is refused, not kept.
+            def what as string init "Unexpected section title.";
+            if ($ts.transition) {
+                $what = "Unexpected section title or transition.";
             }
+            $out[] = diagNode("error", $base + $i, $what);
             $i = $ts.next;
             continue;
         }
@@ -625,6 +666,22 @@ func bodyBlock(lines as list of string, i as int, base as int, col as int, depth
     return textBlock($lines, $i, $base, $col, $depth);
 }
 
+# startsBody reports whether the column-0 line k opens a body element other
+# than text (bodyBlock's tests, and an adornment line): such a line ends a
+# definition list, as in docutils, rather than being read as its next term.
+func startsBody(lines as list of string, k as int) as bool {
+    def line as string init $lines[$k];
+    if ($line == ".." or strings.startsWith($line, ".. ") or regex.matches(ANON_TARGET_RE, $line) or
+        regex.matches(GRID_TOP_RE, $line) or regex.matches(SIMPLE_TOP_RE, $line) or
+        regex.matches(BULLET_RE, $line) or scanField($line).ok or optionStart($lines, $k) or
+        regex.matches(LINE_BLOCK_RE, $line) or regex.matches(DOCTEST_RE, $line) or
+        adornChar($line) != "") {
+        return true;
+    }
+    def es as EnumScan init scanEnum($line);
+    return $es.ok and enumStartsList($lines, $k, $es);
+}
+
 # placed is `n` read at `line`, `col` (1-based). For a leaf or a small node:
 # a node with a subtree gets its position set in place, as `placed` copies it.
 func placed(n as doctree.Node, line as int, col as int) {
@@ -671,7 +728,11 @@ func textBlock(lines as list of string, i as int, base as int, col as int, depth
     }
     def out as list of doctree.Node init [];
     if ($text != "") {
-        $out[] = withChildren("paragraph", inlineNodes($text, $base + $i));
+        def kids as list of doctree.Node init inlineNodes($text, $base + $i);
+        if (len($kids) > 0) {
+            # A paragraph of nothing (a lone `\`) is left out.
+            $out[] = withChildren("paragraph", $kids);
+        }
     }
     if (not $literal) {
         if ($j < $n and len($lines[$j]) > 0) {
@@ -761,7 +822,7 @@ func definitionList(lines as list of string, i as int, base as int, col as int, 
         $count = addCount($count, $kids[len($kids) - 1]);
         $next = $blk.next;
         def k as int init skipBlank($lines, $next);
-        if (isDefinitionStart($lines, $k)) {
+        if (isDefinitionStart($lines, $k) and not startsBody($lines, $k)) {
             $j = $k;
             continue;
         }
@@ -824,7 +885,13 @@ func blockQuote(lines as list of string, i as int, base as int, col as int, dept
     while (len($q) > 0) {
         def a as int init attributionAt($q);
         if ($a < 0) {
-            $out[] = withChildren("quote", parseBlocks($q, $qbase, $qcol, $depth + 1, false));
+            def body as list of doctree.Node init parseBlocks($q, $qbase, $qcol, $depth + 1, false);
+            if (onlyDiags($body)) {
+                # A quote of nothing (an indented `----`, say) is left out.
+                $out = lists.concat($out, $body);
+                break;
+            }
+            $out[] = withChildren("quote", $body);
             $out[len($out) - 1].line = $qbase;
             $out[len($out) - 1].col = $qcol + 1;
             break;
@@ -857,6 +924,16 @@ func blockQuote(lines as list of string, i as int, base as int, col as int, dept
             "Block quote ends without a blank line; unexpected unindent.");
     }
     return Step{nodes: $out, next: $blk.next};
+}
+
+# onlyDiags reports whether a body holds nothing but diagnostics.
+func onlyDiags(kids as list of doctree.Node) as bool {
+    for (def k in $kids) {
+        if ($k.kind != "rst_diag") {
+            return false;
+        }
+    }
+    return true;
 }
 
 # attributionAt finds the first attribution line in a dedented quote: a column-0
@@ -901,7 +978,7 @@ func bulletList(lines as list of string, i as int, base as int, col as int, dept
         if ($m.start != 0 or $m.groups[0] != $bullet) {
             break;
         }
-        def blk as IndentBlock init indentedBlock($lines, $j, $m.end);
+        def blk as IndentBlock init itemBlock($lines, $j, $m.end);
         $items[] = withChildren(
             "item",
             parseBlocks($blk.lines, $base + $j, $col + $blk.indent, $depth + 1, false));
@@ -1131,7 +1208,7 @@ func enumList(lines as list of string, i as int, base as int, col as int, depth 
     def next as int init $i;
     while (true) {
         def es as EnumScan init scanEnum($lines[$j]);
-        def blk as IndentBlock init indentedBlock($lines, $j, $es.end);
+        def blk as IndentBlock init itemBlock($lines, $j, $es.end);
         $items[] = withChildren(
             "item",
             parseBlocks($blk.lines, $base + $j, $col + $blk.indent, $depth + 1, false));
@@ -1208,8 +1285,10 @@ func enumTypeAttr(seq as string) {
 
 # compactItems drops the paragraph wrapper from the items of a simple list (every
 # item one paragraph, optionally followed by a compact nested list), so the HTML
-# reads `<li>text</li>` the way docutils writes a simple list. It edits the list
-# in place: call it as `$items = compactItems($items);`.
+# reads `<li>text</li>` the way docutils writes a simple list. A substitution
+# definition or a diagnostic beside the paragraph leaves nothing in the tree, so
+# it does not count. It edits the list in place: call it as
+# `$items = compactItems($items);`.
 func compactItems(items as list of doctree.Node) { # lint-disable: L205
     for (def item in $items) {
         if (not isSimpleItem($item)) {
@@ -1217,29 +1296,49 @@ func compactItems(items as list of doctree.Node) { # lint-disable: L205
         }
     }
     for (def k in 0..len($items)) {
-        if (len($items[$k].children) > 0) {
-            def kids as list of doctree.Node init $items[$k].children[0].children;
-            if (len($items[$k].children) == 2) {
-                $kids[] = $items[$k].children[1];
-            }
-            $items[$k].children = $kids;
-        }
+        $items[$k].children = unwrapParas($items[$k].children);
     }
     return $items;
 }
 
+# unwrapParas is a body with each paragraph replaced by its content.
+func unwrapParas(kids as list of doctree.Node) as list of doctree.Node {
+    def out as list of doctree.Node init [];
+    for (def c in $kids) {
+        if ($c.kind == "paragraph") {
+            $out = lists.concat($out, $c.children);
+        } else {
+            $out[] = $c;
+        }
+    }
+    return $out;
+}
+
+# leavesNothing reports whether a node read into a body leaves nothing in the
+# tree: a substitution definition or a diagnostic.
+func leavesNothing(kind as string) as bool {
+    return $kind == "rst_subst" or $kind == "rst_diag";
+}
+
 func isSimpleItem(item as doctree.Node) {
-    def n as int init len($item.children);
+    def kids as list of doctree.Node init [];
+    for (def c in $item.children) {
+        if (not leavesNothing($c.kind)) {
+            $kids[] = $c;
+        }
+    }
+    def n as int init len($kids);
     if ($n == 0) {
         return true;
     }
-    if ($item.children[0].kind != "paragraph") {
+    if ($kids[0].kind != "paragraph" or len($kids[0].attrs) > 0) {
+        # A paragraph with a class (`.. class::`) keeps it.
         return false;
     }
     if ($n == 1) {
         return true;
     }
-    return $n == 2 and $item.children[1].kind == "list" and isCompactList($item.children[1]);
+    return $n == 2 and $kids[1].kind == "list" and isCompactList($kids[1]);
 }
 
 # isCompactList is true for a list compactItems already unwrapped: no item holds
@@ -1260,14 +1359,24 @@ func isCompactList(lst as doctree.Node) {
 # unwrapped. Call it as `$kids = compactDescs($kids);`.
 func compactDescs(kids as list of doctree.Node) { # lint-disable: L205
     for (def c in $kids) {
-        if ($c.kind == "def_desc" and
-            not (len($c.children) == 1 and $c.children[0].kind == "paragraph")) {
+        if ($c.kind != "def_desc") {
+            continue;
+        }
+        def paras as int init 0;
+        for (def x in $c.children) {
+            if ($x.kind == "paragraph" and len($x.attrs) == 0) {
+                $paras = $paras + 1;
+            } elseif (not leavesNothing($x.kind)) {
+                return $kids;
+            }
+        }
+        if ($paras != 1) {
             return $kids;
         }
     }
     for (def k in 0..len($kids)) {
         if ($kids[$k].kind == "def_desc") {
-            $kids[$k].children = $kids[$k].children[0].children;
+            $kids[$k].children = unwrapParas($kids[$k].children);
         }
     }
     return $kids;
@@ -1665,7 +1774,9 @@ func noteBlock(
     }
     $node.line = $base + $i;
     $node.col = $col + 1;
-    $node.attrs = {"rst-kind": $kind, "rst-name": $name, "rst-key": "{$base + $i}:d"};
+    # A note nested on its parent's first line shares the line: the column
+    # tells them apart.
+    $node.attrs = {"rst-kind": $kind, "rst-name": $name, "rst-key": "{$base + $i}:{$col}:d"};
     return oneStep($node, $blk.next);
 }
 
@@ -2412,7 +2523,9 @@ func rwKc(fields as list of string, attrs as list of string) as doctree.KindCaps
  * its `id` and `title` class as `parse` gives them, a code block its
  * language (or the `literal-block` class of a `::` block), a list its
  * `start` and `enumtype`, a table its `headerRows`, the directives their
- * classes, a contents list its title and `depth` (`.. contents::`). There is
+ * classes, a contents list its title and `depth` (`.. contents::`), an
+ * option list its options (code spans of class `option`). A block's `id` is
+ * written as a target before it and its other classes as `.. class::`. There is
  * no strikethrough, highlight, underline, line break, raw inline HTML,
  * cross-reference, page break, task item, cell span or alignment, link title
  * or language, and no `number` (`doctree.number`) on a heading, figure or
@@ -2434,33 +2547,33 @@ export def const WRITE_CAPS as doctree.Caps init doctree.Caps{
             []),
         "heading": rwKc(["level"], ["id", "class"]),
         "paragraph": rwKc([], ["class", "id"]),
-        "code": rwKc(["text", "lang"], ["class", "info"]),
-        "list": rwKc(["ordered"], ["start", "enumtype"]),
+        "code": rwKc(["text", "lang"], ["class", "info", "id"]),
+        "list": rwKc(["ordered"], ["start", "enumtype", "class", "id"]),
         "item": rwKc([], []),
-        "definition_list": rwKc([], ["class"]),
+        "definition_list": rwKc([], ["class", "id"]),
         "def_term": rwKc([], []),
         "def_desc": rwKc([], []),
-        "table": rwKc([], ["headerRows"]),
+        "table": rwKc([], ["headerRows", "class", "id"]),
         "row": rwKc([], []),
         "cell": rwKc([], []),
-        "quote": rwKc([], ["class"]),
-        "admonition": rwKc(["lang", "title"], ["class"]),
+        "quote": rwKc([], ["class", "id"]),
+        "admonition": rwKc(["lang", "title"], ["class", "id"]),
         "thematic_break": rwKc([], []),
-        "html_block": rwKc(["text"], []),
-        "line_block": rwKc([], []),
+        "html_block": rwKc(["text"], ["class", "id"]),
+        "line_block": rwKc([], ["class", "id"]),
         "line": rwKc([], []),
-        "footnote": rwKc([], ["label", "id", "backref"]),
-        "citation": rwKc([], ["label", "id"]),
-        "figure": rwKc([], ["class", "width"]),
+        "footnote": rwKc([], ["label", "id", "backref", "class"]),
+        "citation": rwKc([], ["label", "id", "class"]),
+        "figure": rwKc([], ["class", "width", "id"]),
         "caption": rwKc([], []),
         "legend": rwKc([], []),
-        "topic": rwKc(["title"], ["class"]),
-        "rubric": rwKc([], ["class"]),
-        "container": rwKc([], ["class"]),
-        "math": rwKc(["text"], ["class"]),
+        "topic": rwKc(["title"], ["class", "id"]),
+        "rubric": rwKc([], ["class", "id"]),
+        "container": rwKc([], ["class", "id"]),
+        "math": rwKc(["text"], ["class", "id"]),
         "toc": rwKc(["title"], ["depth"]),
         "text": rwKc(["text"], []),
-        "codespan": rwKc(["text"], []),
+        "codespan": rwKc(["text"], ["class"]),
         "strong": rwKc([], []),
         "emphasis": rwKc([], []),
         "subscript": rwKc([], []),
@@ -2541,9 +2654,9 @@ func rstWriteFail(msg as string) {
  * reads back as the same tree. What reST cannot express (`WRITE_CAPS`, and
  * shapes the table cannot say: inline markup holds plain text only, section
  * titles stand at the top level, ...) is refused, or left out with `onLoss`
- * "drop". Under "refuse" the output is read back before it is returned and
- * must hold the whole tree; what the reader adds of its own (a section's
- * `id`, the title class and metadata of a lone title, a table's
+ * "drop". Either way the output is read back before it is returned and must
+ * hold the tree, less what "drop" left out; what the reader adds of its own
+ * (a section's `id`, the title class and metadata of a lone title, a table's
  * `headerRows`) is allowed (`doctree.difference`). A tree `parse` built
  * writes back as the tree itself.
  * @param tree {doctree.Node} the document (or block) to write
@@ -2552,7 +2665,7 @@ func rstWriteFail(msg as string) {
  *   document)
  * @throws {Error} kind "doctree": a bad option; under "refuse", a loss or a
  *   construct reST cannot write, naming its JSON Pointer in the tree's normal
- *   form, or output that reads back differently
+ *   form; under either, output that reads back differently
  * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
  *   500,000
  * @example
@@ -2567,6 +2680,28 @@ export func write(tree as doctree.Node, opts? as WriteOptions) as string {
         $caps.extensions = "whole";
     }
     def t as doctree.Node init doctree.fitTo($tree, $caps, $opts.onLoss, "rst.write");
+    while (true) {
+        def l as RwLoss;
+        try {
+            return rwWriteFitted($t, $opts);
+        } catch (e) {
+            if ($e.kind != RW_LOSS) {
+                throw $e;
+            }
+            $l = $e;
+        }
+        if ($l.at == "/root") {
+            return "";
+        }
+        $t = rwDropAt($t, $l);
+    }
+    return "";
+}
+
+# rwWriteFitted writes a fitted tree and reads the output back: under "drop"
+# a loss is an RwLoss, which `write` takes out of the tree before it writes
+# again, so the output holds the tree written either way.
+func rwWriteFitted(t as doctree.Node, opts as WriteOptions) as string {
     def ctx as RwCtx;
     $ctx.refuse = $opts.onLoss != "drop";
     $ctx.where = "rst.write";
@@ -2581,12 +2716,12 @@ export func write(tree as doctree.Node, opts? as WriteOptions) as string {
             $kids[1].kind == "paragraph" and attrOf($kids[1], "class") == "subtitle";
         $out = rwBlocks($kids, $ctx, "/root", $opts.width, true);
     } else {
-        $out = rwBlock($t, $ctx, "/root", $opts.width, true);
+        $out = rwBlocks([$t], $ctx, "", $opts.width, true);
     }
     if ($out != "") {
         $out = $out + "\n";
     }
-    if (not $ctx.refuse or ($opts.extension != null and rwHasExtension($t))) {
+    if ($opts.extension != null and rwHasExtension($t)) {
         return $out;
     }
     def want as doctree.Node init $t;
@@ -2598,7 +2733,7 @@ export func write(tree as doctree.Node, opts? as WriteOptions) as string {
     }
     def d as string init doctree.difference($want, doctree.normalize(parse($out)));
     if ($d != "") {
-        rstWriteFail($d + ": does not read back as written (onLoss \"refuse\")");
+        rstWriteFail($d + ": does not read back as written (onLoss \"" + $opts.onLoss + "\")");
     }
     return $out;
 }

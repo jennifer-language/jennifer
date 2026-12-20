@@ -138,7 +138,7 @@ func collect(refs as Refs, n as doctree.Node) { # lint-disable: L205
         $refs = collectOne($refs, $n.children[$k]);
     }
     if (len($pending) > 0) {
-        $refs = addInternal($refs, $pending, $pendingLines, slugOf($pending[0]));
+        $refs = addInternal($refs, $pending, $pendingLines, targetId($pending[0]));
     }
     return $refs;
 }
@@ -150,7 +150,14 @@ func elementId(node as doctree.Node, firstName as string) {
     if (maps.has($node.attrs, "id")) {
         return $node.attrs["id"];
     }
-    return slugOf($firstName);
+    return targetId($firstName);
+}
+
+# targetId is the id an internal target `.. _name:` gives the element after
+# it. The writer writes an id as a target named by the id, so it holds an id
+# to this rule too: only an id it gives back is written.
+func targetId(name as string) as string {
+    return slugOf($name);
 }
 
 func addInternal( # lint-disable: L205
@@ -496,7 +503,7 @@ func resolveKids(kids as list of doctree.Node, refs as Refs, depth as int) {
         def node as doctree.Node init resolveNode($kids[$k], $refs, $depth);
         if ($pending != "") {
             if (not maps.has($node.attrs, "id")) {
-                $node.attrs["id"] = slugOf($pending);
+                $node.attrs["id"] = targetId($pending);
             }
             $pending = "";
         }
@@ -505,7 +512,7 @@ func resolveKids(kids as list of doctree.Node, refs as Refs, depth as int) {
     if ($pending != "") {
         # A target with nothing after it still needs an anchor.
         def anchor as doctree.Node init mk("container");
-        $anchor.attrs = {"id": slugOf($pending)};
+        $anchor.attrs = {"id": targetId($pending)};
         $out[] = $anchor;
     }
     return $out;

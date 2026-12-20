@@ -12,6 +12,7 @@
 use testing;
 use meta;
 use time;
+use os;
 
 func h(src as string) {
     return toHtml($src);
@@ -140,8 +141,8 @@ func testInconsistentTitleLevel() {
 
 func testSectionInsideQuoteIsReported() {
     def src as string init "para\n\n  Title\n  =====\n";
-    testing.assertEqual(h($src), "<p>para</p><blockquote><p>Title</p></blockquote>");
-    testing.assertEqual(diagsOf($src), ["error 3: Unexpected section title or transition."]);
+    testing.assertEqual(h($src), "<p>para</p>");
+    testing.assertEqual(diagsOf($src), ["error 3: Unexpected section title."]);
 }
 
 func testTransition() {
@@ -1817,7 +1818,17 @@ def const TW_SAMPLES as list of string init [
         "   Part.\n",
     ".. note::\n   :class: extra\n\n   Note.\n\n.. figure:: f.png\n   :figwidth: 50%\n" +
         "   :height: 3em\n   :class: pic\n\n.. rubric:: R\n   :class: rc\n\n" +
-        ".. math::\n   :class: m\n\n   x\n"
+        ".. math::\n   :class: m\n\n   x\n",
+    # Targets (an id on the next block), class directives, option lists (M32.11).
+    ".. _c1:\n\n.. code:: py\n   :class: hl\n\n   x\n\n.. _l1:\n\n.. class:: lc\n\n- a\n- b\n\n" +
+        ".. _d1:\n\nterm\n   def\n\n.. _t1:\n\n.. class:: tc\n\n=====  =====\nA      B\n" +
+        "=====  =====\n1      2\n=====  =====\n\n.. _q1:\n\n..\n\n    A quote.\n\n" +
+        ".. _a1:\n\n.. note::\n\n   Note.\n\n.. _h1:\n\n.. class:: hc\n\n.. raw:: html\n\n" +
+        "   <i>x</i>\n\n.. _lb1:\n\n.. class:: lbc\n\n| line\n\n.. class:: fc\n\n" +
+        ".. [1] Note [1]_.\n\n.. class:: cc\n\n.. [CIT2] Cite [CIT2]_.\n\n.. _f1:\n\n" +
+        ".. figure:: f.png\n\n   Cap.\n\n.. _tp1:\n\n.. topic:: T\n\n   Body.\n\n" +
+        ".. _r1:\n\n.. rubric:: R\n\n.. _ct1:\n\n.. container:: k\n\n   In.\n\n" +
+        ".. _m1:\n\n.. math::\n\n   y\n\n-a  all\n-b  bold\n"
 ];
 
 func twTree(src as string) as doctree.Node {
@@ -2032,7 +2043,7 @@ func testWriteRefusals() {
                 meta: TW_META
             }
         ]),
-        "cannot start or end with a space": twPara([twText(" x")]),
+        "cannot start or end with white space but a space": twPara([twText("\u00a0x")]),
         "one repeated punctuation character": twPara([twText("\\\\")]),
         "section titles at the top level only": twNode(
             "document",
@@ -2076,7 +2087,7 @@ func testWriteRefusals() {
                     meta: TW_META
                 }
             ]),
-        "in lowercase and no class": twNode(
+        "language in lowercase": twNode(
             "document",
             [
                 doctree.Node{
@@ -2182,12 +2193,12 @@ func testWriteRefusals() {
                     "definition_list",
                     [twNode("def_term", [twText(" ")]), twNode("def_desc", [twText("d")])])
             ]),
-        "field-list or docinfo only": twNode(
+        "class directive's class reads back changed": twNode(
             "document",
             [
                 doctree.Node{
                     kind: "definition_list",
-                    attrs: {"class": "x"},
+                    attrs: {"class": "x X"},
                     children: [
                         twNode("def_term", [twText("t")]),
                         twNode("def_desc", [twText("d")])
@@ -2204,12 +2215,12 @@ func testWriteRefusals() {
                     meta: TW_META
                 }
             ]),
-        "epigraph, highlights or pull-quote": twNode(
+        "a class directive's class reads back": twNode(
             "document",
             [
                 doctree.Node{
                     kind: "quote",
-                    attrs: {"class": "fancy"},
+                    attrs: {"class": "fancy Not"},
                     children: [$para],
                     level: 0,
                     text: "",
@@ -2515,12 +2526,12 @@ func testWriteRefusals() {
                     meta: TW_META
                 }
             ]),
-        "no attribute of this paragraph": twNode(
+        "an id that is a target's name": twNode(
             "document",
             [
                 doctree.Node{
                     kind: "paragraph",
-                    attrs: {"class": "x"},
+                    attrs: {"id": "X"},
                     children: [twText("p")],
                     level: 0,
                     text: "",
@@ -2855,4 +2866,388 @@ func testParseCheckedOptionsOptional() {
     def bare as Result init parseChecked($src);
     testing.assertEqual($bare, parseChecked($src, $none));
     testing.assertTrue(len($bare.diags) > 0);
+}
+
+# --- what the reader misread and the writer could not write (M32.11) ---
+
+# twShape is a tree's shape on one line: each node's kind, its fields and
+# attributes, then its children in parentheses.
+func twShape(n as doctree.Node) as string {
+    def s as string init $n.kind;
+    if ($n.text != "") {
+        $s = $s + " " + json.encode($n.text);
+    }
+    if ($n.lang != "") {
+        $s = $s + " lang=" + $n.lang;
+    }
+    if ($n.title != "") {
+        $s = $s + " title=" + json.encode($n.title);
+    }
+    if ($n.url != "") {
+        $s = $s + " url=" + $n.url;
+    }
+    if ($n.level != 0) {
+        $s = $s + " level={$n.level}";
+    }
+    if ($n.ordered) {
+        $s = $s + " ordered";
+    }
+    for (def k in lists.sort(maps.keys($n.attrs))) {
+        $s = $s + " " + $k + "=" + json.encode($n.attrs[$k]);
+    }
+    if (len($n.children) > 0) {
+        def kids as list of string init [];
+        for (def c in $n.children) {
+            $kids[] = twShape($c);
+        }
+        $s = $s + " (" + strings.join($kids, ", ") + ")";
+    }
+    return $s;
+}
+
+# Inputs the reader misread, with the trees docutils 0.23.1 builds for them
+# (its pseudo-XML, less system messages, in this tree's terms). Two differ on
+# purpose: docutils keeps an empty paragraph (a lone `\`) and an empty quote
+# (an indented `----`, which leaves only its error), where this tree keeps
+# nothing.
+def const TW_DOCUTILS as map of string to string init {
+    # A list item with text after its marker has a known indent: the lines
+    # after it keep what they are indented past it.
+    "- a::\n\n      x\n": 'document (list (item (paragraph (text "a:"), code "x" ' +
+        'class="literal-block")))',
+    "- ::\n\n      x\n": 'document (list (item (code "x" class="literal-block")))',
+    "1. .. code:: py\n\n      x\n": 'document (list ordered (item (code "x" lang=py)))',
+    "- .. image:: p.png\n     :alt: A\n": 'document (list (item (image "A" url=p.png)))',
+    "- a\n\n    b\n": 'document (list (item (paragraph (text "a"), quote (paragraph (text "b")))))',
+    # A section title or transition below the top level is an error and
+    # leaves nothing.
+    "term\n   ----\n": 'document (definition_list (def_term (text "term"), def_desc))',
+    "- ----\n": "document (list (item))",
+    "- Title\n  =====\n": "document (list (item))",
+    "   ----\n": "document",
+    "\\\n": "document",
+    # Each blank-line-separated block of a math directive is a node.
+    ".. math::\n\n   x^2\n\n     y\n": 'document (math "x^2", math "  y")',
+    # A bullet ends a definition list rather than being its next term.
+    "term\n   d\n\n- a\n   b\n": 'document (definition_list (def_term (text "term"), def_desc ' +
+        '(text "d")), list (item (definition_list (def_term (text "a"), def_desc (text "b")))))',
+    # Notes nested on one line are numbered apart.
+    ".. [#] .. [#] * Text [#]_.\n\n                .. [#] Note.\n": 'document (footnote ' +
+        'backref="footnote-reference-1" id="footnote-1" label="1" (footnote id="footnote-2" ' +
+        'label="2" (list (item (text "Text ", footnote_ref "1" url=#footnote-1 ' +
+        'id="footnote-reference-1", text "."))), footnote id="footnote-3" label="3" ' +
+        '(paragraph (text "Note."))))',
+    # A paragraph with a class keeps it in a list item; a substitution
+    # definition leaves the item simple.
+    "- .. class:: x\n\n  para\n": 'document (list (item (paragraph class="x" (text "para"))))',
+    "- .. |s| replace:: sub\n\n  Use |s|.\n": 'document (list (item (text "Use sub.")))',
+    # An escaped line end keeps the spaces before it.
+    "y  \\\n": 'document (paragraph (text "y  "))'
+};
+
+def const TW_DOCUTILS_DIAGS as map of string to list of string init {
+    "term\n   ----\n": ["error 2: Unexpected section title or transition."],
+    "- Title\n  =====\n": ["error 1: Unexpected section title."],
+    "   ----\n": ["error 1: Unexpected section title or transition."]
+};
+
+# Each row reads as docutils reads it, and writes back as itself under either
+# onLoss.
+func testReaderAgreesWithDocutils() {
+    def drop as WriteOptions init twDefault();
+    $drop.onLoss = "drop";
+    for (def src in TW_DOCUTILS) {
+        def t as doctree.Node init twTree($src);
+        testing.assertEqual(
+            json.encode($src) + " " + twShape($t),
+            json.encode($src) + " " +
+                TW_DOCUTILS[$src]);
+        testing.assertTrue(twBack($t, twDefault()) == $t);
+        testing.assertTrue(twBack($t, $drop) == $t);
+    }
+    for (def src in TW_DOCUTILS_DIAGS) {
+        testing.assertEqual(diagsOf($src), TW_DOCUTILS_DIAGS[$src]);
+    }
+}
+
+# twWrites is the reST `write` gives for a source's tree, which must read back
+# as that tree.
+func twWrites(src as string) as string {
+    def t as doctree.Node init twTree($src);
+    def out as string init write($t, twDefault());
+    testing.assertTrue(twTree($out) == $t);
+    return $out;
+}
+
+# Option lists, targets, class directives, an empty definition and a math run
+# are written in the form the reader takes them from.
+func testWriteOptionsTargetsClasses() {
+    testing.assertEqual(twWrites("-a  all\n-x, --ex=V  both\n"), "-a  all\n\n-x, --ex=V  both\n");
+    testing.assertEqual(
+        twWrites("-a\n    .. note::\n\n       N\n"),
+        "-a\n    .. note::\n\n       N\n");
+    testing.assertEqual(twWrites(".. _t:\n\n- a\n"), ".. _t:\n\n- a\n");
+    testing.assertEqual(twWrites(".. class:: x y\n\npara\n"), ".. class:: x y\n\npara\n");
+    testing.assertEqual(twWrites(".. class:: x\n\n:f: v\n"), ".. class:: x\n\n:f: v\n");
+    testing.assertEqual(
+        twWrites("a\n\n.. _q:\n\n..\n\n   quote\n"),
+        "a\n\n.. _q:\n\n..\n\n    quote\n");
+    testing.assertEqual(twWrites("term\n   ----\n"), "term\n   ..\n");
+    testing.assertEqual(twWrites("- a\n\n  .. _end:\n"), "- a\n\n  .. _end:\n");
+    testing.assertEqual(
+        twWrites(".. math::\n   :name: eq\n\n   x^2\n\n     y\n"),
+        ".. _eq:\n\n.. math::\n\n   x^2\n\n     y\n");
+    testing.assertEqual(twWrites("\\  x\n\ny  \\\n"), "\\  x\n\ny  \\\n");
+    # An id no target gives back, a lone indented math block and an empty
+    # quote have no reST form.
+    def p as doctree.Node init twNode("paragraph", [twText("x")]);
+    $p.attrs = {"id": "Not An Id"};
+    testing.assertEqual(
+        twRefusal(twNode("document", [$p])),
+        "rst.write: /root/children/0/attrs/id: rst gives an id that is a target's name in " +
+            "lowercase letters, digits and hyphens only (onLoss \"refuse\")");
+    def m as doctree.Node init twNode("math", []);
+    $m.text = "  y";
+    testing.assertEqual(
+        twRefusal(twNode("document", [$m])),
+        "rst.write: /root/children/0/text: rst's math directive dedents this TeX (onLoss " +
+            "\"refuse\")");
+    testing.assertEqual(
+        twRefusal(twNode("document", [twNode("quote", [])])),
+        "rst.write: /root/children/0: rst has no empty quote (onLoss \"refuse\")");
+    def opt as doctree.Node init twTree("-a  all\n");
+    $opt.children[0].children[0].children[0].text = "a";
+    testing.assertTrue(strings.contains(twRefusal($opt), "options joined by"));
+}
+
+# Under "drop" the output is read back too: it holds the tree less what was
+# left out. Dropping the emphasis (which reST cannot nest) leaves text that
+# opens with a bullet, which a write that left it out unchecked wrote
+# unescaped, reading back as a list.
+func testWriteDropReadsBack() {
+    def drop as WriteOptions init twDefault();
+    $drop.onLoss = "drop";
+    def t as doctree.Node init doctree.normalize(twPara([
+        twNode("emphasis", [twNode("strong", [twText("x")])]),
+        twText("- y")
+    ]));
+    def out as string init write($t, $drop);
+    testing.assertEqual($out, "\\- y\n");
+    testing.assertEqual(twShape(twTree($out)), 'document (paragraph (text "- y"))');
+    # A section title dropped from a quote leaves the quote empty, which goes
+    # too; a list loses only the item reST has no enumerator for.
+    def h as doctree.Node init twNode("heading", [twText("T")]);
+    $h.level = 1;
+    def q as doctree.Node init twNode(
+        "document",
+        [twNode("quote", [$h]), twNode("paragraph", [twText("after")])]);
+    testing.assertEqual(write($q, $drop), "after\n");
+    def items as list of doctree.Node init [];
+    for (def k in 0..27) {
+        $items[] = twNode("item", [twText("i")]);
+    }
+    def l as doctree.Node init twNode("list", $items);
+    $l.ordered = true;
+    $l.attrs = {"enumtype": "a"};
+    def back as doctree.Node init twTree(write(twNode("document", [$l]), $drop));
+    testing.assertEqual(len($back.children[0].children), 26);
+}
+
+# The fuzz: 53 fragments of reST, each nested up to three deep in list items,
+# enumerated items, quotes and definitions, one to three to a document. A tree
+# `parse` builds writes back as itself, so no write of one is refused, under
+# either onLoss. RST_FUZZ sets the documents per seed (default 40; the M32.11
+# measure ran 1,500 on each of the 8 seeds).
+def const TW_FUZZ as list of string init [
+    "Plain text here.",
+    "Some *emph*, **strong** and ``code``.",
+    "a::\n\n   literal",
+    "::\n\n   literal",
+    ".. code:: py\n\n   x = 1",
+    ".. code::\n\n   plain",
+    ".. image:: pic.png\n   :alt: Alt\n   :width: 10px",
+    ".. image:: p.png",
+    ".. note::\n\n   Noted.",
+    ".. admonition:: Custom\n\n   Body.",
+    "-a  all\n-b  bold",
+    "--long=VAL  a long option\n-x, --ex  both",
+    ".. _t:\n\n- a",
+    ".. _t2:\n\npara",
+    ".. class:: x\n\npara",
+    ".. class:: y\n\n- item",
+    "----",
+    "Title\n=====",
+    "\\",
+    ".. math::\n\n   x^2\n\n     y",
+    ".. math::\n\n   a = b",
+    "| line a\n| line b",
+    "term\n   def",
+    "term : cls\n   def",
+    ":field: value",
+    ">>> 1 + 1\n2",
+    "1. one\n2. two",
+    "#. auto",
+    "a) alpha",
+    "+---+---+\n| a | b |\n+===+===+\n| 1 | 2 |\n+---+---+",
+    "===  ===\nA    B\n===  ===\n1    2\n===  ===",
+    ".. topic:: T\n\n   Body.",
+    ".. sidebar:: S\n\n   Side.",
+    ".. rubric:: R",
+    ".. container:: c\n\n   In.",
+    ".. epigraph::\n\n   Words.\n\n   -- A",
+    "Text [#]_.\n\n.. [#] Note.",
+    "See [CIT]_.\n\n.. [CIT] Cite.",
+    "A `link <https://x.dev>`_ here.",
+    ":sub:`x` and :sup:`y`.",
+    ".. figure:: f.png\n\n   Cap.",
+    ".. raw:: html\n\n   <b>x</b>",
+    ".. compound::\n\n   Part.",
+    "..\n   a comment",
+    ".. |s| replace:: sub\n\nUse |s|.",
+    ".. code:: py\n   :class: hl\n\n   x",
+    ".. note::\n   :class: extra\n\n   N.",
+    ".. _t3:\n\n.. note::\n\n   N.",
+    ".. _t4:\n\nterm\n   def",
+    ".. class:: z\n\n| line",
+    "Inline :math:`x^2` math.",
+    ".. math::\n   :name: eq\n\n   e = mc^2",
+    "x\n\n    quoted"
+];
+
+def struct TwFuzz {
+    seed as int,
+    text as string
+};
+
+func twFuzzNext(seed as int) as int {
+    return ($seed * 1103515245 + 12345) % 2147483648;
+}
+
+func twFuzzIndent(s as string, pad as string) as string {
+    def out as list of string init [];
+    for (def line in strings.split($s, "\n")) {
+        if ($line == "") {
+            $out[] = "";
+        } else {
+            $out[] = $pad + $line;
+        }
+    }
+    return strings.join($out, "\n");
+}
+
+# twFuzzWrap nests a fragment `depth` times.
+func twFuzzWrap(st as TwFuzz, depth as int) as TwFuzz {
+    for (def d in 0..$depth) {
+        $st.seed = twFuzzNext($st.seed);
+        def body as string init $st.text;
+        match (($st.seed // 65536) % 4) {
+            when 0 { $st.text = "- " + twFuzzIndent($body, "  ")[2..]; }
+            when 1 { $st.text = "1. " + twFuzzIndent($body, "   ")[3..]; }
+            when 2 { $st.text = "Quote:\n\n" + twFuzzIndent($body, "    "); }
+            when 3 { $st.text = "term\n" + twFuzzIndent($body, "   "); }
+        }
+    }
+    return $st;
+}
+
+# twFuzzDocs is `n` documents from `seed`.
+func twFuzzDocs(seed as int, n as int) as list of string {
+    def out as list of string init [];
+    def st as TwFuzz init TwFuzz{seed: $seed, text: ""};
+    for (def r in 0..$n) {
+        $st.seed = twFuzzNext($st.seed);
+        def parts as list of string init [];
+        for (def j in 0..1 + ($st.seed // 65536) % 3) {
+            $st.seed = twFuzzNext($st.seed);
+            $st.text = TW_FUZZ[($st.seed // 65536) % len(TW_FUZZ)];
+            $st.seed = twFuzzNext($st.seed);
+            $st = twFuzzWrap($st, ($st.seed // 65536) % 4);
+            $parts[] = $st.text;
+        }
+        $out[] = strings.join($parts, "\n\n") + "\n";
+    }
+    return $out;
+}
+
+# twFuzzProblem is why a fuzz tree does not write back as itself, or "".
+func twFuzzProblem(t as doctree.Node, o as WriteOptions) as string {
+    try {
+        if (twBack($t, $o) != $t) {
+            return "reads back changed";
+        }
+    } catch (e) {
+        return $e.message;
+    }
+    return "";
+}
+
+func testWriteFuzzRoundTrips() {
+    def per as int init 40;
+    if (os.hasEnv("RST_FUZZ")) {
+        $per = convert.toInt(os.getEnv("RST_FUZZ"));
+    }
+    def drop as WriteOptions init twDefault();
+    $drop.onLoss = "drop";
+    def refused as list of string init [];
+    for (def seed in 1..9) {
+        for (def src in twFuzzDocs($seed, $per)) {
+            def t as doctree.Node init twTree($src);
+            def p as string init twFuzzProblem($t, twDefault()) + twFuzzProblem($t, $drop);
+            if ($p != "") {
+                $refused[] = json.encode($src) + ": " + $p;
+            }
+        }
+    }
+    testing.assertEqual($refused, []);
+}
+
+# rtTextRef is rwText as it was before M32.9, one character at a time: the
+# reference the regex passes must equal.
+func rtTextRef(s as string, term as bool) as string {
+    def cs as list of string init strings.chars($s);
+    def n as int init len($cs);
+    def out as list of string init [];
+    for (def k in 0..$n) {
+        def c as string init $cs[$k];
+        if ($c == "\\" or $c == "*" or $c == "`" or $c == "_" or $c == "|" or
+            ($term and $c == ":")) {
+            $out[] = "\\" + $c;
+        } elseif ($c == " " and $k > 0 and $k + 1 < $n and $cs[$k - 1] != " " and
+            regex.matches('^[\pL\pN]$', $cs[$k + 1])) {
+            $out[] = RW_BREAK;
+        } else {
+            $out[] = $c;
+        }
+    }
+    return strings.join($out, "");
+}
+
+func testWriteTextMatchesCharWalk() {
+    def abc as list of string init strings.chars('\*`_|:' + " a7é -");
+    def texts as list of string init [""];
+    for (def a in $abc) {
+        $texts[] = $a;
+        for (def b in $abc) {
+            $texts[] = $a + $b;
+            for (def c in $abc) {
+                $texts[] = $a + $b + $c;
+                for (def d in [" ", "a"]) {
+                    $texts[] = $a + $b + $c + $d;
+                }
+            }
+        }
+    }
+    for (def mid in ["a b c d e", "a  b", " a b ", "x_y z", "1 2 3"]) {
+        $texts[] = $mid;
+    }
+    $texts[] = strings.replicate("a_b c|d e: *x* `y` ", 3000);
+    def bad as list of string init [];
+    for (def s in $texts) {
+        for (def term in [false, true]) {
+            if (rwText($s, $term) != rtTextRef($s, $term) and len($bad) < 5) {
+                $bad[] = $s;
+            }
+        }
+    }
+    testing.assertEqual($bad, []);
 }
