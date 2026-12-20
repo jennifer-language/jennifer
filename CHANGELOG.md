@@ -38,6 +38,16 @@ Milestone M32.
   binaries (M32.21).
 - `os.listEnv(prefix?)` returns the names of the set environment variables,
   sorted, optionally only those starting with a prefix (M32.27).
+- `args.Result.commands`: every subcommand word chosen, outermost first
+  (`["user", "add"]`); `args.dispatch` takes a handler keyed by that path
+  (`"user add"`) (M32.29).
+- `web.csrfCheck` reads the `csrf` field of a `multipart/form-data` body
+  (an upload form), not only of a urlencoded one (M32.30).
+- `orm.ColumnOptions.exact`: a `String` compared and sorted by code point on
+  both servers (`COLLATE "C"`, `utf8mb4_bin`), whatever the database's
+  collation (M32.31).
+- `orm.alterColumn(table, name, kind, dialect, opts?)`: change a column's
+  kind, length, collation, `NOT NULL` and default in one statement (M32.32).
 - Lint L124 (info) names each security opt-out a program sets to a literal
   `true`: an `allowInsecure...` option or `skipVerify` (M32.23).
 - `dotenv.resolveFiles(env, Options?)` replaces each `NAME_FILE` variable by
@@ -85,6 +95,9 @@ Milestone M32.
   kinds only, keeping every subtree without them as it is, so a rewrite that
   touches a few nodes of a large tree is much cheaper than `transform`
   (M32.10).
+- `doctree.dropAt(tree, at)`: the tree without the member a pointer from
+  `losses` or `difference` names, or without the node holding it; what the
+  text writers leave out under `onLoss: "drop"` (M32.11).
 - Every subcommand takes `-h` / `--help`: its usage on stdout, exit 0.
   `jennifer serve --vendor DIR` sets the vendor root as `run` does.
 - Each release carries the VS Code extension as
@@ -263,6 +276,25 @@ Milestone M32.
 - PDF layout through `doctree` measures text with less repeated work: a
   standard-14 font check is one lookup, a width sum one loop per font, and a
   word is measured once per paragraph. The output is byte-identical (M32.8).
+- `markdown.write` and `myst.write` take time linear in a paragraph's
+  length (a long paragraph with inline markup was quadratic: 400 sentences
+  took 16 s), escape text in one regex pass, and `doctree.fitTo` rebuilds
+  a tree only when it holds something the target lacks; on the Jennifer
+  book `markdown.write` takes 174 µs per node instead of 265. The output is
+  byte-identical (M32.9).
+- `rst.write` writes every tree `rst.parse` builds: option lists, `.. _id:`
+  before a block with an `id`, `.. class::` for the classes a block's own
+  markup does not write, a code directive's `:class:`, an empty definition, a
+  run of maths as one directive and a paragraph's edge spaces. Under
+  `onLoss: "drop"` the output is read back too and must hold the tree less
+  what was left out, or the write is refused (M32.11).
+- `rst.parse` reads as docutils does (M32.11): a list item with text after its
+  marker is indented to that text, so `- a::` and `- .. code::` open their
+  block on the item's first line and a line indented less ends the item; a
+  section title or transition in a nested body is an error and leaves
+  nothing (it was kept as a paragraph); a line opening another body element
+  ends a definition list; a paragraph or quote of nothing (a lone `\`, an
+  indented `----`) is left out; a paragraph with a class stays in a list item.
 - Map reads, writes and key tests allocate nothing, and copying a map no
   longer re-encodes its keys, so map-heavy code and map copies run faster
   (M32.1).
@@ -310,3 +342,5 @@ Milestone M32.
 - memcache: a reply announcing a value over the size cap closes the
   connection before throwing `"limit"`. The unread value was left on the
   wire, and the next command on the session read it as its reply.
+- `rst.parse` numbers auto-numbered footnotes nested on one line apart:
+  `.. [#] .. [#] x` gave both the same number and id.

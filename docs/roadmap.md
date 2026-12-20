@@ -40,7 +40,10 @@ inventory found are M32.20. Moved from 0.32.0: Unicode normalization
 calibrated suite (M32.24), the parameter exception to no-shadowing is
 deprecated (M32.25), and `serial` and `net` keep one name per operation
 (M32.26). From user feedback: listing environment variables (M32.27), and
-`orm` schemas that run on MySQL as on PostgreSQL (M32.28). M32.2 moved to 0.29.0 as M30.48; M32.5, the HTTP serve
+`orm` schemas that run on MySQL as on PostgreSQL (M32.28). It also adds nested
+subcommands in `args` (M32.29), CSRF on upload forms in `web` (M32.30),
+exact text columns and column changes in `orm` (M32.31, M32.32), and Gantt
+charts in `plot` (M32.33). M32.2 moved to 0.29.0 as M30.48; M32.5, the HTTP serve
 loop in Go, was measured and retired.
 
 #### M32.1 - allocation-free map keys
@@ -252,7 +255,7 @@ share of measurement, so the build as a whole gains about 4%.
 
 #### M32.9 - `markdown.write` no slower than `markdown.parse`
 
-**Planned.** M31.10 measured `markdown.write` at 185 µs per node with
+**Done.** M31.10 measured `markdown.write` at 185 µs per node with
 `onLoss: "drop"`, against 77 µs for `markdown.parse` of the same text;
 `rst.write` takes 153. On one chapter (`docs/modules/doctree.md`):
 
@@ -275,6 +278,38 @@ share of measurement, so the build as a whole gains about 4%.
   64 KiB with every escapable character) as for M31.14.
 - **Measure:** the M31.10 phase benchmark: `write` at or under `parse`'s time
   per node.
+
+Done in the writer and in `fitTo`; the output is byte-identical over
+`TW_SAMPLES` (markdown, MyST and rst, every option set) and over the book's
+246 files. The quadratic cost was not the escaping: `mwInline` took the whole
+run and an index, and as it reaches the caller's hook a list passed to it is
+copied at every call (2.5 GiB for a paragraph of 200 sentences). It now takes
+the node, the text before it and whether it ends the run.
+
+- `mwText` finds the characters that may need a backslash with one
+  `regex.findAll` and copies the runs between whole; the wrap markers are two
+  `regex.replace` passes. Text is split at a real U+E000 and into chunks of
+  32,768 characters (under the match cap of `regex.findAll` on
+  `jennifer-tiny`), each written with its neighbours. `mwEdgeOf` escapes
+  a text's first two characters, not all.
+- `fitTo` first walks the tree against the table (`fitsWhole`, no node
+  built); a tree the target writes whole is only normalized, under either
+  `onLoss`. `rst.write` gets this too.
+- `normalize` already ran once per write (in `fitTo`) and once on the text
+  read back; that stays.
+
+On the book (246 files, 221,596 nodes, `onLoss: "drop"`): `markdown.write`
+265 to 174 µs per node, `myst.write` 272 to 210, against 77 µs for
+`markdown.parse`. A paragraph of 800 runs (64 KiB) writes in 2.7 s, 48 s
+before. `write` stays above `parse`: the read-back check is a whole `parse`
+of the output, 42% of the write; the writer itself is 27%, `fitTo` 15%, the
+comparison and its `normalize` 11%.
+
+`rst.write`, after M32.11: `rwText` is two `regex.replace` passes for the
+wrap markers and one for the escapes, tested equal to the old character walk;
+`rwEdgeOf` writes a text's first character only. Its inline walk already took
+a node, so it had no quadratic copy. A paragraph of 400 sentences writes in
+about 300 to 390 ms, 500 before.
 
 #### M32.10 - `doctree.transform` for the kinds a caller names
 
@@ -315,7 +350,7 @@ would gain about three times, not the thirty a Go JSON codec would.
 
 #### M32.11 - rst: what the reader misreads and the writer cannot write
 
-**Planned.** `rst.write` promises that a tree `rst.parse` built writes back
+**Done.** `rst.write` promises that a tree `rst.parse` built writes back
 as itself. A fuzz of 12,000 generated rst documents (53 fragments, nested in
 lists, quotes and definitions) still has 2,777 refusals after the 0.30.0
 writer fixes. None is a wrong write; each is a refusal, from one of these
@@ -353,6 +388,34 @@ causes.
   must fail on HEAD).
 - **Measure:** the refusal count of the same 8 seeds of 1,500 inputs, from
   2,777 to the inexpressible ones only.
+
+Done with each reader row checked against docutils 0.23.1, its trees recorded
+in `rst_test.j`. A list item with text after its marker now takes docutils'
+known indent (`itemBlock`): the reader dedented the lines after it by their
+least indent, which is what turned `- a::` and `- .. code::` into text. A
+nested title or transition is an error and leaves nothing; a paragraph or
+quote of nothing is left out. Two rows differ from the entry: docutils splits
+a math directive at blank lines as the reader did, so the writer writes a run
+of `math` nodes as one directive instead; docutils keeps an empty paragraph
+and quote, which this tree has no use for. The fuzz found three more
+misreads: a bullet or other body start was read as a definition list's next
+term, a substitution definition or diagnostic in a list item kept the item
+loose, and notes nested on one line shared a number.
+
+The writer writes option lists, `.. _id:` before a block whose `id`
+`targetId` gives back (the reader's rule, one function for both), `.. class::`
+for the classes a block's own markup does not write, a code directive's
+`:class:`, an empty definition as `..` and a paragraph's edge spaces escaped,
+and refuses an empty block. Under `"drop"` a loss is thrown, taken out of the
+tree and the tree written again, as in markdown's writer, so the output is
+read back under either `onLoss`.
+
+The fuzz that counted 2,777 was not in the repository; it is rewritten in
+`rst_test.j` to the entry (53 fragments, nested up to three deep in bullet and
+enumerated items, quotes and definitions; `RST_FUZZ` sets the inputs per seed,
+40 in the suite). On its 8 seeds of 1,500 inputs the 0.30.0 writer refuses
+5,293 under `"refuse"`, and now none under either `onLoss`: no tree `parse`
+builds is inexpressible.
 
 #### M32.12 - struct field defaults (was DRAFT#34)
 
@@ -1245,6 +1308,114 @@ PostgreSQL 17 (`test-db`). `sqlmigrate` checksums are SHA-256 over each `up`
 statement's length and text; a tracking table from an older release takes
 the checksums of the list given on its first run, and is checked after.
 
+#### M32.29 - `args`: the path of nested subcommands
+
+**Done.** A subcommand's parser may declare
+subcommands of its own (`prog user add`), and each level's arguments land in
+the one `Result`, but `Result.command` held only one word: the inner parse
+set it, then the outer overwrote it with its own, so nothing told the program
+that `add` was chosen. A program had to take the inner word as a positional
+with `choices`.
+
+- **`Result.commands as list of string`:** every subcommand word chosen,
+  outermost first (`["user", "add"]`; `[]` for none). `command` keeps its
+  meaning, the outermost word, so no caller changes.
+- **`args.dispatch`** takes a handler keyed by the path, the words joined by
+  spaces (`"user add"`): the longest path with a handler wins, down to
+  `command` alone, so a handler map written for one level still works.
+- **Tests:** a two-level parser, its arguments, `commands` with one, two and
+  no words, and dispatch by path, by the outer word and for a single level.
+
+#### M32.30 - `web.csrfCheck`: the token of a multipart form
+
+**Done.** `csrfCheck` read the submitted token from the
+`X-CSRF-Token` header, else from the `csrf` field of a urlencoded body. An
+HTML upload form (`enctype="multipart/form-data"`) can send neither header
+nor urlencoded body, so every such form failed the check unless the
+application parsed the body and compared the token itself.
+
+- **The `csrf` field of a multipart body** is read too: the first part of
+  that name that is not a file, through `web.multipartForm` (its part caps
+  apply). A file part named `csrf` is not a token.
+- **A malformed multipart body** carries no token (false); the handler's own
+  `web.multipartForm` reports it as a 400. A body past the part caps throws
+  the `"limit"` `WebError` (413), as `multipartForm` does.
+- **Tests:** a server test posting multipart bodies: the field with its
+  cookie accepted, and refused as a file part, without the field, without a
+  boundary and without the cookie. It fails on the module before the change.
+
+#### M32.31 - `orm`: exact text columns
+
+**Done.** MySQL's and MariaDB's default collations
+(`utf8mb4_0900_ai_ci`, `utf8mb4_general_ci`) ignore case and accents:
+`"Ada" = "ada"`, and a unique key holding one refuses the other. An
+application whose names are case-sensitive had to require a whole database
+in `utf8mb4_bin` and check it at start, as `orm` set no collation on a
+column.
+
+- **`ColumnOptions.exact as bool`** (and `Column.exact`): a `String`
+  compared and sorted by code point on both servers, `COLLATE "C"` on
+  PostgreSQL, `CHARACTER SET utf8mb4 COLLATE utf8mb4_bin` on MySQL (the
+  character set too, as a `utf8mb4_bin` collation needs it). `createTable`,
+  `addColumn` and `alterColumn` (M32.32) render it; on another kind it is
+  refused.
+- **A generic option, not a collation name:** the names differ per server and
+  per version, and code-point order is the one both have.
+- **Tests:** the rendered DDL for both dialects and the refusal; a database
+  test on all three servers in which an exact unique column holds `"Ada"`
+  and `"ada"` and finds only the one asked for (the CI database's collation
+  is case-insensitive).
+
+#### M32.32 - `orm.alterColumn`: change a column
+
+**Done.** `orm` could add, drop and rename a column, but
+not change one, so a migration that bounds an unbounded `String` (to key it
+on MySQL, which cannot index `LONGTEXT`), makes a column `NOT NULL` or gives
+it a default was hand-written SQL per dialect.
+
+- **`orm.alterColumn(table, name, kind, dialect, opts?) as string`:** the
+  column's new definition from `ColumnOptions`, as `addColumn` takes it, in
+  one statement. PostgreSQL: `ALTER COLUMN ... TYPE t [COLLATE "C"] USING
+  name::t`, `SET` / `DROP NOT NULL`, `SET` / `DROP DEFAULT`; MySQL: `MODIFY
+  COLUMN` with the whole definition.
+- **Constraints are refused:** `unique`, `autoIncrement` and `references`
+  are not a column change (`createIndex`, `addForeignKey`); the server
+  refuses values the new definition cannot hold.
+- **Tests:** the rendered DDL for both dialects, the refusals; a database
+  test on all three servers that bounds an unbounded nullable column, makes
+  it exact and `NOT NULL`, puts a unique index on it (refused by MySQL
+  before), sees a NULL refused, and gives it a default.
+
+#### M32.33 - `plot.gantt`: a schedule as a chart
+
+**Planned.** `plot` draws lines, points, areas and bars over
+numbers or dates, but not a schedule: tasks as bars along a date axis, one
+row each, grouped by section, with what each waits for. A program that
+reports a plan (a release, a build, a project's phases) drew the SVG by hand
+or ran Mermaid, an outside program.
+
+- **`plot.Task`:** `id`, `name`, `section`, `start` and `end` (Unix seconds,
+  as `xDate` takes them), `done` (the part finished, 0.0 to 1.0, drawn as a
+  darker part of the bar), `milestone` (a diamond at `start`; `end` is
+  ignored), `after` (the ids it waits for) and `color` (`""` from the
+  palette, one colour per section).
+- **`plot.gantt(tasks as list of Task, opts? as Options) as string`:** one row
+  per task in the given order, the section names in a column on the left, and
+  a date axis chosen as for `xDate` (`dateFormat` applies). Each `after` link
+  is an arrow from the end of the task it names to the start of the task that
+  waits. `refLines` with axis `"x"` mark a date (today, a deadline), and
+  `hover` puts each task's dates and progress in its tooltip. With
+  `opts.height` left at its default, the height follows the number of rows.
+- **Refused (`"value"`):** an empty list, a duplicate or empty `id`, an
+  `end` before its `start`, `done` outside 0.0 to 1.0, an `after` naming no
+  task, and a cycle of `after` links. The links move no dates: a task that
+  starts before the one it waits for ends is drawn where its dates say.
+- **Pure Jennifer** over the module's axes and palette, as the other charts;
+  both binaries. `docs/modules/plot.md` gets a section and an example.
+- **Tests:** the SVG of a small schedule (sections, a milestone, progress, an
+  arrow, a reference line) compared with a golden file; rows in the order
+  given; the height for many rows; each refusal; and the same output twice.
+
 ---
 
 ## M33 - 0.32.0
@@ -1265,7 +1436,10 @@ gaps in bundled modules: row locks, column expressions and composite keys in
 signed and encrypted objects, which the `jose` and `cose` deck ideas need:
 ECDH on the NIST curves in `crypto.agree` (M33.11), any CBOR tag in `cbor`
 (M33.12), and JWK thumbprints in `jwt` (M33.13). From user feedback: the
-`sql` connection pool's limits as options (M33.14).
+`sql` connection pool's limits as options (M33.14). For a Docker daemon on
+its socket or behind `ssh`: a child process's standard streams as a
+connection in `os.spawn` (M33.16), and `http` over a Unix socket or a
+connection the caller opened (M33.17).
 
 #### M33.1 - generic functions (was DRAFT#33)
 
@@ -1819,6 +1993,142 @@ separate flag).
 
 **Requires:** none. Composes with M33.3 (`kvstore.sqlStore` shares the
 pool of its `sql.Connection`).
+
+#### M33.15 - `sql`: PostgreSQL LISTEN / NOTIFY
+
+**Planned.** A program that reacts to changes in a PostgreSQL database polls
+on a timer today: NOTIFY works (`sql.exec($conn, "SELECT pg_notify($1, $2)",
+channel, payload)`), but LISTEN cannot. LISTEN belongs to one database
+session, and `sql.Connection` is a pool whose connections come and go, so
+nothing holds the session or waits on it. The driver has what is needed
+(pgx's `WaitForNotification` on a dedicated connection).
+
+- **`sql.listen(conn, channels as list of string) -> sql.Listener`:** a
+  connection of its own, opened with the pool's DSN and `sql.Options`
+  (verified TLS as for any query), outside the pool and not counted in
+  M33.14's `maxOpen`, with `LISTEN` sent for each channel. A channel is a
+  PostgreSQL identifier, quoted by the library; an empty name or one over 63
+  bytes throws `"sql"`. The `"mysql"` driver refuses it with `"sql"`:
+  MySQL and MariaDB have no equivalent.
+- **`sql.receive(l, timeoutMs as int) -> sql.Notification{channel, payload,
+  pid}`:** the next notification, waiting at most `timeoutMs`
+  (`math.MAX_INT` waits without a limit; 0 or less throws `"runtime"`).
+  Past the limit it throws `"timeout"`; a lost connection throws `"closed"`;
+  a task cancelled while it waits throws `"cancelled"`. A notification that
+  arrived while the program was busy waits in the listener's queue, so a
+  `spawn`ed task looping on `receive` and feeding a `channel` turns the poll
+  timer into an event loop.
+- **`sql.closeListener(l)`:** closes the connection (an implicit
+  `UNLISTEN *`); a second close does nothing, as `closeRows` and
+  `closeStmt`.
+- **No reconnect:** a listener whose connection dropped stays closed, and a
+  notification sent while no session listened is lost, which is PostgreSQL's
+  rule, not the library's. The program opens a new listener and re-reads its
+  state once, so what polling did on every tick it does once per reconnect.
+  Reconnecting quietly would hide exactly that gap.
+- **What the server guarantees, documented:** a notification is delivered
+  when its transaction commits, in commit order, once per distinct payload
+  within a transaction; a payload is under 8,000 bytes (larger is the
+  server's error, `"sql"` with its SQLSTATE).
+- **Not here:** a `notify` function (`pg_notify` through `sql.exec` is one
+  statement already, and one name per operation); changing the channels of
+  an open listener (close it and listen again); MySQL emulation over a
+  polled table.
+
+Settle in the entry: the name `receive` (against `next`, already the
+cursor's, or `wait`); whether `listen` takes `sql.Options` of its own (a
+separate `queryTimeoutMs` for the `LISTEN` statements) or always the pool's.
+
+- **Docs:** `docs/libraries/sql.md` (a "Notifications" section: one
+  listener per process, the receive loop in a task, resync after a
+  reconnect), libsig, `JENNIFER.md`, CHANGELOG.
+- **Tests:** against the CI PostgreSQL: a notification from another
+  connection arrives with its channel, payload and sender; two channels; a
+  rolled-back transaction delivers nothing; `receive` past its limit throws
+  `"timeout"`; a listener whose backend is terminated
+  (`pg_terminate_backend`) throws `"closed"`; a cancelled task throws
+  `"cancelled"`; the `"mysql"` driver and a bad channel name are refused;
+  a closed listener closes again quietly.
+
+**Requires:** none. Composes with M33.14 (the listener's connection is
+outside the pool's limits).
+
+#### M33.16 - `os.spawn`: a child's standard streams as a connection
+
+**Planned.** A spawned child's streams are captured and read back when it
+ends (`os.wait`), or fed once from a buffer (`os.run`'s `stdin`); there is
+no interleaved session, so a program cannot speak a protocol with a child
+over its stdin and stdout. Tools built for that are common:
+`docker system dial-stdio` (what Docker's client runs over `ssh` for an
+`ssh://` daemon), `ssh -W host:port`, `nc`, language servers, and any
+`ProxyCommand`.
+
+- **`os.SpawnOptions.stdio as string`:** `""` keeps today's routing;
+  `"conn"` gives the child one end of a Unix socket pair as both stdin and
+  stdout, and the program the other end as `p.conn as net.Conn`. Every
+  `net` call on a `Conn` works on it (`readBytes`, `readN`, `writeBytes`,
+  the deadlines, `close`), and so does every module that takes a
+  `net.Conn`. `stderr` keeps its own routing; with `stdio: "conn"`, setting
+  `stdout` as well is refused.
+- **Half-close:** `net.closeWrite(conn)` (new, for TCP too: `shutdown`
+  with `SHUT_WR`) sends the child EOF on its stdin while its answer is
+  still read, as `os.run`'s `stdin` does by closing.
+- **Ending:** closing the connection leaves the child to see EOF and exit;
+  `os.wait` / `os.waitTimeout` reap it and return its exit code and
+  stderr, with `stdout` empty. `os.kill` and `group` work as for any child.
+- **Default binary only**, as `net`; needs the `exec` capability (the
+  child) and nothing more (no `net`: no address is dialled). On Windows,
+  which has no socket pairs, `"conn"` throws `"runtime"`.
+- **Docs:** `docs/libraries/os.md` ("A child as a connection": the
+  socket pair, half-close, reaping), `docs/libraries/net.md`
+  (`closeWrite`), libsig, `JENNIFER.md`, CHANGELOG.
+- **Tests:** a child echoing what it reads (`cat`), byte for byte across
+  writes larger than a socket buffer; `closeWrite` ending its input while
+  its output is still read; a read deadline throwing `"timeout"`; a child
+  that exits mid-read giving `"closed"`, then its exit code from `os.wait`;
+  `stdout` with `stdio: "conn"` refused; `closeWrite` on a TCP connection.
+
+**Requires:** none. M33.17 builds on it for `http` over a child.
+
+#### M33.17 - `http` over a Unix socket or a given connection
+
+**Planned.** `http` dials `host:port` itself, so it reaches a server on TCP
+only, though `net.connect` has taken `unix:` addresses since 0.29.0. A
+server on a Unix socket (the Docker and Podman daemons,
+`/var/run/docker.sock`; systemd's and many local services' sockets) needs
+a TCP proxy in front, and one behind a tunnel or a child process (M33.16)
+cannot be reached at all. `@deckyard/docker` refuses `unix://` and
+`ssh://` for this reason.
+
+- **`Options.socket as string`:** a `unix:` address the request goes to
+  instead of the URL's host and port, as curl's `--unix-socket`; the URL
+  still gives the scheme, the `Host` header and the path
+  (`http://localhost/v1.47/info`). Every one-shot verb, `send`, `connect`
+  and `openStream` take it. Only `unix:` addresses: a `host:port` here
+  would be a way to send a URL's request to another host, and is refused
+  (`"http"`). `https://` over a socket is TLS on that socket, verified
+  against the URL's host as usual.
+- **`http.connectOver(conn as net.Conn, url as string, options?) as
+  Session`:** a session on a connection the caller opened (a child's from
+  M33.16, a tunnel, a connection after a proxy's `CONNECT`), for
+  `exchange` and `close` as any session. The URL gives the scheme, the
+  `Host` header and the origin; with `https://` the library runs
+  `net.startTLS` on it first. Such a session cannot reopen itself: where a
+  `connect` session redials a closed or stale connection, this one throws
+  `"closed"`, and the caller makes a new connection.
+- **Not here:** a pool of connections over sockets, HTTP/2, and an
+  `ssh://` scheme in `http` (the `ssh` and `docker` decks build that from
+  M33.16 and `connectOver`).
+- **Docs:** `docs/modules/http.md` ("Unix sockets and given
+  connections"), `JENNIFER.md`, CHANGELOG.
+- **Tests:** a test server on a `unix:` listener answering a
+  one-shot `get`, a `send` with a redirect on the same socket and an
+  `openStream`; a `host:port` socket refused; `connectOver` on a socket
+  pair from M33.16 with several `exchange`s, `"closed"` once the child
+  exits and no redial; `https://` over a socket against a test CA.
+
+**Requires:** M33.16 for the child's connection (the socket option needs
+nothing new).
 
 ---
 
