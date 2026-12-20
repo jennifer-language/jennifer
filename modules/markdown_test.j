@@ -3651,7 +3651,9 @@ func twLongPara(n as int) as doctree.Node {
         $kids[] = twText(" ");
         $kids[] = twKind("strong", [twText("st!")]);
         $kids[] = twText(" ");
-        $kids[] = doctree.Node{kind: "codespan", text: "c`d"};
+        def code as doctree.Node init twKind("codespan", []);
+        $code.text = "c`d";
+        $kids[] = $code;
         $kids[] = twText(" ");
         $kids[] = $link;
         $kids[] = twText(" ok! ");
