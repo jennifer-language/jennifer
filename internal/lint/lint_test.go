@@ -578,6 +578,12 @@ func TestUnusedImport(t *testing.T) {
 		{"module import unused flagged", `import "./util.j" as u; def x as int init 1;`, 1},
 		{"module import used", `import "./util.j" as u; def x as int init u.f();`, 0},
 		{"module import used only as type", `import "./geo.j" as geo; func f(p as geo.Point) { return; }`, 0},
+		{"used only as a return type", `import "./geo.j" as geo; func f(x as int) as geo.Point { return geo.origin(); }`, 0},
+		{"used only as a bare return type", `use time; func f() as time.Time { throw Error{kind: "x", message: "y"}; }`, 0},
+		{"used only in a func type's result", `use time; def g as func(int) as time.Time;`, 0},
+		{"used only in a func type's params", `use time; def g as func(time.Time) as int;`, 0},
+		{"used only in a func literal's params", `use time; def g as func init func(t as time.Time) { return; };`, 0},
+		{"used only in a func literal's result", `use time; def g as func init func() as time.Time { throw Error{kind: "x", message: "y"}; };`, 0},
 		{"bare module import unused flagged", `import "util.j"; def x as int init 1;`, 1},
 		{"vendored deck never flagged", `import "@scope/pkg/"; def x as int init 1;`, 0},
 	}

@@ -325,6 +325,9 @@ Milestone M32.
 
 ### Fixed
 
+- `jennifer lint` L106 counts a namespace used only in a function's return
+  type, a func literal's parameter or result type, or a `func(...) as T`
+  type, so such an import is no longer reported as unused.
 - `jennifer fmt` measures a call or literal with the rest of its line: the
   `) {` after a call in an `if` condition and a `.field;` tail are counted,
   so such a call is no longer joined to 101 or 102 columns; a call ending a

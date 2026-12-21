@@ -71,6 +71,22 @@ func checkUnusedImport(c *checkCtx) {
 		if t.ValType != nil {
 			markType(*t.ValType)
 		}
+		if t.Sig != nil {
+			for _, p := range t.Sig.Params {
+				markType(p)
+			}
+			if t.Sig.Result != nil {
+				markType(*t.Sig.Result)
+			}
+		}
+	}
+	markFunc := func(m *parser.MethodDef) {
+		for _, p := range m.Params {
+			markType(p.Type)
+		}
+		if m.ReturnType != nil {
+			markType(*m.ReturnType)
+		}
 	}
 	w := walker{
 		stmt: func(s parser.Stmt) {
@@ -88,16 +104,16 @@ func checkUnusedImport(c *checkCtx) {
 				if n.NS != "" {
 					used[n.NS] = true
 				}
+			case *parser.FuncLit:
+				markFunc(n.Method)
 			}
 		},
 	}
 	w.program(c.prog)
-	// Types that don't sit inside a statement body: method params, struct fields,
-	// and enum-variant payload fields.
+	// Types that don't sit inside a statement body: method params and return
+	// types, struct fields, and enum-variant payload fields.
 	for _, m := range c.prog.Methods {
-		for _, p := range m.Params {
-			markType(p.Type)
-		}
+		markFunc(m)
 	}
 	for _, sd := range c.prog.Structs {
 		for _, f := range sd.Fields {
