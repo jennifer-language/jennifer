@@ -109,7 +109,10 @@ func Install(in runtime.Registry) {
 		{Name: "stderr", Type: byt},
 		{Name: "truncated", Type: types.PrimitiveType(types.TypeBool)},
 	})
-	// Options of spawn: where each child stream goes. "capture" (the
+	// Options of spawn: where each child stream comes from or goes. stdin
+	// is "null" (the default), "inherit" or a file path containing a
+	// separator; a non-empty input is fed to it through a pipe instead (stdin
+	// "null" only). For stdout and stderr "capture" (the
 	// default) captures it for os.wait; "inherit", "discard", or a file path
 	// containing a separator; "" is refused. dir is the child's working
 	// directory ("" the parent's); env is set on top of the inherited
@@ -123,6 +126,8 @@ func Install(in runtime.Registry) {
 		{Name: "env", Type: types.MapType(str, str)},
 		{Name: "cleanEnv", Type: types.PrimitiveType(types.TypeBool)},
 		{Name: "group", Type: types.PrimitiveType(types.TypeBool)},
+		{Name: "stdin", Type: str, Default: `"null"`},
+		{Name: "input", Type: byt},
 	})
 	in.RegisterNamespacedStruct(LibraryName, "Process", []types.Field{
 		{Name: "handle", Type: types.PrimitiveType(types.TypeInt)},

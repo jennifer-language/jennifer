@@ -394,11 +394,14 @@ func spawnFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 }
 
 // spawnConfig is what os.spawn hands spawnProcess: each stream's mode
-// (checked by checkSpawnMode) and, from os.SpawnOptions only, the working
-// directory, the environment and the process-group flag. defaultSpawnConfig
-// is os.spawn(argv) without options: capture both streams, inherit the
+// (checked by checkSpawnMode and checkStdinMode) and, from os.SpawnOptions
+// only, the input, the working directory, the environment and the
+// process-group flag. defaultSpawnConfig is os.spawn(argv) without options:
+// stdin from the null device, capture both output streams, inherit the
 // parent's directory and environment, no new group.
 type spawnConfig struct {
+	inMode           string // "null", "inherit" or a file path
+	input            []byte // fed to stdin through a pipe when non-empty (inMode "null")
 	outMode, errMode string
 	dir              string
 	env              []string // "KEY=value" pairs set on top of the base environment
@@ -409,7 +412,38 @@ type spawnConfig struct {
 // defaultSpawnConfig is os.SpawnOptions' defaults: stdout and stderr declare
 // "capture", every other field is its zero value.
 func defaultSpawnConfig() spawnConfig {
-	return spawnConfig{outMode: "capture", errMode: "capture"}
+	return spawnConfig{inMode: "null", outMode: "capture", errMode: "capture"}
+}
+
+// checkStdinMode accepts os.SpawnOptions.stdin's keywords and a file path
+// (isSpawnPath), as checkSpawnMode does for the output streams.
+func checkStdinMode(fn, mode string) error {
+	switch mode {
+	case "null", "inherit":
+		return nil
+	}
+	if !isSpawnPath(mode) {
+		return fmt.Errorf("%s: unknown stdin mode %q; known: null, inherit, or a file path containing / (./%s)", fn, mode, mode)
+	}
+	return nil
+}
+
+// openSpawnStdin opens a stdin path (checked by checkStdinMode) for reading.
+// A missing or unreadable file, or a directory, is an error before anything
+// starts.
+func openSpawnStdin(fn, path string) (*stdos.File, error) {
+	f, err := stdos.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s: cannot open stdin file %q: %v", fn, path, err)
+	}
+	if info, serr := f.Stat(); serr != nil || info.IsDir() {
+		_ = f.Close()
+		if serr != nil {
+			return nil, fmt.Errorf("%s: cannot open stdin file %q: %v", fn, path, serr)
+		}
+		return nil, fmt.Errorf("%s: stdin file %q is a directory", fn, path)
+	}
+	return f, nil
 }
 
 // spawnWithFn implements `os.spawnWith(argv, os.SpawnOptions) -> os.Process`,
@@ -456,11 +490,13 @@ func spawnConfigFrom(fn string, o runtime.Value) (spawnConfig, error) {
 	cfg := defaultSpawnConfig()
 	for _, f := range o.Fields() {
 		switch f.Name {
-		case "stdout", "stderr", "dir":
+		case "stdin", "stdout", "stderr", "dir":
 			if f.Value.Kind != runtime.KindString {
 				return cfg, fmt.Errorf("%s: os.SpawnOptions.%s must be string, got %s", fn, f.Name, f.Value.Kind)
 			}
 			switch f.Name {
+			case "stdin":
+				cfg.inMode = f.Value.Str()
 			case "stdout":
 				cfg.outMode = f.Value.Str()
 			case "stderr":
@@ -477,6 +513,12 @@ func spawnConfigFrom(fn string, o runtime.Value) (spawnConfig, error) {
 			} else {
 				cfg.group = f.Value.Bool()
 			}
+		case "input":
+			if f.Value.Kind != runtime.KindBytes {
+				return cfg, fmt.Errorf("%s: os.SpawnOptions.input must be bytes, got %s", fn, f.Value.Kind)
+			}
+			// A copy: the child reads it after os.spawn has returned.
+			cfg.input = bytes.Clone(f.Value.Bytes())
 		case "env":
 			env, err := spawnEnvPairs(fn, f.Value)
 			if err != nil {
@@ -484,6 +526,12 @@ func spawnConfigFrom(fn string, o runtime.Value) (spawnConfig, error) {
 			}
 			cfg.env = env
 		}
+	}
+	if err := checkStdinMode(fn, cfg.inMode); err != nil {
+		return cfg, err
+	}
+	if len(cfg.input) > 0 && cfg.inMode != "null" {
+		return cfg, fmt.Errorf("%s: os.SpawnOptions.input needs stdin \"null\", got stdin %q", fn, cfg.inMode)
 	}
 	if err := checkSpawnMode(fn, "stdout", cfg.outMode); err != nil {
 		return cfg, err
@@ -559,10 +607,34 @@ func spawnProcess(fn string, argv []string, cfg spawnConfig) (runtime.Value, err
 	}
 	outMode, errMode := cfg.outMode, cfg.errMode
 
+	// stdin first, so a missing input file leaves no output file behind. A nil
+	// cmd.Stdin is the null device. A non-empty input goes through a pipe that
+	// exec.Cmd fills from its own goroutine and then closes: the child may fill
+	// its stdout before it reads all of its input without a deadlock, a child
+	// that exits or closes stdin early ends the write without an error (exec
+	// drops the EPIPE), and cmd.Wait, which the reaper runs, waits for that
+	// goroutine (bounded by WaitDelay when a descendant keeps the pipe open), so
+	// none is left behind and os.kill / os.waitTimeout behave as without input.
+	var inFile *stdos.File
+	switch {
+	case len(cfg.input) > 0:
+		cmd.Stdin = bytes.NewReader(cfg.input)
+	case cfg.inMode == "inherit":
+		cmd.Stdin = stdos.Stdin
+	case cfg.inMode != "null":
+		f, ferr := openSpawnStdin(fn, cfg.inMode)
+		if ferr != nil {
+			return runtime.Null(), ferr
+		}
+		cmd.Stdin = f
+		inFile = f
+	}
+
 	// Resolve each stream's destination (default: capture). On a file-open error
 	// close any file already opened for the other stream, so no fd leaks.
 	outW, outBuf, outFile, err := resolveSpawnStream(fn, "stdout", outMode, stdos.Stdout)
 	if err != nil {
+		closeSpawnFiles(inFile)
 		return runtime.Null(), err
 	}
 	var errW io.Writer
@@ -574,9 +646,7 @@ func spawnProcess(fn string, argv []string, cfg spawnConfig) (runtime.Value, err
 	} else {
 		errW, errBuf, errFile, err = resolveSpawnStream(fn, "stderr", errMode, stdos.Stderr)
 		if err != nil {
-			if outFile != nil {
-				_ = outFile.Close()
-			}
+			closeSpawnFiles(inFile, outFile)
 			return runtime.Null(), err
 		}
 	}
@@ -592,13 +662,15 @@ func spawnProcess(fn string, argv []string, cfg spawnConfig) (runtime.Value, err
 	tooMany := len(handles) >= maxProcHandles
 	handlesMu.Unlock()
 	if tooMany {
-		closeSpawnFiles(outFile, errFile)
+		closeSpawnFiles(inFile, outFile, errFile)
 		return runtime.Null(), limits.Capf("%s: too many unreleased process handles (limit %d); os.release each handle once its result is read (os.wait keeps it)", fn, maxProcHandles)
 	}
 	if err := cmd.Start(); err != nil {
-		closeSpawnFiles(outFile, errFile)
+		closeSpawnFiles(inFile, outFile, errFile)
 		return runtime.Null(), fmt.Errorf("%s: %v", fn, err)
 	}
+	// The child holds its own copy of the stdin file's descriptor.
+	closeSpawnFiles(inFile)
 	// The real OS pid, captured now (cmd.Process is set once Start succeeds). It is
 	// informational only; os.wait / poll / kill / release use the registry handle.
 	pid := int64(cmd.Process.Pid)

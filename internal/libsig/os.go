@@ -5,7 +5,7 @@ package libsig
 
 func init() {
 	addDataKind("os", "os")
-	add("os", "-- note: `run spawn` and signals need the default binary. `getEnv` and `ARGS` throw on non-UTF-8 (`getEnvBytes argsBytes`); flags: the `args` module.")
+	add("os", "-- note: `run spawn` and signals need the default binary; a spawned child's stdin is the null device unless `SpawnOptions.stdin` or `input` (bytes) set it. `getEnv` and `ARGS` throw on non-UTF-8 (`getEnvBytes argsBytes`); flags: the `args` module.")
 	add("os", `
 getEnv(string) string -- Returns the value of the environment variable, or "" when it is unset; a value that is not UTF-8 throws.
 owned getEnvBytes(string) bytes -- Returns the raw value of the environment variable as bytes, empty when it is unset.
@@ -16,7 +16,7 @@ hasEnv(string) bool -- Reports whether the environment variable is set, even to 
 listEnv(string?) list of string -- Returns the names of the set environment variables, sorted, only those starting with the prefix when one is given.
 owned run(list of string, string|bytes?) os.Result -- Runs the command to completion with the optional stdin, blocking, and returns its UTF-8 output and exit code.
 owned runBytes(list of string, string|bytes?) os.BytesResult -- Runs the command like os.run, returning stdout and stderr as unchecked bytes.
-spawn(list of string, os.SpawnOptions?) os.Process -- Starts the command without blocking; the options route the streams (captured by default) and set directory, environment and group.
+spawn(list of string, os.SpawnOptions?) os.Process -- Starts the command without blocking; the options set stdin or input, route the output (captured by default) and set directory, environment and group.
 spawnWith(list of string, os.SpawnOptions) os.Process -- Deprecated alias of os.spawn with the options (removed in 0.32.0).
 owned wait(os.Process) os.Result -- Blocks until the process exits and returns its captured UTF-8 output and exit code.
 owned waitBytes(os.Process) os.BytesResult -- Blocks until the process exits and returns its captured output as bytes and its exit code.

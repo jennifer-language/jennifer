@@ -33,7 +33,7 @@ function; see [rejected.md > `os.exit(n)`](../technical/rejected.md#osexitn).
 | `os.listEnv(prefix?)` | list of string | The names of the set variables, sorted; with a `prefix`, only those starting with it (`os.listEnv("APP_")`). A variable set to `""` is listed. Names only: read each value with `getEnv` / `getEnvBytes`, so a value that is not UTF-8 throws only when read. A name that is not UTF-8 throws `"os"`. On Windows, where names are case-insensitive, the prefix matches case-insensitively and the per-drive entries (`=C:`) are left out. |
 | `os.run(argv[, stdin])` | `os.Result` | **Blocking.** Run `argv` to completion; capture stdout/stderr (must be valid UTF-8, else a catchable error; see "External programs"). An optional `stdin` (`string` or `bytes`) is fed to the child then closed. A non-zero exit is a value in `exitCode` (a child killed by a signal: 128 + the signal number, 137 for `KILL`); a program that cannot be started (not found, not executable) **throws** a catchable `Error{kind: "runtime"}`. See "External programs" below. |
 | `os.runBytes(argv[, stdin])` | `os.BytesResult` | As `os.run`, with both streams returned as unchecked `bytes`. See "Binary output" below. |
-| `os.spawn(argv, opts?)` | `os.Process` | **Non-blocking.** Start `argv`, return a handle; both streams captured. An `os.SpawnOptions` routes each stream (`stdout`, `stderr`) and sets the working directory, environment and process group (`dir`, `env`, `cleanEnv`, `group`). See "Spawned child stdio" and "Directory, environment and process group" below. `spawnWith(argv, opts)` is a deprecated alias (removed in 0.32.0). |
+| `os.spawn(argv, opts?)` | `os.Process` | **Non-blocking.** Start `argv`, return a handle; stdin is the null device, both output streams captured. An `os.SpawnOptions` sets stdin or feeds `input`, routes each output stream (`stdout`, `stderr`) and sets the working directory, environment and process group (`dir`, `env`, `cleanEnv`, `group`). See "Spawned child stdio" and "Directory, environment and process group" below. `spawnWith(argv, opts)` is a deprecated alias (removed in 0.32.0). |
 | `os.wait(p)`       | `os.Result`  | Block until `$p` terminates; return captured streams + exit code. Idempotent. Non-UTF-8 output errors, like `os.run`. |
 | `os.waitBytes(p)`  | `os.BytesResult` | As `os.wait`, with both streams as `bytes`. |
 | `os.waitTimeout(p, ms)` | `os.Result` | As `os.wait`, waiting at most `ms` milliseconds; throws `"timeout"` and leaves `$p` running. `0` polls. |
@@ -290,12 +290,18 @@ if ($png.exitCode == 0 and not $png.truncated) {
 }
 ```
 
-**Spawned child stdio.** By default `os.spawn` **captures** both streams (so
-`os.wait` returns them, like `os.run`). A child never `os.wait`ed then
-produces no visible output, and a child that fails at startup leaves its
-diagnostics only in the capture buffer. `os.spawn(argv,
-os.SpawnOptions{stdout, stderr})` routes each stream independently; each field
-is one of:
+**Spawned child stdio.** By default `os.spawn` **captures** both output
+streams (so `os.wait` returns them, like `os.run`) and gives the child the null
+device as stdin. A child never `os.wait`ed then produces no visible output,
+and a child that fails at startup leaves its diagnostics only in the capture
+buffer. `os.spawn(argv, os.SpawnOptions{stdin, input, stdout, stderr})` sets
+each stream independently:
+
+| `stdin` value               | Effect |
+| --------------------------- | ------ |
+| `"null"` (the default)      | The null device: a read sees end of file. |
+| `"inherit"`                 | The parent's own stdin. |
+| a path containing `/`       | A **file**, opened for reading. A missing or unreadable file, or a directory, throws `"runtime"` before anything starts. |
 
 | `stdout` / `stderr` value     | Effect |
 | ----------------------------- | ------ |
@@ -304,8 +310,9 @@ is one of:
 | `"discard"`                   | Dropped. |
 | a path containing `/`         | A **file**; the stream is written to it (created, truncated). Write `./out.log` for a file in the working directory. If `"stdout"` and `"stderr"` name the same file, both streams share one descriptor and interleave in write order. |
 
-Any other value, `""` included, is an error, so a typo such as `"inhert"`
-does not create a file. `os.spawn(argv, os.SpawnOptions{})` is `os.spawn(argv)`.
+Any other value of `stdin`, `stdout` or `stderr`, `""` included, is an error
+(`"runtime"`, naming the field), so a typo such as `"inhert"` does not create
+a file. `os.spawn(argv, os.SpawnOptions{})` is `os.spawn(argv)`.
 
 ```jennifer
 # See a child's diagnostics as it runs (e.g. a browser that may fail at startup):
@@ -317,18 +324,40 @@ def q as os.Process init os.spawn(["worker", "--job", $id],
     os.SpawnOptions{stderr: "/var/log/worker.err"});
 ```
 
+A non-empty `input` (bytes) is written to the child's stdin through a pipe
+from a goroutine, then the pipe is closed, as `os.run`'s `stdin` argument
+does. A child that fills its stdout before reading all its input does not
+deadlock, and one that exits or closes stdin before reading it all ends the
+write without an error. `input` needs `stdin` `"null"`; with any other
+`stdin` it is refused. `os.waitTimeout`, `os.kill`, `os.signal` and `group`
+apply unchanged, so input and a deadline combine:
+
+```jennifer
+def p as os.Process init os.spawn(["ssh", $host, "sh", "-s"],
+    os.SpawnOptions{input: encoding.encode("utf-8", $script)});
+try {
+    def r as os.Result init os.waitTimeout($p, 30000);
+    io.printf("%s", $r.stdout);
+} catch (e) {
+    os.kill($p);
+    throw $e;
+}
+```
+
 **Directory, environment and process group.** Four more `os.SpawnOptions`
-fields shape the child; each zero value keeps `os.spawn`'s behaviour, so a
+fields shape the child; each default keeps `os.spawn`'s behaviour, so a
 literal names only those it sets:
 
 ```text
 def struct os.SpawnOptions {
-    stdout   as string init "capture",   # see the table above
+    stdout   as string init "capture",   # see the tables above
     stderr   as string init "capture",
     dir      as string,                  # working directory; "" = the parent's
     env      as map of string to string, # set on top of the inherited environment
     cleanEnv as bool,                    # true: start from an empty environment
-    group    as bool                     # true: lead a new process group (Unix)
+    group    as bool,                    # true: lead a new process group (Unix)
+    stdin    as string init "null",
+    input    as bytes                    # non-empty: fed to stdin, then closed
 };
 ```
 
