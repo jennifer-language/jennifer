@@ -78,6 +78,7 @@ lists those names and their owners, sorted by owner.
 | Redis Ltd. | Redis |
 | Salesforce, Inc. | Salesforce |
 | SAS Institute Inc. | SAS |
+| SchedMD LLC | Slurm |
 | Seafile Ltd. | Seafile |
 | Sendinblue SAS | Brevo |
 | SIA "Mikrotīkls" | MikroTik, RouterOS, Winbox |
