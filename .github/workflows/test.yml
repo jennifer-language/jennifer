@@ -503,4 +503,13 @@ jobs:
       - name: go test (386)
         env:
           JENNIFER_TEST_SLOWDOWN: "3" # 32-bit atomics and maths run slower (M31.29)
-        run: GOARCH=386 CGO_ENABLED=0 go test ./... 2>&1 | tail -80; exit "${PIPESTATUS[0]}"
+        # The failing tests and their messages first: the tail alone loses
+        # them when a package prints much after them.
+        run: |
+          set +e
+          GOARCH=386 CGO_ENABLED=0 go test ./... > go-test-386.log 2>&1
+          status=$?
+          grep -n -B2 -A12 -E -- '^\s*--- FAIL|^panic:|_test\.go:[0-9]+:' go-test-386.log | head -400
+          echo "--- last 80 lines ---"
+          tail -80 go-test-386.log
+          exit "$status"
