@@ -33,65 +33,11 @@ func checkUnknownType(c *checkCtx) {
 		known[n] = true
 	}
 
-	var declType func(ty *types.Type, file string, line, col int)
-	declType = func(ty *types.Type, file string, line, col int) {
-		if ty == nil {
-			return
-		}
+	eachDeclType(c.prog, func(ty types.Type, file string, line, col int) {
 		if ty.Kind == types.TypeStruct && ty.StructNS == "" && ty.StructName != "" && !known[ty.StructName] {
 			c.reportAt("L121", file, line, col, unknownTypeMessage(c, ty.StructName, known))
 		}
-		declType(ty.Element, file, line, col)
-		declType(ty.KeyType, file, line, col)
-		declType(ty.ValType, file, line, col)
-		if ty.Sig != nil {
-			for k := range ty.Sig.Params {
-				declType(&ty.Sig.Params[k], file, line, col)
-			}
-			declType(ty.Sig.Result, file, line, col)
-		}
-	}
-
-	w := walker{
-		stmt: func(s parser.Stmt) {
-			if d, ok := s.(*parser.DefineStmt); ok {
-				line, col := d.Pos()
-				declType(&d.VarType, d.Filename(), line, col)
-			}
-		},
-	}
-	w.program(c.prog)
-	for _, m := range c.prog.Methods {
-		if m == nil {
-			continue
-		}
-		for k := range m.Params {
-			p := &m.Params[k]
-			declType(&p.Type, p.File, p.Line, p.Col)
-		}
-		line, col := m.Pos()
-		declType(m.ReturnType, m.Filename(), line, col)
-	}
-	for _, sd := range c.prog.Structs {
-		if sd == nil {
-			continue
-		}
-		for k := range sd.Fields {
-			f := &sd.Fields[k]
-			declType(&f.Type, f.File, f.Line, f.Col)
-		}
-	}
-	for _, ed := range c.prog.Enums {
-		if ed == nil {
-			continue
-		}
-		for _, v := range ed.Variants {
-			for k := range v.Fields {
-				f := &v.Fields[k]
-				declType(&f.Type, f.File, f.Line, f.Col)
-			}
-		}
-	}
+	})
 }
 
 // unknownTypeMessage words an L121 finding: the qualified form when exactly one

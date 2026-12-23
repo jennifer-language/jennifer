@@ -545,7 +545,7 @@ func modulePrefix(mi *parser.ModuleImportStmt) (string, bool) {
 // fixEnv collects what a rewrite looks up: the prefix of each library in
 // scope and the top-level integer constants.
 func fixEnv(prog *parser.Program) *fix.Env {
-	env := &fix.Env{Libs: map[string]string{}, IntConsts: map[string]int64{}}
+	env := &fix.Env{Libs: map[string]string{}, IntConsts: map[string]int64{}, Prog: prog}
 	for _, im := range prog.Imports {
 		env.Libs[im.Name] = importPrefix(im)
 	}
@@ -762,13 +762,13 @@ func parseFixArgs(args []string) (fixOptions, bool) {
 
 // fixUsage prints the subcommand's help with the rule table.
 func fixUsage(w io.Writer) {
-	fmt.Fprintln(w, "usage: jennifer fix [--diff | -w] [--sysmoddir DIR] [-I DIR]... [--vendor DIR] <file|dir>...")
+	fmt.Fprintln(w, "usage: jennifer fix [--diff | -w | --write] [--sysmoddir DIR] [-I DIR]... [--vendor DIR] <file|dir>...")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Rewrite uses of deprecated APIs. --diff (the default) prints a unified diff;")
-	fmt.Fprintln(w, "-w writes the files and formats them. A directory stands for its .j and .md")
-	fmt.Fprintln(w, "files. Markdown `jennifer` blocks and docblock @example sections are")
-	fmt.Fprintln(w, "reviewed on stderr, never written. Exit 0 nothing to do, 1 a rewrite or a")
-	fmt.Fprintln(w, "listed site is pending, 2 failure. Rules:")
+	fmt.Fprintln(w, "-w / --write writes the files and formats them. A directory stands for its")
+	fmt.Fprintln(w, ".j and .md files. Markdown `jennifer` blocks and docblock @example sections")
+	fmt.Fprintln(w, "are reviewed on stderr, never written. Exit 0 nothing to do, 1 a rewrite or")
+	fmt.Fprintln(w, "a listed site is pending, 2 failure. Rules:")
 	for _, r := range fix.Rules {
 		ns := r.Lib
 		if ns == "" {

@@ -114,25 +114,7 @@ func checkUnknownMember(c *checkCtx) {
 		}
 	}
 
-	var declType func(ty types.Type, file string, line, col int)
-	declType = func(ty types.Type, file string, line, col int) {
-		if ty.Kind == types.TypeStruct && ty.StructNS != "" {
-			typeName(nil, file, line, col, ty.StructNS, ty.StructName)
-		}
-		for _, sub := range []*types.Type{ty.Element, ty.KeyType, ty.ValType} {
-			if sub != nil {
-				declType(*sub, file, line, col)
-			}
-		}
-	}
-
 	w := walker{
-		stmt: func(s parser.Stmt) {
-			if d, ok := s.(*parser.DefineStmt); ok {
-				line, col := d.Pos()
-				declType(d.VarType, d.Filename(), line, col)
-			}
-		},
 		expr: func(e parser.Expr) {
 			switch n := e.(type) {
 			case *parser.QualifiedCallExpr:
@@ -151,23 +133,12 @@ func checkUnknownMember(c *checkCtx) {
 		},
 	}
 	w.program(c.prog)
-	for _, m := range c.prog.Methods {
-		for _, p := range m.Params {
-			declType(p.Type, p.File, p.Line, p.Col)
+	// Every declared type, nested ones included (`func() as m.T`).
+	eachDeclType(c.prog, func(ty types.Type, file string, line, col int) {
+		if ty.Kind == types.TypeStruct && ty.StructNS != "" {
+			typeName(nil, file, line, col, ty.StructNS, ty.StructName)
 		}
-	}
-	for _, sd := range c.prog.Structs {
-		for _, f := range sd.Fields {
-			declType(f.Type, f.File, f.Line, f.Col)
-		}
-	}
-	for _, ed := range c.prog.Enums {
-		for _, v := range ed.Variants {
-			for _, f := range v.Fields {
-				declType(f.Type, f.File, f.Line, f.Col)
-			}
-		}
-	}
+	})
 }
 
 // checkUnknownLibrary (L115) flags a `use NAME;` naming no library: a typo

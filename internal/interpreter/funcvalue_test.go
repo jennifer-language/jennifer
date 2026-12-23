@@ -84,7 +84,7 @@ func TestFuncValueErrors(t *testing.T) {
 		want string
 	}{
 		{"call a non-func", `def x as int init 5; $x(1);`, "only a `func` value is callable"},
-		{"call the null zero", `def f as func; $f(1);`, "uninitialized `func` value"},
+		{"call the null zero", `def f as func; $f(1);`, "`$f` is null: no function was assigned"},
 		{"arity mismatch", `func add(a as int, b as int) { return $a+$b; } def f as func init add; $f(1);`, "takes 2 argument(s), got 1"},
 		{"arg type mismatch", `func dbl(n as int) { return $n*2; } def f as func init dbl; $f("x");`, "must be int, got string"},
 		{"assign non-func to func var", `def f as func init 5;`, "func"},

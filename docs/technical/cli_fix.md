@@ -49,13 +49,25 @@ the removal, so code written for an older release still moves:
 |---|---|---|
 | rename | `lib.xWith(` -> `lib.x(`: the options struct becomes the optional last argument of `x` (M32.13) | `archive.unpackWith`; `asn1`, `cbor`, `json`, `msgpack`, `protobuf`, `toml`, `xml`, `yaml` `.decodeWith`; `json.encodeWith`; `xml.readerWith`; `compress.packWith` / `unpackWith` / `streamWith`; `decimal.roundWith` / `divRoundWith`; `fs.watchWith`; `heap.newWith`; `httpd.listenWith`; `images.decodeWith` / `encodeWith` / `resizeWith` / `fitWith`; `ml.logisticRegressionWith` / `kMeansWith` / `decisionTreeWith` / `decisionTreeRegressorWith` / `randomForestWith` / `randomForestRegressorWith`; `net.connectWith` / `readAllWith` / `startTLSWith` / `lookupWith` / `reverseLookupWith`; `os.spawnWith`; `serial.openWith`; `spi.openWith`; `sql.openWith` |
 | rename | `mod.xWith(` -> `mod.x(` in the bundled modules, the same change | `acme.connectWith`; `amqp.publishWith`; `flatdb.openWith` / `saveWith` / `saveAsWith` / `lockWith` / `updateWith`; `jwt.verifyWith` / `verifyWithKeysWith` / `verifyJwksWith`; `label.cabWith`; `ldap.connectWith` / `startTlsWith`; `markdown.parseWith` / `toHtmlWith` / `toPdfWith`; `myst` and `rst` `.parseWith` / `toHtmlWith`; `ntp.queryWith`; `s3.getBytesWith` / `putWith` / `putBytesWith` / `listObjectsWith`; `snmp.clientWith`; `soap.parseWsdlWith`; `webdav.getWith` / `putWith`; `websocket.connectWith`; `zmq.connectWith` / `listenWith`; `csv.parseDialect` (and `formatDialect`, `formatSafeDialect`, `readerDialect`, `writerDialect`) -> `parse`; `oauth.discoverTls` / `discoverMetadataTls` -> `discover` / `discoverMetadata` |
-| snippet | the call rewritten to its replacement: the app first, without the guard | `webapi.install(api, app, guard)` -> `webapi.attach(app, api)` (M32.17; the guard function is left unused) |
+| snippet | the call rewritten to its replacement: the app first, without the guard, only where the two provably behave alike (below); any other call is listed | `webapi.install(api, app, guard)` -> `webapi.attach(app, api)` (M32.17; the guard function is left unused) |
 | snippet | a constructor without arguments to its struct's empty literal, which the declared field defaults make the default (M32.12) | `barcode.defaults()` / `plot.defaults()` -> `Options{}`, `ical.calendar()` -> `ical.Calendar{}`, `password.schema()` -> `password.Schema{}` |
 | rename | a function parameter that shares a global's name (M32.25): the parameter, its docblock `@param`, and each `$name` in the body, read or written (`$name = ...` included), interpolation slots and func literals too, to `<name>Arg` (`<name>Arg2`, ... when the word is taken); a constant-style parameter is listed for a person. Needs no newer release, so no pragma is added | `func f(token as string)` -> `func f(tokenArg as string)` |
 | options | a positional setting or a second options struct moved into the one options struct (M32.26) | `serial.open(path, baud)` -> `serial.open(path, serial.Options{baud: ...})`; `net.startTLS(conn, tls)` with a `net.TLSOptions` -> `net.startTLS(conn, net.ConnectOptions{tlsOptions: tls})` |
 | snippet | `net.connectTLS` to `connect` with TLS on (M32.26) | `net.connectTLS(a[, t])` -> `net.connect(a, net.ConnectOptions{tls: true[, tlsOptions: t]})` |
 | snippet | an `orm` column setter folded into the `orm.ColumnOptions` of the `orm.column` call it wraps (a new literal, or a field added to the one the call passes) (M32.28) | `orm.notNull(orm.column(s, n, k))` -> `orm.column(s, n, k, orm.ColumnOptions{notNull: true})`; `unique`, `autoIncrement` likewise; `orm.withDefault(orm.column(...), v)` -> `hasDefault: true, default: v` |
 | snippet | `orm.count` to `aggregate` (M32.28) | `orm.count(q, alias)` -> `orm.aggregate(q, "COUNT", "*", alias)` |
+
+`install`'s guard reads the Api variable on every request, `attach` copies
+the Api when it is called. fix rewrites an `install` call only when nothing
+can tell them apart, and lists it otherwise:
+
+| Condition | Listed when |
+|---|---|
+| the Api argument is a variable, and swapping it with the app keeps the order their calls run in | an expression, or the app runs code that may change the variable |
+| the guard argument names a function whose whole body is `return webapi.guard($api, $ctx);` over that variable | a call or a func literal, or a guard that does more or reads another Api |
+| the guard is used only as an `install` guard | it is also a middleware or a value elsewhere (the request marking `install` added goes) |
+| the call is a top-level statement outside any loop | inside a function, a literal or a loop |
+| nothing assigns the variable (or a field or element of it) once the call ran | a later top-level statement, or any function, func literal or spawn body, assigns it |
 
 A 0.29.0 rule whose target 0.31.0 deprecates is followed through: `csv.parseWith(x, d)` ends at `csv.parse(x, csv.dialect(d))`, `websocket.connectOptions` at `connect`.
 

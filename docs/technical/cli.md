@@ -10,17 +10,19 @@ jennifer fmt [-w|-l] <file.j>...  format source per style-guide.md (-w rewrites 
 jennifer lint <file.j>...  report compile-legal but suspect patterns
 jennifer fix [-w] <path>...  rewrite uses of deprecated APIs (diff; -w writes)
 jennifer lsp               language server on stdin / stdout, for editors
-jennifer doc <name>        print a symbol (strings.split) or a library's / module's surface (csv)
+jennifer doc [--index FILE] <name>  print a symbol (strings.split) or a library's / module's surface (csv)
 jennifer doc --json        dump the libraries' symbols (signatures, summaries) as JSON
 jennifer profile <file.j>  run with the evaluator instrumented; write a profile
 jennifer debug <file.j>    run under the debugger: breakpoints, stepping, print
 jennifer test <file.j>     discover and run the file's test functions
 jennifer serve <file.j>    run a program (--watch re-runs it on change)
 jennifer version [-v]      print the build version (-v adds module-path layers)
-jennifer help              show usage
+jennifer help [command]    show usage, or a command's help
 ```
 
 `--version` and `-v` are aliases of `version`; `-h` and `--help` of `help`.
+`jennifer help <command>` prints that command's help, as `<command> --help`
+does; an unknown command exits 2.
 
 ## Arguments every subcommand shares
 

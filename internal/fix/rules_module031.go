@@ -54,9 +54,10 @@ var moduleWithRules = []*Rule{
 var moduleDropRules = append([]*Rule{
 	// webapi.attach builds the guard install took as a function (M32.17) and
 	// takes the app first, as web's calls do; the guard function the call named
-	// is left unused.
+	// is left unused. Only a call attach provably matches is rewritten
+	// (planAttach).
 	{Module: "webapi", Name: "install", Arity: 3, Since: v031, Removed: v032, Kind: KindSnippet,
-		To: "{p}.attach(app, api)", plan: planSwapDropLast("attach")},
+		To: "{p}.attach(app, api)", plan: planAttach},
 }, moduleLiteralRules...)
 
 // moduleLiteralRules are the bundled constructors without arguments that

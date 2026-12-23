@@ -1006,7 +1006,8 @@ export func evaluate(
 
 /**
  * The `Spec`-enforcing guard, which `attach` registers as each route's `web`
- * handler. For a request it matches the route, then in this order: sets `Deprecation` / `Sunset` for a
+ * handler. For a request it matches the route, then in this order: sets
+ * `Deprecation` / `Sunset` for a
  * deprecated version, authenticates, rate-limits (every request counts,
  * keyed on the identity's subject or else the client, so a flood of bad
  * tokens or invalid bodies is limited too), answers a missing bearer token

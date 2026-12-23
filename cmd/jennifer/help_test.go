@@ -34,6 +34,42 @@ func TestSubcommandHelp(t *testing.T) {
 	}
 }
 
+// `jennifer help CMD` prints CMD's own help (as `CMD --help`) and exits 0, for
+// every command; an unknown command or an extra argument exits 2.
+func TestHelpCommand(t *testing.T) {
+	bin := profileBinary(t)
+	for _, cmd := range helpCommands {
+		var direct, viaHelp strings.Builder
+		d := exec.Command(bin, cmd, "--help")
+		d.Stdout = &direct
+		if err := d.Run(); err != nil {
+			t.Errorf("%s --help: %v", cmd, err)
+			continue
+		}
+		h := exec.Command(bin, "help", cmd)
+		h.Stdout = &viaHelp
+		if err := h.Run(); err != nil {
+			t.Errorf("help %s: %v", cmd, err)
+			continue
+		}
+		if viaHelp.String() != direct.String() {
+			t.Errorf("help %s differs from %s --help:\n%s\n---\n%s", cmd, cmd, viaHelp.String(), direct.String())
+		}
+	}
+	for _, args := range [][]string{{"help", "nope"}, {"help", "run", "extra"}} {
+		err := exec.Command(bin, args...).Run()
+		if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 2 {
+			t.Errorf("jennifer %q: %v, want exit 2", args, err)
+		}
+	}
+	var stderr strings.Builder
+	c := exec.Command(bin, "help")
+	c.Stderr = &stderr
+	if err := c.Run(); err != nil || !strings.Contains(stderr.String(), "jennifer help <command>") {
+		t.Errorf("jennifer help: %v, want the per-command hint in\n%s", err, stderr.String())
+	}
+}
+
 // serve takes --vendor as run does, in both spellings, and hands it on to the
 // child a --watch run starts.
 func TestServeVendor(t *testing.T) {

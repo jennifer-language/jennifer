@@ -764,7 +764,7 @@ func checkAccumulatorParam(c *checkCtx) {
 					continue
 				}
 				c.report("L205", m, fmt.Sprintf(
-					"function `%s` takes %s parameter `%s`, mutates it, and returns it - a copy-in / copy-out accumulator, O(n^2) in a loop unless every call is `$v = %s($v, ...)` or `return %s($v, ...)` on a local inside a method (outside a `try`), which updates in place; otherwise keep the accumulator in the caller",
+					"function `%s` takes %s parameter `%s`, mutates it, and returns it - a copy-in / copy-out accumulator, O(n^2) in a loop unless every call is `$v = %s($v, ...)` or `return %s($v, ...)` on a local inside a function (outside a `try`), which updates in place; otherwise keep the accumulator in the caller",
 					m.Name, p.Type, p.Name, m.Name, m.Name))
 				continue
 			}
@@ -779,13 +779,13 @@ func checkAccumulatorParam(c *checkCtx) {
 						// so the shape costs what mutating the parameter does.
 						if !inPlaceAccumCalls(c, m, pi) {
 							c.report("L205", m, fmt.Sprintf(
-								"function `%s` takes %s parameter `%s`, mutates it (as local `%s`), and returns it - a copy-in / copy-out accumulator, O(n^2) in a loop unless every call is `$v = %s($v, ...)` or `return %s($v, ...)` on a local inside a method (outside a `try`), which updates in place; otherwise keep the accumulator in the caller",
+								"function `%s` takes %s parameter `%s`, mutates it (as local `%s`), and returns it - a copy-in / copy-out accumulator, O(n^2) in a loop unless every call is `$v = %s($v, ...)` or `return %s($v, ...)` on a local inside a function (outside a `try`), which updates in place; otherwise keep the accumulator in the caller",
 								m.Name, p.Type, p.Name, ls.local, m.Name, m.Name))
 						}
 						break
 					}
 					c.report("L205", m, fmt.Sprintf(
-						"function `%s` copies %s parameter `%s` into local `%s`, mutates the copy, and returns it - the whole value is copied on every call, so accumulating with `$v = %s($v, ...)` in a loop is O(n^2); mutate `$%s` directly and return it (that updates in place when called as `$v = %s($v, ...)` on a local inside a method), or keep the accumulator in the caller",
+						"function `%s` copies %s parameter `%s` into local `%s`, mutates the copy, and returns it - the whole value is copied on every call, so accumulating with `$v = %s($v, ...)` in a loop is O(n^2); mutate `$%s` directly and return it (that updates in place when called as `$v = %s($v, ...)` on a local inside a function), or keep the accumulator in the caller",
 						m.Name, p.Type, p.Name, ls.local, m.Name, p.Name, m.Name))
 					break
 				}
@@ -1350,9 +1350,8 @@ func checkUndefinedConstant(c *checkCtx) {
 // False-positive-free: the "declared" set is every `use` / `import` namespace plus
 // every local enum and struct type name (an enum value `Shape.Circle` or a struct
 // literal `Point{...}` carries the type name as its prefix, and those are declared
-// by their definition, not a `use`). Only expression-position references with a
-// real source position are checked (a namespace used solely in a type annotation is
-// left to the other checks). A file with a vendored-deck import (`@scope/pkg/`)
+// by their definition, not a `use`). Expression-position references with a real
+// source position are checked, and every declared type, nested ones included. A file with a vendored-deck import (`@scope/pkg/`)
 // whose bound prefix lint cannot compute is skipped entirely rather than risk
 // flagging a reference to that deck. Each undeclared namespace is reported once.
 func checkUndeclaredNamespace(c *checkCtx) {
@@ -1402,6 +1401,24 @@ func checkUndeclaredNamespace(c *checkCtx) {
 		}
 	}}
 	w.program(c.prog)
+	// A declared type's namespace (`x as time.Time`, `func() as m.T`): the
+	// runtime refuses it at load just the same. A type may also name a
+	// module by its file stem under another alias (`import "./multipart.j" as
+	// formdata;` then `x as multipart.Part`), which the runtime accepts.
+	stems := map[string]bool{}
+	for _, mi := range c.prog.ModuleImports {
+		if stem, ok := moduleImportPrefix(&parser.ModuleImportStmt{Path: mi.Path}); ok {
+			stems[stem] = true
+		}
+	}
+	eachDeclType(c.prog, func(ty types.Type, file string, line, col int) {
+		prefix := ty.StructNS
+		if ty.Kind != types.TypeStruct || prefix == "" || declared[prefix] || stems[prefix] || reported[prefix] || line == 0 {
+			return
+		}
+		reported[prefix] = true
+		c.reportAt("L112", file, line, col, fmt.Sprintf("namespace `%s` is referenced but never declared (add `use %s;` or the matching `import`)", prefix, prefix))
+	})
 }
 
 // checkCallArity (L109) flags a call with the wrong number of arguments: a bare

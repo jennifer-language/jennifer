@@ -265,7 +265,8 @@ func testBadParamDiagnostic() {
 }
 
 func testOptionalParam() {
-    def doc as FileDoc init parse("/**\n * F.\n * @param x \{int\} x\n * @param o? \{O\} options\n */\n" +
+    def doc as FileDoc init parse("/**\n * F.\n * @param x \{int\} x\n" +
+        " * @param o? \{O\} options\n */\n" +
         "func f(x as int, o? as O) \{ return; \}");
     testing.assertEqual(len($doc.diagnostics), 0);
     testing.assertEqual($doc.funcs[0].params[1].name, "o");

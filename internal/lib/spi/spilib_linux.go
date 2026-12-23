@@ -238,8 +238,9 @@ func openDevice(fn, path string, mode uint8, speedHz uint32, bits uint8) (Value,
 // maxDevices bounds the open-device registry.
 const maxDevices = 256
 
-// spi.open(path[, spi.Options]) -> spi.Device. A zero field (and no options)
-// takes the default: mode 0, speedHz 500000, bitsPerWord 8.
+// spi.open(path[, spi.Options]) -> spi.Device. No options, or a literal that
+// leaves a field out, takes the default: mode 0, speedHz 500000, bitsPerWord 8.
+// An explicit 0 speedHz or bitsPerWord is out of range (see openAs).
 func openFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 && len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("spi.open expects 1 or 2 arguments (path, spi.Options), got %d", len(args))

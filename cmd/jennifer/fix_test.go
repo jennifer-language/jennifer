@@ -499,3 +499,50 @@ func TestFixOrmSettersListed(t *testing.T) {
 		}
 	}
 }
+
+// webapi.install's guard reads the Api variable on every request while attach
+// copies it at the call, so fix rewrites install only where nothing can tell
+// them apart (M32.17); every other call is listed with its reason, and its
+// text is left as it was.
+func TestFixWebapiInstallListed(t *testing.T) {
+	const head = "import \"webapi.j\" as webapi;\nimport \"web.j\" as web;\n" +
+		"def api as webapi.Api init webapi.new();\ndef app as web.App init web.new();\n"
+	const guard = "func g(ctx as web.Context) { return webapi.guard($api, $ctx); }\n"
+	for _, tc := range []struct{ name, src, why string }{
+		{"later", guard + "$app = webapi.install($api, $app, g);\n" +
+			"$api = webapi.mount($api, 1, \"/v1\");\n", "`$api` may be assigned after the call"},
+		{"laterfield", guard + "$app = webapi.install($api, $app, g);\n" +
+			"$api.routes = [];\n", "`$api` may be assigned after the call"},
+		{"infunc", guard + "func later() { $api = webapi.new(); }\n" +
+			"$app = webapi.install($api, $app, g);\n", "`$api` may be assigned after the call"},
+		{"inliteral", guard + "def f as func init func() { $api = webapi.new(); };\n" +
+			"$app = webapi.install($api, $app, g);\n", "`$api` may be assigned after the call"},
+		{"loop", guard + "for (def i in 0..2) {\n    $app = webapi.install($api, $app, g);\n" +
+			"    $api = webapi.new();\n}\n", "not a top-level statement outside any loop"},
+		{"guardmore", "use io;\nfunc g(ctx as web.Context) { io.printf(\"x\\n\"); return webapi.guard($api, $ctx); }\n" +
+			"$app = webapi.install($api, $app, g);\n", "does more than `return webapi.guard($api, $ctx);`"},
+		{"guardother", "def other as webapi.Api init webapi.new();\n" +
+			"func g(ctx as web.Context) { return webapi.guard($other, $ctx); }\n" +
+			"$app = webapi.install($api, $app, g);\n", "does more than"},
+		{"guardused", guard + "$app = webapi.install($api, $app, g);\n$app = web.before($app, g);\n",
+			"the guard function `g` is used elsewhere"},
+		{"guardcall", guard + "func pick() as func { return g; }\n" +
+			"$app = webapi.install($api, $app, pick());\n", "the guard argument is not the name of a function"},
+		{"apicall", guard + "$app = webapi.install(webapi.new(), $app, g);\n", "the Api argument is not a variable"},
+		{"swap", guard + "func mk() as web.App { $api = webapi.new(); return web.new(); }\n" +
+			"$app = webapi.install($api, mk(), g);\n", "swapping the Api and the app"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := writeTemp(t, map[string]string{"main.j": head + tc.src})
+			path := filepath.Join(dir, "main.j")
+			_, notes, n := fixText(t, path)
+			if n != 0 || notes != "webapi.install" {
+				t.Fatalf("%d rewritten, notes %q; want the call listed", n, notes)
+			}
+			_, stderr, _ := fixRun(t, false, path)
+			if !strings.Contains(stderr, tc.why) {
+				t.Errorf("stderr lacks %q:\n%s", tc.why, stderr)
+			}
+		})
+	}
+}

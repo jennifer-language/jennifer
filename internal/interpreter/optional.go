@@ -17,7 +17,8 @@ import (
 // `def o as DecodeOptions;` makes it.
 
 // checkOptionalParams refuses, at load, an optional parameter whose type is not
-// a struct: no scalars, lists, maps, enums or opaque library values, so an
+// a struct: no scalars, lists, maps, enums or opaque library values (objects
+// and handles), so an
 // omitted argument always has one meaning, the struct made without fields. It
 // runs after the declared types are stamped, so a module or library struct
 // resolves.
@@ -41,13 +42,32 @@ func (i *Interpreter) checkOptionalParams(prog *parser.Program) error {
 	return nil
 }
 
+// checkOptionalSlot refuses the optional last slot of a `func(...)` type,
+// `func(string, Opts?)`, whose type is not a struct: no function could declare
+// a matching parameter, so the type could never bind one.
+func (i *Interpreter) checkOptionalSlot(sig *types.FuncSig, at parser.Node) error {
+	if !sig.Optional || len(sig.Params) == 0 {
+		return nil
+	}
+	last := sig.Params[len(sig.Params)-1]
+	if i.isStructType(last) {
+		return nil
+	}
+	file, line, col := posFor(at)
+	return &runtime.RuntimeError{
+		Msg:  fmt.Sprintf("the optional slot of a `func(...)` type must be a struct type, got %s", last),
+		File: file, Line: line, Col: col,
+	}
+}
+
 // isStructType reports whether t names a struct this interpreter can build: a
-// user, module or library struct, not an enum or an opaque library type.
+// user, module or library struct, not an enum or an opaque library type (an
+// object such as json.Value, or a handle such as fs.File).
 func (i *Interpreter) isStructType(t types.Type) bool {
 	if t.Kind != types.TypeStruct {
 		return false
 	}
-	if t.StructNS != "" && t.ModPath == "" && i.isObjectType(t.StructNS, t.StructName) {
+	if t.StructNS != "" && t.ModPath == "" && (i.isObjectType(t.StructNS, t.StructName) || i.isHandleType(t.StructNS, t.StructName)) {
 		return false
 	}
 	if t.StructNS == "" && t.ModPath == "" {
@@ -56,6 +76,18 @@ func (i *Interpreter) isStructType(t types.Type) bool {
 	}
 	_, ok := i.lookupStructDef(t.StructNS, t.StructName, t.ModPath)
 	return ok
+}
+
+// isHandleType reports whether (ns, name) is a library handle: a struct whose
+// only field is the `id` of a resource the library holds (fs.File,
+// httpd.Server). Made without fields it names no resource.
+func (i *Interpreter) isHandleType(ns, name string) bool {
+	def, ok := i.NSStructs[nsKey{NS: ns, Name: name}]
+	if !ok || len(def.Fields) != 1 {
+		return false
+	}
+	f := def.Fields[0]
+	return f.Name == "id" && f.Type.Kind == types.TypeInt
 }
 
 // omittedArg is the value m's optional last parameter takes when the call

@@ -120,6 +120,7 @@ func (i *Interpreter) fieldDefault(decl parser.StructField) (runtime.Value, bool
 	if err != nil {
 		return runtime.Value{}, true, err
 	}
+	v = nullToFunc(v, decl.Type)
 	if !v.MatchesDeclared(decl.Type) {
 		return runtime.Value{}, true, &runtime.RuntimeError{
 			Msg:  fmt.Sprintf("default of field %q expects %s, got %s", decl.Name, decl.Type, runtime.TypeLabel(v)),

@@ -899,6 +899,7 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, captured []Bi
 	borrowCtx := i.boundaryBorrowCtx(m)
 	callFrame.borrowDefs = borrowCtx
 	for idx, p := range m.Params {
+		args[idx] = nullToFunc(args[idx], p.Type)
 		if !args[idx].MatchesDeclared(p.Type) {
 			releaseBlockEnv(callFrame)
 			// Catchable *runtime.RuntimeError (see the arity check above): a plain error
@@ -2010,6 +2011,7 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 		if err != nil {
 			return err
 		}
+		v = nullToFunc(v, st.VarType)
 		if !v.MatchesDeclared(st.VarType) {
 			file, line, col := posFor(st)
 			noun := "variable"
@@ -2480,6 +2482,7 @@ func (i *Interpreter) execAssign(st *parser.AssignStmt, env *Environment) error 
 	// writes the declared inner-type pointers onto the value, which would
 	// relabel a generic (literal / json.decode) collection as matching even
 	// when its entries don't. Check the raw value first, mirroring execDefine.
+	val = nullToFunc(val, b.DeclType)
 	if !val.MatchesDeclared(b.DeclType) {
 		file, line, col := posFor(st)
 		return &runtime.RuntimeError{
@@ -2999,6 +3002,7 @@ func (i *Interpreter) lvalueWriteLeaf(parent *runtime.Value, step lvalueStep, ne
 			// A module struct's field types were stamped with the module's
 			// identity when it loaded, so they match the values on either side.
 			declType := decl.Type
+			newVal = nullToFunc(newVal, declType)
 			if !newVal.MatchesDeclared(declType) {
 				return &runtime.RuntimeError{Msg: fmt.Sprintf("field %q of struct %q expects %s, got %s", decl.Name, parent.StructName(), declType, runtime.TypeLabel(newVal)), File: step.file, Line: step.line, Col: step.col}
 			}
@@ -4500,6 +4504,7 @@ func (i *Interpreter) evalStructLit(ex *parser.StructLit, env *Environment) (run
 			return runtime.Value{}, err
 		}
 		declType := decl.Type
+		v = nullToFunc(v, declType)
 		if !v.MatchesDeclared(declType) {
 			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("field %q of struct %q expects %s, got %s", decl.Name, ex.Name, declType, runtime.TypeLabel(v)), File: lit.File, Line: lit.Line, Col: lit.Col}
 		}
@@ -4801,6 +4806,7 @@ func (i *Interpreter) evalEnumLit(ex *parser.StructLit, env *Environment) (runti
 			return runtime.Value{}, err
 		}
 		declType := decl.Type
+		v = nullToFunc(v, declType)
 		if !v.MatchesDeclared(declType) {
 			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("field %q of variant %s.%s expects %s, got %s", decl.Name, def.Name, ex.Name, declType, runtime.TypeLabel(v)), File: lit.File, Line: lit.Line, Col: lit.Col}
 		}
@@ -6199,6 +6205,7 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, captured []Binding, ar
 			releaseBlockEnv(callFrame)
 			return runtime.Value{}, err
 		}
+		v = nullToFunc(v, p.Type)
 		if !v.MatchesDeclared(p.Type) {
 			releaseBlockEnv(callFrame)
 			file, line, col := posFor(a)
@@ -6320,7 +6327,7 @@ func (i *Interpreter) evalCallValue(c *parser.CallValueExpr, env *Environment) (
 	if fv.IsNullFunc() {
 		file, line, col := posFor(c)
 		return runtime.Value{}, &runtime.RuntimeError{
-			Msg:  "call of an uninitialized `func` value (it was never assigned a function)",
+			Msg:  nullCallMessage(c.Callee),
 			File: file, Line: line, Col: col,
 		}
 	}
@@ -6354,6 +6361,7 @@ func (i *Interpreter) callWithSig(fv runtime.Value, sig *types.FuncSig, c *parse
 		if err != nil {
 			return runtime.Value{}, err
 		}
+		v = nullToFunc(v, sig.Params[idx])
 		if !v.MatchesDeclared(sig.Params[idx]) {
 			af, al, ac := posFor(a)
 			return runtime.Value{}, &runtime.RuntimeError{
@@ -6463,6 +6471,7 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Va
 				releaseBlockEnv(callFrame)
 				return runtime.Value{}, err
 			}
+			v = nullToFunc(v, p.Type)
 			if !v.MatchesDeclared(p.Type) {
 				releaseBlockEnv(callFrame)
 				file, line, col := posFor(a)
@@ -6874,6 +6883,23 @@ func (i *Interpreter) resolveQualifiedRefs(prog *parser.Program) {
 		}
 		for _, s := range m.Body.Stmts {
 			i.walkStmtForQualifiedRefs(s)
+		}
+	}
+	// Field defaults (M32.12) are expressions too: their literals are checked
+	// at load like any other, though a default is built only when first used.
+	walkDefaults := func(fields []parser.StructField) {
+		for _, f := range fields {
+			if f.Default != nil {
+				i.walkExprForQualifiedRefs(f.Default)
+			}
+		}
+	}
+	for _, sd := range prog.Structs {
+		walkDefaults(sd.Fields)
+	}
+	for _, ed := range prog.Enums {
+		for _, v := range ed.Variants {
+			walkDefaults(v.Fields)
 		}
 	}
 }

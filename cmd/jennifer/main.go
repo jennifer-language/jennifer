@@ -154,6 +154,21 @@ func main() {
 		}
 		os.Exit(exitChecked("version", 0))
 	case "-h", "--help", "help":
+		if os.Args[1] == "help" && len(os.Args) == 3 {
+			// `jennifer help CMD` is `jennifer CMD --help`.
+			if !isHelpCommand(os.Args[2]) {
+				fmt.Fprintf(os.Stderr, "jennifer help: unknown command %q\n", os.Args[2])
+				usage()
+				os.Exit(2)
+			}
+			os.Args = []string{os.Args[0], os.Args[2], "--help"}
+			main()
+			return
+		}
+		if len(os.Args) > 2 {
+			fmt.Fprintln(os.Stderr, "usage: jennifer help [command]")
+			os.Exit(2)
+		}
 		usage()
 		os.Exit(0)
 	default:
@@ -187,7 +202,23 @@ func usage() {
 	// pointer at the default binary instead.
 	printDevUsage(os.Stderr)
 	fmt.Fprintln(os.Stderr, "  jennifer version         print the version and exit")
-	fmt.Fprintln(os.Stderr, "  jennifer help            show this message")
+	fmt.Fprintln(os.Stderr, "  jennifer help [command]  show this message, or a command's help")
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "`jennifer <command> --help` (or `jennifer help <command>`) lists a command's flags.")
+}
+
+// helpCommands are the commands `jennifer help CMD` forwards to `CMD --help`.
+var helpCommands = []string{"run", "repl", "tokens", "ast", "fmt", "lint", "fix", "doc",
+	"profile", "lsp", "debug", "test", "serve", "version"}
+
+// isHelpCommand reports whether c is a command `jennifer help` knows.
+func isHelpCommand(c string) bool {
+	for _, k := range helpCommands {
+		if c == k {
+			return true
+		}
+	}
+	return false
 }
 
 // errHelp is what an argument parser returns for `-h` / `--help`: the caller

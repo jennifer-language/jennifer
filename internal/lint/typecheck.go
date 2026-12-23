@@ -134,6 +134,7 @@ func checkArgTypes(c *checkCtx) {
 			}
 			if lib, ok := t.libCall(call.Prefix); ok && !removedShape(t, lib, call, resolve) {
 				t.checkLibArgs(call, name, matchingSigs(libsig.Lookup(lib, call.Callee), len(call.Args)), resolve)
+				t.checkMapsGet(call, name, resolve)
 			}
 		}
 	})
@@ -141,6 +142,9 @@ func checkArgTypes(c *checkCtx) {
 
 // reportArg reports argument i (0-based) when it certainly mismatches want.
 func (t *typer) reportArg(a parser.Expr, i int, callee string, want types.Type, shallow bool, resolve func(string) *binding) {
+	if nullFunc(want, a) {
+		return
+	}
 	bad, w, got := t.mismatch(want, a, shallow, resolve)
 	if bad == nil {
 		return
@@ -209,7 +213,7 @@ func checkBindingTypes(c *checkCtx) {
 	typedWalk(c, func(t *typer, st parser.Stmt, resolve func(string) *binding) {
 		switch n := st.(type) {
 		case *parser.DefineStmt:
-			if want, ok := t.norm(n.VarType); ok {
+			if want, ok := t.norm(n.VarType); ok && !nullFunc(want, n.InitExpr) {
 				what := "variable"
 				if n.IsConst {
 					what = "constant"
@@ -220,7 +224,7 @@ func checkBindingTypes(c *checkCtx) {
 			}
 		case *parser.AssignStmt:
 			if b := resolve(n.VarName); b != nil {
-				if want, ok := t.norm(b.typ); ok {
+				if want, ok := t.norm(b.typ); ok && !nullFunc(want, n.Value) {
 					t.reportBinding(n.Value, want, resolve, func(got string) string {
 						return fmt.Sprintf("cannot assign %s to %s variable `$%s`", got, typeText(want), n.VarName)
 					})
@@ -228,7 +232,7 @@ func checkBindingTypes(c *checkCtx) {
 			}
 		case *parser.FieldAssignStmt:
 			if st, ok := t.typeOf(n.Target.Target, resolve); ok {
-				if want, ok := t.fieldType(st, n.Target.Field); ok {
+				if want, ok := t.fieldType(st, n.Target.Field); ok && !nullFunc(want, n.Value) {
 					t.reportBinding(n.Value, want, resolve, func(got string) string {
 						return fmt.Sprintf("field `%s` of %s expects %s, got %s", n.Target.Field, typeText(st), typeText(want), got)
 					})
@@ -262,7 +266,7 @@ func checkBindingTypes(c *checkCtx) {
 				if f.Name != lf.Name {
 					continue
 				}
-				if want, ok := conv(f.Type); ok {
+				if want, ok := conv(f.Type); ok && !nullFunc(want, lf.Expr) {
 					t.reportBinding(lf.Expr, want, resolve, func(got string) string {
 						return fmt.Sprintf("field `%s` of %s expects %s, got %s", f.Name, what, typeText(want), got)
 					})
@@ -270,6 +274,14 @@ func checkBindingTypes(c *checkCtx) {
 			}
 		}
 	})
+}
+
+// nullFunc reports whether e is a `null` bound to a func type, which a field,
+// a variable and a user function's parameter take (M32.35); a library
+// builtin's func parameter and a collection element do not.
+func nullFunc(want types.Type, e parser.Expr) bool {
+	_, isNull := e.(*parser.NullLit)
+	return isNull && want.Kind == types.TypeFunc
 }
 
 // elementSlot returns the type an element write into ct must have: a list's

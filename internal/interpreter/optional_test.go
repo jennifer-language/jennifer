@@ -59,6 +59,20 @@ func f(x? as E) { return; }`, `optional parameter "x" must be a struct type, got
 func f(x? as O, y as int) { return; }`, `parameter "x" is optional but not the last`},
 		{"signature not last", `def struct O { a as int };
 def g as func(O?, int);`, "only the last parameter of a `func(...)` signature may be optional"},
+		// A library handle names a resource; made without fields it names none.
+		{"handle", "use fs;\nfunc f(x? as fs.File) { return; }", `optional parameter "x" must be a struct type, got fs.File`},
+		{"server handle", "use httpd;\nfunc f(x? as httpd.Server) { return; }", `must be a struct type, got httpd.Server`},
+		// The optional slot of a func type follows the same rule, wherever the
+		// type is written, even in code that never runs.
+		{"signature scalar", `def g as func(int?) init null;`, "the optional slot of a `func(...)` type must be a struct type, got int"},
+		{"signature list", `def g as func(list of int?) init null;`, "must be a struct type, got list of int"},
+		{"signature enum", `def enum E { A, B };
+def g as func(E?) init null;`, "must be a struct type, got E"},
+		{"signature handle", "use fs;\ndef g as func(fs.File?) init null;", "must be a struct type, got fs.File"},
+		{"signature param", `func f(g as func(string, int?)) { return; }`, "the optional slot of a `func(...)` type"},
+		{"signature field", `def struct S { cb as func(int?) init null };`, "the optional slot of a `func(...)` type"},
+		{"signature unrun", `if (false) { def g as func(int?) init null; }`, "the optional slot of a `func(...)` type"},
+		{"signature result", `def g as func init func() as func(int?) { return null; };`, "the optional slot of a `func(...)` type"},
 	}
 	for _, tc := range cases {
 		if _, err := runAllLibs(t, tc.src); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -145,9 +159,10 @@ use net;
 func f(o? as net.TLSOptions) as bool { return $o.skipVerify; }
 def o as net.TLSOptions;
 $o.skipVerify = true;
-io.printf("%t %t\n", f(), f($o));
+def g as func(net.TLSOptions?) as bool init f;
+io.printf("%t %t %t\n", f(), f($o), $g());
 `)
-	if err != nil || out != "false true\n" {
+	if err != nil || out != "false true false\n" {
 		t.Fatalf("got %q, %v", out, err)
 	}
 }

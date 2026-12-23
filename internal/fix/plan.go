@@ -58,11 +58,14 @@ func (s Site) Pos() (int, int) {
 }
 
 // Env is what a rewrite needs to know about the file beyond the site: the
-// prefix each builtin library is in scope under, and the value of each
-// integer constant declared at top level.
+// prefix each builtin library is in scope under, the value of each
+// integer constant declared at top level, and the program.
 type Env struct {
 	Libs      map[string]string // library name -> prefix ("" or absent: not in scope)
 	IntConsts map[string]int64
+	// Prog is the analyzed program, for a rule that must look past its site
+	// (planAttach); nil when not known.
+	Prog *parser.Program
 }
 
 // Edit replaces the bytes [Start, End) of a source with Text.
@@ -254,39 +257,6 @@ func planDropLast(to string) func(*planCtx) ([]Edit, error) {
 			return nil, err
 		}
 		return []Edit{e, {a, b, ""}}, nil
-	}
-}
-
-// planSwapDropLast renames a three-argument call, swaps its first two
-// arguments and drops the third: `webapi.install(api, app, guard)` becomes
-// `webapi.attach(app, api)`.
-func planSwapDropLast(to string) func(*planCtx) ([]Edit, error) {
-	return func(c *planCtx) ([]Edit, error) {
-		e, err := c.calleeEdit(to)
-		if err != nil {
-			return nil, err
-		}
-		args := c.site.Call.Args
-		if len(args) != 3 {
-			return nil, unplaceable("`%s.%s` takes 3 arguments, this call passes %d", c.p, c.site.Rule.Name, len(args))
-		}
-		a0s, a0e, err := c.src.span(args[0])
-		if err != nil {
-			return nil, err
-		}
-		a1s, a1e, err := c.src.span(args[1])
-		if err != nil {
-			return nil, err
-		}
-		_, a2e, err := c.src.span(args[2])
-		if err != nil {
-			return nil, err
-		}
-		if err := c.noComment(a1e, a2e); err != nil {
-			return nil, err
-		}
-		first, second := c.src.Text[a0s:a0e], c.src.Text[a1s:a1e]
-		return []Edit{e, {a0s, a0e, second}, {a1s, a1e, first}, {a1e, a2e, ""}}, nil
 	}
 }
 

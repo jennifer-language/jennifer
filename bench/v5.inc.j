@@ -357,7 +357,8 @@ func runV5() {
         "max"); # lint-disable: L203
     for (def r in $rows) {
         io.printf(
-            "%s|pad=32|align=left %d|pad=12|align=right %d|pad=12|align=right %d|pad=12|align=right\n",
+            "%s|pad=32|align=left %d|pad=12|align=right " +
+                "%d|pad=12|align=right %d|pad=12|align=right\n",
             $r.name,
             $r.nsPerOp,
             $r.minNs,

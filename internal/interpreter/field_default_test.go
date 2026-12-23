@@ -114,6 +114,14 @@ func TestFieldDefaultRefusals(t *testing.T) {
 			`default of field "x" in variant E.V must be a constant`},
 		{"type", "def struct A { x as int init \"s\" };\ndef a as A;",
 			`default of field "x" expects int, got string`},
+		// A literal inside a default is checked at load like any other, though
+		// no value of A is ever built.
+		{"unknownfield", "use io;\nio.printf(\"ran\");\ndef struct B { y as int };\ndef struct A { c as B init B{zz: 1} };",
+			`unknown field "zz" in struct "B"`},
+		{"missingfield", "use io;\nio.printf(\"ran\");\ndef struct A { c as B init B{} };\ndef struct B { y as int };",
+			`missing field "y" in struct "B" literal (it has no default)`},
+		{"variantlit", "use io;\nio.printf(\"ran\");\ndef struct B { y as int };\ndef enum E { V { c as B init B{zz: 2} } };",
+			`unknown field "zz" in struct "B"`},
 	}
 	for _, tc := range cases {
 		out, err := run(t, tc.src)

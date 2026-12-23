@@ -363,6 +363,7 @@ func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef
 			releaseBlockEnv(callFrame)
 			return runtime.Value{}, err
 		}
+		v = nullToFunc(v, p.Type)
 		if !v.MatchesDeclared(p.Type) {
 			releaseBlockEnv(callFrame)
 			return runtime.Value{}, moduleArgError(m, md, c, idx, v, p)
@@ -614,6 +615,9 @@ func (i *Interpreter) resolveDeclaredStructNS(t *types.Type, at parser.Node) err
 			}
 		}
 		if err := i.resolveDeclaredStructNS(t.Sig.Result, at); err != nil {
+			return err
+		}
+		if err := i.checkOptionalSlot(t.Sig, at); err != nil {
 			return err
 		}
 	}

@@ -23,11 +23,32 @@ type walker struct {
 }
 
 // program drives the walk over a whole program: top-level statements first,
-// then every method body. Struct definitions carry no statements to lint.
+// then every method body, then each struct and enum-variant field's default
+// (M32.12), an expression of its own outside any statement.
 func (w walker) program(p *parser.Program) {
 	w.stmts(p.TopLevel)
 	for _, m := range p.Methods {
 		w.block(m.Body)
+	}
+	w.defaults(p)
+}
+
+// defaults walks the field defaults of p's structs and enum variants.
+func (w walker) defaults(p *parser.Program) {
+	fields := func(fs []parser.StructField) {
+		for _, f := range fs {
+			if f.Default != nil {
+				w.doExpr(f.Default)
+			}
+		}
+	}
+	for _, sd := range p.Structs {
+		fields(sd.Fields)
+	}
+	for _, ed := range p.Enums {
+		for _, v := range ed.Variants {
+			fields(v.Fields)
+		}
 	}
 }
 
