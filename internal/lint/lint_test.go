@@ -916,8 +916,43 @@ def r as list of int init run(3);`, 0},
     try { return add($acc, $n); } catch (e) { return []; }
 }`, 1},
 		{"never called: callers unseen", add, 1},
-		{"top-level loop threads a global", add + `def acc as list of int init [];
+		{"top-level loop threads a global (M32.38)", add + `def acc as list of int init [];
+for (def i in 0..3) { $acc = add($acc, $i); }`, 0},
+		{"top level, an in-place sort (Rosetta Bubble sort)", `func sortIt(a as list of int) as list of int {
+    for (def i in 0..len($a) - 1) {
+        if ($a[$i] > $a[$i + 1]) { def t as int init $a[$i]; $a[$i] = $a[$i + 1]; $a[$i + 1] = $t; }
+    }
+    return $a;
+}
+def xs as list of int init [3, 1, 2];
+$xs = sortIt($xs);`, 0},
+		{"top level, a struct field append (Rosetta Stack)", `def struct Stack { items as list of int };
+func push(s as Stack, v as int) { $s.items[] = $v; return $s; }
+def s as Stack;
+$s = push($s, 1);
+$s = push($s, 2);`, 0},
+		{"top level, the callee reads the global", `func add(acc as list of int, x as int) { $acc[] = $x + len($g); return $acc; }
+def g as list of int init [];
+for (def i in 0..3) { $g = add($g, $i); }`, 1},
+		{"top level, a callee's callee reads the global", `func size() { return len($g); }
+func add(acc as list of int, x as int) { $acc[] = size(); return $acc; }
+def g as list of int init [];
+for (def i in 0..3) { $g = add($g, $i); }`, 1},
+		{"top level, inside a try", add + `def acc as list of int init [];
+try { for (def i in 0..3) { $acc = add($acc, $i); } } catch (e) { }`, 1},
+		{"top level, with a top-level defer", add + `def acc as list of int init [];
+func done() { }
+defer done();
 for (def i in 0..3) { $acc = add($acc, $i); }`, 1},
+		{"top level, the callee runs a callback", `use lists;
+func id(x as int) { return $x; }
+func add(acc as list of int, x as int) { $acc[] = $x; def ys as list of int init lists.map([1], id); return $acc; }
+def g as list of int init [];
+for (def i in 0..3) { $g = add($g, $i); }`, 1},
+		{"top level, a library call in the callee", `use math;
+func add(acc as list of int, x as int) { $acc[] = math.abs($x); return $acc; }
+def g as list of int init [];
+for (def i in 0..3) { $g = add($g, $i); }`, 0},
 		{"inside a try", add + `func run(n as int) {
     def acc as list of int init [];
     try { for (def i in 0..$n) { $acc = add($acc, $i); } } catch (e) { return []; }
@@ -940,10 +975,10 @@ func run(n as int) {
     return len($d.items);
 }
 def r as int init run(3);`, 0},
-		{"moved local copy, called from top level", `def struct Doc { items as list of int };
+		{"moved local copy, called from top level (M32.38)", `def struct Doc { items as list of int };
 func merge(d as Doc, x as int) { def out as Doc init $d; $out.items[] = $x; return $out; }
 def d as Doc init Doc{items: []};
-for (def i in 0..3) { $d = merge($d, $i); }`, 1},
+for (def i in 0..3) { $d = merge($d, $i); }`, 0},
 		{"local copy not the last use, every call moves", `def struct Doc { items as list of int };
 func merge(d as Doc, x as int) { def out as Doc init $d; $out.items[] = len($d.items); return $out; }
 func run(n as int) {

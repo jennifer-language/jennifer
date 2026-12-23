@@ -474,13 +474,14 @@ for `lists.push`, `binary.concat`, `binary.setInt` / `setUint` / `setFloat` and
 on the right, a function local or a top-level variable assigned at top level,
 not a `for` variable. Otherwise the argument is copied, O(N) per call.
 
-**Thread a growing accumulator through a call only as `$acc = f($acc, ...)` in a
-function.** A `list` / `bytes` / struct argument is copied on a call, so passing
+**Thread a growing accumulator through a call only as `$acc = f($acc, ...)`.** A `list` / `bytes` / struct argument is copied on a call, so passing
 a growing accumulator to a helper each iteration is O(N^2) (tell: smaller
 batches run slower). Inside a function, outside a `try`, `$acc = addTo($acc,
 v);` on a local or parameter moves the value in and back: O(1) (so does `def out
-init $acc;` on `$acc`'s last use); at top level, on a global or in a `try` it
-copies. Simplest: the helper returns just the piece and the caller appends,
+init $acc;` on `$acc`'s last use). At top level it moves a top-level `$acc`
+when nothing the call runs names `$acc`, calls a function value or callback
+builtin, or spawns, and the program has no top-level `defer`; on a global
+inside a function or in a `try` it copies. Simplest: the helper returns just the piece and the caller appends,
 `$results[] = compute($v);`. `jennifer profile --allocs` ranks the lines that
 copy; `jennifer lint` L205 flags a parameter mutated and returned, or copied
 into a local grown with `[] =` and returned.

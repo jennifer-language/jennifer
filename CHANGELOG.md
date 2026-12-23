@@ -165,6 +165,12 @@ Milestone M32.
 
 ### Changed
 
+- A top-level `$v = f(..., $v, ...)` hands `$v` to `f` without a copy when
+  nothing the call runs can reach the global `$v` (no function it reaches
+  names it, calls a function value or a callback builtin, or spawns), outside
+  a `try`, in a program without a top-level `defer` (M32.38). 20,000 appends
+  through `$xs = add($xs, $i)` at top level take 0.02 s instead of 11 s. Lint
+  L205 no longer reports a function whose every call is such a move.
 - JENNIFER.md is generated (M32.14): the hand-written language reference
   from `docs/jennifer-md/JENNIFER.template.md`, the library and module lists
   as an index of current names built from `symbols.json`, with a short note

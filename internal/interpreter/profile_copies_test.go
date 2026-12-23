@@ -73,7 +73,8 @@ func step(c as Cur) { return Cur{names: $c.names, at: $c.at + 1}; }
 def names as list of string;
 for (def k in 0..2000) { $names[] = "n"; }
 def c as Cur init Cur{names: $names, at: 0};
-for (def k in 0..5) { $c = step($c); }
+# in a try the call borrows $c, which a top-level call would move (M32.38)
+try { for (def k in 0..5) { $c = step($c); } } catch (e) { }
 `, 3, "list of string"},
 		{"list literal element", `
 def xs as list of int init [1, 2, 3];
@@ -158,7 +159,8 @@ func step(c as Cur) { return Cur{names: $c.names, at: $c.at + 1}; }
 def names as list of string;
 for (def k in 0..2000) { $names[] = "n"; }
 def c as Cur init Cur{names: $names, at: 0};
-for (def k in 0..10) { $c = step($c); }
+# in a try the call borrows $c, which a top-level call would move (M32.38)
+try { for (def k in 0..10) { $c = step($c); } } catch (e) { }
 `)
 	row := eagerRowAt(out, 3)
 	if !strings.Contains(row, "     10 ") {

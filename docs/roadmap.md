@@ -1647,7 +1647,7 @@ taken for the end of the stream.
 
 #### M32.38 - a top-level `$v = f($v)` moves the value
 
-**Planned.** A call `$v = f(..., $v, ...)` hands `$v` to `f` without a copy
+**Done.** A call `$v = f(..., $v, ...)` hands `$v` to `f` without a copy
 when `$v` is a function local (`MoveArg`, M30.5); at top level it copies the
 value on every call. A script written at top level, as Rosetta solutions
 and most small programs are, turns an in-place algorithm quadratic: 20,000
@@ -1662,7 +1662,9 @@ so Bubble sort, Insertion sort and Stack carry `# lint-disable: L205`.
   analysis the builtins' `InPlaceArg` already uses for top-level variables
   (M30.29).
   Inside a `try`, a spawn, or when `f` is reached through a func value, the
-  call copies as today.
+  call copies as today. So does every call in a program with a top-level
+  `defer` (a deferred function could read `$v` after the call threw) or a
+  spawn that re-enters, and a call whose other arguments reach `$v`.
 - **Lint L205** stops reporting a function whose every call is such a move,
   at top level as in functions; its message says "function" (it says
   "method" today, and Jennifer has none).

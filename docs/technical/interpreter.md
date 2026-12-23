@@ -208,11 +208,25 @@ more than one way in sibling blocks is not owned).
   callee that mutates its parameter does so in place. The one path that could
   still observe `$v` after a throw is a `try` in the **same function**, so a call
   inside a `try` body is never marked; a global (reachable from the callee and
-  from a catch anywhere up the stack) is never in the owned set, which also
-  rules out all top-level code. `return f(..., $v, ...)` is marked by the same
-  rule (M31.28): `$v` is dead once the call starts, and a deferred call holds
-  copies of its arguments taken when it was scheduled. Callers other than
-  these shapes pay one copy, at the bind.
+  from a catch anywhere up the stack) is never in a function's owned set.
+  `return f(..., $v, ...)` is marked by the same rule (M31.28): `$v` is dead
+  once the call starts, and a deferred call holds copies of its arguments
+  taken when it was scheduled. Callers other than these shapes pay one copy,
+  at the bind.
+- **Top-level moves** (M32.38) - a top-level `$v = f(..., $v, ...)` on an
+  owned top-level variable is marked too when nothing can reach the global `$v`
+  while the call runs, because the moved parameter shares its backing until
+  the assignment. `parser.TopMoves` decides it from the source: `f` (a
+  function of the file, or a module function stamped `ReentryFree`), every
+  function it reaches and the call's other arguments name no `$v` (a parameter
+  of the same name is not the global; no other binder may take a global's
+  name), make no spawn or func literal, and call no func value and no builtin
+  in `parser.CallbackBuiltins`; the statement is outside every `try`; the
+  program has no top-level `defer` and no spawn body that re-enters. The
+  interpreter stamps `MoveArg` from it after `computeEntryGlobalSafe`
+  (`stampTopMoves`; not for a module or the REPL, and not when a spawn
+  re-enters). Lint runs the same function for L205 with an oracle that knows
+  only the signature table.
 
 `findImpostorStruct`, which words the error once a module call's argument check
 has failed, skips the elements of a list / map whose element types are

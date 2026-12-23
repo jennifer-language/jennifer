@@ -764,8 +764,8 @@ func checkAccumulatorParam(c *checkCtx) {
 					continue
 				}
 				c.report("L205", m, fmt.Sprintf(
-					"function `%s` takes %s parameter `%s`, mutates it, and returns it - a copy-in / copy-out accumulator, O(n^2) in a loop unless every call is `$v = %s($v, ...)` or `return %s($v, ...)` on a local inside a function (outside a `try`), which updates in place; otherwise keep the accumulator in the caller",
-					m.Name, p.Type, p.Name, m.Name, m.Name))
+					"function `%s` takes %s parameter `%s`, mutates it, and returns it - a copy-in / copy-out accumulator, O(n^2) in a loop unless every call is `$v = %s($v, ...)` or `return %s($v, ...)` on a local, or `$v = %s($v, ...)` at top level on a variable no called function names (outside a `try`), which updates in place; otherwise keep the accumulator in the caller",
+					m.Name, p.Type, p.Name, m.Name, m.Name, m.Name))
 				continue
 			}
 			// The copy-to-local shape: `def x init $p`, grow x with `[] =`, return
@@ -779,8 +779,8 @@ func checkAccumulatorParam(c *checkCtx) {
 						// so the shape costs what mutating the parameter does.
 						if !inPlaceAccumCalls(c, m, pi) {
 							c.report("L205", m, fmt.Sprintf(
-								"function `%s` takes %s parameter `%s`, mutates it (as local `%s`), and returns it - a copy-in / copy-out accumulator, O(n^2) in a loop unless every call is `$v = %s($v, ...)` or `return %s($v, ...)` on a local inside a function (outside a `try`), which updates in place; otherwise keep the accumulator in the caller",
-								m.Name, p.Type, p.Name, ls.local, m.Name, m.Name))
+								"function `%s` takes %s parameter `%s`, mutates it (as local `%s`), and returns it - a copy-in / copy-out accumulator, O(n^2) in a loop unless every call is `$v = %s($v, ...)` or `return %s($v, ...)` on a local, or `$v = %s($v, ...)` at top level on a variable no called function names (outside a `try`), which updates in place; otherwise keep the accumulator in the caller",
+								m.Name, p.Type, p.Name, ls.local, m.Name, m.Name, m.Name))
 						}
 						break
 					}
@@ -811,6 +811,11 @@ func defMoved(m *parser.MethodDef, local string) bool {
 type accumUses struct {
 	calls   map[string][]*parser.CallExpr
 	funcRef map[string]bool
+	// topMoves are the top-level calls that take an argument by move
+	// (parser.TopMoves, M32.38), under an oracle that knows only the
+	// signature table: a module call never moves, and a call of an unknown
+	// namespace or a callback builtin counts as running any code.
+	topMoves map[parser.Node]int
 }
 
 func (c *checkCtx) accumUses() *accumUses {
@@ -826,6 +831,13 @@ func (c *checkCtx) accumUses() *accumUses {
 			u.funcRef[n.Name] = true
 		}
 	}}.program(c.prog)
+	t := newTyper(c)
+	u.topMoves = parser.TopMoves(c.prog, parser.TopMoveOracle{
+		Reenters: func(q *parser.QualifiedCallExpr) bool {
+			lib, ok := t.libCall(q.Prefix)
+			return !ok || parser.CallbackBuiltins[[2]string{lib, q.Callee}]
+		},
+	})
 	c.accum = u
 	return u
 }
@@ -836,12 +848,13 @@ func (c *checkCtx) accumUses() *accumUses {
 // rather than a second notion of it: m must return an owned value
 // (ReturnsOwned, so the caller stores the result without a copy), and each call
 // must either pass argument pi by move (MoveArg: `$v = m(..., $v, ...)` or
-// `return m(..., $v, ...)` on an owned method local, outside a `try`), or pass a literal built from constants
-// only (`[]`, `{}`, `Acc{n: 0}`), whose copy is a fixed cost and whose result
-// is not threaded back into it. A function that is exported, or used as a func
-// value, has calls this file cannot see, so it keeps the finding; so does any
-// call at top level, in a `try`, through a global, or in a `spawn` body, none of
-// which moves. Without Resolve (no ReturnsOwned) it fails closed.
+// `return m(..., $v, ...)` on an owned method local, outside a `try`; or a
+// top-level `$v = m(..., $v, ...)` that parser.TopMoves lets move), or pass a
+// literal built from constants only (`[]`, `{}`, `Acc{n: 0}`), whose copy is a
+// fixed cost and whose result is not threaded back into it. A function that is
+// exported, or used as a func value, has calls this file cannot see, so it
+// keeps the finding; so does any call in a `try`, through a global, or in a
+// `spawn` body, none of which moves. Without Resolve (no ReturnsOwned) it fails closed.
 func inPlaceAccumCalls(c *checkCtx, m *parser.MethodDef, pi int) bool {
 	if m.Exported || !m.ReturnsOwned {
 		return false
@@ -860,7 +873,7 @@ func inPlaceAccumCalls(c *checkCtx, m *parser.MethodDef, pi int) bool {
 		if (call.Method != m && call.Method != nil) || pi >= len(call.Args) {
 			return false
 		}
-		if call.MoveArg != pi+1 && !constLiteral(call.Args[pi]) {
+		if call.MoveArg != pi+1 && u.topMoves[call] != pi+1 && !constLiteral(call.Args[pi]) {
 			return false
 		}
 	}

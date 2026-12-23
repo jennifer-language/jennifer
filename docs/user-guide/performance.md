@@ -30,9 +30,15 @@ invisible:
   comes back without one, so the call costs the same for a ten-cell grid as for a
   million-cell one. The variable has to be both passed and assigned, and
   be a local or parameter of the function, outside any `try` there (a `catch` could
-  still read the old value). Top-level code (its variables are globals), a global
-  inside a function, or a different target (`def next as Grid init put($grid, ...)`)
-  copies the value once per call.
+  still read the old value). At top level the same holds for a top-level
+  variable, when nothing can see the global while the call runs: the helper and
+  every function it calls never name `$grid` and never call a function value, a
+  callback builtin (`lists.map`, `meta.call`, ...) or a module function that
+  can call back, and make no `spawn`; the other arguments of the call follow
+  the same rule; the call is outside every `try`; and the program has no
+  top-level `defer` and no `spawn` that calls back into it. A global inside a
+  function, a call through a function value, or a different target (`def next
+  as Grid init put($grid, ...)`) copies the value once per call.
 - **Call frames are pooled and slot-bound.** A deeply recursive program allocates
   a near-constant handful of objects rather than one per call, so recursion and
   tight call loops put no pressure on the garbage collector by themselves.

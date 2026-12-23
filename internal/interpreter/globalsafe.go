@@ -19,38 +19,10 @@ import "jennifer-lang.dev/jennifer/internal/parser"
 // analysis follows. So when any spawn body in the run can re-enter, the run is
 // marked (spawnReentry on the host) and the GlobalSafe widening is off for it.
 
-// jCallbackBuiltins is the (canonical namespace, callee) of every builtin that
-// can re-enter and run *arbitrary .j code* - the higher-order `lists` layer
-// (each invokes its func-value argument via BuiltinCtx.Invoke), `heap.push`
-// (the heap's key function, held since heap.new), `kv.update` and the by-name
-// dispatchers (meta.call / meta.callMain via CallByName* / CallHostWith*;
-// testing.run / runArgs / assertThrows / assertThrowsArgs via CallByName*). A method calling one of
-// these can reach code that mutates a global, so it is not GlobalSafe.
-//
-// INVARIANT: any builtin that calls BuiltinCtx.Invoke or Interpreter.CallByName* /
-// CallHostWith* MUST appear here (keyed by canonical namespace, not an alias).
-// Missing one would let the per-function analysis mark a method GlobalSafe that
-// can in fact reach a global write, making borrow in a mutable-globals script
-// unsound. Verified against a grep for those entry points accross internal/lib.
-var jCallbackBuiltins = map[[2]string]bool{
-	{"meta", "call"}:                true,
-	{"meta", "callMain"}:            true,
-	{"plugin", "load"}:              true,
-	{"testing", "run"}:              true,
-	{"testing", "runArgs"}:          true,
-	{"testing", "assertThrows"}:     true,
-	{"testing", "assertThrowsArgs"}: true,
-	{"lists", "map"}:                true,
-	{"lists", "filter"}:             true,
-	{"lists", "reduce"}:             true,
-	{"lists", "find"}:               true,
-	{"lists", "any"}:                true,
-	{"lists", "all"}:                true,
-	{"lists", "sortBy"}:             true,
-	{"lists", "sortWith"}:           true,
-	{"heap", "push"}:                true, // runs the key function heap.new was given
-	{"kv", "update"}:                true, // runs its function under the store's lock (M32.22)
-}
+// jCallbackBuiltins is parser.CallbackBuiltins: the builtins that can re-enter
+// and run arbitrary .j code (the list and its invariant live with the parser's
+// top-level move analysis, which lint shares).
+var jCallbackBuiltins = parser.CallbackBuiltins
 
 // namedCallbackBuiltins are the callback builtins whose only code to run is
 // their func-value argument, always args[1] (`lists.sortBy(xs, key)`). When
@@ -722,4 +694,42 @@ func funcLiterals(prog *parser.Program, methods map[string]*parser.MethodDef) []
 		parser.Inspect(m, visit)
 	}
 	return out
+}
+
+// stampTopMoves sets MoveArg on the top-level `$v = f(..., $v, ...)` calls that
+// may take `$v` by move (parser.TopMoves, M32.38). It runs after
+// computeEntryGlobalSafe, whose ReentryFree stamps and spawn-re-entry verdict it
+// reads, and only for the entry program: a module has no mutable global, and
+// REPL input, whose globals outlive a failed line, is not resolved. Under
+// `jennifer debug` it moves nothing: the debugger indexed the program's moves
+// before Run, and a global it shows mid-call must hold its own value.
+func (i *Interpreter) stampTopMoves(prog *parser.Program) {
+	if prog == nil || i.isModule || i.InREPL || i.dbg != nil || i.Host().spawnReentry.Load() {
+		return
+	}
+	moves := parser.TopMoves(prog, parser.TopMoveOracle{
+		Reenters: func(c *parser.QualifiedCallExpr) bool {
+			if _, isModule := i.moduleAliases[c.Prefix]; isModule {
+				mt, ok := c.Fn.(moduleMethodTarget)
+				return !ok || !mt.method.ReentryFree
+			}
+			ns, err := i.resolveNamespacePrefix(c.Prefix)
+			return err != nil || jCallbackBuiltins[[2]string{ns, c.Callee}]
+		},
+		ModuleSafe: func(c *parser.QualifiedCallExpr) bool {
+			if _, isModule := i.moduleAliases[c.Prefix]; !isModule {
+				return false
+			}
+			mt, ok := c.Fn.(moduleMethodTarget)
+			return ok && mt.method.ReentryFree
+		},
+	})
+	for n, idx := range moves {
+		switch c := n.(type) {
+		case *parser.CallExpr:
+			c.MoveArg = idx
+		case *parser.QualifiedCallExpr:
+			c.MoveArg = idx
+		}
+	}
 }

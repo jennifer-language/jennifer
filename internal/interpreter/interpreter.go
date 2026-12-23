@@ -1190,6 +1190,7 @@ func (i *Interpreter) Run(prog *parser.Program) error {
 		i.hostGlobalsImmutable.Store(true)
 	} else {
 		i.computeEntryGlobalSafe(prog)
+		i.stampTopMoves(prog)
 		i.stampArgSnapshots(prog)
 		i.methodWrites = nil
 	}
