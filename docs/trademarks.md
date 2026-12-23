@@ -85,6 +85,7 @@ lists those names and their owners, sorted by owner.
 | Slack Technologies, LLC | Slack |
 | Software Freedom Conservancy, Inc. | Git, OpenWrt, QEMU, Wine |
 | Software in the Public Interest, Inc. | Debian |
+| Spotify AB | Spotify |
 | StataCorp LLC | Stata |
 | Stripe, LLC | Stripe |
 | Sublime HQ Pty Ltd | Sublime Text |

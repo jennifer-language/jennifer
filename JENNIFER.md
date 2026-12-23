@@ -183,7 +183,10 @@ function value), `channel of T` (CSP channel between goroutines).
   as int };`. A field may declare a constant default, `level as int init 6`
   (a literal, `def const`, enum variant, or list / map / struct literal of
   those; anything else is refused at load): a literal may leave it out and
-  `def x as T;` takes it; an explicit `0` stays 0. Every other field must be
+  `def x as T;` takes it; an explicit `0` stays 0. An optional callback is
+  `cb as func(int) init null` (null fits func types only: a field, `def`,
+  assignment or `func(...)` parameter); test `$x.cb != null` before calling,
+  as a call through null throws `"runtime"` (lint L125). Every other field must be
   named, except: an `Error` literal may omit
   `file` / `line` / `col`; a literal of a **library** struct
   (`net.Datagram{peer: $p}`, `os.Result{...}`) or of a struct from a module
@@ -679,8 +682,8 @@ result, errors and examples (a unique prefix is enough).
   Stream. `equal` is constant-time: compare MACs with it.
 - **`heap`** - new peek pop push size; structs: Options; types: Heap. A value,
   not a handle: `$h = heap.push($h, x)`.
-- **`httpd`** `[full]` - accept address body etag header host isOpen listen
-  maxInFlight method path query rawQuery remoteAddr requestValue respond
+- **`httpd`** `[full]` - accept address body etag formParts header host isOpen
+  listen maxInFlight method path query rawQuery remoteAddr requestValue respond
   serveDir serveFile setHeader setMaxBufferBudget setMaxBufferBudgetFromRAM
   setRequestValue shutdown timedOut; structs: Options Request Server. A pull
   loop: `accept` a Request, `respond` to it; `spawn` several loops for a pool.
@@ -707,12 +710,12 @@ result, errors and examples (a unique prefix is enough).
 - **`linalg`** - add cross determinant distance dot identity inverse matmul norm
   normalize scale shape solve sub trace transpose zeros.
 - **`lists`** - all any concat contains filter find first indexOf last map
-  mismatch push range reduce replicate reverse shuffle sort sortBy sortWith
+  mismatch push range reduce replicate reverse runs shuffle sort sortBy sortWith
   unique.
-- **`maps`** - delete has intersect keys merge values without.
+- **`maps`** - delete get has intersect keys merge values without.
 - **`math`** - abs acos acosh asin asinh atan atan2 atanh beta cbrt ceil comb
   cos cosh erf erfc exp expm1 factorial floor gamma gcd hypot lbeta lcm lgamma
-  ln log log10 log1p log2 max min perm pow rand randInt randSeed regBetaI
+  ln log log10 log1p log2 max min perm pow powInt rand randInt randSeed regBetaI
   regGammaP regGammaQ round sign sin sinh sqrt tan tanh trunc; constants: E
   MAX_INT MIN_INT PI TAU. `rand` is not crypto-grade (`crypto.randInt`); `floor
   ceil round trunc` return int; no NaN: undefined results throw.
@@ -742,9 +745,10 @@ result, errors and examples (a unique prefix is enough).
   homeDir isTerminal kill listEnv poll release run runBytes setEnv signal spawn
   tempDir unsetEnv wait waitBytes waitBytesTimeout waitTimeout; structs:
   BytesResult Process Result SpawnOptions; constants: ARCH ARGS DIRSEP EOL NCPU
-  PATHSEP PLATFORM. `run spawn` and signals need the default binary. `getEnv`
-  and `ARGS` throw on non-UTF-8 (`getEnvBytes argsBytes`); flags: the `args`
-  module.
+  PATHSEP PLATFORM. `run spawn` and signals need the default binary; a spawned
+  child's stdin is the null device unless `SpawnOptions.stdin` or `input`
+  (bytes) set it. `getEnv` and `ARGS` throw on non-UTF-8 (`getEnvBytes
+  argsBytes`); flags: the `args` module.
 - **`path`** - base clean dir ext isAbs join split stem. No I/O; not a filename
   sanitizer.
 - **`plugin`** - constant exports function has load; structs: Module.
@@ -842,10 +846,10 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   Options Order.
 - **`amqp`** `[full]` - ack bindQueue cancelConsume close confirmSelect connect
   consume declareExchange declareQueue declareQuorumQueue get nack options
-  publish publishMandatory publishText qos receiveDelivery waitConfirm withPort
-  withVhost; structs: AmqpError Conn Delivery Message Options Properties
-  QueueInfo. `qos` before `consume`; `get` sets `empty` when no message is
-  ready; after `confirmSelect`, `waitConfirm` once per publish.
+  publish publishMandatory publishText qos receiveDelivery waitConfirm
+  withInsecureAuth withPort withVhost; structs: AmqpError Conn Delivery Message
+  Options Properties QueueInfo. `qos` before `consume`; `get` sets `empty` when
+  no message is ready; after `confirmSelect`, `waitConfirm` once per publish.
 - **`ansi`** - bgColor bgColor256 black blue bold color color256 cyan dim gray
   green italic magenta red reverse rgb rgbToColor256 strike strip style
   underline white yellow. Off unless a TTY; honours `NO_COLOR` and
@@ -1014,8 +1018,8 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   Page PageLabel StructElem StructKid; enums: DrawOp; constants: STRUCT_TAGS.
   Points, origin bottom-left; `text` takes the standard-14 fonts, other scripts
   `loadFont` + `textUnicode`.
-- **`plot`** - bar bars chart floats histogram hline line points save scatter
-  series vline; structs: Options RefLine Series.
+- **`plot`** - bar bars chart floats gantt histogram hline line points save
+  scatter series vline; structs: Options RefLine Series Task.
 - **`pop`** `[full]` - connect count deleteMessage fetchAll listSizes noop quit
   reset retrieve retrieveBytes sizes stat top topBytes uidl uidlOne; structs:
   MessageId MessageSize Options PopError Session Stat.

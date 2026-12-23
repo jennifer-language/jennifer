@@ -49,10 +49,10 @@ fetch("https://example.org/", FetchOptions{retries: 0});    # timeoutMs 5000
 | | |
 |---|---|
 | Which parameter | the last one only, and only one per function |
-| Its type | a struct: a user, module or library struct. Not a scalar, list, map, enum or opaque library type (load error) |
+| Its type | a struct: a user, module or library struct. Not a scalar, list, map, enum or opaque library type: an object such as `json.Value` or a handle such as `fs.File` (load error) |
 | Left out | `T` made without fields; the function cannot tell it from an explicit `T{}`, so every options struct must mean "the default" when made without fields |
 | Arity | `n - 1` or `n` arguments; the last, when given, must be a `T` |
-| Signature | `func(string, FetchOptions?)`: a function bound to it must declare the slot (a call through it may leave the argument out). A function with the slot also fits `func(string)` |
+| Signature | `func(string, FetchOptions?)`: a function bound to it must declare the slot (a call through it may leave the argument out). A function with the slot also fits `func(string)`. The slot's type follows the rule above, wherever the type is written (`func(int?)` is a load error) |
 | Docblock | `@param opts? {FetchOptions} ...`; a tag that disagrees with the declaration is a docblock warning |
 
 ### Declared return types

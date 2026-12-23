@@ -29,8 +29,9 @@ Milestone M32.
   `WhereOptions{allRows}` / `UpdateWhereOptions`, `JoinOptions{pairs}` for
   more column pairs in a join, `selectAs`, `selectLength`, `countRows`.
 - `sqlmigrate` (M32.28): the SHA-256 of each applied migration's `up` is
-  recorded, and `Migration.run as func(sql.Tx)` is a data step run after
-  `up` in the same transaction under the lock.
+  recorded, and `Migration.run as func(sql.Tx) init null` is a data step run
+  after `up` in the same transaction under the lock; left out or `null`,
+  there is none (M32.35).
 - CI runs the `orm` and `sqlmigrate` database tests against MySQL 8.4,
   MariaDB 11 and PostgreSQL 17 (`test-db`); they never ran there before.
 - `strings.normalize(form, s)` and `strings.isNormalized(form, s)`: Unicode
@@ -38,16 +39,36 @@ Milestone M32.
   binaries (M32.21).
 - `os.listEnv(prefix?)` returns the names of the set environment variables,
   sorted, optionally only those starting with a prefix (M32.27).
+- `maps.get(m, key, fallback)`: the value under `key`, else `fallback`, a
+  copy either way; the fallback must be the map's value type (a runtime
+  error, and L110) (M32.39).
+- `lists.runs(xs)`: the list cut into maximal runs of equal adjacent
+  elements (`==`, as `lists.unique`), in order; `[]` gives `[]`; O(n), in
+  both binaries (M32.40).
+- `math.powInt(base, exp)`: an exact `int` power by squaring;
+  `powInt(0, 0)` is 1, a negative `exp` throws `"value"`, a result past
+  `int` throws `"runtime"` (`integer overflow`, as `*`), in both binaries
+  (M32.41).
 - `args.Result.commands`: every subcommand word chosen, outermost first
   (`["user", "add"]`); `args.dispatch` takes a handler keyed by that path
   (`"user add"`) (M32.29).
 - `web.csrfCheck` reads the `csrf` field of a `multipart/form-data` body
   (an upload form), not only of a urlencoded one (M32.30).
 - `orm.ColumnOptions.exact`: a `String` compared and sorted by code point on
-  both servers (`COLLATE "C"`, `utf8mb4_bin`), whatever the database's
+  both servers (`COLLATE "C"`, `utf8mb4_0900_bin`: NO PAD, so trailing
+  spaces count; MySQL 8.0.17+, MariaDB 11.4.5+), whatever the database's
   collation (M32.31).
-- `orm.alterColumn(table, name, kind, dialect, opts?)`: change a column's
-  kind, length, collation, `NOT NULL` and default in one statement (M32.32).
+- `orm.alterColumn(schema, name, kind, opts?)`: change a column's kind,
+  length, collation, `NOT NULL` and default in one statement, from the
+  table's current schema; `Bytes` and `String` convert as UTF-8 on both
+  servers, an auto-increment column keeps it with `autoIncrement: true`
+  and throws `"orm"` without (M32.32).
+- `orm.JoinOptions.schema`: the joined table's schema, whose kinds convert
+  `where` values on its columns and read its result columns; `joinRelation`
+  passes the target's (M32.36).
+- `os.SpawnOptions.stdin` (`"null"`, `"inherit"` or a file) and `input`:
+  bytes fed to a spawned child's stdin from a goroutine, then closed, so
+  input combines with `os.waitTimeout` and `os.kill` (M32.34).
 - Lint L124 (info) names each security opt-out a program sets to a literal
   `true`: an `allowInsecure...` option or `skipVerify` (M32.23).
 - `dotenv.resolveFiles(env, Options?)` replaces each `NAME_FILE` variable by
@@ -68,20 +89,40 @@ Milestone M32.
 - An optional last parameter of struct type: `func decode(text as string,
   opts? as Options)`. Left out, it is `Options` made without fields. A
   signature marks the slot as `func(string, Options?)`; docblocks tag it
-  `@param opts? {Options}`; lint L109 accepts both arities (M32.13).
+  `@param opts? {Options}`; lint L109 accepts both arities (M32.13). The type
+  must be a struct, in a parameter and in a signature's slot alike: a scalar,
+  list, map, enum, library object (`json.Value`) or handle (`fs.File`) is a
+  load error.
 - Struct field defaults: `level as int init 6` on a struct or enum variant
   field. A literal may leave the field out and `def x as T;` takes the default;
   an explicit `0` stays 0. The default is a constant (a literal, `def const`,
   enum variant, or list, map or struct literal of those), checked at load,
   where defaults whose literals leave out a field leading back to them are
-  refused. `jennifer lint` reports a left-out field only when it has no
+  refused, and a literal in a default with an unknown or missing field is
+  refused as any other literal is. `jennifer lint` checks a default as it
+  does other expressions (L106, L112, L113, L114) and reports a left-out field only when it has no
   default (L113), so `init 0` makes a field optional in a literal; hover,
   `jennifer doc --json` and `symbols.json` (a `default` member per field)
   show it (M32.12).
+- An optional callback (M32.35): `null` binds to a func type, as a field
+  default (`cb as func(int) init null`), in a literal (`T{cb: null}`), by
+  assignment, in a `def` and as an argument to a `func(...)` parameter of a
+  user or module function; every other type still refuses it. A call through
+  the null func throws `"runtime"` naming the variable, field or element
+  (`` `$x.cb` is null: no function was assigned ``, `$fs[0]`) before its
+  arguments are evaluated. Lint L125 (warning) reports a call through a func
+  that may be null (a field declared `init null` or set to null, a variable
+  with no or a null initializer or given null, a global set to null in any
+  function or func literal) on a path no `!= null` test or early `return` /
+  `throw` guards, followed within one function; a func literal does not
+  inherit what is known of a global where it is written, since it reads the
+  global when it runs. L110 / L111 accept the null bindings.
 - `webapi.attach(app, api)` registers the API's routes with a guard it builds
   itself, holding the `Api` as it is then: no guard function in the program.
   `webapi.install(api, app, guard)` is deprecated (lint L301) and removed in
-  0.32.0; `jennifer fix` rewrites it (M32.17).
+  0.32.0; `jennifer fix` rewrites it where the two provably behave alike
+  (the variable assigned no more after the call, a guard that only calls
+  `webapi.guard`) and lists every other call (M32.17).
 - `web` routes, middleware, the not-found handler and the error hook take
   func literals: a factory such as `listing(db, path) as func(web.Context)`
   returns a handler that captures its configuration at registration, with
@@ -96,9 +137,19 @@ Milestone M32.
   touches a few nodes of a large tree is much cheaper than `transform`
   (M32.10).
 - `doctree.dropAt(tree, at)`: the tree without the member a pointer from
-  `losses` or `difference` names, or without the node holding it; what the
-  text writers leave out under `onLoss: "drop"` (M32.11).
+  `losses` or `difference` names (a child, attributes, a metadata field or
+  `extra` key, a field set to its zero; a `kind` takes its node), the tree
+  itself when it names nothing that can go; what the text writers leave out
+  under `onLoss: "drop"` (M32.11).
+- `plot.gantt(tasks, opts?)` draws a schedule of `plot.Task`s: one row per
+  task along a date axis, sections in a column on the left, progress as the
+  darker part of a bar, milestones as diamonds and `after` links as arrows;
+  a bad id, date, progress, link or a cycle of links throws `"value"`, and
+  an option it draws nothing with (`color`, `xLog`, `yLog`, `xDate`,
+  `legend`, `legendPos`, `barMode`, `barLabels`) set to other than its
+  default throws `"plot"` naming it (M32.33).
 - Every subcommand takes `-h` / `--help`: its usage on stdout, exit 0.
+  `jennifer help <command>` prints the same; the general help says so.
   `jennifer serve --vendor DIR` sets the vendor root as `run` does.
 - Each release carries the VS Code extension as
   `jennifer-vscode-<version>.vsix` with a `.sha256`. It holds the language
@@ -128,8 +179,20 @@ Milestone M32.
     names over 63 characters and `autoIncrement` on a non-`Int` column or
     with a default are refused.
   - Values: `Bool` is `"true"` / `"false"` both ways on both dialects (MySQL
-    no longer returns `1` / `0`); `Bytes` values are base64 in records (text
-    kept in `Bytes` must be encoded).
+    no longer returns `1` / `0`) for a column of the query's schema or of a
+    join's schema, also under a `selectAs` alias and through `MIN` / `MAX`;
+    other result columns (`COUNT` / `SUM` / `AVG`, a column of a table joined
+    without a schema) are the server's text. `Bytes` values are base64 in
+    records (text kept in `Bytes` must be encoded). `Int` and `Float` values
+    must be numbers (`"1abc"` throws; MySQL read it as 1), and a `Bool`
+    default `"true"` / `"false"` (no longer `1` / `0` or other case) (M32.36).
+  - Joins: a result column takes the kind of the column it projects, so a
+    joined table's column no longer takes the kind of a base column of the
+    same name; a `where` value on a column of a table joined without
+    `JoinOptions.schema` throws `"orm"`; `countRows` of a distinct or grouped
+    query over a join without a projection throws `"orm"` (M32.36).
+  - `page` with a page size over 10,000 throws `"limit"`, not `"orm"`
+    (M32.36).
   - Signatures, changed in place: `createIndex(schema, name, columns,
     isUnique)`; `dropTable(table, dialect, opts?)`, `dropColumn(table, name,
     dialect)`, `renameColumn(table, from, to, dialect)`,
@@ -149,6 +212,10 @@ Milestone M32.
   `"sqlmigrate"`); a tracking table from an older release gets its checksum
   column on the next run (M32.28). **Breaking** for a list that no longer
   holds every applied migration.
+- `sqlmigrate` on MySQL / MariaDB runs each step with autocommit off, so
+  after an implicitly committing DDL statement the rest of the step (later
+  statements, `run`, the tracking row) still commits or rolls back
+  together; a failing `run` used to keep its writes (M32.36).
 - `sql.asString` of a timestamp keeps its fractional seconds (RFC 3339 with
   nanoseconds).
 - The benchmark moved from `examples/benchmark.j` to `bench/` (M32.24), with
@@ -191,6 +258,22 @@ Milestone M32.
   `dotenv.Options{allowInsecureFiles: true}`, the new optional last argument
   of `read`, `load`, `readCascade`, `resolve`, `loadCascade` and `autoload`.
   A checked file with invalid UTF-8 is kind `"encoding"` (was `"fs"`).
+- `redis`, `amqp` and `mqtt` refuse to send credentials over
+  `transport.Security.None` unless the new `allowInsecureAuth` option field
+  (default `false`) is set, as `smtp`, `imap`, `pop` and `ldap` do: a
+  `password` for redis AUTH, a `user` or `password` for amqp's SASL PLAIN, a
+  `username` or `password` in an MQTT CONNECT. The refusal is the module's
+  kind, thrown before connecting. **Breaking:** a plaintext connection with
+  credentials (a local broker, `amqp.options(host, user, password)`) needs
+  `.Tls` or the opt-in (`amqp.withInsecureAuth(o)`, new).
+- `os.spawn` refuses `os.SpawnOptions{group: true}` with `stdin: "inherit"`
+  (`"runtime"`): the new group is not the terminal's foreground group, so the
+  child stopped (SIGTTIN) at its first read of a terminal and never ended.
+  **Breaking** for a spawn that combined the two.
+- `s3` refuses an object key with a `.` or `..` segment (kind `"s3"`): a
+  path-style URL resolves it, so `../other/k` could address another bucket,
+  and percent-encoding is no way out (servers decode `%2E`; MinIO refuses
+  both). Dots inside a segment are names as before.
 - One name per operation (M32.13): a function that took tuning options under
   a second name, `x(a)` and `xWith(a, Options)`, is now `x(a, Options?)`.
   `json.decode($s, json.DecodeOptions{maxDepth: 8})`, `markdown.toPdf($md,
@@ -282,7 +365,10 @@ Milestone M32.
   a tree only when it holds something the target lacks; on the Jennifer
   book `markdown.write` takes 174 µs per node instead of 265. The output is
   byte-identical (M32.9).
-- `rst.write` writes every tree `rst.parse` builds: option lists, `.. _id:`
+- `rst.write` writes back every tree `rst.parse` builds from the M32.11 fuzz
+  (8 seeds of 1,500 documents, none refused); a tree it cannot write is
+  refused, naming the part where it can, and never written wrong. It writes
+  option lists, `.. _id:`
   before a block with an `id`, `.. class::` for the classes a block's own
   markup does not write, a code directive's `:class:`, an empty definition, a
   run of maths as one directive and a paragraph's edge spaces. Under
@@ -308,9 +394,10 @@ Milestone M32.
   `--sysmoddir ""`, `-I=`, `debug --commands=`, `profile --out=`) instead of
   using the default: `jennifer <cmd>: <flag> needs a directory argument`,
   exit 2.
-- `imap`, `pop`, `smtp`, `mqtt`, `redis` and `memcache` check `port`
-  (1-65535) before connecting and throw their own error for one outside it,
-  instead of a `"net"` error from the attempt.
+- `imap`, `pop`, `smtp`, `mqtt`, `redis`, `memcache`, `amqp` and `ntp` check
+  `port` (1-65535) before connecting and throw their own error for one outside
+  it (`amqp` port 0, `ntp` `port: 0`), instead of a `"net"` error from the
+  attempt; `amqp` also refuses an empty `vhost`.
 - `jennifer lint` reports long lines (L203) in included files too, at their
   own path and line, once per run however often a file is included. A
   deck's entry file now shows the long lines of its `src/topics/` files
@@ -322,12 +409,66 @@ Milestone M32.
 - `smtp.send` checks the envelope addresses before it connects: a bad
   address or an empty recipient list throws its `SmtpError` without opening a
   connection (`sendOn` refuses an empty list too).
+- `web.multipartForm` parses a request's multipart body once, through the
+  new `httpd.formParts`: after `web.csrfCheck` has read the token, or on a
+  second call, it returns the same parts, or throws the same error, without
+  parsing the body again (M32.30).
 
 ### Fixed
+
+- `rst.write` under `onLoss: "drop"`: a loss in a tight list item, definition,
+  field or classifier names that content (the pointer was one level too
+  deep, so the write was refused); a heading level rst cannot write (the
+  first not 1, one skipping a level, a lone level-2 title after a lone title)
+  and metadata the reader would not take back (a front-matter `title`) are
+  named losses under `"refuse"` and taken in under `"drop"` (the level
+  clamped, the field left out) instead of read-back failures. Text holding a
+  URL or address is escaped instead of refused, as are a URL or address in
+  emphasis or strong, an empty admonition, a line-block line with a space at
+  an end and `:math:` holding backticks. `markdown.write` names the same
+  tight-item losses right too.
+- `rst.parse` reads escapes around a standalone link as docutils:
+  `a\ http://x.y` is `a` and a link, `\http://x.y` and `x\@y.z` are text. A
+  heading's id is slugged from its title without a diagnostic's text
+  (``` ``a ``` gave `inline-literal-start-string-without-end-string-a`), and
+  ids for repeated titles (rst, MyST contents) take linear time: 8,000 took
+  27 s, now 1.3 s.
+- `markdown.write` writes two lists in one item (the second takes the other
+  marker), empty items nested on one line (no `- - -`, which is a thematic
+  break) and text after a sublist ending in an empty item.
+- `doctree.dropAt` unescapes `~1` / `~0` in a metadata `extra` key, refuses
+  an index with a leading zero, drops the metadata fields `difference`
+  reports, and returns the tree unchanged for an absent attribute or a field
+  already at its zero (it dropped the holding node).
+- `plot`: an `xDate` x value outside the years 1678 to 2262 and a
+  `dateFormat` `time.format` refuses throw `"plot"` (they threw `"runtime"`).
+- `barcode.svg` refuses an empty `foreground` or `background` (`"barcode"`);
+  it wrote `fill=""`.
+
+- `os.kill`, and `os.signal` with `"term"`, `"int"`, `"hup"` or `"quit"`,
+  follow the signal with SIGCONT to the same child or group, so a stopped
+  child (SIGTSTP, SIGTTIN) ends instead of keeping the signal pending.
+- An unknown `os.SpawnOptions` stream mode no longer suggests `(./)` for an
+  empty one.
+- `smtp` ends DATA with `.` alone after a message that already ends in CRLF
+  (all `mime.encode` output); it added an empty line to every such message.
+- `mcp`'s stdio client reads the server's stdout from where the last poll
+  stopped; each poll re-read the whole output (up to 16 MiB), quadratic over
+  a long exchange.
+- `dotenv` parse errors name the line and, for text after a closing quote or
+  an invalid key, the column, never the text: `PASSWORD="a"hunter2` quoted
+  `hunter2` in the message, an invalid key and an unknown escape quoted
+  their text too. A directory is refused without the `allowInsecureFiles`
+  hint, which reads none.
 
 - `jennifer lint` L106 counts a namespace used only in a function's return
   type, a func literal's parameter or result type, or a `func(...) as T`
   type, so such an import is no longer reported as unused.
+- `jennifer lint` checks every written type, nested ones included: L121 an
+  unknown type in a func literal's parameters or result, L114 an unknown
+  `ns.Type` inside a `func(...)` type or as a return type or a func
+  literal's, and L112 a namespace without `use` or `import` used only in a
+  type (`x as math.Nope`), which `run` refuses at load.
 - `jennifer fmt` measures a call or literal with the rest of its line: the
   `) {` after a call in an `if` condition and a `.field;` tail are counted,
   so such a call is no longer joined to 101 or 102 columns; a call ending a

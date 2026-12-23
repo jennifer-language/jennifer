@@ -183,7 +183,10 @@ function value), `channel of T` (CSP channel between goroutines).
   as int };`. A field may declare a constant default, `level as int init 6`
   (a literal, `def const`, enum variant, or list / map / struct literal of
   those; anything else is refused at load): a literal may leave it out and
-  `def x as T;` takes it; an explicit `0` stays 0. Every other field must be
+  `def x as T;` takes it; an explicit `0` stays 0. An optional callback is
+  `cb as func(int) init null` (null fits func types only: a field, `def`,
+  assignment or `func(...)` parameter); test `$x.cb != null` before calling,
+  as a call through null throws `"runtime"` (lint L125). Every other field must be
   named, except: an `Error` literal may omit
   `file` / `line` / `col`; a literal of a **library** struct
   (`net.Datagram{peer: $p}`, `os.Result{...}`) or of a struct from a module

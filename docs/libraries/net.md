@@ -421,7 +421,7 @@ an abstract name; an empty path, a NUL byte or a lone `@` is a runtime error.
 
 | Call | Returns | Notes |
 | --- | --- | --- |
-| `net.connect("unix:path")` | `net.Conn` | Within the default 30 s; a `net.ConnectOptions` sets a `timeoutMs`. TLS (`tls: true`, `connectTLS`, `startTLS`) is refused. |
+| `net.connect("unix:path")` | `net.Conn` | Within the default 30 s; a `net.ConnectOptions` sets a `timeoutMs`. TLS (`tls: true`, `startTLS`) is refused. |
 | `net.listen("unix:path")` | `net.Listener` | The socket file is created `0660` whatever the umask, never looser even briefly. A socket file already there is removed only when a probe connect is refused (stale); a live socket, or a file of another kind, is a `NetError` of op `"listen"`. `net.close` removes the file, unless something else has replaced it. |
 | `net.listenUDP("unixgram:path")` | `net.UDPSocket` | Bound as `listen` binds (off Linux tightened right after the bind), removed on close. |
 | `net.sendTo($s, "unixgram:path", b)` | `null` | From a `unixgram:` socket only; a UDP socket and a unix peer (or the reverse) are refused. |

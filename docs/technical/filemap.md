@@ -130,6 +130,7 @@ interpreter.
 | `structlit_check.go` | `checkStructLits`: load-time field-set check of every struct / enum-variant literal (a field with a default may be left out). |
 | `closure.go` | Func literals (M32.4): `evalFuncLit` (the captured copies), the `closure` value, `bindCaptured` (binds them into a call frame). |
 | `optional.go` | An optional last parameter (M32.13): `checkOptionalParams` (a struct type, at load), `omittedArg` / `withOmitted` (the struct made without fields for a left-out argument). |
+| `nullfunc.go` | An optional callback (M32.35): `nullToFunc` turns a null bound to a func type into the null func; `funcExprName` names a callee for the null-call error. |
 | `fielddefault.go` | Struct field defaults (M32.12): `checkFieldDefaults` (constant forms, at load), `fieldDefault` (evaluated once in the declaring module, memoised on the field), `libraryDefault` (a Go library's `types.Field.Default`). |
 | `nesting.go` | Value-nesting cap (M28.37): list / map / struct / enum literals and index / field / append writes check that the value they build stays within `limits.MaxNestingDepth` levels (`nestHeight`, cached in `Value.Nest`) and raise a catchable `"limit"` error. |
 | `stackguard_std.go` / `stackguard_tiny.go` | `stackTooDeep`: on `jennifer-tiny`, a call chain past 3 MB of the fixed 4 MB stack raises the call-depth `"limit"` error (M28.72); no-op on the default binary, which relies on `MaxCallDepth`. |
@@ -232,6 +233,7 @@ interpreter.
 | `internal/lint/run.go` | Check driver + threshold `Config` + source-error diagnostic builder. |
 | `internal/lint/checks.go` | The individual check implementations. |
 | `internal/lint/scope.go` | Scope-aware traversal for binding-visibility checks (L101 unused-local, L104 throw-non-error, and the typed walk L110 / L111 / L117 / L301 / L302 use). |
+| `internal/lint/nullcall.go` | L125 null-call: which func fields and variables may be null, and the per-function flow of `!= null` guards. |
 | `internal/lint/types.go` | The static typer behind L110 / L111: the type an expression certainly has, struct identity normalised to the linted file's terms, and the runtime-faithful mismatch test. |
 | `internal/lint/ide.go` | The language server's view of the scope walk and typer: `BuildIndex` (every binding and reference), `ScopeAt`, `TypeAt`, `Fields`. |
 | `internal/lint/typecheck.go` | L110 argument-type and L111 binding-type checks over the typer. |
@@ -242,12 +244,14 @@ interpreter.
 | `internal/lint/fixsites.go` | `FixSites`: the calls, literal fields and field accesses a `jennifer fix` rule matches, resolved as lint resolves them. |
 | `internal/fix/rules.go` | The `jennifer fix` rule table: each deprecated call, call shape or field with its kind, replacement, `since` and `removed` releases (and L301's message for a call shape). |
 | `internal/fix/plan.go` | Source positions to byte offsets, the per-rule edit planners, the reasons a site cannot be placed, `Apply`. |
+| `internal/fix/plan_attach.go` | The `webapi.install` -> `attach` planner (M32.17): rewrites a call only where the two provably behave alike (the Api variable not assigned after it, a guard that only calls `webapi.guard`), lists any other. |
 | `internal/fix/rewrite.go` | The rewrite loop: plan every site, apply the non-overlapping innermost edits, re-analyze until nothing more can be placed. |
 | `internal/fix/floor.go` | A file's floor: the version pragma, a deck manifest's `engines.jennifer` (TOML / YAML / JSON); rule gating and the pragma raise. |
 | `internal/fix/snippets.go`, `diff.go` | Markdown `jennifer` blocks and docblock `@example`s for review; the unified line diff (Myers). |
 | `internal/lint/removed_*.go` | L302 removed call shapes, one file per family (`crypto`, `decoders`, `net`, `rest_handles`, `rest_values`, `sql`, `waits`). |
 | `internal/libsig/` | Static signature table of every library builtin (arity, argument types, return type) with its one-line summary (`Summary`), one file per library, with the deprecated and removed builtins; read by `lint` (L109 / L110 / L111 / L114 / L301 / L302) and `doc --json`. `internal/stdlib/libsig_test.go` keeps it in lock-step with `InstallAll`. |
-| `internal/lint/walk.go` | Flat AST walker for node-shape checks (L102 / L103 / L105 / L106 / L107 / L108 / L109 / L112 / L113 / L114 / L116 / L201 / L204). |
+| `internal/lint/walk.go` | Flat AST walker for node-shape checks (L102 / L103 / L105 / L106 / L107 / L108 / L109 / L112 / L113 / L114 / L116 / L201 / L204), over the statements, the function bodies and the field defaults. |
+| `internal/lint/typepos.go` | `eachDeclType`: every type written in a program, nested ones included, for L112 / L114 / L121. |
 | `internal/lint/config.go` | `--checks` / `.jennifer-lint` selection parsing (selectable IDs only). |
 | `internal/lint/suppress.go` | `# lint-disable` directive parsing + application (a line directive also covers a multi-line string / block comment ending on its line, or a docblock right below a lone directive; a line comment may end in one); a malformed / unknown-ID directive becomes an L004 finding. |
 | `internal/profile/profile.go` | `profile` collector: per-position hit counts + wall-clock (+ optional alloc counting). |

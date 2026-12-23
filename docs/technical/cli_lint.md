@@ -33,19 +33,20 @@ style, **L3nn** API lifecycle.
 | `L109` | call-arity                  | warning  | a call with the wrong argument count to a same-file function (exact: no default / variadic params), an imported module's exported function (`alias.fn(...)`), or a library builtin (optional / variadic counts from its `libsig` signature); func-value calls excluded |
 | `L110` | argument-type               | warning  | a call argument whose static type certainly differs from the parameter's - a same-file function's, an imported module's exported function's, or a library builtin's signature; arguments of unknown type (a user function's result, a func-value call, a catch binding - it holds whatever was thrown, an `Error` or a module's error struct) are skipped |
 | `L111` | binding-type                | warning  | a value whose static type certainly differs from the declared type of where it is stored: a `def ... init`, a `$x = ...`, a struct field write or literal field, a list / map element write, a `$xs[] = ...` append |
-| `L112` | undeclared-namespace        | warning  | a `ns.name` reference whose namespace has no `use` / `import` (the inverse of L106; local enum / struct type prefixes excluded) |
+| `L112` | undeclared-namespace        | warning  | a `ns.name` reference or a written type `ns.T` (nested ones too: `func() as ns.T`) whose namespace has no `use` / `import` (the inverse of L106; local enum / struct type prefixes and a module's file stem excluded) |
 | `L113` | struct-literal-fields       | warning  | a struct / enum-variant literal - of a same-file type, or an imported module's exported one (`alias.T{...}`, `alias.E.V{...}`) - naming a field the type lacks, leaving out one without a default, or naming an unknown variant (library types are checked at load by `run`; a struct of a module in the system module dir may leave fields out, so only its unknown fields are reported) |
-| `L114` | unknown-member              | warning  | a `ns.name` naming a function, constant, or type that its library does not register (`time.millis(10)`, `math.PII`, `def t as time.Tme`) or its imported module does not export (unknown, or private to it), with a "did you mean" hint for a near miss; a surface that is not available is skipped |
+| `L114` | unknown-member              | warning  | a `ns.name` naming a function, constant, or type that its library does not register (`time.millis(10)`, `math.PII`, `def t as time.Tme`) or its imported module does not export (unknown, or private to it), in an expression or any written type, nested ones included (`func(m.Q) as m.P`), with a "did you mean" hint for a near miss; a surface that is not available is skipped |
 | `L115` | unknown-library             | warning  | a `use NAME;` naming a library the build does not install (`use strngs;`, `use core;`), with a "did you mean" hint for a near miss; skipped when no library list is supplied |
 | `L116` | literal-interpolation-slot  | warning  | a `{expr}` string slot whose whole expression is a literal (a string, raw string, number, `true` / `false` / `null`). Never needed, and nearly always a brace-quoting accident: `["{", "}"]` lexes as ONE cooked string whose slot holds `", "`, so the list has one element. The fix is a raw `'{'` or the escape `"\{"` |
 | `L117` | printf-format               | warning  | a string-literal `io.printf` / `sprintf` / `eprintf` format that printf would refuse when the line runs, parsed by printf's own parser: a malformed verb or modifier (`%-20s`, `%x`, `%d|prec=2`, `%d|base=3`, a repeated modifier, a dangling `%`), a verb count other than the value count, a value whose static type its verb does not take (`%d` of a string). A format that is not a literal is not checked |
 | `L118` | missing-return-type         | info     | an exported function that declares no return type (`func f(...) as T`, or `as null`): the public surface of a module or deck is typed first. Info, so a gate keeps passing while code is typed |
 | `L119` | return-tag                  | warning  | a function whose docblock `@return {type}` names another type than its declared return type (spelling compared with whitespace normalised) |
 | `L120` | no-effect                   | warning  | an expression statement that is only a name or a literal (`math.sqrt;` where a call was meant, `g;`, `$x;`): it can neither change anything nor throw. An index or operator is not reported, since `$xs[5];` in a `try` provokes a throw on purpose. The parser accepts the statement because the REPL and the debugger print a bare expression's value |
-| `L121` | unknown-type                | warning  | a bare type name in a declaration (a parameter, return, field, variant field, `def`, element or `func` signature type) that names no struct or enum of the file or what it `include`s, nor `Error`; the interpreter refuses such a program at load. When exactly one imported module exports the name, the message names `alias.T`. A file linted alone that a `.j` file in its directory or the one above `include`s (a deck's `src/topics/`) resolves names through that file's types; an `.inc.j` fragment skips the check |
+| `L121` | unknown-type                | warning  | a bare type name in a declaration (a function's or func literal's parameter or return, a field, variant field, `def`, element or `func` signature type) that names no struct or enum of the file or what it `include`s, nor `Error`; the interpreter refuses such a program at load. When exactly one imported module exports the name, the message names `alias.T`. A file linted alone that a `.j` file in its directory or the one above `include`s (a deck's `src/topics/`) resolves names through that file's types; an `.inc.j` fragment skips the check |
 | `L122` | default-cycle               | error    | a struct or enum variant field whose `init` default builds itself without end: a struct or variant literal in it leaves out a field whose own default (or, without one, its type's zero value) leads back, as `xs as list of A init [A{}]` on struct `A`. `run` refuses the program at load with the same message; the fix is to give that field in the literal. Reported at each such field; types of other modules are not followed |
 | `L123` | unknown-field               | warning  | a field access `$v.f`, read or written, where `$v`'s static type is a struct lint knows (same-file, an imported module's exported struct, a library struct, `Error`) and it has no field `f`; `run` throws "has no field" there. A value of unknown type, an enum or an opaque library value is not checked; a field the fix table renames or removes is left to L301 / L302 |
 | `L124` | insecure-opt-out            | info     | an `allowInsecure...` option or `skipVerify` set to a literal `true`, in a struct literal or by assignment, so a review sees each security check a program turns off; a value computed at run time is not reported. `# lint-disable: L124` on the line records a deliberate one (a loopback demo server) |
+| `L125` | null-call                   | warning  | a call `$f(...)` or `$x.cb(...)` through a func that may be null and that no guard on its path covers; `run` throws `"runtime"` there. See [Null calls (L125)](#null-calls-l125) |
 | `L201` | function-too-long           | info     | function body over the statement threshold (default 60)              |
 | `L202` | nesting-too-deep            | info     | block nesting over the depth threshold (default 4)                 |
 | `L203` | line-too-long               | info     | a source line over the column limit (default 100), in the linted file and in every file it includes, each reported once per run; a comment line that cannot wrap (a Markdown table row, or overflow that is one URL / code span too long for a line of its own) is exempt |
@@ -70,8 +71,9 @@ leading digit.
 The parser exposes no generic visitor, so `internal/lint`
 carries two: a flat `walker` (`walk.go`) with list/stmt/expr hooks for
 checks that match node shapes (L102/L103/L105/L106/L107/L108/L109/L112/L113/L114/L116/L121/L201/L204 - L106,
-L114 and L121 also walk declared types, which the node walker does not visit, to catch a
-namespace used only in a type annotation), and a
+L112, L114 and L121 also walk declared types, which the node walker does not visit, to catch a
+namespace used only in a type annotation: `eachDeclType` in `typepos.go` yields every written
+type, nested ones included; the walker visits struct and variant field defaults as well), and a
 scope-aware traversal (`scope.go`) mirroring the resolver's frame model
 for the checks that need binding visibility or static types (L101/L104/L110/L111/L117/L301/L302). Both descend
 into `SpawnExpr.Body`: a read inside a spawn still marks an outer local
@@ -217,6 +219,39 @@ supplies the library's registered struct shapes and constant types
 (`Config.LibStructs` / `LibConsts`, read once from an interpreter with every
 library installed), so a library struct's fields (`$size.rows`) and constants
 (`math.PI`) are typed too.
+
+## Null calls (L125)
+
+`nullcall.go` follows each function body (a method, a func literal, a spawn
+body, the top level) on its own. The callee must be a path: a variable, a
+field chain, or an index by a literal (`$f`, `$x.o.cb`, `$xs[0].cb`); a call
+through anything else is not checked.
+
+| May be null | Not reported |
+|---|---|
+| a func field declared `init null` | a func field with a named default (`init byName`) never set to `null` in the file |
+| a func field set to a literal `null` in the file (`$x.cb = null`, `T{cb: null}`; matched by field name) | a func field without `init`: every literal of a user struct names it, and the modules that keep one guard it with a flag of their own (`hasLimiter`) |
+| a func `def` with no or a `null` initializer | a parameter, unless the function assigns it a value that may be null |
+| a variable given `null`, or a field or variable that may be null | a for-each or match binding |
+| a global of that kind, or one set to `null` in any function or func literal, in every function | |
+
+| Guard | Effect |
+|---|---|
+| `if (P != null) { ... }`, `if (null != P)`, `not (P == null)` | P is known inside the branch |
+| `A and B`, `A or B` | known inside when either / both sides know it; `B` of an `and` sees what `A` knows |
+| `if (P == null) { return; }` (or `throw`, `exit`, `break`, `continue`, a call of a same-file function that always throws) | P is known after the `if` |
+| `def g as func(int) init P;` where P is known | `$g` is known; so is `$y.cb` after `def y as S init $x;` when `$x.cb` is |
+| `P = func(...) {...}` or any value that is not null | P is known until it is assigned again |
+
+What a branch knows joins at the end of an `if`, `match` or `try`: a path
+is known after it when every branch that falls through knows it. A loop body
+starts from what is known before the loop, less every path the body (and a
+`for` step) assigns; a spawn body starts from what is known where it is
+written, a func literal from what is known there of the enclosing functions'
+variables only (it reads a global when it runs). An assignment to a path forgets it and every path
+through it. A guard in another function (a caller that tests the field) is
+not seen: `# lint-disable: L125` on the call line, after a comment giving the
+reason, records it.
 
 ## Library signatures (`internal/libsig`)
 

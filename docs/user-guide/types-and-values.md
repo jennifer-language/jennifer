@@ -267,7 +267,13 @@ Key properties:
   fit where it is bound; see [Functions](functions.md#functions-as-values).
 - **The zero is a null function.** `def f as func;` with no `init` is a null
   handle: `$f == null` is true (test whether a callback was set), and calling
-  it is a positioned error until you assign a function.
+  it throws `"runtime"` naming it (`` `$f` is null: ... ``) before any argument is
+  evaluated. `null` can also be written where a func type is bound: `def f as
+  func(int) init null;`, `$f = null;`, an argument to a `func(...)` parameter
+  of your own or a module's function, and a field (below). A library builtin's
+  callback parameter and a list or map element do not take it, nor does any
+  other type. Lint L125 reports a call through a func that may be null where
+  no `!= null` test guards it.
 - **No `&name`.** There is no reference sigil (it would read as a pointer the
   language does not have). A function value names a top-level `func`, a
   library or module function, or is a [func literal](functions.md#func-literals),
@@ -605,7 +611,8 @@ $p.x = 30;
 The struct literal `Point{x: 3, y: 4}` requires **every** field that has
 no default; a missing one is a positioned error, and so is an unknown one (`z: 5`
 on a `Point`). Both are caught when the program **loads**, before its first
-statement runs, even for a literal in a branch that never executes; the same
+statement runs, even for a literal in a branch that never executes or in a
+field default no value is ever built from; the same
 holds for an enum variant's payload fields and for library and module struct
 types. (`jennifer lint` reports it too, as `L113`, for types declared in the same
 file.) Field order in the literal is free.
@@ -651,10 +658,25 @@ def n as Options init Options{level: 0, quiet: false};   # an explicit 0 stays 0
 | Allowed | a literal, `-` and a number, a `def const` (also `alias.NAME`), an enum variant, and a list, map or struct literal of those |
 | Refused at load | a call, a variable, an operator, an interpolated string: `default of field "x" in struct "A" must be a constant` |
 | Refused at load, too | a default whose literal leaves out a field leading back to it: `next as list of A init [A{n: 1}]` on `A` (give the field: `[A{n: 1, next: []}]`) |
-| Type | checked against the field's type when the default is first used |
+| Type | checked against the field's type when the default is first used; `null` fits a func type only |
 | `def const` | defined above the first value of the type that is built, as for any global |
 | Enum variants | a payload field takes a default the same way: `Circle { r as float init 1.0 }`, `Shape.Circle{}`; `def s as Shape;` fills the first variant's defaults |
 | Modules | the default is evaluated in the module that declares the type, so a `def const` it names is that module's |
+
+An optional callback is a func field with `init null`: a literal may leave it
+out, `cb: null` and `$x.cb = null` clear it, and the code that calls it tests
+`$x.cb != null` first. Only a func-typed field takes `init null`; any other
+type keeps `default of field "x" expects int, got null`. A named function
+stays a default where it is a real behaviour (`compare as func(Row, Row) as
+bool init byName`).
+
+```jennifer
+def struct Job { name as string, onDone as func(string) init null };
+def j as Job init Job{name: "a"};          # no callback
+if ($j.onDone != null) {
+    $j.onDone($j.name);
+}
+```
 
 A field without `init` keeps its zero value in `def x as T;`, but a literal
 must name it. `init 0` (or `init ""`, `init false`, `init []`) gives the

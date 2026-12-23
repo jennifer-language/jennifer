@@ -414,8 +414,14 @@ The fuzz that counted 2,777 was not in the repository; it is rewritten in
 `rst_test.j` to the entry (53 fragments, nested up to three deep in bullet and
 enumerated items, quotes and definitions; `RST_FUZZ` sets the inputs per seed,
 40 in the suite). On its 8 seeds of 1,500 inputs the 0.30.0 writer refuses
-5,293 under `"refuse"`, and now none under either `onLoss`: no tree `parse`
-builds is inexpressible.
+5,293 under `"refuse"`, and now none under either `onLoss` on those seeds.
+That is the claim: every tree from this fuzz writes back; a tree outside it
+that rst cannot write is refused (named, or as output that does not read
+back), never written wrong. A later validation with another generator (3
+seeds of 300) left 8 refusals of 900 under `"refuse"` (0.30.0: 140) and 5
+under `"drop"` (63), none a wrong write: a lone paragraph in a list item
+after an anonymous target, a section title with spaces at its ends, a
+footnote's `backref`, a standalone link rst's link form does not hold.
 
 #### M32.12 - struct field defaults (was DRAFT#34)
 
@@ -709,7 +715,10 @@ Requests per second on the 8-core VM moved within their run-to-run noise.
 that holds the `Api` as built when `attach` runs and dispatches the route's
 handler itself; `install(a, app, guard)` stays, unchanged, as a deprecated
 wrapper (L301) until 0.32.0, and `jennifer fix` rewrites it to `attach`,
-dropping the guard argument (the guard function is left unused).
+dropping the guard argument (the guard function is left unused), only where
+the two provably behave alike: nothing assigns the `Api` variable after the
+call, the guard only returns `webapi.guard($api, $ctx)`, and the arguments
+swap safely; any other call is listed (`cli_fix.md`).
 
 | Before | Now |
 |---|---|
@@ -1340,6 +1349,11 @@ application parsed the body and compared the token itself.
 - **A malformed multipart body** carries no token (false); the handler's own
   `web.multipartForm` reports it as a 400. A body past the part caps throws
   the `"limit"` `WebError` (413), as `multipartForm` does.
+- **One parse per request:** the new `httpd.formParts(req)` parses the body
+  as `multipart/form-data` once and keeps the parts (or the error) on the
+  request; `web.multipartForm` reads it, so `csrfCheck` and the handler share
+  that parse instead of each parsing the body. Each call hands out copies, so
+  its result is owned (a test mutates it and checks the next call).
 - **Tests:** a server test posting multipart bodies: the field with its
   cookie accepted, and refused as a file part, without the field, without a
   boundary and without the cookie. It fails on the module before the change.
@@ -1355,16 +1369,21 @@ column.
 
 - **`ColumnOptions.exact as bool`** (and `Column.exact`): a `String`
   compared and sorted by code point on both servers, `COLLATE "C"` on
-  PostgreSQL, `CHARACTER SET utf8mb4 COLLATE utf8mb4_bin` on MySQL (the
-  character set too, as a `utf8mb4_bin` collation needs it). `createTable`,
+  PostgreSQL, `CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin` on MySQL (the
+  character set too, as the collation needs it). `createTable`,
   `addColumn` and `alterColumn` (M32.32) render it; on another kind it is
   refused.
+- **NO PAD:** `utf8mb4_bin` is PAD SPACE, so it ignored trailing spaces
+  (`"ada "` matched `"ada"` and a unique key refused the second);
+  `utf8mb4_0900_bin` (MySQL 8.0.17+, MariaDB 11.4.5+, tested on 8.4, 11.4 and
+  11.8) does not. MariaDB 10.x has no such name and refuses the DDL; its
+  `utf8mb4_nopad_bin` is unknown to MySQL, and one dialect serves both.
 - **A generic option, not a collation name:** the names differ per server and
   per version, and code-point order is the one both have.
 - **Tests:** the rendered DDL for both dialects and the refusal; a database
-  test on all three servers in which an exact unique column holds `"Ada"`
-  and `"ada"` and finds only the one asked for (the CI database's collation
-  is case-insensitive).
+  test on all three servers in which an exact unique column holds `"Ada"`,
+  `"ada"` and `"ada "` and finds only the one asked for (the CI database's
+  collation is case-insensitive).
 
 #### M32.32 - `orm.alterColumn`: change a column
 
@@ -1373,22 +1392,34 @@ not change one, so a migration that bounds an unbounded `String` (to key it
 on MySQL, which cannot index `LONGTEXT`), makes a column `NOT NULL` or gives
 it a default was hand-written SQL per dialect.
 
-- **`orm.alterColumn(table, name, kind, dialect, opts?) as string`:** the
+- **`orm.alterColumn(schema, name, kind, opts?) as string`:** the
   column's new definition from `ColumnOptions`, as `addColumn` takes it, in
-  one statement. PostgreSQL: `ALTER COLUMN ... TYPE t [COLLATE "C"] USING
-  name::t`, `SET` / `DROP NOT NULL`, `SET` / `DROP DEFAULT`; MySQL: `MODIFY
-  COLUMN` with the whole definition.
-- **Constraints are refused:** `unique`, `autoIncrement` and `references`
-  are not a column change (`createIndex`, `addForeignKey`); the server
-  refuses values the new definition cannot hold.
+  one statement; `schema` is the table as it is before the change, which
+  gives the dialect, the column's old kind and whether it auto-increments.
+  PostgreSQL: `DROP DEFAULT` first (an `INTEGER` default cannot be cast to
+  `BOOLEAN`), `ALTER COLUMN ... TYPE t [COLLATE "C"] USING name::t`, `SET` /
+  `DROP NOT NULL`, the new `SET DEFAULT`; MySQL: `MODIFY COLUMN` with the
+  whole definition.
+- **Bytes and String:** MySQL's `MODIFY` keeps the bytes as UTF-8 text and
+  back; a PostgreSQL cast would write `\x6869` for `hi`, so `USING
+  convert_from(c, 'UTF8')` / `convert_to(c, 'UTF8')` gives the same data.
+- **Auto-increment:** the whole definition replaces the old one, so an
+  auto-increment column needs `autoIncrement: true` (`AUTO_INCREMENT` on
+  MySQL; PostgreSQL's sequence default is left alone); leaving it out, or
+  adding it to a column without, throws `"orm"` instead of dropping it.
+- **Constraints are refused:** `unique` and `references` are not a column
+  change (`createIndex`, `addForeignKey`); the server refuses values the new
+  definition cannot hold.
 - **Tests:** the rendered DDL for both dialects, the refusals; a database
   test on all three servers that bounds an unbounded nullable column, makes
   it exact and `NOT NULL`, puts a unique index on it (refused by MySQL
-  before), sees a NULL refused, and gives it a default.
+  before), sees a NULL refused, gives it a default, changes an `Int` with a
+  default to `Bool`, `Bytes` to `String` (the same text everywhere), and
+  keeps an auto-increment key.
 
 #### M32.33 - `plot.gantt`: a schedule as a chart
 
-**Planned.** `plot` draws lines, points, areas and bars over
+**Done.** `plot` draws lines, points, areas and bars over
 numbers or dates, but not a schedule: tasks as bars along a date axis, one
 row each, grouped by section, with what each waits for. A program that
 reports a plan (a release, a build, a project's phases) drew the SVG by hand
@@ -1415,6 +1446,308 @@ or ran Mermaid, an outside program.
 - **Tests:** the SVG of a small schedule (sections, a milestone, progress, an
   arrow, a reference line) compared with a golden file; rows in the order
   given; the height for many rows; each refusal; and the same output twice.
+
+Done as `gantt` with `Task` in `modules/plot.j`. The ids are checked in one
+pass and the links by Kahn's algorithm; a cycle's error names a task on it.
+Rows of one section form a band, shaded in turn, the section name at the
+first row; the left margin, at its default, widens to the longest section
+name. A bar is the task's colour at 45% opacity with the done part opaque
+over it. An arrow leaves the bottom (or top) of the bar's end and enters
+the waiting task's start from the left, around through the row's edge when
+the start lies less than 8 px right of the end. The axis margin on the
+right grows, up to half the span, until each label fits right of its mark;
+labels carry a halo in the background colour and are drawn after the
+arrows and reference lines. A reference line widens the axis to its date;
+one on the y axis is refused (`"plot"`). The options a gantt draws nothing
+with (`color`, `xLog`, `yLog`, `xDate`, `legend`, `legendPos`, `barMode`,
+`barLabels`) are refused (`"plot"`, naming the option) when set to other than
+their default. Fifteen tests in `plot_test.j`,
+the golden in `modules/testdata/plot_gantt.svg` (`PLOT_UPDATE_GOLDEN=1`
+rewrites it).
+
+#### M32.34 - `os.spawn`: a child's standard input
+
+**Done.** A spawned child's stdin is the null device, and `os.run(argv,
+stdin)` feeds a buffer but has no deadline. A program that hands a child
+input and bounds how long it runs (`ssh` with a script on stdin, `sbatch`
+reading a job script, a filter over a large file) writes the input to a
+file and starts the child as `sh -c 'exec "$@" <"$0"' FILE ...`:
+`@deckyard/ssh` does that for every call with stdin.
+
+- **`os.SpawnOptions.stdin as string init "null"`:** `"null"` (today's
+  behaviour), `"inherit"` (the parent's own stdin), or a path containing
+  `/`, opened for reading (a missing or unreadable file throws `"runtime"`
+  before anything starts). Any other value, `""` included, is refused, as
+  for `stdout` / `stderr`.
+- **`os.SpawnOptions.input as bytes`:** fed to the child's stdin, which is
+  then closed, as `os.run`'s `stdin` does; written from a goroutine, so a
+  child that fills its stdout before reading all of its input does not
+  deadlock. Setting `input` with a `stdin` other than `"null"` is refused.
+  A child that exits before reading it all ends the write without an
+  error. `os.waitTimeout`, `os.kill` and `group` apply unchanged, so input
+  and a deadline combine.
+- **M33.16:** `stdio: "conn"` with `stdin` or `input` set is refused.
+- **Docs:** `docs/libraries/os.md` ("Spawned child stdio" gains a stdin
+  row and an example with `input` and `waitTimeout`), libsig, `JENNIFER.md`,
+  CHANGELOG.
+- **Tests:** `cat` echoing `input` of several MiB while its output is
+  captured; `input` with `waitTimeout` on a child that never reads,
+  throwing `"timeout"` and killable; a file as `stdin`; `"inherit"`; a
+  missing file and a bad value refused; `input` with a `stdin` path
+  refused; a child exiting before reading its input.
+
+**Requires:** none. `@deckyard/ssh` drops its stdin file once its floor
+reaches 0.31.0.
+
+Done as specified. A non-empty `input` is `exec.Cmd.Stdin`, so exec's own
+goroutine writes it into a pipe and closes it, drops the EPIPE of a child that
+exits or closes stdin early (also `ERROR_BROKEN_PIPE` on Windows), and
+`cmd.Wait` in the reaper waits for it, bounded by the 500 ms `WaitDelay` when a
+descendant keeps the pipe open: no goroutine outlives `os.wait`, and
+`os.waitTimeout` / `os.kill` never wait on the writer. An empty `input` (the
+field's zero value) is unset, so a literal naming neither field keeps the null
+device. A directory as `stdin` is refused with a missing file, and the stdin
+file is opened before any output file is created. The new fields follow
+`group` in the struct. M33.16 is not implemented, so there is no `stdio` field
+to refuse yet; the rule applies when it lands. Tests in
+`internal/lib/os/spawn_stdin_test.go`.
+
+#### M32.35 - an optional callback: `init null` for func fields
+
+**Done.** A `func` field's zero value is null (`def x as T;` leaves it
+null, and `sqlmigrate` tests `$m.run != null`), but null cannot be written:
+`cb as func(int) init null` is refused (`default of field "cb" expects
+func(int), got null`), so is `T{cb: null}`, and a field with no `init` must
+be named in every literal of a user or deck struct (M32.12). The only way to
+make a callback optional is a dummy function as its default: `sqlmigrate`'s
+`run as func(sql.Tx) init noRun` with an empty `noRun`, which leaves its own
+null check unreachable from a literal. A dummy cannot even be written
+honestly for a callback that returns `as T`.
+
+- **`init null` and `field: null` for func-typed fields only**: a struct
+  field `cb as func(...) [as T] init null`, a literal `T{cb: null}`, an
+  assignment `$x.cb = null`, and an argument `null` to a parameter typed
+  `func(...)`. Struct, list, map, string and the other field types stay
+  non-nullable. `jennifer doc`, hover and `symbols.json` show `init null`.
+- **A call through a null func** throws `"runtime"`: `cb is null` (the
+  field or variable named), before any argument is evaluated. Comparing with
+  `null` (`== null`, `!= null`) keeps working.
+- **Named-function defaults stay** for a default that is a real behaviour (a
+  comparator, a formatter): `init byName` is unchanged. `noRun`-style
+  placeholders go: `sqlmigrate.Migration.run` becomes `init null` and
+  `noRun` is removed (not exported, so nothing breaks).
+- **Lint `L125` (warning): a call through a func that may be null.** A call
+  `$x.cb(...)` or `$f(...)` on a func field declared `init null` or set to
+  `null` in the file, or a func variable with no or a `null` `init` or
+  assigned `null` (a field with no `init` is not reported), that is not
+  guarded on that path (`if ($x.cb != null)`, an early `return` /
+  `throw` when it is null, or a copy into a local inside such a guard).
+  Flow-sensitive within one function, as L101's reads are; a guard in
+  another function is not seen, so `# lint-disable: L125` with a reason
+  covers that. A func with a non-null `init` and never assigned `null` is
+  not reported.
+- **Docs:** the language reference's struct section (field defaults: `init
+  null` for func fields), `docs/technical/cli_lint.md` (`L125`),
+  `docs/modules/sqlmigrate.md`, `JENNIFER.md` (the struct-defaults note),
+  CHANGELOG.
+- **Tests:** `init null` accepted on a func field and refused on every other
+  field type with today's message; `T{cb: null}`, assignment and argument
+  forms; a literal leaving out an `init null` field gets null; a call
+  through null throws `"runtime"` naming it, with no argument evaluated
+  (a side effect in an argument does not happen); `sqlmigrate` with `run`
+  left out and set, on SQLite; `L125` reported for an unguarded call,
+  silent for each guard form, for a named-default field and for a
+  `lint-disable`; both binaries.
+
+**Requires:** M32.12 (field defaults), Done.
+
+Done in the interpreter by one conversion, `nullToFunc`, at each binding
+that checks a func type: a field default, a struct or variant literal, a
+field write, a `def`, a variable assignment, and the parameters of a user
+function, a module function and a call through a `func(...)` signature. The
+null becomes the null func the zero value already was, so `== null` and the
+call check are unchanged. A function's result, a list or map element and a
+library builtin's callback still refuse null. The call error names the
+callee path (`` `$x.cb` is null: no function was assigned ``; `$fs[0]` or
+`$ts[$i].cb` for an element); arguments were
+already evaluated after the check. L110 / L111 accept the same bindings.
+L125 follows each function on its own (`internal/lint/nullcall.go`); a
+func field without `init` is not reported, since every literal of a user
+struct names it and the modules that keep such a field (`web`, `webapi`,
+`mcp`, `markdown`) guard it with a flag or in the caller: counting them
+gave 13 findings over `modules/`, none a bug, and the rule as shipped gives
+none. The `sqlmigrate` runner tests run on PostgreSQL, as the `sql` library
+has no SQLite driver.
+
+#### M32.36 - `orm` and `sqlmigrate`: the validation's findings
+
+**Done.** A validation on MySQL 8.4, MariaDB 11 and PostgreSQL 17 found
+results that differed between the servers or were silently wrong.
+
+- **`sqlmigrate` on MySQL / MariaDB:** DDL in `up` commits implicitly, and the
+  session's autocommit then committed the `run` writes one by one, so a
+  failing `run` kept them. The step's transaction now runs with autocommit
+  off (restored when it ends): what follows the last DDL statement (later
+  statements, `run`, the tracking row) commits or rolls back together.
+- **Result kinds from the projection:** a result column was looked up by its
+  bare name in the base schema, so a joined table's `flag` took the base
+  table's `Bool` kind. Now a projected column takes the kind of the column it
+  names (the query's own or a joined schema's, also under an alias and
+  through `MIN` / `MAX`), any other is text.
+- **`JoinOptions.schema` and joined `where` values:** a `where` value on a
+  joined table's column was bound as text (`"true"` matched nothing on
+  MySQL). A join may carry the table's schema (`joinRelation` does), whose
+  kinds then apply; without one a `where` value on its column throws
+  `"orm"`.
+- **Int and Float values** are checked like `Bool` / `Time` / `Bytes` (MySQL
+  read `"1abc"` as 1); a page size over the cap throws `"limit"`; a `Bool`
+  default is `"true"` / `"false"` only.
+- **`countRows`** of a distinct or grouped query over a join without a
+  projection throws `"orm"` (MySQL refused the derived table's repeated
+  column names).
+- **Docs:** `sqlmigrate`'s per-dialect atomicity, `upsert`'s `affected` per
+  server.
+- **Tests:** a module test per fix and the database tests on all three
+  servers, each failing without its fix.
+
+#### M32.37 - `for` over a channel: receive until it is closed
+
+**Planned.** A consumer that reads a channel to its end writes a `while`
+loop around `channel.recv` in a `try` that catches `"closed"` and rethrows
+anything else (`docs/libraries/channel.md`, "Closing and draining"): 14 lines
+in Rosetta's Synchronous concurrency, and 10 of the 44 workspace programs
+that use channels repeat it. The idiom has a trap: its `try` also wraps the
+loop body, so a `"closed"` thrown by the body (a socket the body reads) is
+taken for the end of the stream.
+
+- **`for (def x in $c)`** on a `channel of T`: each pass receives one value
+  (`x` is a `T`); the loop ends when the channel is closed and drained, and
+  only then. A `"closed"` thrown inside the body propagates as any error
+  does. `break` leaves the loop with the channel still open; `continue`
+  receives the next value. A nil or non-channel value keeps today's error.
+- **Cancellation:** the receive is a cancellation point, as `channel.recv`
+  is; a cancelled task throws `"cancelled"` there.
+- **Not added:** a `for` over several channels (use `channel.select`), or a
+  timeout (use `channel.recvTimeout` in a `while`).
+- **Lint and checker:** L110 / L111 type the loop variable from the
+  channel's element type; the for-each rules (no assignment to the loop
+  variable) apply unchanged.
+- **Docs:** `docs/libraries/channel.md` (the loop replaces the try/catch
+  idiom), the control-flow guide's for-each section, `JENNIFER.md`,
+  CHANGELOG; Rosetta's Synchronous concurrency is rewritten with it when its
+  `JENNIFER_VERSION` reaches the release.
+- **Tests:** values received in order until close; a value sent before the
+  close still received; `break` keeps the channel usable; a `"closed"` from
+  the body propagates; cancellation inside a parked receive; Go and TinyGo
+  alike.
+
+**Requires:** none.
+
+#### M32.38 - a top-level `$v = f($v)` moves the value
+
+**Planned.** A call `$v = f(..., $v, ...)` hands `$v` to `f` without a copy
+when `$v` is a function local (`MoveArg`, M30.5); at top level it copies the
+value on every call. A script written at top level, as Rosetta solutions
+and most small programs are, turns an in-place algorithm quadratic: 20,000
+appends through `$xs = add($xs, $i)` take 11.7 s at top level and 0.02 s in
+a function (40,000: 38.3 s and 0.03 s). L205 reports exactly these calls,
+so Bubble sort, Insertion sort and Stack carry `# lint-disable: L205`.
+
+- **The move at top level:** a top-level `$v = f(..., $v, ...)` moves `$v`
+  when `f` is a user function of the same file or an imported module that
+  does not read or write the global `$v`, directly or through the functions
+  it calls. Names never shadow, so this is decided statically, by the
+  analysis the builtins' `InPlaceArg` already uses for top-level variables
+  (M30.29).
+  Inside a `try`, a spawn, or when `f` is reached through a func value, the
+  call copies as today.
+- **Lint L205** stops reporting a function whose every call is such a move,
+  at top level as in functions; its message says "function" (it says
+  "method" today, and Jennifer has none).
+- **Docs:** `docs/user-guide/performance.md` (the move rules gain the
+  top-level case), `docs/technical/cli_lint.md` (L205), CHANGELOG.
+- **Tests:** the append benchmark linear at top level; a callee that reads
+  the global gets a copy (its read sees the old value); `try`, spawn and
+  func-value calls still copy; L205 silent for the three Rosetta shapes and
+  still reporting a copying call.
+
+**Requires:** none.
+
+#### M32.39 - `maps.get`: a value or the caller's fallback
+
+**Done.** Reading a key that may be missing takes `if (not
+maps.has($m, $k)) { ... }` first: 411 such sites in the workspace, at least
+102 followed directly by a default assignment, mostly counters and sets
+(Rosetta's Topological sort writes it twice). Python's `d.get(k, d)`,
+Ruby's `fetch(k, d)` and Go's zero value make it one expression.
+
+- **`maps.get(m as map of K to V, key as K, fallback as V) as V`**: the
+  value under `key`, else `fallback`. The fallback is required and must be
+  a `V` (L110 checks it); `$m[$k]` on a missing key keeps throwing. Counting
+  reads `$c[$w] = maps.get($c, $w, 0) + 1;`.
+- **Both binaries.** libsig, `docs/libraries/maps.md`, `JENNIFER.md`,
+  CHANGELOG.
+- **Tests:** present and missing keys for each value type, including a
+  stored value equal to the fallback; a wrong-typed fallback refused by the
+  checker and at run time; the result is a copy for list and map values.
+
+**Requires:** none.
+
+Done in `internal/lib/maps`, an owned builtin: the result is a copy of the
+stored value or of the fallback. The fallback is checked against the map's
+recorded value type whether or not the key is present; a map with none (a
+literal not yet bound, a decoder result) takes any. libsig has no type
+variables, so the relation is spelled out in `internal/lint/mapsget.go`: L110
+checks the fallback against the map's `V` and the typer gives the call the
+type `V`, so L111 also sees `def s as string init maps.get($ints, k, 0)`.
+
+#### M32.40 - `lists.runs`: runs of equal neighbours
+
+**Done.** Run-length encoding and Look-and-say both hand-roll an index
+loop to group equal adjacent elements; Python has `itertools.groupby`, Ruby
+`chunk` and a back-reference regex (RE2 has none, by design).
+
+- **`lists.runs(xs as list of T) as list of list of T`**: the list cut into
+  maximal runs of equal adjacent elements (`==`, as `lists.unique`), in
+  order; `[]` gives `[]`. Run-length encoding reads `for (def r in
+  lists.runs(strings.chars($s))) { $out = $out + "{len($r)}" + $r[0]; }`.
+- **Both binaries.** libsig, `docs/libraries/lists.md`, `JENNIFER.md`,
+  CHANGELOG.
+- **Tests:** empty, one element, all equal, alternating, struct and string
+  elements; total length preserved; linear time on a million elements.
+
+Done in one pass with one `Equal` per neighbour pair, so `1` and `1.0` share a
+run and each NaN is a run of its own. The element copies share one backing
+slice, each run capped at its own length, so an append to one run reallocates
+instead of writing into the next. Registered owned; the runs are `list of T`
+and the result `list of list of T` (generic when the input is). A million
+elements take 0.06 s. `print` may call it.
+
+**Requires:** none.
+
+#### M32.41 - `math.powInt`: exact integer powers
+
+**Done.** `math.pow` works in floats, so `math.pow(3, 40)` is inexact
+past 2^53 and a program that wants an `int` power multiplies in a loop
+(Rosetta's Generator/Exponential and Arbitrary-precision integers).
+
+- **`math.powInt(base as int, exp as int) as int`**: exact, by squaring.
+  `exp < 0` throws `"value"`; a result past `int` throws `"runtime"`
+  (`integer overflow`), as `*` does. `powInt(0, 0)` is 1.
+  `decimal.pow` stays the way to big results.
+- **Both binaries.** libsig, `docs/libraries/math.md`, `JENNIFER.md`,
+  CHANGELOG.
+- **Tests:** small powers against repeated multiplication; `2^62` and the
+  first overflow; negative bases; `exp` 0 and 1; a negative `exp` refused.
+
+Done as square-and-multiply over int64, at most 63 rounds, each product
+checked as `*` checks it; a square that overflows with exponent bits left
+means the result does. `(-2)^63` is `math.MIN_INT`, exact; the overflow
+message is `integer overflow: math.powInt(2, 63)`. A float argument throws
+`"runtime"`, as the rest of `math`. Go tests in `internal/lib/math`, also
+under `GOARCH=386`.
+
+**Requires:** none.
 
 ---
 
@@ -2129,6 +2462,129 @@ cannot be reached at all. `@deckyard/docker` refuses `unix://` and
 
 **Requires:** M33.16 for the child's connection (the socket option needs
 nothing new).
+
+#### M33.18 - `crypto.keyWrap`: AES Key Wrap
+
+**Planned.** AES Key Wrap (RFC 3394) and its padded form (RFC 5649) wrap a
+content key under a symmetric key-encryption key: JWE's `A128KW`..`A256KW`
+and `ECDH-ES+A*KW`, COSE's `A*KW`, CMS, PKCS#11 exports and KMIP. Core has
+none, so `@deckyard/jose` builds RFC 3394 in `.j` over `"aes-ecb-nopad"`,
+block by block, with a constant-time check of the integrity value written by
+hand. `crypto.wrap` / `unwrap` take a public key, so the symmetric wrap gets
+its own pair.
+
+- **`crypto.keyWrap(algo, key as bytes, kek as bytes) as bytes`** and
+  **`crypto.keyUnwrap(algo, wrapped as bytes, kek as bytes) as bytes`**:
+  `"aes-kw"` (RFC 3394: `key` a multiple of 8 bytes, at least 16) and
+  `"aes-kwp"` (RFC 5649: any length from 1 byte). `kek` is 16, 24 or 32
+  bytes. Go's standard library has neither, so both are written over
+  `crypto/aes` with the RFC's default and alternative IVs.
+- **Errors:** a wrong `kek` length or a `key` the mode cannot take is
+  `"value"`; every unwrap failure (integrity value, length, padding) is the
+  same `"crypto"` error, `key unwrap failed`, as `unwrap`'s single
+  `decryption failed`.
+- **Both binaries**, as the other AES calls.
+- **Docs:** `docs/libraries/crypto.md` (a "Key wrap" section next to the
+  block modes), libsig, `JENNIFER.md`, CHANGELOG.
+- **Tests:** RFC 3394 section 4 (all six vectors) and RFC 5649 section 6,
+  both ways; every byte of a wrapped key flipped refused with the one
+  message; wrong lengths refused; `jennifer-tiny` giving the same bytes.
+
+**Requires:** none. `@deckyard/jose` and a future `cose` drop their `.j`
+copies once their floor reaches the release.
+
+#### M33.19 - `asn1`: an INTEGER from bytes, a BIT STRING builder
+
+**Planned.** `asn1.integer` takes an `int`, so an RSA modulus or an EC
+private key (hundreds of bits) cannot be built, and there is no builder for
+`BIT STRING`, which every SubjectPublicKeyInfo holds. `@deckyard/jose`
+builds PKCS#1 / PKCS#8 / SEC 1 keys from JWKs by building an octet string
+and `asn1.retag`ging it, with the two's-complement and unused-bits rules
+written by hand.
+
+- **`asn1.integerBytes(magnitude as bytes, negative? as bool)`**: an
+  `INTEGER` from an unsigned big-endian magnitude, written in DER's
+  minimal two's complement (a leading zero byte added when the top bit is
+  set, leading zeros dropped). An empty magnitude is 0; `negative` with 0 is
+  0. **`asn1.asIntegerBytes(v[, ptr])`** reads one back as its magnitude,
+  throwing `"asn1"` for a negative value; `asn1.asInt` keeps reading those
+  that fit an `int`.
+- **`asn1.bitString(data as bytes, unusedBits? as int)`**: `BIT STRING`
+  with 0 to 7 unused bits in the last byte, which must be zero (DER); a
+  non-zero unused bit, more than 7, or unused bits with empty data is
+  `"value"`. **`asn1.asBitString(v[, ptr]) as BitString`** reads one back
+  (`data`, `unusedBits`); today only `asBytes` reaches its content, the
+  unused-bits byte included.
+- **Both binaries.**
+- **Docs:** `docs/libraries/asn1.md` (the building table), libsig,
+  `JENNIFER.md`, CHANGELOG.
+- **Tests:** DER encodings of 0, 127, 128, 255, 256 and a 2048-bit modulus
+  compared with Go's `encoding/asn1`; the negative forms; a round trip
+  through `decode`; a SubjectPublicKeyInfo built from parts equal to
+  `crypto`'s PEM for the same key; each refusal.
+
+**Requires:** none.
+
+#### M33.20 - deck manifests: `platforms`
+
+**Planned.** A manifest says which interpreter builds can run a deck
+(`[engines]`, `capabilities`), not which operating systems it runs on. A
+pure-`.j` deck runs anywhere the interpreter does; a deck that drives a
+program often does not: `@deckyard/ssh` needs a POSIX `sh` and `tar` and
+kills process groups (`os.SpawnOptions.group` throws on Windows);
+`@skiffyard/slurm`, `tesseract` and `pdftools` likewise. Installed on
+another system, such a deck fails at its first call.
+
+- **`[engines] platforms = ["linux", "darwin"]`**: the systems the deck runs
+  on, by `os.PLATFORM`'s names (`linux`, `darwin`, `windows`, `freebsd`,
+  ...), so a program, jvc and CI compare the same strings. Absent means no
+  restriction (a deck with nothing platform-specific); an empty list, a
+  duplicate or an unknown name is refused. No negation.
+- **A reserved key.** Every other `[engines]` key is an engine with a version
+  range (deck-spec 5.1); `platforms` is reserved, never an engine name, and
+  its value is an array. A jvc before this change reads it as an engine and
+  refuses the manifest at parse, loudly; the registry refuses to publish a
+  manifest with it until the jvc that reads it is released, and the
+  deck-spec says which jvc version that is.
+- **jvc enforces it at install**: on a system not listed, `jvc install`
+  refuses the deck (resolution skips the version, as for `[engines]`; when
+  none fits, the error lists the versions and their platforms);
+  `--ignore-platform` installs anyway with a warning. **Dependencies narrow
+  it:** a deck's effective platforms are the intersection of its own and its
+  dependencies'; `jvc publish` refuses a manifest that claims a platform a
+  dependency does not allow, as `capabilities` must cover what the code
+  uses.
+- **A claim is checked, as `jennifer-tiny` is.** The shared CI layer
+  (deck-template `test.yml`) runs the suites on a runner per declared
+  platform (`ubuntu-latest`, `macos-latest`, `windows-latest`); a deck that
+  declares none runs on Linux only, as today. Until M35 makes macOS and
+  Windows supported, the deck-spec says a platform is only as supported as
+  the interpreter build on it.
+- **Required with `exec`.** `jvc publish` refuses a deck whose
+  `capabilities` include `exec` but which declares no `platforms`: running
+  a program is what ties a deck to a system. Existing `exec` decks add it at
+  their next release.
+- **Not in the manifest: the programs a deck runs.** Where a program lives
+  is the deck's concern (a path the caller gives, `PATH`, or the deck's own
+  search), so jvc could not check it reliably; a deck documents its programs
+  and reports a missing one as a typed error.
+- **Registry:** `platforms` stored per version, shown on the deck page and
+  in the API, and a platform filter in search.
+- **Docs:** `apps/jvc/docs/deck-spec.md` (5.1, the key, the reserved name,
+  the jvc version), `apps/jvc/docs/cli.md` (`install`, `--ignore-platform`,
+  `publish`), the registry's API docs, deck-template `README.md` and
+  `AGENTS.md`, `deckyard/profile` CONTRIBUTING (the `exec` rule).
+- **Tests:** jvc: parse and refusals (empty list, unknown name, duplicate,
+  an array under another key), install refused and `--ignore-platform`,
+  resolution skipping a version for its platform, the intersection through
+  a dependency and `publish` refusing a wider claim, `exec` without
+  `platforms` refused; registry: stored and filtered; the CI matrix built
+  from the manifest in deck-template's own CI.
+
+**Requires:** none in the interpreter (`os.PLATFORM` exists). Work lands in
+`apps/jvc`, `apps/registry` and `decks/deck-template` (then synced to every
+deck); the decks using `exec` (ssh, slurm, tesseract, pdftools, virtualbox,
+mikrotik, mactelnet, ...) declare it at their next release.
 
 ---
 
