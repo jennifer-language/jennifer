@@ -43,6 +43,7 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespacedOwned(LibraryName, "replicate", replicateFn)
 	in.RegisterNamespacedOwned(LibraryName, "shuffle", shuffleFn)
 	in.RegisterNamespacedOwned(LibraryName, "unique", uniqueFn)
+	in.RegisterNamespacedOwned(LibraryName, "runs", runsFn)
 	in.RegisterNamespacedOwned(LibraryName, "range", rangeFn)
 	// Higher-order functions - each takes a first-class `func` value and calls
 	// it back through ctx.Invoke.
@@ -796,4 +797,48 @@ func uniqueFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	out := args[0]
 	out.SetList(kept)
 	return out, nil
+}
+
+// runsFn: lists.runs(xs) -> the list cut into maximal runs of equal adjacent
+// elements, in order: a list of non-empty lists whose concatenation is xs.
+// Equality is `==`, as in unique (an int and an equal float join one run, a
+// NaN is a run of its own). One pass, one Equal per neighbour pair. The runs
+// share one backing slice of copied elements, each capped at its own length
+// (a full slice expression), so an append to one run reallocates instead of
+// writing into the next.
+func runsFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 1 {
+		return runtime.Null(), fmt.Errorf("lists.runs expects 1 argument, got %d", len(args))
+	}
+	if err := requireList("runs", args[0], "argument"); err != nil {
+		return runtime.Null(), err
+	}
+	src := args[0].List()
+	elemT := args[0].ElemTyp()
+	list := func(data []runtime.Value) runtime.Value {
+		if elemT == nil {
+			return runtime.GenericListVal(data)
+		}
+		return runtime.ListVal(*elemT, data)
+	}
+	data := make([]runtime.Value, len(src))
+	for i := range src {
+		data[i] = src[i].Copy()
+	}
+	var runs []runtime.Value
+	for i := 0; i < len(src); {
+		j := i + 1
+		for j < len(src) && src[j-1].Equal(src[j]) {
+			j++
+		}
+		runs = append(runs, list(data[i:j:j]))
+		i = j
+	}
+	if runs == nil {
+		runs = []runtime.Value{}
+	}
+	if elemT == nil {
+		return runtime.GenericListVal(runs), nil
+	}
+	return runtime.ListVal(types.ListType(*elemT), runs), nil
 }

@@ -17,6 +17,7 @@ owned concat(list of any, list of any) list of any -- Returns a new list of the 
 owned replicate(list of any, int) list of any -- Returns the list repeated a non-negative number of times, with deep-copied elements.
 owned shuffle(list of any) list of any -- Returns a new list with the elements in uniformly random order, using the random source of the math library.
 owned unique(list of any) list of any -- Returns a new list keeping the first occurrence of each value, in order, under == equality.
+owned runs(list of any) list of list of any -- Returns the list cut into maximal runs of equal adjacent elements under == equality, in order.
 owned range(int, int, int) list of int -- Returns the integers from the start, stepping by the non-zero step, while strictly before the exclusive end.
 owned map(list of any, func) list of any -- Returns a new list of the function applied to each element.
 owned filter(list of any, func) list of any -- Returns a new list of the elements for which the function returns true.

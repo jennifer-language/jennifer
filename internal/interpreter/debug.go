@@ -1144,9 +1144,9 @@ var pureBuiltins = func() map[string]map[string]bool {
 		"hash":     "compute hmac equal",
 		"json": "typeOf get has keys length asInt asFloat asString asBool asDecimal isNull list map " +
 			"set insert append remove move asFloats asInts asStrings encode encodePretty encodeWith mergePatch decode decodeWith",
-		"lists": "push first last reverse sort contains indexOf mismatch concat replicate range unique",
-		"maps":  "keys values has delete without merge intersect",
-		"math": "abs min max sqrt pow floor ceil round sin cos tan asin acos atan atan2 sinh cosh tanh " +
+		"lists": "push first last reverse sort contains indexOf mismatch concat replicate range unique runs",
+		"maps":  "keys values has get delete without merge intersect",
+		"math": "abs min max sqrt pow powInt floor ceil round sin cos tan asin acos atan atan2 sinh cosh tanh " +
 			"asinh acosh atanh exp expm1 ln log10 log2 log1p log cbrt hypot sign trunc factorial comb perm " +
 			"gcd lcm erf erfc gamma lgamma beta lbeta regGammaP regGammaQ regBetaI",
 		"path":  "base dir ext stem join clean isAbs split",

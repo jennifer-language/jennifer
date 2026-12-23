@@ -39,6 +39,7 @@ per call.
 | `lists.replicate(xs, n)`        | list         | `n` copies of `xs` concatenated, as `strings.replicate` does for strings: `lists.replicate([false], $n)` is a filled list, `lists.replicate([1, 0], 2)` is `[1, 0, 1, 0]`. Elements are deep copies (`lists.replicate([[0, 0]], 3)` is three independent rows). A negative `n` errors; a result over 16777216 elements (1048576 on `jennifer-tiny`) is an error of kind `"limit"`, raised before anything is built. |
 | `lists.shuffle(xs)`             | list         | New list, elements in uniformly random order. See "Shuffle" below. |
 | `lists.unique(xs)`              | list         | New list without repeats: the first occurrence of each value stays, in place. Equality is `==` (`1` and `1.0` are one value). O(n) for scalar elements. |
+| `lists.runs(xs)`                | list of lists | The maximal runs of equal adjacent elements, in order: `lists.runs([1, 1, 2, 1])` is `[[1, 1], [2], [1]]`, `[]` gives `[]`. Equality is `==`, as in `unique`; concatenating the runs gives `xs` back. O(n). |
 | `lists.range(start, end, step)` | list of int  | Walks by `step` while staying strictly before `end`. See "Range".  |
 | `lists.map(xs, fn)`             | list         | New list of `fn(x)` for each `x`. See "Higher-order functions".     |
 | `lists.filter(xs, fn)`          | list         | The elements where `fn(x)` returns `true`.                          |
