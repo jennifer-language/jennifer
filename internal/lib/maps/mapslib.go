@@ -29,6 +29,7 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespacedOwned(LibraryName, "keys", keysFn)
 	in.RegisterNamespacedOwned(LibraryName, "values", valuesFn)
 	in.RegisterNamespaced(LibraryName, "has", hasFn)
+	in.RegisterNamespacedOwned(LibraryName, "get", getFn)
 	in.RegisterNamespacedInPlace(LibraryName, "delete", 0, deleteFn)
 	in.RegisterNamespacedOwned(LibraryName, "without", withoutFn)
 	in.RegisterNamespacedOwned(LibraryName, "merge", mergeFn)
@@ -52,6 +53,28 @@ func hasFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	// Index-aware: O(1) when the map's hash index is usable, O(n) fallback
 	// otherwise (so a has() in a loop is O(n), not O(n^2)).
 	return runtime.BoolVal(args[0].LookupKey(args[1]) >= 0), nil
+}
+
+// getFn: maps.get(m, key, fallback) -> the value under key, else fallback.
+// The fallback is required and must fit the map's recorded value type (a
+// generic map records none, so takes any fallback); it is checked whether or
+// not the key is present. `$m[$k]` on a missing key still throws. The result
+// is a copy, so a list or map value can be changed without reaching the map
+// or the fallback argument.
+func getFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 3 {
+		return runtime.Null(), fmt.Errorf("maps.get expects 3 arguments (map, key, fallback), got %d", len(args))
+	}
+	if err := requireMap("get", args[0], "first argument"); err != nil {
+		return runtime.Null(), err
+	}
+	if vt := args[0].ValTyp(); vt != nil && !args[2].MatchesDeclared(*vt) {
+		return runtime.Null(), fmt.Errorf("maps.get: fallback must be %s, the map's value type, got %s", vt, runtime.ShallowType(args[2]))
+	}
+	if i := args[0].LookupKey(args[1]); i >= 0 {
+		return args[0].Map()[i].Value.Copy(), nil
+	}
+	return args[2].Copy(), nil
 }
 
 func requireMap(name string, v runtime.Value, argpos string) error {

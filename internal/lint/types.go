@@ -411,6 +411,9 @@ func (t *typer) typeOf(e parser.Expr, resolve func(string) *binding) (types.Type
 		if !ok {
 			return types.Type{}, false
 		}
+		if vt, ok := t.mapsGetValType(n, resolve); ok {
+			return vt, true
+		}
 		var ret *types.Type
 		for _, s := range matchingSigs(libsig.Lookup(lib, n.Callee), len(n.Args)) {
 			if len(s.Ret) != 1 || (ret != nil && !ret.Equal(s.Ret[0])) {

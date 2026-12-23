@@ -23,6 +23,7 @@ def withDave as map of string to int init maps.merge($scores, {"dave": 75});
 | `maps.keys(m)`          | `list of <key type>`   | The map's keys, in insertion order.                                         |
 | `maps.values(m)`        | `list of <value type>` | The map's values, in insertion order.                                       |
 | `maps.has(m, key)`      | bool                   | Key membership test. The non-erroring companion to `$m[key]`.               |
+| `maps.get(m, key, fallback)` | `<value type>`   | A copy of the value under `key`, else of `fallback`, which must be a `<value type>`. |
 | `maps.delete(m, key)`   | map                    | New map without `key`. A missing key is an error (see below).               |
 | `maps.without(m, keys)` | map                    | New map without every key in the list `keys`, one copy. Missing key errors. |
 | `maps.merge(a, b)`      | map                    | New map: `a`'s entries with `b`'s layered on top (`b` wins on collision).   |
@@ -42,6 +43,24 @@ if (maps.has($m, "a")) {
 The list counterpart is [`lists.contains`](lists.md), which checks
 values rather than keys; the different names keep that distinction
 visible at the call site.
+
+### `maps.get`
+
+The value under a key that may be missing, in one expression; `$m[key]` on
+a missing key still throws:
+
+```jennifer
+def counts as map of string to int init {};
+for (def w in ["a", "b", "a"]) {
+    $counts[$w] = maps.get($counts, $w, 0) + 1;   # {"a": 2, "b": 1}
+}
+```
+
+The fallback is required and must be of the map's value type, whether or
+not the key is present: `maps.get($counts, "a", "none")` is a runtime error
+and a lint warning (L110). A map with no recorded value type (a `json`
+decode result) takes any fallback. A list or map result is a copy, so
+changing it reaches neither the map nor the fallback's variable.
 
 ### `maps.delete` is strict
 
