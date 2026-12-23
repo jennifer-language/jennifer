@@ -293,6 +293,7 @@ for (def x in $xs) { ... }     # for-each over a list (elements)
 for (def k in $m) { ... }      # for-each over a map (keys, insertion order)
 for (def b in $data) { ... }   # for-each over bytes (ints 0..255)
 for (def i in 0..10) { ... }   # for-each over a half-open range (lazy)
+for (def v in $ch) { ... }     # receives from a channel until it is closed and drained
 
 repeat { ... } until ($done);  # post-test loop; body runs at least once
 
@@ -519,13 +520,13 @@ keeps the count; `math.MAX_INT` lifts it; 0 / negative throws;
 **Channels.** `channel of T` streams values between goroutines.
 `channel.make(capacity)` (0 = unbuffered), `send` (deep-copies the value in),
 `recv` (blocks; kind `"closed"` on a closed+drained channel, as `send` /
-`select` on a closed one - drain with `while ($open) { try {
-process(channel.recv($ch)); } catch (e) { if ($e.kind != "closed") { throw $e; }
-$open = false; } }`), `close`, `select([...])` (fan-in: next value from any open
+`select` on a closed one), `close`, `select([...])` (fan-in: next value from any open
 channel), `recvTimeout(ch, ms)` (kind `"timeout"`, nothing taken),
 `selectTimeout(chs, ms)`, `size` / `capacity`. A shared handle; the values
-through it are copied. `channel` is a contextual keyword (a type only in
-`channel of T`).
+through it are copied. Drain with `for (def v in $ch) { ... }`: one receive
+per pass (a cancellation point), ending only at close+drained; a `"closed"`
+from the body propagates, `break` leaves the channel open. `channel` is a
+contextual keyword (a type only in `channel of T`).
 
 ## Imports
 

@@ -130,9 +130,9 @@ func sendFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 
 // recvFn: channel.recv(ch) -> T. Blocks until a value is available and returns it.
 // On a channel that has been closed AND drained, it throws a catchable "receive on
-// a closed channel" error - the drain idiom is `try { while (true) {
-// process(channel.recv($ch)); } } catch (e) { }`. task.cancel of the spawn
-// blocked here raises "task cancelled".
+// a closed channel" error of kind "closed"; a consumer reading to the end uses
+// `for (def v in $ch)` instead (execForEach). task.cancel of the spawn blocked
+// here raises "task cancelled".
 func recvFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
 		return runtime.Null(), fmt.Errorf("channel.recv expects 1 argument (channel), got %d", len(args))

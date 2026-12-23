@@ -19,18 +19,10 @@ def producer as task of int init spawn {
     channel.close($ch);
     return 0;
 };
-# consumer: drain until the producer closes the channel
+# consumer: receive until the producer closes the channel
 def sum as int init 0;
-def open as bool init true;
-while ($open) {
-    try {
-        $sum = $sum + channel.recv($ch);
-    } catch (e) {
-        if ($e.kind != "closed") {
-            throw $e;
-        }
-        $open = false;
-    }
+for (def v in $ch) {
+    $sum = $sum + $v;
 }
 task.wait($producer);
 ```
@@ -88,24 +80,27 @@ unchecked (like a fresh generic list literal) until a typed binding stamps `T`.
 
 ## Closing and draining
 
-`channel.close` signals "no more values". A receiver draining with
-`channel.recv` sees a catchable `Error{kind: "closed"}` ("receive on a closed
-channel") once the buffer is empty, so the idiomatic consumer loop catches that
-kind and passes anything else on:
+`channel.close` signals "no more values". The consumer loop is a `for` over
+the channel: each pass receives one value (`v` is a `T`), and the loop ends
+when the channel is closed and drained, and only then:
 
 ```jennifer
-def open as bool init true;
-while ($open) {
-    try {
-        process(channel.recv($ch));
-    } catch (e) {
-        if ($e.kind != "closed") {
-            throw $e;    # a failure in process(), not the end of the stream
-        }
-        $open = false;   # channel drained and closed: done
-    }
+for (def v in $ch) {
+    process($v);
 }
 ```
+
+A `"closed"` thrown by the body (a socket it reads) propagates as any error
+does; it is not taken for the end of the stream. `break` leaves the loop with
+the channel still open, so a later receive gets the next value; `continue`
+receives the next value. The receive is a cancellation point, as
+`channel.recv` is: a cancelled task throws `"cancelled"` there. A nil or
+non-channel source is a runtime error.
+
+`channel.recv` on a closed and drained channel throws a catchable
+`Error{kind: "closed"}` ("receive on a closed channel"). For a single receive,
+or a wait with a timeout (`channel.recvTimeout` in a `while`), catch that kind
+and pass anything else on.
 
 Only the producer should close, and only once. After close, buffered values still
 receive until drained; further sends are catchable errors.

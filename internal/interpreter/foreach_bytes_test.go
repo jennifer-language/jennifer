@@ -114,7 +114,7 @@ func TestForEachStringStaysRefused(t *testing.T) {
 for (def c in "ab") {
 }
 `)
-	if err == nil || !strings.Contains(err.Error(), "for-each requires a list, map or bytes, got string") {
+	if err == nil || !strings.Contains(err.Error(), "for-each requires a list, map, bytes or channel, got string") {
 		t.Fatalf("err = %v", err)
 	}
 }

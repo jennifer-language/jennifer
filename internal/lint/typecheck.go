@@ -39,6 +39,10 @@ func typedWalk(c *checkCtx, onStmt func(*typer, parser.Stmt, func(string) *bindi
 				}
 			case types.TypeBytes:
 				return types.PrimitiveType(types.TypeInt)
+			case types.TypeChannel:
+				if ct.Element != nil {
+					return *ct.Element
+				}
 			}
 			return types.Type{}
 		},

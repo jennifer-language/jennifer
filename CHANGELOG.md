@@ -49,6 +49,11 @@ Milestone M32.
   `powInt(0, 0)` is 1, a negative `exp` throws `"value"`, a result past
   `int` throws `"runtime"` (`integer overflow`, as `*`), in both binaries
   (M32.41).
+- `for (def v in $ch)` over a `channel of T`: each pass receives one value,
+  and the loop ends when the channel is closed and drained, and only then.
+  A `"closed"` thrown by the body propagates; `break` leaves the channel
+  open; the receive is a cancellation point. Lint (L110 / L111) types `v`
+  as `T`. It replaces the `while` / `try` drain idiom (M32.37).
 - `args.Result.commands`: every subcommand word chosen, outermost first
   (`["user", "add"]`); `args.dispatch` takes a handler keyed by that path
   (`"user add"`) (M32.29).

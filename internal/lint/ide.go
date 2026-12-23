@@ -117,6 +117,10 @@ func BuildIndex(prog *parser.Program, cfg Config) *Index {
 				}
 			case types.TypeBytes:
 				return types.PrimitiveType(types.TypeInt)
+			case types.TypeChannel:
+				if ct.Element != nil {
+					return *ct.Element
+				}
 			}
 			return types.Type{}
 		},

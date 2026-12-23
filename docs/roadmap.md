@@ -1612,7 +1612,7 @@ results that differed between the servers or were silently wrong.
 
 #### M32.37 - `for` over a channel: receive until it is closed
 
-**Planned.** A consumer that reads a channel to its end writes a `while`
+**Done.** A consumer that reads a channel to its end writes a `while`
 loop around `channel.recv` in a `try` that catches `"closed"` and rethrows
 anything else (`docs/libraries/channel.md`, "Closing and draining"): 14 lines
 in Rosetta's Synchronous concurrency, and 10 of the 44 workspace programs
@@ -1624,7 +1624,9 @@ taken for the end of the stream.
   (`x` is a `T`); the loop ends when the channel is closed and drained, and
   only then. A `"closed"` thrown inside the body propagates as any error
   does. `break` leaves the loop with the channel still open; `continue`
-  receives the next value. A nil or non-channel value keeps today's error.
+  receives the next value. A nil or non-channel value keeps today's error,
+  which now names channel among the sources ("for-each requires a list,
+  map, bytes or channel, got null").
 - **Cancellation:** the receive is a cancellation point, as `channel.recv`
   is; a cancelled task throws `"cancelled"` there.
 - **Not added:** a `for` over several channels (use `channel.select`), or a

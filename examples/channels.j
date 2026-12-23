@@ -8,7 +8,8 @@ use channel;
 use task;
 
 # 1. Producer / consumer over an unbuffered channel. The producer sends five
-# values and closes; the consumer drains until the close raises, then stops.
+# values and closes; the consumer's `for` receives until the channel is closed
+# and drained.
 def ch as channel of int init channel.make(0);
 def producer as task of int init spawn {
     for (def i in 0..5) {
@@ -18,12 +19,8 @@ def producer as task of int init spawn {
     return 0;
 };
 def sum as int init 0;
-try {
-    while (true) { # lint-disable: L105
-        $sum = $sum + channel.recv($ch);
-    }
-} catch (e) { # lint-disable: L103
-    # channel closed and drained
+for (def v in $ch) {
+    $sum = $sum + $v;
 }
 task.wait($producer);
 io.printf("producer/consumer sum = %d\n", $sum);

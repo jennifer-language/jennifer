@@ -3418,9 +3418,15 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 		}
 	case runtime.KindBytes:
 		iterType = types.PrimitiveType(types.TypeInt)
+	case runtime.KindChannel:
+		if coll.Chan() != nil {
+			if et := coll.Chan().ElemTyp.Load(); et != nil {
+				iterType = *et
+			}
+		}
 	default:
 		file, line, col := posFor(st)
-		return blockResult{}, &runtime.RuntimeError{Msg: fmt.Sprintf("for-each requires a list, map or bytes, got %s", coll.Kind), File: file, Line: line, Col: col}
+		return blockResult{}, &runtime.RuntimeError{Msg: fmt.Sprintf("for-each requires a list, map, bytes or channel, got %s", coll.Kind), File: file, Line: line, Col: col}
 	}
 
 	emit := func(iter runtime.Value) (blockResult, error) {
@@ -3461,6 +3467,44 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 		}
 		releaseBlockEnv(iterEnv)
 		return res, err
+	}
+
+	// A channel is not a collection to snapshot: each pass receives one value,
+	// as channel.recv does (a cancellation point, the received value the
+	// loop's own), until the channel is closed and drained. Only the receive
+	// ends the loop: a "closed" the body throws propagates like any error.
+	if coll.Kind == runtime.KindChannel {
+		state := coll.Chan()
+		if state == nil {
+			file, line, col := posFor(st)
+			return blockResult{}, &runtime.RuntimeError{Msg: "for-each: channel has no state (uninitialized; use channel.make)", File: file, Line: line, Col: col}
+		}
+		cancel := env.rootCancel().CancelSignal()
+		for {
+			v, ok, err := state.Recv(cancel)
+			if err != nil {
+				file, line, col := posFor(st)
+				return blockResult{}, builtinError(err, file, line, col)
+			}
+			if !ok {
+				return blockResult{}, nil
+			}
+			if bud := env.allocBudget(); bud != nil {
+				if err := bud.ChargeAt(allocEstimate(v), st); err != nil {
+					return blockResult{}, err
+				}
+			}
+			res, err := emit(v)
+			if err != nil {
+				return blockResult{}, err
+			}
+			if res.hasReturn {
+				return res, nil
+			}
+			if res.hasBreak {
+				return blockResult{}, nil
+			}
+		}
 	}
 
 	// Iterate a deep copy of the collection so the loop is fully independent of

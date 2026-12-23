@@ -148,6 +148,12 @@ collection in the body do not change later iterations. A string is not a for-eac
 `strings.chars($s)` (code points) or `encoding.encode("utf-8", $s)`
 (bytes).
 
+A for-each over a `channel of T` receives instead of walking a copy: each pass
+takes the next value (`x` is a `T`), and the loop ends when the channel is
+closed and drained. A `"closed"` thrown by the body propagates; `break` leaves
+the channel open; the receive is a cancellation point
+([channel](../libraries/channel.md), "Closing and draining").
+
 **A condition short-circuits** (see `and` / `or` above), so a call on the right
 may never run:
 

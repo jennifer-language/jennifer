@@ -1317,6 +1317,18 @@ func f(h as func) {
 			t.Fatalf("L111 = %v, want one on line 4 (the string)", diags)
 		}
 	})
+	t.Run("a channel loop binds the element type", func(t *testing.T) {
+		src := `func f(c as channel of string) {
+    for (def x in $c) {
+        def s as string init $x;
+        def n as int init $x;
+    }
+}`
+		diags := lintSrc(t, src, only("L111"), cfg)
+		if len(diags) != 1 || diags[0].Line != 4 {
+			t.Fatalf("L111 = %v, want one on line 4 (the int)", diags)
+		}
+	})
 }
 
 // L114 flags a `ns.name` its namespace does not have: a library builtin missing
