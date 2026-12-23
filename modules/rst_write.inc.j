@@ -42,7 +42,8 @@ def const RW_BREAK as string init "";
 def struct RwLoss {
     kind as string,
     message as string,
-    at as string
+    at as string,
+    level as int
 };
 
 def const RW_LOSS as string init "rst-write-loss";
@@ -54,16 +55,137 @@ func rwLose(ctx as RwCtx, at as string, msg as string) {
     if ($ctx.refuse) {
         throw Error{kind: "doctree", message: $m + " (onLoss \"refuse\")"};
     }
-    throw RwLoss{kind: RW_LOSS, message: $m + " (onLoss \"drop\")", at: $at};
+    throw RwLoss{kind: RW_LOSS, message: $m + " (onLoss \"drop\")", at: $at, level: 0};
+}
+
+# rwLoseLevel refuses a heading's level (`at` ends in `/level`): under "drop"
+# the heading takes `level` instead, which rst can write.
+func rwLoseLevel(ctx as RwCtx, at as string, msg as string, level as int) {
+    def m as string init $ctx.where + ": " + $at + ": " + $msg;
+    if ($ctx.refuse) {
+        throw Error{kind: "doctree", message: $m + " (onLoss \"refuse\")"};
+    }
+    throw RwLoss{kind: RW_LOSS, message: $m + " (onLoss \"drop\")", at: $at, level: $level};
+}
+
+# rwHeadings checks the levels of the top-level headings: the reader numbers
+# them by the order their adornments appear, so the first is level 1 and each
+# at most one deeper than the one before; and a lone title followed by a lone
+# level-2 heading would be read as the title and subtitle.
+func rwHeadings(kids as list of doctree.Node, ctx as RwCtx) {
+    def prev as int init 0;
+    for (def k in 0..len($kids)) {
+        if ($kids[$k].kind != "heading") {
+            continue;
+        }
+        def lvl as int init $kids[$k].level;
+        if ($lvl > $prev + 1) {
+            def msg as string init
+                "rst reads a section title at most one level below the one before";
+            if ($prev == 0) {
+                $msg = "rst reads the first section title as level 1";
+            }
+            rwLoseLevel($ctx, "/root/children/{$k}/level", $msg, $prev + 1);
+        }
+        $prev = $lvl;
+    }
+    if (not $ctx.subtitle and len($kids) > 1 and $kids[0].kind == "heading" and
+        $kids[0].level == 1 and countDepth($kids, 1) == 1 and $kids[1].kind == "heading" and
+        $kids[1].level == 2 and countDepth($kids, 2) == 1) {
+        rwLoseLevel(
+            $ctx,
+            "/root/children/1/level",
+            "rst reads a lone level-2 title after a lone title as the subtitle",
+            1);
+    }
+}
+
+# rwMeta checks that the document's metadata is what the reader takes from
+# the tree written: the title from a lone level-1 title opening it, the
+# subtitle and the bibliographic fields from their blocks (docMeta).
+func rwMeta(t as doctree.Node, ctx as RwCtx) {
+    def kids as list of doctree.Node init $t.children;
+    def m as doctree.Meta init docMeta($t);
+    $m.title = "";
+    if (len($kids) > 0 and $kids[0].kind == "heading" and $kids[0].level == 1 and
+        countDepth($kids, 1) == 1) {
+        $m.title = doctree.text($kids[0]);
+    }
+    def why as string init "rst writes a document's title as its lone level-1 title, opening it";
+    if ($t.meta.title != "" and $t.meta.title != $m.title) {
+        rwLose($ctx, "/root/meta/title", $why);
+    }
+    $why = "rst writes a document's metadata as the subtitle and docinfo it reads it from";
+    if ($t.meta.subtitle != "" and $t.meta.subtitle != $m.subtitle) {
+        rwLose($ctx, "/root/meta/subtitle", $why);
+    }
+    if (len($t.meta.authors) > 0 and $t.meta.authors != $m.authors) {
+        rwLose($ctx, "/root/meta/authors", $why);
+    }
+    if ($t.meta.date != "" and $t.meta.date != $m.date) {
+        rwLose($ctx, "/root/meta/date", $why);
+    }
+    if (len($t.meta.keywords) > 0 and $t.meta.keywords != $m.keywords) {
+        rwLose($ctx, "/root/meta/keywords", $why);
+    }
+    for (def k in lists.sort(maps.keys($t.meta.extra))) {
+        if (not maps.has($m.extra, $k) or $m.extra[$k] != $t.meta.extra[$k]) {
+            def tok as string init strings.replace(strings.replace($k, "~", "~0"), "/", "~1");
+            rwLose($ctx, "/root/meta/extra/" + $tok, $why);
+        }
+    }
 }
 
 # rwDropAt is the tree without the member a loss names (doctree.dropAt).
+# What the reader derives from the part dropped follows it: a classifier left
+# empty goes with its delimiter, and a document's metadata read from its title
+# and docinfo is read again.
 func rwDropAt(t as doctree.Node, l as RwLoss) as doctree.Node {
     def out as doctree.Node init doctree.dropAt($t, $l.at);
     if ($out == $t) {
-        rstWriteFail($l.message + ": nothing to leave out");
+        # A field already at its zero that still cannot be written: its node
+        # goes.
+        $out = doctree.dropAt($t, rwHolder($l.at));
     }
-    return doctree.normalize($out);
+    if ($out == $t) {
+        throw Error{kind: "doctree", message: $l.message + ": nothing to leave out"};
+    }
+    $out = rwPruneClassifiers(doctree.normalize($out));
+    if ($t.kind == "document" and $t.meta == docMeta($t)) {
+        $out.meta = docMeta($out);
+    }
+    return $out;
+}
+
+# rwHolder is the pointer of the node holding the member `at` names: `at` up
+# to its last child step ("/root" when there is none).
+func rwHolder(at as string) as string {
+    def m as list of regex.Match init regex.findAll('/children/[0-9]+', $at);
+    if (len($m) == 0) {
+        return "/root";
+    }
+    return $at[..$m[len($m) - 1].end];
+}
+
+# rwPruneClassifiers takes out every empty classifier with its delimiter and
+# the space between them.
+func rwPruneClassifiers(n as doctree.Node) as doctree.Node {
+    def kids as list of doctree.Node init [];
+    def k as int init 0;
+    while ($k < len($n.children)) {
+        def c as doctree.Node init $n.children[$k];
+        if ($n.kind == "def_term" and $k + 2 < len($n.children) and
+            attrOf($c, "class") == "classifier-delimiter" and
+            attrOf($n.children[$k + 2], "class") == "classifier" and
+            len($n.children[$k + 2].children) == 0) {
+            $k = $k + 3;
+            continue;
+        }
+        $kids[] = rwPruneClassifiers($c);
+        $k = $k + 1;
+    }
+    $n.children = $kids;
+    return $n;
 }
 
 # rwArticle is a kind with its article: "an emphasis", "a strong".
@@ -92,9 +214,8 @@ func rwIsSpace(c as string) as bool {
     return regex.matches('^[\t\n\x0b\f\r\x{85}\pZ]$', $c);
 }
 
-# rwTextOk is "" when text can be written in reST, else why not: line ends,
-# tabs and form feeds are rewritten by the reader, and a URL or an email
-# address in text becomes a link.
+# rwTextProblem is "" when text can be written in reST, else why not: line
+# ends, tabs and form feeds are rewritten by the reader.
 func rwTextProblem(s as string) as string {
     if (regex.matches('[\t\n\x0b\f\r]', $s)) {
         return "reST text cannot hold a line end, tab or form feed";
@@ -102,13 +223,17 @@ func rwTextProblem(s as string) as string {
     if (strings.contains($s, RW_BREAK)) {
         return "reST text cannot hold U+E000";
     }
-    if ((strings.contains($s, ":") or strings.contains($s, "@")) and regex.matches(LINK_RE, $s)) {
-        return "rst reads a URL or email address in text as a link";
-    }
     return "";
 }
 
-# rwText writes text: backslash, `*`, backtick, `_` and `|` are escaped, a
+# rwLinkLike reports whether text holds what rst would read as a standalone
+# link, which rwText escapes.
+func rwLinkLike(s as string) as bool {
+    return (strings.contains($s, ":") or strings.contains($s, "@")) and regex.matches(LINK_RE, $s);
+}
+
+# rwText writes text: backslash, `*`, backtick, `_` and `|` are escaped (and
+# `:` and `@` in a term or in text rst would read a link in), a
 # single space between two words is a wrap marker. A space marks a break
 # after a non-space and before a letter or digit; two passes, as a match
 # consumes the word on its right. Escaping after that changes no space's
@@ -122,8 +247,10 @@ func rwText(s as string, term as bool) as string {
         RW_BREAK_AT,
         regex.replace(RW_BREAK_AT, $s, RW_BREAK_TO),
         RW_BREAK_TO);
-    if ($term) {
-        return regex.replace('[\\*`_|:]', $t, '\${0}');
+    if ($term or rwLinkLike($s)) {
+        # An escaped `:` or `@` ends any scheme and address: no standalone
+        # link is read.
+        return regex.replace('[\\*`_|:@]', $t, '\${0}');
     }
     return regex.replace('[\\*`_|]', $t, '\${0}');
 }
@@ -203,6 +330,20 @@ func rwEdgeOf(n as doctree.Node) as string {
 }
 
 func rwInlines(ns as list of doctree.Node, ctx as RwCtx, at as string, term as bool) as string {
+    def ats as list of string init [];
+    for (def k in 0..len($ns)) {
+        $ats[] = $at + "/children/{$k}";
+    }
+    return rwInlinesAt($ns, $ctx, $ats, $term);
+}
+
+# rwInlinesAt is rwInlines with each node's own pointer in `ats` (a run that
+# starts inside its container, or a classifier's text).
+func rwInlinesAt(
+    ns as list of doctree.Node,
+    ctx as RwCtx,
+    ats as list of string,
+    term as bool) as string {
     def out as list of string init [];
     def last as string init "";
     def n as int init len($ns);
@@ -211,19 +352,26 @@ func rwInlines(ns as list of doctree.Node, ctx as RwCtx, at as string, term as b
         if ($k + 1 < $n) {
             $next = rwEdgeOf($ns[$k + 1]);
         }
-        def piece as string init rwInline(
-            $ns[$k],
-            $ctx,
-            $last,
-            $next,
-            $at + "/children/{$k}",
-            $term);
+        def piece as string init rwInline($ns[$k], $ctx, $last, $next, $ats[$k], $term);
         if ($piece != "") {
             $out[] = $piece;
             $last = rwLast($piece);
         }
     }
     return strings.join($out, "");
+}
+
+# rwMathRoleOk reports whether the math role reads `tex` back: its text is
+# kept as written, so no backtick in it may end the role (one followed by
+# white space, the end or an END_FOLLOWERS character) and it cannot end in an
+# escape. The context after the role does not matter: rwWrapped puts an
+# escaped space there when it would.
+func rwMathRoleOk(tex as string) as bool {
+    if (not strings.contains($tex, "`") and not strings.endsWith($tex, "\\")) {
+        return true;
+    }
+    def ns as list of doctree.Node init inlineNodes(":math:`" + $tex + "`", 0);
+    return len($ns) == 1 and $ns[0].kind == "math_inline" and $ns[0].text == $tex;
 }
 
 # rwRole writes interpreted text with a role (`:name:` and backticks).
@@ -253,7 +401,7 @@ func rwInline(
     def pt as RwPlain init rwPlain($n);
     match ($n.kind) {
         when "emphasis", "strong" {
-            if (not $pt.ok or not rwContentOk($pt.text) or rwTextProblem($pt.text) != "") {
+            if (not $pt.ok or not rwContentOk($pt.text) or strings.contains($pt.text, RW_BREAK)) {
                 rwLose(
                     $ctx,
                     $at,
@@ -314,8 +462,7 @@ func rwInline(
             return rwWrapped("``" + $n.text + "``", rwFirst($n.text), $prev, $next);
         }
         when "math_inline" {
-            if (not rwContentOk($n.text) or regex.matches('(^|[^\\])`', $n.text) or
-                strings.endsWith($n.text, "\\")) {
+            if (not rwContentOk($n.text) or not rwMathRoleOk($n.text)) {
                 rwLose($ctx, $at, "rst's math role cannot hold this TeX");
                 return "";
             }
@@ -388,7 +535,22 @@ func rwLineStart(s as string) as string {
 
 # rwRun writes a run of inline content as a paragraph's lines.
 func rwRun(ns as list of doctree.Node, ctx as RwCtx, at as string, width as int) as string {
-    def raw as string init rwInlines($ns, $ctx, $at, false);
+    def ats as list of string init [];
+    for (def k in 0..len($ns)) {
+        $ats[] = $at + "/children/{$k}";
+    }
+    return rwRunAt($ns, $ctx, $at, $ats, $width);
+}
+
+# rwRunAt is rwRun with each node's own pointer in `ats`; `at` names the run
+# as a whole (a tight body's run: its first node).
+func rwRunAt(
+    ns as list of doctree.Node,
+    ctx as RwCtx,
+    at as string,
+    ats as list of string,
+    width as int) as string {
+    def raw as string init rwInlinesAt($ns, $ctx, $ats, false);
     if ($raw == "") {
         return "";
     }
@@ -519,7 +681,7 @@ func rwBlocks(
     def parts as list of string init [];
     def prev as string init "";
     def run as list of doctree.Node init [];
-    def runAt as string init "";
+    def runAts as list of string init [];
     def k as int init 0;
     while ($k < len($ns)) {
         def b as doctree.Node init $ns[$k];
@@ -528,16 +690,15 @@ func rwBlocks(
             $here = "/root";
         }
         if (rwIsInline($b)) {
-            if (len($run) == 0) {
-                $runAt = $here;
-            }
             $run[] = $b;
+            $runAts[] = $here;
             $k = $k + 1;
             continue;
         }
         if (len($run) > 0) {
-            $parts[] = rwRun($run, $ctx, $runAt, $width);
+            $parts[] = rwRunAt($run, $ctx, $runAts[0], $runAts, $width);
             $run = [];
+            $runAts = [];
             $prev = "paragraph";
         }
         def pre as RwPrefix init rwPrefix($b, $ctx, $here, $top);
@@ -585,7 +746,7 @@ func rwBlocks(
         $prev = $b.kind;
     }
     if (len($run) > 0) {
-        $parts[] = rwRun($run, $ctx, $runAt, $width);
+        $parts[] = rwRunAt($run, $ctx, $runAts[0], $runAts, $width);
     }
     return strings.join($parts, "\n\n");
 }
@@ -1103,6 +1264,7 @@ func rwOptionGroup(t as doctree.Node, ctx as RwCtx, at as string) as string {
 func rwTerm(t as doctree.Node, ctx as RwCtx, at as string, field as bool) as string {
     def parts as list of string init [];
     def plain as list of doctree.Node init [];
+    def plainAts as list of string init [];
     def k as int init 0;
     while ($k < len($t.children)) {
         def c as doctree.Node init $t.children[$k];
@@ -1111,15 +1273,20 @@ func rwTerm(t as doctree.Node, ctx as RwCtx, at as string, field as bool) as str
             $k + 2 < len($t.children) and $t.children[$k + 1].kind == "text" and
             $t.children[$k + 1].text == " " and doctree.attr($t.children[$k + 2], "class") ==
             "classifier") {
-            $parts[] = rwInlines($plain, $ctx, $at, true);
+            $parts[] = rwInlinesAt($plain, $ctx, $plainAts, true);
             $plain = $t.children[$k + 2].children;
+            $plainAts = [];
+            for (def j in 0..len($plain)) {
+                $plainAts[] = $at + "/children/{$k + 2}/children/{$j}";
+            }
             $k = $k + 3;
             continue;
         }
         $plain[] = $c;
+        $plainAts[] = $at + "/children/{$k}";
         $k = $k + 1;
     }
-    $parts[] = rwInlines($plain, $ctx, $at, true);
+    $parts[] = rwInlinesAt($plain, $ctx, $plainAts, true);
     def line as string init strings.replace(strings.join($parts, " : "), RW_BREAK, " ");
     if ($line == "" or rwIsSpace(rwFirst($line)) or rwIsSpace(rwLast($line))) {
         rwLose($ctx, $at, "a term is one line of text");
@@ -1182,9 +1349,22 @@ func rwLineBlock(n as doctree.Node, ctx as RwCtx, at as string) as string {
             rwInlines($c.children, $ctx, $here, false),
             RW_BREAK,
             " ");
-        if (rwIsSpace(rwFirst($text)) or rwIsSpace(rwLast($text))) {
-            rwLose($ctx, $here, "a line of a line block cannot start or end with a space");
+        # A space at either end is kept as in a paragraph (rwRun).
+        def lead as bool init rwFirst($text) == " ";
+        def trail as bool init rwLast($text) == " ";
+        if ((rwIsSpace(rwFirst($text)) and not $lead) or
+            (rwIsSpace(rwLast($text)) and not $trail)) {
+            rwLose(
+                $ctx,
+                $here,
+                "a line of a line block cannot start or end with white space but a space");
             return "";
+        }
+        if ($lead) {
+            $text = "\\ " + $text;
+        }
+        if ($trail) {
+            $text = $text + "\\";
         }
         if ($text == "") {
             $lines[] = "|";
@@ -1329,14 +1509,15 @@ func rwDirectiveNode(n as doctree.Node, ctx as RwCtx, at as string, width as int
     }
     match ($n.kind) {
         when "admonition" {
-            if (len($attrs) > 0 or len($n.children) == 0) {
-                rwLose(
-                    $ctx,
-                    $at,
-                    "rst writes an admonition with content and no attribute but its class");
+            if (len($attrs) > 0) {
+                rwLose($ctx, $at, "rst writes an admonition with no attribute but its class");
                 return "";
             }
             def body as string init rwBlocks($n.children, $ctx, $at, $width, false);
+            if (len($n.children) == 0) {
+                # A lone escape is content that reads as nothing.
+                $body = "\\";
+            }
             if ($n.title == "" and lists.contains(ADMONITIONS, $n.lang)) {
                 return rwDirective($n.lang, "", $options, $body);
             }

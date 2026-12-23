@@ -3681,3 +3681,53 @@ func testWriteLongParagraphLinearTime() {
     }
     testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
 }
+
+# --- validation fixes (M32.11 follow-up) ---
+
+# Item shapes the reader builds write back as themselves: two lists in one
+# item (the second takes the other marker), empty items nested on one line
+# (never `- - -`, a thematic break), inline text after a sublist ending in an
+# empty item.
+func testWriteItemShapes() {
+    def cases as map of string to string init {
+        "- + a\n  - b\n": "- - a\n  * b\n",
+        "- + \n  - b\n": "- -\n  * b\n",
+        "- + -\n": "- * -\n",
+        "- + -\n  - a\n": "- * -\n  - a\n",
+        "- + - +\n": "- - * -\n",
+        "- +\n  x\n": "- -\n  x\n",
+        "- # h\n  x\n": "- # h\n  x\n"
+    };
+    for (def src in $cases) {
+        def t as doctree.Node init twTree($src, false, false);
+        def out as string init write($t, twDefault());
+        testing.assertEqual("{$src} -> {$out}", "{$src} -> " + $cases[$src]);
+        testing.assertEqual(twTree($out, false, false), $t);
+    }
+    # Text after a sublist that would take it in lazily stays a named refusal.
+    def t as doctree.Node init twTree("- a\n", false, false);
+    $t.children[0].children[0].children = [
+        twKind("list", [twKind("item", [twText("b")])]),
+        twText("x")
+    ];
+    testing.assertEqual(
+        twRefusal($t),
+        "markdown.write: /root/children/0/children/0/children/1: this item's inline content " +
+            "cannot be written (onLoss \"refuse\")");
+}
+
+# A loss in a tight item's inline content names that content, so "drop"
+# leaves it out.
+func testWriteDropInTightItem() {
+    def t as doctree.Node init twTree("- a\n", false, false);
+    $t.children[0].children[0].children = [twText("a "), twLink("u", [twLink("v", [twText("x")])])];
+    def drop as WriteOptions init twDefault();
+    $drop.onLoss = "drop";
+    testing.assertEqual(write($t, $drop), "- a&#32;\n");
+}
+
+func twLink(url as string, kids as list of doctree.Node) as doctree.Node {
+    def n as doctree.Node init twKind("link", $kids);
+    $n.url = $url;
+    return $n;
+}

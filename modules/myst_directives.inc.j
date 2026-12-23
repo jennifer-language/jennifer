@@ -758,6 +758,7 @@ func hasContents(doc as doctree.Node) {
 func contentsPass(doc as doctree.Node) {
     def kids as list of doctree.Node init $doc.children;
     def ids as map of string to bool init {};
+    def nextSuffix as map of string to int init {};
     for (def k in 0..len($kids)) {
         if ($kids[$k].kind != "heading") {
             continue;
@@ -768,10 +769,17 @@ func contentsPass(doc as doctree.Node) {
         }
         def base as string init slugOf(doctree.text($kids[$k]));
         def id as string init $base;
-        def n as int init 2;
-        while (maps.has($ids, $id)) {
+        if (maps.has($ids, $base)) {
+            # The next suffix to try per slug keeps repeated titles linear.
+            def n as int init 2;
+            if (maps.has($nextSuffix, $base)) {
+                $n = $nextSuffix[$base];
+            }
+            while (maps.has($ids, "{$base}-{$n}")) {
+                $n = $n + 1;
+            }
             $id = "{$base}-{$n}";
-            $n = $n + 1;
+            $nextSuffix[$base] = $n + 1;
         }
         $ids[$id] = true;
         $kids[$k].attrs["id"] = $id;

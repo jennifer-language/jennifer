@@ -544,13 +544,25 @@ func mwInlines(
     prev as string,
     next as string,
     at as string) as string {
+    return mwInlinesFrom($ns, $ctx, $prev, $next, $at, 0);
+}
+
+# mwInlinesFrom is mwInlines of nodes that are the children of `at` from
+# index `from` on (a run inside a body).
+func mwInlinesFrom(
+    ns as list of doctree.Node,
+    ctx as MwCtx,
+    prev as string,
+    next as string,
+    at as string,
+    from as int) as string {
     def n as int init len($ns);
     def pieces as list of string init [];
     def inners as list of map of string to string init [];
     def ways as list of list of MwWay init [];
     def cur as list of MwWay init [MwWay{last: $prev, from: -1, delim: ""}];
     for (def k in 0..$n) {
-        def here as string init $at + "/children/{$k}";
+        def here as string init $at + "/children/{$k + $from}";
         def after as string init $next;
         if ($k + 1 < $n) {
             $after = mwEdgeOf($ns[$k + 1], $ctx);
@@ -996,7 +1008,17 @@ func mwHook(n as doctree.Node, ctx as MwCtx) as string {
 # mwRun writes the inline content of a paragraph-like block: wrapped lines
 # whose starts and ends read as text.
 func mwRun(ns as list of doctree.Node, ctx as MwCtx, at as string, width as int) as string {
-    def raw as string init mwInlines($ns, $ctx, " ", " ", $at);
+    return mwRunFrom($ns, $ctx, $at, 0, $width);
+}
+
+# mwRunFrom is mwRun of the children of `at` from index `from` on.
+func mwRunFrom(
+    ns as list of doctree.Node,
+    ctx as MwCtx,
+    at as string,
+    from as int,
+    width as int) as string {
+    def raw as string init mwInlinesFrom($ns, $ctx, " ", " ", $at, $from);
     return mwFixLines(mwWrap($raw, $width), $ctx.myst);
 }
 
@@ -1047,20 +1069,20 @@ func mwBlocks(ns as list of doctree.Node, ctx as MwCtx, at as string, width as i
     def prevList as string init "";
     def alt as bool init false;
     def run as list of doctree.Node init [];
-    def runAt as string init "";
+    def runFrom as int init 0;
     def k as int init 0;
     for (def b in $ns) {
         def here as string init $at + "/children/{$k}";
         $k = $k + 1;
         if (mwIsInline($b)) {
             if (len($run) == 0) {
-                $runAt = $here;
+                $runFrom = $k - 1;
             }
             $run[] = $b;
             continue;
         }
         if (len($run) > 0) {
-            $parts[] = mwRun($run, $ctx, $runAt, $width);
+            $parts[] = mwRunFrom($run, $ctx, $at, $runFrom, $width);
             $run = [];
             $prevList = "";
         }
@@ -1084,7 +1106,7 @@ func mwBlocks(ns as list of doctree.Node, ctx as MwCtx, at as string, width as i
         }
     }
     if (len($run) > 0) {
-        $parts[] = mwRun($run, $ctx, $runAt, $width);
+        $parts[] = mwRunFrom($run, $ctx, $at, $runFrom, $width);
     }
     return strings.join($parts, "\n\n");
 }
@@ -1307,13 +1329,15 @@ func mwMarker(n as doctree.Node, ctx as MwCtx, k as int, alt as bool) as string 
     return $b;
 }
 
-# mwItem writes a list item's content under its marker.
+# mwItem writes a list item's content under its marker. `firstAlt` is the
+# marker choice of a list that opens the item (on the marker's line).
 func mwItem(
     item as doctree.Node,
     ctx as MwCtx,
     at as string,
     width as int,
-    loose as bool) as string {
+    loose as bool,
+    firstAlt as bool) as string {
     def taskMark as string init "";
     if (doctree.attr($item, "task") == "true") {
         $taskMark = "[ ]";
@@ -1325,33 +1349,54 @@ func mwItem(
     def k as int init 0;
     def seenBlock as bool init false;
     def run as list of doctree.Node init [];
-    def runAt as string init "";
+    def runFrom as int init 0;
+    def prevList as string init "";
+    def alt as bool init false;
+    def lastBlock as doctree.Node;
     for (def c in $item.children) {
         def here as string init $at + "/children/{$k}";
         $k = $k + 1;
         if (mwIsInline($c)) {
-            if ($loose or $seenBlock) {
+            if ($loose or ($seenBlock and (len($run) == 0 and not mwEndsShut($lastBlock)))) {
                 mwLose($ctx, $here, "this item's inline content cannot be written");
                 return "";
             }
+            $prevList = "";
             if (len($run) == 0) {
-                $runAt = $here;
+                $runFrom = $k - 1;
             }
             $run[] = $c;
             continue;
         }
         if (len($run) > 0) {
-            $parts[] = mwRun($run, $ctx, $runAt, $width);
+            $parts[] = mwRunFrom($run, $ctx, $at, $runFrom, $width);
             $run = [];
         }
         $seenBlock = true;
-        def s as string init mwBlock($c, $ctx, $here, $width, false);
+        $lastBlock = $c;
+        # Two lists of a kind in a row are told apart by their markers.
+        def kindNow as string init "";
+        if ($c.kind == "list") {
+            $kindNow = "u";
+            if ($c.ordered) {
+                $kindNow = "o";
+            }
+            if ($k == 1) {
+                $alt = $firstAlt;
+            } elseif ($kindNow == $prevList) {
+                $alt = not $alt;
+            } else {
+                $alt = false;
+            }
+        }
+        $prevList = $kindNow;
+        def s as string init mwBlock($c, $ctx, $here, $width, $alt);
         if ($s != "") {
             $parts[] = $s;
         }
     }
     if (len($run) > 0) {
-        $parts[] = mwRun($run, $ctx, $runAt, $width);
+        $parts[] = mwRunFrom($run, $ctx, $at, $runFrom, $width);
     }
     def sep as string init "\n";
     if ($loose) {
@@ -1368,6 +1413,30 @@ func mwItem(
     }
     return strings.join($parts, $sep);
 }
+
+# mwEndsShut reports whether a block in a tight item takes no lazy line after
+# it, so that inline content can follow it on the next line: a heading, a
+# break, a code block, or a list whose last item is empty or ends so.
+func mwEndsShut(b as doctree.Node) as bool {
+    match ($b.kind) {
+        when "heading", "thematic_break", "code" { return true; }
+        when "list" {
+            if (len($b.children) == 0) {
+                return false;
+            }
+            def last as doctree.Node init $b.children[len($b.children) - 1];
+            def n as int init len($last.children);
+            return $n == 0 or
+                (not mwIsInline($last.children[$n - 1]) and
+                mwEndsShut($last.children[$n - 1]));
+        }
+    }
+    return false;
+}
+
+# MW_BREAK_LINE_RE matches a thematic break: a line markers stacked on one
+# line (`- - -`) must not form.
+def const MW_BREAK_LINE_RE as string init '^ {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})$';
 
 func mwList(n as doctree.Node, ctx as MwCtx, at as string, width as int, alt as bool) as string {
     def loose as bool init false;
@@ -1386,8 +1455,22 @@ func mwList(n as doctree.Node, ctx as MwCtx, at as string, width as int, alt as 
             $ctx,
             $at + "/children/{$k}",
             mwInnerWidth($width, len($pad)),
-            $loose);
-        $items[] = mwIndent($body, $marker + " ", $pad);
+            $loose,
+            false);
+        def written as string init mwIndent($body, $marker + " ", $pad);
+        if (regex.matches(MW_BREAK_LINE_RE, strings.split($written, "\n")[0])) {
+            # Empty items nested on one line: the inner list takes the other
+            # marker.
+            $body = mwItem(
+                $item,
+                $ctx,
+                $at + "/children/{$k}",
+                mwInnerWidth($width, len($pad)),
+                $loose,
+                true);
+            $written = mwIndent($body, $marker + " ", $pad);
+        }
+        $items[] = $written;
         $k = $k + 1;
     }
     if ($loose) {
@@ -1923,6 +2006,14 @@ func mwWrite(
 # mwDropAt is the tree without the member a loss names (doctree.dropAt).
 func mwDropAt(t as doctree.Node, l as MwLoss) as doctree.Node {
     def out as doctree.Node init doctree.dropAt($t, $l.at);
+    if ($out == $t) {
+        # A field already at its zero that still cannot be written: its node
+        # goes.
+        def m as list of regex.Match init regex.findAll('/children/[0-9]+', $l.at);
+        if (len($m) > 0) {
+            $out = doctree.dropAt($t, $l.at[..$m[len($m) - 1].end]);
+        }
+    }
     if ($out == $t) {
         mwFail($l.message, "nothing to leave out");
     }

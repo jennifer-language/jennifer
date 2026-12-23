@@ -3806,13 +3806,57 @@ func testDropAt() {
     testing.assertEqual(
         dropAt($a, "/root/children/0/level"),
         tDoc([$flat, tPara("x"), tPara("y")]));
-    # A member already absent: the node holding it goes.
-    testing.assertEqual(dropAt($a, "/root/children/2/attrs/id"), tDoc([$h, tPara("x")]));
-    # Nothing to drop: the tree itself.
+    # Nothing to drop: the tree itself (an absent child or attribute, a field
+    # already at its zero, an index with a leading zero).
     testing.assertEqual(dropAt($a, "/root"), $a);
     testing.assertEqual(dropAt($a, "/root/children/9"), $a);
+    testing.assertEqual(dropAt($a, "/root/children/2/attrs/id"), $a);
+    testing.assertEqual(dropAt($a, "/root/children/1/level"), $a);
+    testing.assertEqual(dropAt($a, "/root/children/00"), $a);
+    testing.assertEqual(dropAt($a, "/root/children/01/attrs/id"), $a);
     testing.assertEqual(dropAt($a, "/root/meta/title"), $a);
+    testing.assertEqual(dropAt($a, "/root/meta/extra/x"), $a);
+    # All attributes go; a kind cannot, so its node goes.
+    def bare as Node init $h;
+    $bare.attrs = {};
+    testing.assertEqual(
+        dropAt($a, "/root/children/0/attrs"),
+        tDoc([$bare, tPara("x"), tPara("y")]));
+    testing.assertEqual(dropAt($a, "/root/children/1/kind"), tDoc([$h, tPara("y")]));
     testing.assertThrows("dropAtOutsideRoot", "value");
+}
+
+# Each metadata field difference reports can go, and an extra key's pointer
+# token is unescaped (~1 is /, ~0 is ~), as for an attribute.
+func testDropAtMeta() {
+    def a as Node init tDoc([tPara("x")]);
+    $a.meta.title = "T";
+    $a.meta.subtitle = "S";
+    $a.meta.authors = ["A"];
+    $a.meta.date = "D";
+    $a.meta.lang = "en";
+    $a.meta.keywords = ["k"];
+    $a.meta.extra = {"a/b": "1", "c~d": "2", "e": "3"};
+    def none as Node init $a;
+    $none.meta.title = "";
+    testing.assertEqual(dropAt($a, "/root/meta/title"), $none);
+    for (def f in ["title", "subtitle", "authors", "date", "lang", "keywords"]) {
+        def got as Node init dropAt($a, "/root/meta/" + $f);
+        testing.assertNotEqual($got, $a);
+        testing.assertEqual(difference($a, $got), "/root/meta/" + $f);
+    }
+    testing.assertEqual(maps.keys(dropAt($a, "/root/meta/extra/a~1b").meta.extra), ["c~d", "e"]);
+    testing.assertEqual(maps.keys(dropAt($a, "/root/meta/extra/c~0d").meta.extra), ["a/b", "e"]);
+    testing.assertEqual(len(dropAt($a, "/root/meta/extra").meta.extra), 0);
+    # A pointer difference reports drops what it names.
+    def b as Node init $a;
+    $b.meta.extra = {};
+    testing.assertEqual(maps.has(dropAt($a, difference($a, $b)).meta.extra, "a/b"), false);
+    def p as Node init dropAt($a, "/root/attrs/x");
+    testing.assertEqual($p, $a);
+    def k as Node init $a;
+    $k.attrs = {"x/y": "1"};
+    testing.assertEqual(len(dropAt($k, "/root/attrs/x~1y").attrs), 0);
 }
 
 func dropAtOutsideRoot() {

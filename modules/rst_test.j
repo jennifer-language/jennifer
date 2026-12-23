@@ -1970,7 +1970,6 @@ func testWriteRefusals() {
     def nested as doctree.Node init twPara([twNode("emphasis", [twNode("strong", [twText("x")])])]);
     def cases as map of string to doctree.Node init {
         "a line end, tab or form feed": twPara([twText("a\tb")]),
-        "a URL or email address in text": twPara([twText("see https://x.dev")]),
         "an emphasis of plain text": $nested,
         "a cite of plain text": twPara([twNode("cite", [twText(" x")])]),
         "an abbreviation of plain text": twPara([twNode("abbr", [twText("a (b)")])]),
@@ -1995,7 +1994,7 @@ func testWriteRefusals() {
         "math role cannot hold": twPara([
             doctree.Node{
                 kind: "math_inline",
-                text: "a`b",
+                text: "a` b",
                 level: 0,
                 lang: "",
                 ordered: false,
@@ -2236,7 +2235,7 @@ func testWriteRefusals() {
             ]),
         "a line of a line block": twNode(
             "document",
-            [twNode("line_block", [twNode("line", [twText(" x")])])]),
+            [twNode("line_block", [twNode("line", [twText("\u00a0x")])])]),
         "a reST table needs a row": twNode("document", [twNode("table", [])]),
         "header rows leave no body row": twNode(
             "document",
@@ -2293,25 +2292,6 @@ func testWriteRefusals() {
                     url: "",
                     align: "",
                     attrs: {},
-                    line: 0,
-                    col: 0,
-                    meta: TW_META
-                }
-            ]),
-        "an admonition with content": twNode(
-            "document",
-            [
-                doctree.Node{
-                    kind: "admonition",
-                    lang: "note",
-                    level: 0,
-                    text: "",
-                    ordered: false,
-                    url: "",
-                    title: "",
-                    align: "",
-                    attrs: {},
-                    children: [],
                     line: 0,
                     col: 0,
                     meta: TW_META
@@ -2585,7 +2565,7 @@ func testWriteRefusals() {
                         }
                     ])
             ]),
-        "does not read back as written": twNode(
+        "rst reads the first section title as level 1": twNode(
             "document",
             [
                 doctree.Node{
@@ -3250,4 +3230,203 @@ func testWriteTextMatchesCharWalk() {
         }
     }
     testing.assertEqual($bad, []);
+}
+
+# --- validation fixes (M32.11 follow-up) ---
+
+# twInline is a one-paragraph document's inline content as compact JSON.
+func twInline(src as string) as string {
+    return json.encode(json.get(doctree.toJson(twTree($src).children[0]), "/root/children"));
+}
+
+# Escapes around a standalone link read as docutils 0.23.1 reads them (each
+# expectation is its pseudo-XML in this tree's form): an escaped space is a
+# space while links are looked for, a URI cannot start on an escaped character
+# nor have one in its scheme, an address cannot have an escaped `@`.
+func testStandaloneLinkEscapesAsDocutils() {
+    def xy as string init jLink("http://x.y", "http://x.y");
+    def cases as map of string to list of string init {
+        "a\\ http://x.y": [jText("a"), $xy],
+        "\\http://x.y": [jText("http://x.y")],
+        "a\\http://x.y": [jText("ahttp://x.y")],
+        "x\\@y.z": [jText("x@y.z")],
+        "http\\://x.y": [jText("http://x.y")],
+        "\\x@y.z": [jLink("mailto:x@y.z", "x@y.z")],
+        "a\\.b@c.d": [jLink("mailto:a.b@c.d", "a.b@c.d")],
+        "http://x\\.y": [$xy],
+        "http://x.y\\.": [$xy, jText(".")],
+        "\\\\http://x.y": [jText('\\http://x.y')],
+        "http://x.y\\ b": [$xy, jText("b")],
+        "mailto\\:x@y.z": [jText("mailto:"), jLink("mailto:x@y.z", "x@y.z")]
+    };
+    for (def src in $cases) {
+        testing.assertEqual(
+            "{$src}: " + twInline($src + "\n"),
+            "{$src}: [" + strings.join($cases[$src], ",") + "]");
+    }
+}
+
+# jText, jLink and jNode are nodes as JSON, for the fixtures.
+func jText(s as string) as string {
+    return '{"kind":"text","text":"' + $s + '"}';
+}
+
+func jLink(url as string, s as string) as string {
+    return '{"kind":"link","url":"' + $url + '","children":[' + jText($s) + ']}';
+}
+
+func jNode(kind as string, cls as string, kids as list of string) as string {
+    def attrs as string init "";
+    if ($cls != "") {
+        $attrs = '"attrs":{"class":"' + $cls + '"},';
+    }
+    return '{"kind":"' + $kind + '",' + $attrs + '"children":[' + strings.join($kids, ",") + ']}';
+}
+
+# A loss in the inline content of a tight body (an item, a definition, a
+# field, a classifier) names that content, so "drop" leaves it out.
+func testWriteDropInTightBodies() {
+    def bad as string init jNode("emphasis", "", [jNode("strong", "", [jText("x")])]);
+    def run as list of string init [jText("a "), $bad];
+    def term as string init jNode("def_term", "", [jText("t")]);
+    def classified as string init jNode(
+        "def_term",
+        "",
+        [
+            jText("t"),
+            jNode("span", "classifier-delimiter", [jText(":")]),
+            jText(" "),
+            jNode("span", "classifier", [$bad])
+        ]);
+    def desc as string init jNode("def_desc", "", [jText("d")]);
+    def cases as map of string to string init {
+        jNode("list", "", [jNode("item", "", $run)]): "- a \\\n",
+        jNode("definition_list", "", [$term, jNode("def_desc", "", $run)]): "t\n   a \\\n",
+        jNode("paragraph", "", [jText("p")]) + "," +
+            jNode(
+            "definition_list",
+            "field-list",
+            [jNode("def_term", "", [jText("f")]), jNode("def_desc", "", $run)]): "p\n\n:f: a \\\n",
+        jNode("definition_list", "", [$classified, $desc]): "t\n   d\n"
+    };
+    def drop as WriteOptions init twDefault();
+    $drop.onLoss = "drop";
+    for (def body in $cases) {
+        def t as doctree.Node init doctree.fromJson(
+            json.decode('{"doctree":1,"root":{"kind":"document","children":[' + $body + ']}}'));
+        testing.assertEqual(write($t, $drop), $cases[$body]);
+    }
+    # A docinfo field's text dropped takes its metadata with it.
+    testing.assertEqual(write(twTree(":f: a *b* c\n\n" + "x\n"), $drop), ":f: a *b* c\n\nx\n");
+    def info as doctree.Node init twTree(":f: x\n");
+    $info.children[0].children[1].children = doctree.fromJson(json.decode(
+        '{"doctree":1,"root":{"kind":"document","children":[' + jNode("paragraph", "", $run) +
+            ']}}')).children[0].children;
+    $info.meta.extra = {"f": "a x"};
+    testing.assertEqual(write($info, $drop), ":f: a \\\n");
+}
+
+# Shapes the validation found refused write back: text holding what rst reads
+# as a link (escaped), a URL or address in markup, an empty admonition, a
+# line-block line ending in a space, math holding backticks.
+func testWriteValidationShapes() {
+    for (def src in [
+        "Mail *x@y.z* now.\n",
+        "See **http://x.y/z** here.\n",
+        "a_http://x.y/z\n",
+        "[#]_http://x.y/z\n",
+        "<[*]_x@y.z>\n",
+        "x\\@y.z and \\http://a.b and mailto\\:q\\@r.s\n",
+        ".. note::\n\n   \\\n",
+        ".. admonition:: T\n\n   \\\n",
+        "| a\n| = \\\n",
+        "| \\  b\n",
+        ":math:`a^2```\\\n",
+        "term\n   x\\@y.z\n"
+    ]) {
+        def t as doctree.Node init twTree($src);
+        testing.assertEqual(twTree(write($t, twDefault())), $t);
+    }
+    def link as doctree.Node init twPara([twText("see https://x.dev or a@b.cd")]);
+    testing.assertEqual(twTree(write($link, twDefault())), $link);
+}
+
+# A heading's id is the slug of its title as docutils names it, without a
+# diagnostic's text, and it writes back.
+func testHeadingIdWithoutDiagnostic() {
+    def t as doctree.Node init twTree("``a\n===\n");
+    testing.assertEqual($t.children[0].attrs["id"], "a");
+    testing.assertEqual(twTree("P\n\n``a\n===\n").children[1].attrs["id"], "a");
+    testing.assertEqual(twTree(write($t, twDefault())), $t);
+}
+
+# Repeated titles get their ids in linear time: the next suffix is kept per
+# slug (8,000 took 27 s). Up to three attempts, as timing is noisy.
+func testRepeatedTitlesLinearTime() {
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def small as int init twParseMillis(strings.replicate("x\n\nTitle\n=====\n\n", 500));
+        def big as int init twParseMillis(strings.replicate("x\n\nTitle\n=====\n\n", 4000));
+        if ($big < 16 * $small + 500) {
+            break;
+        }
+        $tries[] = "500 in {$small} ms, 4000 in {$big} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
+    def ids as list of string init [];
+    for (def h in twTree("A\n=\n\nA\n=\n\nA 2\n===\n\nA\n=\n").children) {
+        $ids[] = $h.attrs["id"];
+    }
+    testing.assertEqual($ids, ["a", "a-2", "a-2-2", "a-3"]);
+}
+
+func twParseMillis(src as string) as int {
+    def t0 as time.Time init time.now();
+    parse($src);
+    return time.milliseconds(time.sub(time.now(), $t0));
+}
+
+# Heading levels and metadata rst cannot write are named losses; "drop" gives
+# a heading the level rst can write and leaves the metadata out.
+func testWriteLevelsAndMetaLosses() {
+    def drop as WriteOptions init twDefault();
+    $drop.onLoss = "drop";
+    def cases as map of string to list of string init {
+        "# A\n\n### B\n": [
+            "/root/children/1/level: rst reads a section title at most one level below " +
+                "the one before",
+            "A\n====\n\nB\n====\n"
+        ],
+        "## A\n\n# B\n": [
+            "/root/children/0/level: rst reads the first section title as level 1",
+            "A\n====\n\nB\n====\n"
+        ],
+        "p\n\n### B\n": [
+            "/root/children/1/level: rst reads the first section title as level 1",
+            "p\n\nB\n====\n"
+        ],
+        "# A\n\n## B\n": [
+            "/root/children/1/level: rst reads a lone level-2 title after a lone title " +
+                "as the subtitle",
+            "A\n====\n\nB\n====\n"
+        ]
+    };
+    for (def src in $cases) {
+        def t as doctree.Node init markdown.parse($src);
+        testing.assertEqual(
+            twRefusal($t),
+            "rst.write: " + $cases[$src][0] + " (onLoss \"refuse\")");
+        testing.assertEqual(write($t, $drop), $cases[$src][1]);
+    }
+    def titled as doctree.Node init twPara([twText("text")]);
+    $titled.meta.title = "M";
+    $titled.meta.extra = {"a/b": "1"};
+    testing.assertEqual(
+        twRefusal($titled),
+        "rst.write: /root/meta/title: rst writes a document's title as its lone level-1 " +
+            "title, opening it (onLoss \"refuse\")");
+    testing.assertEqual(write($titled, $drop), "text\n");
+    def lone as doctree.Node init twNode("heading", [twText("H")]);
+    $lone.level = 3;
+    testing.assertEqual(write($lone, $drop), "H\n====\n");
 }

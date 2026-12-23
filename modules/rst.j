@@ -1981,12 +1981,34 @@ func promote(kids as list of doctree.Node, opts as Options) { # lint-disable: L2
         $shift = 1;
     }
     def ids as map of string to bool init {};
+    def nextSuffix as map of string to int init {};
     def clamped as bool init false;
     for (def k in 0..len($kids)) {
         if ($kids[$k].kind != "heading") {
             continue;
         }
-        def id as string init uniqueId(slugOf(doctree.text($kids[$k])), $ids);
+        # The slug of the title as docutils names it: without the text of a
+        # diagnostic placeholder (a problematic start-string is its own text).
+        def name as string init "";
+        if (hasDiag($kids[$k])) {
+            $name = doctree.text(stripDiags($kids[$k]));
+        } else {
+            $name = doctree.text($kids[$k]);
+        }
+        def slug as string init slugOf($name);
+        def id as string init $slug;
+        if (maps.has($ids, $slug)) {
+            # The next suffix to try per slug keeps repeated titles linear.
+            def n as int init 2;
+            if (maps.has($nextSuffix, $slug)) {
+                $n = $nextSuffix[$slug];
+            }
+            while (maps.has($ids, "{$slug}-{$n}")) {
+                $n = $n + 1;
+            }
+            $id = "{$slug}-{$n}";
+            $nextSuffix[$slug] = $n + 1;
+        }
         $ids[$id] = true;
         if ($k == $s) {
             $kids[$k].kind = "paragraph";
@@ -2120,17 +2142,6 @@ func slugOf(title as string) {
         return "section";
     }
     return $s;
-}
-
-func uniqueId(slug as string, ids as map of string to bool) {
-    if (not maps.has($ids, $slug)) {
-        return $slug;
-    }
-    def k as int init 2;
-    while (maps.has($ids, "{$slug}-{$k}")) {
-        $k = $k + 1;
-    }
-    return "{$slug}-{$k}";
 }
 
 # gatherDiags collects the diagnostic placeholders under a node, in document
@@ -2657,8 +2668,9 @@ func rstWriteFail(msg as string) {
  * "drop". Either way the output is read back before it is returned and must
  * hold the tree, less what "drop" left out; what the reader adds of its own
  * (a section's `id`, the title class and metadata of a lone title, a table's
- * `headerRows`) is allowed (`doctree.difference`). A tree `parse` built
- * writes back as the tree itself.
+ * `headerRows`) is allowed (`doctree.difference`). The trees `parse` builds
+ * from the M32.11 fuzz write back as themselves; a tree reST cannot write is
+ * refused, never written wrong.
  * @param tree {doctree.Node} the document (or block) to write
  * @param opts? {WriteOptions} the options (`WriteOptions{}` when left out)
  * @return {string} the reST, ending in a newline (empty for an empty
@@ -2690,6 +2702,16 @@ export func write(tree as doctree.Node, opts? as WriteOptions) as string {
             }
             $l = $e;
         }
+        if ($l.level > 0) {
+            # A heading's level rst cannot write: the one it can.
+            if ($l.at == "/root/level") {
+                $t.level = $l.level;
+            } else {
+                def k as int init convert.toInt(strings.split($l.at, "/")[3]);
+                $t.children[$k].level = $l.level;
+            }
+            continue;
+        }
         if ($l.at == "/root") {
             return "";
         }
@@ -2714,8 +2736,13 @@ func rwWriteFitted(t as doctree.Node, opts as WriteOptions) as string {
         def kids as list of doctree.Node init $t.children;
         $ctx.subtitle = len($kids) > 1 and $kids[0].kind == "heading" and
             $kids[1].kind == "paragraph" and attrOf($kids[1], "class") == "subtitle";
+        rwHeadings($kids, $ctx);
+        rwMeta($t, $ctx);
         $out = rwBlocks($kids, $ctx, "/root", $opts.width, true);
     } else {
+        if ($t.kind == "heading" and $t.level != 1) {
+            rwLoseLevel($ctx, "/root/level", "rst reads the first section title as level 1", 1);
+        }
         $out = rwBlocks([$t], $ctx, "", $opts.width, true);
     }
     if ($out != "") {

@@ -10,10 +10,11 @@
  * `bar` / `bars` / `histogram` are focused wrappers. `bars` groups or stacks
  * multiple series and supports negative (diverging) values. Charts support log
  * scales, a date axis, fonts, configurable margins, positioned legends,
- * reference lines, data labels, and native `<title>` hover tooltips. `save`
- * writes the SVG to a file. Pure Jennifer over `math` and `time` / `fs` /
- * `strings` / `lists` / `convert`; both binaries; the visual companion to the
- * `stats` / `ml` numeric stack.
+ * reference lines, data labels, and native `<title>` hover tooltips. `gantt`
+ * draws a schedule of `Task`s over a date axis. `save` writes the SVG to a
+ * file. Pure Jennifer over `math` and `time` / `fs` / `strings` / `lists` /
+ * `convert`; both binaries; the visual companion to the `stats` / `ml`
+ * numeric stack.
  * @module plot
  * @example
  * import "plot.j" as plot;
@@ -30,6 +31,7 @@ use fs;
 use convert;
 use strings;
 use lists;
+use maps;
 use stats;
 use regex;
 
@@ -79,6 +81,7 @@ def const ML as int init 55;
 def const MR as int init 18;
 def const MT as int init 38;
 def const MB as int init 46;
+def const DEFAULT_HEIGHT as int init 400;
 
 /**
  * Chart options: canvas size, captions, colours, fonts, margins, axis modes,
@@ -111,7 +114,7 @@ def const MB as int init 46;
  */
 export def struct Options {
     width as int init 640,
-    height as int init 400,
+    height as int init DEFAULT_HEIGHT,
     title as string,
     xLabel as string,
     yLabel as string,
@@ -960,9 +963,32 @@ func plotErr(fn as string, msg as string) {
 # checkOptions rejects options that would write an invalid or empty SVG: a
 # non-positive canvas, negative margins, margins that leave no plot area, a
 # font size below 1, and an unknown legendPos / barMode.
+# DATE_MIN and DATE_MAX bound the Unix seconds a date axis can label: the
+# years time.fromUnix represents (1678 to 2262).
+def const DATE_MIN as float init -9223372036.0;
+def const DATE_MAX as float init 9223372036.0;
+
+# dateInRange reports whether Unix seconds lie where a date axis can label them.
+func dateInRange(v as float) {
+    return $v >= DATE_MIN and $v <= DATE_MAX;
+}
+
 func checkOptions(fn as string, opts as Options) {
     if ($opts.width < 1 or $opts.height < 1) {
         plotErr($fn, "width and height must be at least 1");
+    }
+    if ($opts.dateFormat != "") {
+        def bad as bool init false;
+        try {
+            time.format(time.fromUnix(0), $opts.dateFormat);
+        } catch (e) {
+            $bad = true;
+        }
+        if ($bad) {
+            plotErr(
+                $fn,
+                "dateFormat \"" + capName($opts.dateFormat) + "\" is no time.format layout");
+        }
     }
     if ($opts.marginLeft < 0 or $opts.marginRight < 0 or $opts.marginTop < 0 or
         $opts.marginBottom < 0) {
@@ -1021,8 +1047,9 @@ func requireXY(kind as string, xs as list of float, ys as list of float) {
  * @param opts? {Options} chart options; left out, the defaults
  * @return {string} a complete SVG document
  * @throws {Error} kind "plot" when data is empty, a series is malformed (lengths, an
- *   unknown mark / shape), the options are invalid, or a log axis sees a
- *   non-positive value
+ *   unknown mark / shape), the options are invalid (a `dateFormat` time.format
+ *   refuses too), a log axis sees a non-positive value, or an `xDate` x value
+ *   lies outside 1678 to 2262
  */
 export func chart(data as list of Series, opts? as Options) as string {
     if (len($data) == 0) {
@@ -1080,6 +1107,11 @@ export func chart(data as list of Series, opts? as Options) as string {
                 $xmax = $r.value;
             }
         }
+    }
+    if ($opts.xDate and (not dateInRange($xmin) or not dateInRange($xmax))) {
+        plotErr(
+            "chart",
+            "an xDate chart's x values must be dates from 1678 to 2262 (Unix seconds)");
     }
     def g as Geom init geomOf($opts);
     def xa as Axis init makeAxis($xmin, $xmax, $opts.xLog, $opts.xDate, $opts.dateFormat);
@@ -1461,6 +1493,489 @@ export func histogram(data as list of float, bins as int, opts? as Options) as s
     }
     $out = lists.concat($out, drawRefLines($g, $opts, $xa, $ya, true));
     return svgWrap($opts, $out);
+}
+
+# --- gantt ---------------------------------------------------------
+
+# ganttUnused refuses the options a gantt draws nothing with: each one set to
+# other than its default throws "plot", naming it.
+func ganttUnused(o as Options) {
+    def d as Options;
+    def unused as list of string init [];
+    if ($o.color != $d.color) {
+        $unused[] = "color";
+    }
+    if ($o.xLog != $d.xLog) {
+        $unused[] = "xLog";
+    }
+    if ($o.yLog != $d.yLog) {
+        $unused[] = "yLog";
+    }
+    if ($o.xDate != $d.xDate) {
+        $unused[] = "xDate";
+    }
+    if ($o.legend != $d.legend) {
+        $unused[] = "legend";
+    }
+    if ($o.legendPos != $d.legendPos) {
+        $unused[] = "legendPos";
+    }
+    if ($o.barMode != $d.barMode) {
+        $unused[] = "barMode";
+    }
+    if ($o.barLabels != $d.barLabels) {
+        $unused[] = "barLabels";
+    }
+    if (len($unused) > 0) {
+        plotErr("gantt", "a gantt does not use option " + $unused[0] + "; leave it at its default");
+    }
+}
+
+/**
+ * One task of a `gantt` schedule: a bar from `start` to `end`, or a milestone.
+ * @field id {string} the task's identifier, not empty and unique in the list;
+ *   `after` names tasks by it
+ * @field name {string} the label drawn by the bar ("" = the id)
+ * @field section {string} the group named in the left column ("" = none);
+ *   each section takes the next palette colour
+ * @field start {float} the start, Unix seconds (as an `xDate` chart takes x)
+ * @field end {float} the end, Unix seconds, not before `start` (ignored for a
+ *   milestone)
+ * @field done {float} the part finished, 0.0 to 1.0, drawn as the darker part
+ *   of the bar
+ * @field milestone {bool} a diamond at `start` instead of a bar
+ * @field after {list of string} the ids of the tasks this one waits for, each
+ *   drawn as an arrow
+ * @field color {string} the bar colour ("" = the section's palette colour)
+ */
+export def struct Task {
+    id as string,
+    name as string,
+    section as string,
+    start as float,
+    end as float,
+    done as float,
+    milestone as bool,
+    after as list of string,
+    color as string
+};
+
+func ganttErr(msg as string) {
+    throw Error{kind: "value", message: "plot.gantt: " + $msg};
+}
+
+func quoted(s as string) {
+    return "\"" + capName($s) + "\"";
+}
+
+# ganttIndex checks the tasks and returns each id's row. It refuses an empty
+# list, an empty or duplicate id, an end before its start, done outside 0..1,
+# an after naming no task, and a cycle of after links (Kahn's algorithm: the
+# rows left with a waited-for predecessor after the sort lie on or behind a
+# cycle; walking predecessors from one of them for n steps lands on it).
+func ganttIndex(tasks as list of Task) {
+    def n as int init len($tasks);
+    if ($n == 0) {
+        ganttErr("no tasks to draw");
+    }
+    def index as map of string to int;
+    for (def i in 0..$n) {
+        def t as Task init $tasks[$i];
+        if ($t.id == "") {
+            ganttErr("task " + convert.toString($i + 1) + " has an empty id");
+        }
+        if (maps.has($index, $t.id)) {
+            ganttErr("duplicate id " + quoted($t.id));
+        }
+        if (not $t.milestone and $t.end < $t.start) {
+            ganttErr("task " + quoted($t.id) + " ends before it starts");
+        }
+        if ($t.done < 0.0 or $t.done > 1.0) {
+            ganttErr("task " + quoted($t.id) + ": done must be within 0.0 to 1.0");
+        }
+        if (not dateInRange($t.start) or (not $t.milestone and not dateInRange($t.end))) {
+            ganttErr("task " + quoted($t.id) + ": dates must lie from 1678 to 2262 (Unix seconds)");
+        }
+        $index[$t.id] = $i;
+    }
+    def indeg as list of int init [];
+    def next as list of list of int init [];
+    for (def i in 0..$n) {
+        $indeg[] = 0;
+        $next[] = [];
+    }
+    for (def i in 0..$n) {
+        for (def a in $tasks[$i].after) {
+            if (not maps.has($index, $a)) {
+                ganttErr("task " + quoted($tasks[$i].id) + " waits for " + quoted($a) +
+                    ", which is no task");
+            }
+            $next[$index[$a]][] = $i;
+            $indeg[$i] = $indeg[$i] + 1;
+        }
+    }
+    def queue as list of int init [];
+    for (def i in 0..$n) {
+        if ($indeg[$i] == 0) {
+            $queue[] = $i;
+        }
+    }
+    def head as int init 0;
+    while ($head < len($queue)) {
+        def j as int init $queue[$head];
+        $head = $head + 1;
+        for (def k in $next[$j]) {
+            $indeg[$k] = $indeg[$k] - 1;
+            if ($indeg[$k] == 0) {
+                $queue[] = $k;
+            }
+        }
+    }
+    if (len($queue) < $n) {
+        ganttErr("the after links form a cycle through " +
+            quoted($tasks[onCycle($tasks, $index, $indeg)].id));
+    }
+    return $index;
+}
+
+# onCycle returns a row on a cycle of after links, given the in-degrees Kahn's
+# sort left: n steps back along predecessors that are still waiting.
+func onCycle(tasks as list of Task, index as map of string to int, indeg as list of int) {
+    def at as int init 0;
+    while ($indeg[$at] == 0) {
+        $at = $at + 1;
+    }
+    for (def step in 0..len($tasks)) {
+        $at = waitingPredecessor($tasks[$at], $index, $indeg);
+    }
+    return $at;
+}
+
+func waitingPredecessor(t as Task, index as map of string to int, indeg as list of int) {
+    for (def a in $t.after) {
+        if ($indeg[$index[$a]] > 0) {
+            return $index[$a];
+        }
+    }
+    return -1;
+}
+
+# ganttDateFormat is the tooltip date pattern: dateFormat when set, else the
+# day, with the time of day when any date is not at midnight UTC.
+func ganttDateFormat(tasks as list of Task, fmt as string) {
+    if ($fmt != "") {
+        return $fmt;
+    }
+    for (def t in $tasks) {
+        if (math.trunc($t.start) % 86400 != 0 or
+            (not $t.milestone and math.trunc($t.end) % 86400 != 0)) {
+            return "%Y-%m-%d %H:%M";
+        }
+    }
+    return "%Y-%m-%d";
+}
+
+func ganttDate(v as float, fmt as string) {
+    return time.format(time.fromUnix(math.trunc($v)), $fmt);
+}
+
+# ganttTitle is a task's tooltip: its label, dates and progress.
+func ganttTitle(t as Task, label as string, fmt as string) {
+    if ($t.milestone) {
+        return capName($label) + ": " + ganttDate($t.start, $fmt);
+    }
+    return capName($label) + ": " + ganttDate($t.start, $fmt) + " to " + ganttDate($t.end, $fmt) +
+        ", " + convert.toString(math.round($t.done * 100.0)) + "% done";
+}
+
+# textWidth estimates the width in pixels of a label of n characters, as
+# legendBox does.
+func textWidth(n as int, size as int) {
+    return convert.toFloat($n) * convert.toFloat($size) * 0.6;
+}
+
+# ganttArrow draws an after link from the end of row `from` to the start of
+# row `to2`: from the bottom (or top) corner of the bar's end, or the tip of
+# the diamond, down (or up) to the waiting row and right into its start; when
+# the start lies less than 8 px right of the end, around through the edge of
+# the waiting row. The links move no dates.
+func ganttArrow(
+    g as Geom,
+    xa as Axis,
+    tasks as list of Task,
+    from as int,
+    to2 as int,
+    rowH as float) {
+    def src as Task init $tasks[$from];
+    def dst as Task init $tasks[$to2];
+    def r as float init $rowH * 0.3;
+    def x1 as float init sx($g, $src.end, $xa.lo, $xa.hi, false);
+    if ($src.milestone) {
+        $x1 = sx($g, $src.start, $xa.lo, $xa.hi, false);
+    }
+    def x2 as float init sx($g, $dst.start, $xa.lo, $xa.hi, false);
+    if ($dst.milestone) {
+        $x2 = $x2 - $r;
+    }
+    def y1 as float init convert.toFloat($g.y0) + (convert.toFloat($from) + 0.5) * $rowH;
+    def y2 as float init convert.toFloat($g.y0) + (convert.toFloat($to2) + 0.5) * $rowH;
+    # yb is the edge of the waiting row facing the task it waits for.
+    def yb as float init convert.toFloat($g.y0) + convert.toFloat($to2) * $rowH;
+    if ($to2 > $from) {
+        $y1 = $y1 + $r;
+    } else {
+        $y1 = $y1 - $r;
+        $yb = $yb + $rowH;
+    }
+    def d as string init "M" + num($x1) + " " + num($y1);
+    if ($x2 >= $x1 + 8.0) {
+        $d = $d + " V" + num($y2) + " H" + num($x2);
+    } else {
+        $d = $d + " V" + num($yb) + " H" + num($x2 - 8.0) + " V" + num($y2) + " H" + num($x2);
+    }
+    return '<path d="' + $d + '" fill="none" stroke="#666666" stroke-width="1"/>' +
+        '<polygon points="' + num($x2) + ',' + num($y2) + ' ' + num($x2 - 5.0) + ',' +
+        num($y2 - 3.0) + ' ' + num($x2 - 5.0) + ',' + num($y2 + 3.0) + '" fill="#666666"/>';
+}
+
+# ganttBands draws each run of rows of one section as a band, every other one
+# shaded, with the section's name in the left column at its first row.
+func ganttBands(g as Geom, o as Options, tasks as list of Task, rowH as float) {
+    def out as list of string init [];
+    def n as int init len($tasks);
+    def run as int init 0;
+    for (def i in 0..$n) {
+        if ($i > 0 and $tasks[$i].section == $tasks[$i - 1].section) {
+            continue;
+        }
+        def j as int init $i + 1;
+        while ($j < $n and $tasks[$j].section == $tasks[$i].section) {
+            $j = $j + 1;
+        }
+        def top as float init convert.toFloat($g.y0) + convert.toFloat($i) * $rowH;
+        if ($run % 2 == 0) {
+            $out[] = '<rect x="0" y="' + num($top) + '" width="' + convert.toString($o.width) +
+                '" height="' + num(convert.toFloat($j - $i) * $rowH) + '" fill="#f4f6f8"/>';
+        }
+        if ($i > 0) {
+            $out[] = lineEl(0.0, $top, convert.toFloat($o.width), $top, "#dddddd", "1");
+        }
+        if ($tasks[$i].section != "") {
+            $out[] = labelText(
+                $o,
+                8.0,
+                $top + $rowH / 2.0 + convert.toFloat($o.fontSize) * 0.35,
+                "start",
+                $o.fontSize,
+                "bold",
+                "#333333",
+                capName($tasks[$i].section));
+        }
+        $run = $run + 1;
+    }
+    return $out;
+}
+
+# ganttTask draws row i's mark: the bar, its done part opaque over a lighter
+# whole, or the milestone diamond, in a group carrying the tooltip.
+func ganttTask(
+    g as Geom,
+    o as Options,
+    xa as Axis,
+    t as Task,
+    col as string,
+    i as int,
+    rowH as float,
+    fmt as string) {
+    def cy as float init convert.toFloat($g.y0) + (convert.toFloat($i) + 0.5) * $rowH;
+    def x1 as float init sx($g, $t.start, $xa.lo, $xa.hi, false);
+    def el as string init '<g>' + titleChild($o.hover, ganttTitle($t, ganttLabel($t), $fmt));
+    if ($t.milestone) {
+        return $el + markerEl("diamond", num($x1), num($cy), $x1, $cy, $rowH * 0.3, $col, "") +
+            '</g>';
+    }
+    def x2 as float init sx($g, $t.end, $xa.lo, $xa.hi, false);
+    def bh as float init $rowH * 0.6;
+    def by as string init num($cy - $bh / 2.0);
+    $el = $el + '<rect x="' + num($x1) + '" y="' + $by + '" width="' + num($x2 - $x1) +
+        '" height="' + num($bh) + '" fill="' + attrEsc($col) + '" fill-opacity="0.45"/>';
+    if ($t.done > 0.0) {
+        $el = $el + '<rect x="' + num($x1) + '" y="' + $by + '" width="' +
+            num(($x2 - $x1) * $t.done) + '" height="' + num($bh) + '" fill="' + attrEsc($col) +
+            '"/>';
+    }
+    return $el + '</g>';
+}
+
+func ganttLabel(t as Task) {
+    if ($t.name == "") {
+        return $t.id;
+    }
+    return $t.name;
+}
+
+# ganttText draws row i's label right of its mark, or left of it when it would
+# run past the plot's right edge and fits on the left. A halo in the
+# background colour keeps it legible over the arrows, drawn before it.
+func ganttText(g as Geom, o as Options, xa as Axis, t as Task, i as int, rowH as float) {
+    def cy as float init convert.toFloat($g.y0) + (convert.toFloat($i) + 0.5) * $rowH;
+    def x1 as float init sx($g, $t.start, $xa.lo, $xa.hi, false);
+    def right as float init $x1 + $rowH * 0.3 + 4.0;
+    def left as float init $x1 - $rowH * 0.3 - 4.0;
+    if (not $t.milestone) {
+        $right = sx($g, $t.end, $xa.lo, $xa.hi, false) + 4.0;
+        $left = $x1 - 4.0;
+    }
+    def shown as string init capName(ganttLabel($t));
+    def w as float init textWidth(len($shown), $o.fontSize);
+    def x as float init $right;
+    def anchor as string init "start";
+    if ($right + $w > convert.toFloat($g.x1) and $left - $w >= convert.toFloat($g.x0)) {
+        $x = $left;
+        $anchor = "end";
+    }
+    return '<text x="' + num($x) + '" y="' + num($cy + convert.toFloat($o.fontSize) * 0.35) +
+        '" text-anchor="' + $anchor + '" font-family="' + attrEsc($o.fontFamily) +
+        '" font-size="' + convert.toString($o.fontSize) + '" fill="#333333" stroke="' +
+        attrEsc($o.background) + '" stroke-width="3" paint-order="stroke">' + svgEsc($shown) +
+        '</text>';
+}
+
+# ganttAxis is the date axis over lo..hi. A margin of a fortieth of the span
+# (half a day for a single date) keeps the first mark off the frame; the
+# margin on the right grows, up to half the span, until each label fits right
+# of its mark, with 2 px to spare: a mark at e with a label needing `extra`
+# px lies far enough left when (e - from) / (to - from) * W + extra <= W.
+func ganttAxis(
+    g as Geom,
+    o as Options,
+    tasks as list of Task,
+    lo as float,
+    hi as float,
+    rowH as float) {
+    def pad as float init ($hi - $lo) / 40.0;
+    if ($pad == 0.0) {
+        $pad = 43200.0;
+    }
+    def from as float init $lo - $pad;
+    def w as float init convert.toFloat($g.x1 - $g.x0);
+    def right as float init $pad;
+    for (def t in $tasks) {
+        def e as float init $t.end;
+        def extra as float init 6.0 + textWidth(len(capName(ganttLabel($t))), $o.fontSize);
+        if ($t.milestone) {
+            $e = $t.start;
+            $extra = $extra + $rowH * 0.3;
+        }
+        if ($extra < $w) {
+            $right = math.max($right, ($e - $from) * $w / ($w - $extra) - ($hi - $from));
+        }
+    }
+    $right = math.min($right, math.max($pad, ($hi - $from) / 2.0));
+    # The padding stays within the dates an axis can label.
+    return makeAxis(
+        math.max($from, DATE_MIN),
+        math.min($hi + $right, DATE_MAX),
+        false,
+        true,
+        $o.dateFormat);
+}
+
+/**
+ * A schedule as a chart: one row per task in the given order, each a bar from
+ * `start` to `end` (its `done` part darker) or a milestone diamond, with the
+ * section names in a column on the left and a date axis chosen as for `xDate`
+ * (`opts.dateFormat` applies). Each `after` link is an arrow from the end of
+ * the task it names to the start of the task that waits; the links move no
+ * dates. `opts.refLines` with axis "x" mark a date, and `opts.hover` puts each
+ * task's dates and progress in its tooltip. With `opts.height` left at 400
+ * (the default) the height follows the number of rows, and with
+ * `opts.marginLeft` left at its default the left column widens to the
+ * longest section name.
+ * @param tasks {list of Task} the tasks, one row each
+ * @param opts? {Options} chart options; left out, the defaults
+ * @return {string} a complete SVG document
+ * @throws {Error} kind "value" when tasks is empty, an id is empty or
+ *   repeated, an end lies before its start, done is outside 0.0 to 1.0, a
+ *   date lies outside 1678 to 2262, an after names no task, or the after
+ *   links form a cycle; kind "plot" when the options are invalid (a
+ *   `dateFormat` time.format refuses too), a reference line has axis "y" or
+ *   a date outside that range, or an option a
+ *   gantt does not use (color, xLog, yLog, xDate, legend, legendPos,
+ *   barMode, barLabels) differs from its default
+ */
+export func gantt(tasks as list of Task, opts? as Options) as string {
+    def index as map of string to int init ganttIndex($tasks);
+    checkOptions("gantt", $opts);
+    ganttUnused($opts);
+    for (def r in $opts.refLines) {
+        if ($r.axis == "y") {
+            plotErr("gantt", "a reference line marks a date, so its axis must be \"x\"");
+        }
+        if (not dateInRange($r.value)) {
+            plotErr("gantt", "a reference line's date must lie from 1678 to 2262 (Unix seconds)");
+        }
+    }
+    def n as int init len($tasks);
+    def sectionColor as map of string to string;
+    def sections as int init 0;
+    def longest as int init 0;
+    def lo as float init $tasks[0].start;
+    def hi as float init $tasks[0].start;
+    for (def t in $tasks) {
+        if (not maps.has($sectionColor, $t.section)) {
+            $sectionColor[$t.section] = paletteColor($sections);
+            $sections = $sections + 1;
+        }
+        if (len(capName($t.section)) > $longest) {
+            $longest = len(capName($t.section));
+        }
+        $lo = math.min($lo, $t.start);
+        $hi = math.max($hi, $t.start);
+        if (not $t.milestone) {
+            $hi = math.max($hi, $t.end);
+        }
+    }
+    for (def r in $opts.refLines) {
+        $lo = math.min($lo, $r.value);
+        $hi = math.max($hi, $r.value);
+    }
+    def o as Options init $opts;
+    if ($o.height == DEFAULT_HEIGHT) {
+        $o.height = $o.marginTop + $n * ($o.fontSize + 13) + $o.marginBottom;
+    }
+    if ($o.marginLeft == ML and $longest > 0) {
+        $o.marginLeft = math.min(
+            math.max(ML, math.trunc(textWidth($longest, $o.fontSize)) + 16),
+            $o.width // 3);
+    }
+    def g as Geom init geomOf($o);
+    def rowH as float init convert.toFloat($g.y1 - $g.y0) / convert.toFloat($n);
+    def xa as Axis init ganttAxis($g, $o, $tasks, $lo, $hi, $rowH);
+    def frame as list of string init frameCommon($g, $o);
+    def out as list of string init [$frame[0]];
+    $out = lists.concat($out, ganttBands($g, $o, $tasks, $rowH));
+    $out = lists.concat($out, $frame[1..]);
+    $out = lists.concat($out, drawXAxis($g, $o, $xa));
+    def fmt as string init ganttDateFormat($tasks, $o.dateFormat);
+    for (def i in 0..$n) {
+        def col as string init $tasks[$i].color;
+        if ($col == "") {
+            $col = $sectionColor[$tasks[$i].section];
+        }
+        $out[] = ganttTask($g, $o, $xa, $tasks[$i], $col, $i, $rowH, $fmt);
+    }
+    for (def i in 0..$n) {
+        for (def a in $tasks[$i].after) {
+            $out[] = ganttArrow($g, $xa, $tasks, $index[$a], $i, $rowH);
+        }
+    }
+    def noY as Axis init Axis{ticks: [], labels: [], lo: 0.0, hi: 1.0, isLog: false};
+    $out = lists.concat($out, drawRefLines($g, $o, $xa, $noY, true));
+    for (def i in 0..$n) {
+        $out[] = ganttText($g, $o, $xa, $tasks[$i], $i, $rowH);
+    }
+    return svgWrap($o, $out);
 }
 
 # --- output --------------------------------------------------------

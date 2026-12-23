@@ -947,15 +947,18 @@ export func difference(want as Node, got as Node) as string {
 
 /**
  * The tree without the member a pointer names (as `losses` and `difference`
- * report them): a child, an attribute, a metadata `extra` key, or a field
- * (`title`, `align`, `text`, `url`, `lang`, `level`) set to its zero. When
- * that leaves the tree as it was, the node holding the member goes instead.
- * The text writers drop what they cannot write this way under `onLoss:
- * "drop"`. The result is not normalized.
+ * report them): a child, all attributes or one, a metadata field (`title`,
+ * `subtitle`, `authors`, `date`, `lang`, `keywords`, `extra` or one key of
+ * it), or a node's field (`title`, `align`, `text`, `url`, `lang`, `level`,
+ * `ordered`) set to its zero. A `kind` cannot go: the node holding it goes
+ * instead. Tokens are unescaped (`~1` is `/`, `~0` is `~`); an index has no
+ * leading zero. The text writers drop what they cannot write this way under
+ * `onLoss: "drop"`. The result is not normalized.
  * @param tree {Node} the tree
  * @param at {string} a pointer below the root (`/root/children/2/attrs/id`)
  * @return {Node} the tree without that member, or `tree` itself when the
- *   pointer names nothing that can go
+ *   pointer names nothing that can go (an absent child, attribute or key, a
+ *   field already at its zero)
  * @throws {Error} kind "value": a pointer that does not start with `/root`
  */
 export func dropAt(tree as Node, at as string) as Node {
@@ -965,20 +968,11 @@ export func dropAt(tree as Node, at as string) as Node {
     if (not strings.startsWith($at, "/root/")) {
         throw Error{kind: "value", message: "doctree: dropAt: not a pointer below /root: " + $at};
     }
-    def segs as list of string init strings.split($at[len("/root/")..], "/");
-    def out as Node init dropPath($tree, $segs, 0);
-    if ($out != $tree) {
-        return $out;
+    def segs as list of string init [];
+    for (def t in strings.split($at[len("/root/")..], "/")) {
+        $segs[] = strings.replace(strings.replace($t, "~1", "/"), "~0", "~");
     }
-    # The node holding the member: the path up to its last child step.
-    def k as int init len($segs) - 2;
-    while ($k >= 0 and $segs[$k] != "children") {
-        $k = $k - 1;
-    }
-    if ($k < 0) {
-        return $tree;
-    }
-    return dropPath($tree, $segs[..$k + 2], 0);
+    return dropPath($tree, $segs, 0);
 }
 
 func dropPath(n as Node, segs as list of string, i as int) as Node {
@@ -986,14 +980,15 @@ func dropPath(n as Node, segs as list of string, i as int) as Node {
         return $n;
     }
     def seg as string init $segs[$i];
+    def last as bool init $i + 1 == len($segs);
     def key as string init "";
-    if ($i + 1 < len($segs)) {
-        $key = strings.replace(strings.replace($segs[$i + 1], "~1", "/"), "~0", "~");
+    if (not $last) {
+        $key = $segs[$i + 1];
     }
     def out as Node init $n;
     match ($seg) {
         when "children" {
-            if (not regex.matches('^[0-9]+$', $key)) {
+            if ($last or not regex.matches('^(?:0|[1-9][0-9]*)$', $key) or len($key) > 9) {
                 return $n;
             }
             def k as int init convert.toInt($key);
@@ -1006,27 +1001,61 @@ func dropPath(n as Node, segs as list of string, i as int) as Node {
                     $kids[] = $c;
                 }
                 $out.children = $kids;
+            } elseif ($segs[$i + 2] == "kind" and $i + 3 == len($segs)) {
+                # A kind cannot be zeroed: the node goes.
+                return dropPath($n, $segs[..$i + 2], $i);
             } else {
                 $out.children[$k] = dropPath($n.children[$k], $segs, $i + 2);
             }
         }
         when "attrs" {
-            if (maps.has($n.attrs, $key)) {
+            if ($last) {
+                $out.attrs = {};
+            } elseif ($i + 2 == len($segs) and maps.has($n.attrs, $key)) {
                 $out.attrs = maps.delete($out.attrs, $key);
             }
         }
-        when "meta" {
-            if ($key == "extra" and $i + 2 < len($segs) and
-                maps.has($n.meta.extra, $segs[$i + 2])) {
-                $out.meta.extra = maps.delete($out.meta.extra, $segs[$i + 2]);
-            }
-        }
+        when "meta" { $out.meta = dropMeta($n.meta, $segs, $i + 1); }
         when "title" { $out.title = ""; }
         when "align" { $out.align = ""; }
         when "text" { $out.text = ""; }
         when "url" { $out.url = ""; }
         when "lang" { $out.lang = ""; }
         when "level" { $out.level = 0; }
+        when "ordered" { $out.ordered = false; }
+    }
+    if (not $last and $seg != "children" and $seg != "attrs" and $seg != "meta") {
+        # A field has no members below it.
+        return $n;
+    }
+    return $out;
+}
+
+# dropMeta is `m` without the member segs[i..] names (all of it when none).
+func dropMeta(m as Meta, segs as list of string, i as int) as Meta {
+    def out as Meta;
+    if ($i >= len($segs)) {
+        return $out;
+    }
+    $out = $m;
+    def deeper as bool init $i + 1 < len($segs);
+    if ($deeper and $segs[$i] != "extra") {
+        return $m;
+    }
+    match ($segs[$i]) {
+        when "title" { $out.title = ""; }
+        when "subtitle" { $out.subtitle = ""; }
+        when "authors" { $out.authors = []; }
+        when "date" { $out.date = ""; }
+        when "lang" { $out.lang = ""; }
+        when "keywords" { $out.keywords = []; }
+        when "extra" {
+            if (not $deeper) {
+                $out.extra = {};
+            } elseif ($i + 2 == len($segs) and maps.has($m.extra, $segs[$i + 1])) {
+                $out.extra = maps.delete($out.extra, $segs[$i + 1]);
+            }
+        }
     }
     return $out;
 }

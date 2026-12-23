@@ -35,6 +35,24 @@ func testSafeColorRejects() {
     testing.assertTrue($threw);
 }
 
+# An empty colour would write fill="": svg refuses it, either colour.
+func testSvgEmptyColourRefused() {
+    testing.assertThrows("svgEmptyForeground", "barcode");
+    testing.assertThrows("svgEmptyBackground", "barcode");
+}
+
+func svgEmptyForeground() {
+    def o as Options init base();
+    $o.foreground = "";
+    svg(encode("qr", "x"), $o);
+}
+
+func svgEmptyBackground() {
+    def o as Options init base();
+    $o.background = "";
+    svg(encode("code128", "x"), $o);
+}
+
 func testReedSolomonVector() {
     # thonky "HELLO WORLD" v1-M: 16 data codewords -> 10 EC codewords.
     def field as GF init buildGF();

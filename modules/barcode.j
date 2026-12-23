@@ -73,9 +73,9 @@ export def struct Symbol {
  * @field quiet {int} quiet-zone width in modules / narrow bars (default 4)
  * @field ecLevel {string} QR error-correction level: "L", "M" (the default), "Q", or "H"
  * @field foreground {string} the dark colour (SVG only; PNG is always black), default
- *     "#000000"
+ *     "#000000"; not empty
  * @field background {string} the light colour (SVG only; PNG is always white), default
- *     "#ffffff"
+ *     "#ffffff"; not empty
  * @field humanReadable {bool} render the data as a text line under a 1D barcode (SVG only; on by
  * default)
  * @field maxPixels {int} the largest PNG raster (width x height) `png` builds:
@@ -152,6 +152,9 @@ func checkPixels(width as int, height as int, cap as int) {
 # valid hex / named CSS colour contains no quote, angle bracket, ampersand, or
 # space, so any of those is an injection attempt.
 func safeColor(c as string) {
+    if ($c == "") {
+        fail("empty SVG colour");
+    }
     if (strings.contains($c, "\"") or strings.contains($c, "<") or
         strings.contains($c, ">") or strings.contains($c, "&") or strings.contains($c, " ")) {
         fail("invalid SVG colour: " + $c);

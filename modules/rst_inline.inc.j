@@ -182,9 +182,11 @@ func inlineNodes(text as string, line as int) {
             $buf[] = strings.join($cs[$i..$p], "");
         }
         if ($cs[$p] == "\\") {
-            # An escaped character is literal; an escaped space disappears.
-            if ($p + 1 < $n and $cs[$p + 1] != " ") {
-                $buf[] = $cs[$p + 1];
+            # An escaped character is literal and an escaped space disappears,
+            # once plainNodes has looked for standalone links: the escape
+            # stays in the buffer until then.
+            if ($p + 1 < $n) {
+                $buf[] = "\\" + $cs[$p + 1];
             }
             $i = $p + 2;
             continue;
@@ -228,10 +230,15 @@ func flushText(out as list of doctree.Node, buf as list of string) { # lint-disa
 }
 
 # plainNodes turns plain text into text nodes, with standalone URIs and email
-# addresses as links. A link must start where inline markup could.
+# addresses as links. A link must start where inline markup could. In `text`
+# a backslash escapes the character after it (inlineNodes leaves every escape
+# there), see escapedNodes.
 func plainNodes(text as string) {
     if ($text == "") {
         return [];
+    }
+    if (strings.contains($text, "\\")) {
+        return escapedNodes($text);
     }
     if (not (strings.contains($text, ":") or strings.contains($text, "@"))) {
         return [textOf($text)];
@@ -256,6 +263,113 @@ func plainNodes(text as string) {
         $out[] = textOf($text[$at..]);
     }
     return $out;
+}
+
+# escapedNodes is plainNodes of text holding escapes, which docutils keeps
+# while it looks for standalone links: an escaped space is a space there (it
+# disappears after), a URI cannot start on an escaped character or have one in
+# its scheme, an email address cannot have an escaped `@`, and any other
+# escaped character may be part of a link.
+func escapedNodes(text as string) {
+    def cs as list of string init strings.chars($text);
+    def vis as list of string init [];
+    def esc as list of bool init [];
+    def k as int init 0;
+    while ($k < len($cs)) {
+        if ($cs[$k] == "\\") {
+            if ($k + 1 < len($cs)) {
+                $vis[] = $cs[$k + 1];
+                $esc[] = true;
+            }
+            $k = $k + 2;
+            continue;
+        }
+        $vis[] = $cs[$k];
+        $esc[] = false;
+        $k = $k + 1;
+    }
+    def d as string init strings.join($vis, "");
+    def out as list of doctree.Node init [];
+    def at as int init 0;
+    if (strings.contains($d, ":") or strings.contains($d, "@")) {
+        def ms as list of regex.Match init regex.findAll(LINK_RE, $d);
+        def i as int init 0;
+        # A match refused for its escapes is searched again one character on
+        # (`mailto\:x@y.z` holds the address `x@y.z`): `next` holds that one.
+        def next as regex.Match;
+        $next.start = -1;
+        while (true) {
+            def m as regex.Match init $next;
+            if ($m.start >= 0) {
+                $next.start = -1;
+            } elseif ($i < len($ms)) {
+                $m = $ms[$i];
+                $i = $i + 1;
+            } else {
+                break;
+            }
+            if ($m.start < $at) {
+                continue;
+            }
+            if (($m.start > 0 and not linkMayStart($vis[$m.start - 1])) or
+                not escapesFitLink($m, $esc)) {
+                def r as regex.Match init regex.find(LINK_RE, $d[$m.start + 1..]);
+                if ($r.start >= 0) {
+                    $next = $r;
+                    $next.start = $r.start + $m.start + 1;
+                    $next.end = $r.end + $m.start + 1;
+                }
+                continue;
+            }
+            if ($m.start > $at) {
+                $out[] = textOf(unescapedRun($vis, $esc, $at, $m.start));
+            }
+            def url as string init $m.text;
+            if (not strings.contains($url, ":")) {
+                $url = "mailto:" + $url;
+            }
+            $out[] = linkNode($url, [textOf($m.text)]);
+            $at = $m.end;
+        }
+    }
+    if ($at < len($vis)) {
+        def rest as string init unescapedRun($vis, $esc, $at, len($vis));
+        if ($rest != "") {
+            $out[] = textOf($rest);
+        }
+    }
+    return $out;
+}
+
+# escapesFitLink reports whether a link found in escaped text is one docutils
+# reads: no escaped character in a URI's scheme (through `://` or `mailto:`)
+# nor at its start, no escaped `@` in an email address.
+func escapesFitLink(m as regex.Match, esc as list of bool) {
+    def head as int init strings.indexOf($m.text, "://") + 3;
+    if (strings.startsWith($m.text, "mailto:")) {
+        $head = 7;
+    }
+    if ($head < 3) {
+        def a as int init $m.start + strings.indexOf($m.text, "@");
+        return not $esc[$a];
+    }
+    for (def k in $m.start..$m.start + $head) {
+        if ($esc[$k]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+# unescapedRun is vis[from..to2] less its escaped spaces.
+func unescapedRun(vis as list of string, esc as list of bool, from as int, to2 as int) {
+    def out as list of string init [];
+    for (def k in $from..$to2) {
+        if (not ($esc[$k] and $vis[$k] == " ")) {
+            $out[] = $vis[$k];
+        }
+    }
+    return strings.join($out, "");
 }
 
 func linkMayStart(before as string) {

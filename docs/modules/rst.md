@@ -189,7 +189,7 @@ a table's `headerRows`) is allowed (see
 
 | Construct | Written as |
 | --------- | ---------- |
-| section | the title over an underline; levels follow the order the characters first appear, so the first heading is level 1 and none skips a level |
+| section | the title over an underline; levels follow the order the characters first appear, so the first heading is level 1 and none is more than one below the one before (else a loss at its `level`; `"drop"` gives it the level rst can write, as it does a lone level-2 title after a lone title, which would read as the subtitle) |
 | inline markup | `*`, `**`, ``` `` ```, roles (`:sub:`, `:sup:`, `:abbr:`, `:math:`, `:literal:`), `` `text <url>`__ ``, with an escaped space (`\ `) where the context needs one |
 | code | `::` for a `literal-block`, its lines for a `doctest-block` (`pycon`), `.. code:: lang` (with its `:class:`) otherwise |
 | blocks | lists, definition, field and option lists (an empty comment `..` between two in a row, and as an empty definition), quotes with attributions, line blocks, grid tables, notes, and the directives `parse` reads |
@@ -200,7 +200,10 @@ a table's `headerRows`) is allowed (see
 
 `WRITE_CAPS` lists what `write` expresses. Refused besides what it lacks:
 inline markup holding markup or starting or ending with a space, text holding
-a tab or line end or a URL or email address (the reader links it), a
+a tab or line end (a URL or email address in text is escaped, `\:` and `\@`,
+so the reader does not link it), document metadata the reader would not take
+from the blocks written (a `meta.title` without a lone level-1 title opening
+the document, docinfo fields without their field list), a
 paragraph starting or ending with white space other than a space (a space is
 kept by an escape) or written as a line of one
 repeated punctuation character (allowed when it is the only line and shorter

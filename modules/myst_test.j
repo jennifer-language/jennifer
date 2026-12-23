@@ -1749,3 +1749,35 @@ func testWriteOptionsOptional() {
         [twNode("line_block", [twNode("line", [twTextNode("x")])])],
         "doctree");
 }
+
+use time;
+
+# Repeated titles get their contents ids in linear time: the next suffix is
+# kept per slug. Up to three attempts, as timing is noisy.
+func testRepeatedTitlesContentsLinearTime() {
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def small as int init twContentsMillis(500);
+        def big as int init twContentsMillis(4000);
+        if ($big < 16 * $small + 500) {
+            break;
+        }
+        $tries[] = "500 in {$small} ms, 4000 in {$big} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
+    def ids as list of string init [];
+    for (def c in parse('```{contents}' + "\n```\n\n# A\n\n# A\n\n# A 2\n\n# A\n").children) {
+        if ($c.kind == "heading") {
+            $ids[] = $c.attrs["id"];
+        }
+    }
+    testing.assertEqual($ids, ["a", "a-2", "a-2-2", "a-3"]);
+}
+
+func twContentsMillis(n as int) as int {
+    def src as string init '```{contents}' + "\n```\n\n" +
+        strings.replicate("# Title\n\nx\n\n", $n);
+    def t0 as time.Time init time.now();
+    parse($src);
+    return time.milliseconds(time.sub(time.now(), $t0));
+}

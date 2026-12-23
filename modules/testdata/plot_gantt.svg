@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="180" viewBox="0 0 640 180">
+<rect x="0" y="0" width="640" height="180" fill="#ffffff"/>
+<rect x="0" y="38" width="640" height="24" fill="#f4f6f8"/>
+<text x="8" y="53.85" text-anchor="start" font-family="sans-serif" font-size="11" font-weight="bold" fill="#333333">Design</text>
+<line x1="0" y1="62" x2="640" y2="62" stroke="#dddddd" stroke-width="1"/>
+<text x="8" y="77.85" text-anchor="start" font-family="sans-serif" font-size="11" font-weight="bold" fill="#333333">Build</text>
+<rect x="55" y="38" width="567" height="96" fill="none" stroke="#cccccc" stroke-width="1"/>
+<text x="320" y="22" text-anchor="middle" font-family="sans-serif" font-size="15" font-weight="bold" fill="#222222">plan</text>
+<line x1="179.80" y1="38" x2="179.80" y2="134" stroke="#eeeeee" stroke-width="1"/>
+<text x="179.80" y="150" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="normal" fill="#333333">2027-01-07</text>
+<line x1="440.58" y1="38" x2="440.58" y2="134" stroke="#eeeeee" stroke-width="1"/>
+<text x="440.58" y="150" text-anchor="middle" font-family="sans-serif" font-size="11" font-weight="normal" fill="#333333">2027-01-14</text>
+<g><title>Write the spec: 2027-01-04 to 2027-01-07, 100% done</title><rect x="68.04" y="42.80" width="111.76" height="14.40" fill="#3366cc" fill-opacity="0.45"/><rect x="68.04" y="42.80" width="111.76" height="14.40" fill="#3366cc"/></g>
+<g><title>code: 2027-01-07 to 2027-01-15, 25% done</title><rect x="179.80" y="66.80" width="298.03" height="14.40" fill="#dc3912" fill-opacity="0.45"/><rect x="179.80" y="66.80" width="74.51" height="14.40" fill="#dc3912"/></g>
+<g><title>docs: 2027-01-11 to 2027-01-18, 0% done</title><rect x="328.82" y="90.80" width="260.78" height="14.40" fill="#dc3912" fill-opacity="0.45"/></g>
+<g><title>rc: 2027-01-18</title><polygon points="589.60,114.80 596.80,122 589.60,129.20 582.40,122" fill="#dc3912"/></g>
+<path d="M179.80 57.20 V62 H171.80 V74 H179.80" fill="none" stroke="#666666" stroke-width="1"/><polygon points="179.80,74 174.80,71 174.80,77" fill="#666666"/>
+<path d="M477.84 81.20 V86 H320.82 V98 H328.82" fill="none" stroke="#666666" stroke-width="1"/><polygon points="328.82,98 323.82,95 323.82,101" fill="#666666"/>
+<path d="M589.60 105.20 V110 H574.40 V122 H582.40" fill="none" stroke="#666666" stroke-width="1"/><polygon points="582.40,122 577.40,119 577.40,125" fill="#666666"/>
+<line x1="254.31" y1="38" x2="254.31" y2="134" stroke="#cc0000" stroke-width="1" stroke-dasharray="5,4"/>
+<text x="257.31" y="48" text-anchor="start" font-family="sans-serif" font-size="11" font-weight="normal" fill="#cc0000">today</text>
+<text x="183.80" y="53.85" text-anchor="start" font-family="sans-serif" font-size="11" fill="#333333" stroke="#ffffff" stroke-width="3" paint-order="stroke">Write the spec</text>
+<text x="481.84" y="77.85" text-anchor="start" font-family="sans-serif" font-size="11" fill="#333333" stroke="#ffffff" stroke-width="3" paint-order="stroke">code</text>
+<text x="593.60" y="101.85" text-anchor="start" font-family="sans-serif" font-size="11" fill="#333333" stroke="#ffffff" stroke-width="3" paint-order="stroke">docs</text>
+<text x="600.80" y="125.85" text-anchor="start" font-family="sans-serif" font-size="11" fill="#333333" stroke="#ffffff" stroke-width="3" paint-order="stroke">rc</text>
+</svg>

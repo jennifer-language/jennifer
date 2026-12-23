@@ -90,7 +90,7 @@ screen moire. Lower `opts.scale` for a more compact image.
 | `barcode.matrix(symbol)` | `list of list of bool` | the raw 2D cells (e.g. to feed `label.image`) |
 
 A `scale`, `quiet` or `height` outside its range is an error (kind
-`"barcode"`) when the symbol is rendered. A colour containing `"`, `<`, `>`,
+`"barcode"`) when the symbol is rendered. An empty colour, or one containing `"`, `<`, `>`,
 `&` or a space is an error too. A PNG over `opts.maxPixels` (by default
 `barcode.MAX_PIXELS`, 67,108,864 pixels, 8192 x 8192) is a `"limit"` error,
 raised before any row is built. A negative `maxPixels` is an error (kind

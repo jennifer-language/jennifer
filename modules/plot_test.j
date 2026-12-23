@@ -14,6 +14,7 @@ use fs;
 use os;
 use path;
 use time;
+use convert;
 
 # base is the default Options, `plot.Options{}` to a caller; here the overlay
 # makes Options a local struct, whose literal must name its fields.
@@ -693,4 +694,309 @@ func testOptionsArgumentOptional() {
     testing.assertEqual(bars(["a", "b", "c"], [sample()]), bars(["a", "b", "c"], [sample()], $o));
     testing.assertEqual(bar(["a", "b", "c"], $ys), bar(["a", "b", "c"], $ys, $o));
     testing.assertEqual(histogram($ys, 2), histogram($ys, 2, $o));
+}
+
+# --- gantt ---
+
+def const DAY as float init 86400.0;
+# 2027-01-04 00:00 UTC
+def const T0 as float init 1799020800.0;
+
+# mkTask is a Task naming every field, as the overlay makes Task local.
+func mkTask(id as string, section as string, startDay as float, endDay as float) as Task {
+    def t as Task;
+    $t.id = $id;
+    $t.name = $id;
+    $t.section = $section;
+    $t.start = T0 + $startDay * DAY;
+    $t.end = T0 + $endDay * DAY;
+    return $t;
+}
+
+# ganttSample is a small schedule: two sections, progress, a milestone, after
+# links (one forward, one starting before its predecessor ends) and a
+# reference line.
+func ganttSample() {
+    def spec as Task init mkTask("spec", "Design", 0.0, 3.0);
+    $spec.name = "Write the spec";
+    $spec.done = 1.0;
+    def code as Task init mkTask("code", "Build", 3.0, 11.0);
+    $code.done = 0.25;
+    $code.after = ["spec"];
+    def docs as Task init mkTask("docs", "Build", 7.0, 14.0);
+    $docs.after = ["code"];
+    def rc as Task init mkTask("rc", "Build", 14.0, 0.0);
+    $rc.milestone = true;
+    $rc.after = ["docs"];
+    def o as Options;
+    $o.title = "plan";
+    $o.refLines = [vline(T0 + 5.0 * DAY, "today")];
+    return gantt([$spec, $code, $docs, $rc], $o);
+}
+
+# goldenPath finds a file in modules/testdata: next to this file when the
+# command line names it (`jennifer test .../plot_test.j`), else from the repo
+# root, from modules/ or from cmd/jennifer (the Go overlay test).
+func goldenPath(name as string) {
+    def dirs as list of string init [];
+    for (def a in os.ARGS) {
+        if (strings.endsWith($a, "plot_test.j")) {
+            $dirs[] = path.join(path.dir($a), "testdata");
+        }
+    }
+    for (def d in ["modules/testdata", "testdata", "../../modules/testdata"]) {
+        $dirs[] = $d;
+    }
+    for (def dir in $dirs) {
+        if (fs.exists(path.join($dir, $name))) {
+            return path.join($dir, $name);
+        }
+    }
+    throw Error{kind: "plot", message: "golden file " + $name + " not found"};
+}
+
+# The SVG of ganttSample is modules/testdata/plot_gantt.svg. After a change
+# to the drawing, PLOT_UPDATE_GOLDEN=1 rewrites it; look at the result before
+# keeping it.
+func testGanttGolden() {
+    def svg as string init ganttSample();
+    def p as string init goldenPath("plot_gantt.svg");
+    if (os.hasEnv("PLOT_UPDATE_GOLDEN")) {
+        fs.writeString($p, $svg);
+    }
+    testing.assertEqual($svg, fs.readString($p));
+}
+
+func testGanttSameOutputTwice() {
+    testing.assertEqual(ganttSample(), ganttSample());
+}
+
+# The golden schedule holds each part the entry names.
+func testGanttDrawsEachPart() {
+    def svg as string init ganttSample();
+    testing.assertEqual(occurrences($svg, "<path "), 3);
+    testing.assertEqual(occurrences($svg, 'fill-opacity="0.45"'), 3);
+    testing.assertEqual(occurrences($svg, "<polygon points"), 4);
+    testing.assertTrue(strings.contains($svg, ">Design</text>"));
+    testing.assertTrue(strings.contains($svg, ">Build</text>"));
+    testing.assertTrue(strings.contains($svg, ">today</text>"));
+    testing.assertTrue(
+        strings.contains($svg, "<title>code: 2027-01-07 to 2027-01-15, 25% done</title>"));
+    testing.assertTrue(strings.contains($svg, "<title>rc: 2027-01-18</title>"));
+}
+
+# Rows follow the list, not the dates: a later task given first is row 0.
+func testGanttRowsInGivenOrder() {
+    def late as Task init mkTask("late", "", 10.0, 12.0);
+    def early as Task init mkTask("early", "", 0.0, 2.0);
+    def svg as string init gantt([$late, $early]);
+    def a as int init strings.indexOf($svg, "<title>late:");
+    def b as int init strings.indexOf($svg, "<title>early:");
+    testing.assertTrue($a > 0 and $b > $a);
+    # Row 0's bar sits in the first row (38 + 24 * 0.2), row 1's in the second.
+    testing.assertTrue(strings.contains($svg[$a..$b], 'y="42.80"'));
+    testing.assertTrue(strings.contains($svg[$b..], 'y="66.80"'));
+}
+
+# With the default height the canvas grows with the rows; a height the
+# caller sets is kept and the rows share it.
+func testGanttHeightFollowsRows() {
+    def tasks as list of Task init [];
+    for (def i in 0..30) {
+        $tasks[] = mkTask(
+            "t" + convert.toString($i),
+            "s",
+            convert.toFloat($i),
+            convert.toFloat($i + 2));
+    }
+    testing.assertTrue(strings.contains(gantt($tasks), 'height="804"'));
+    def o as Options;
+    $o.height = 300;
+    def svg as string init gantt($tasks, $o);
+    testing.assertTrue(strings.contains($svg, 'height="300"'));
+    testing.assertFalse(strings.contains($svg, 'height="804"'));
+}
+
+func ganttOf(tasks as list of Task) {
+    gantt($tasks);
+}
+
+func ganttWithRef(r as RefLine) {
+    def o as Options;
+    $o.refLines = [$r];
+    gantt([mkTask("a", "", 0.0, 1.0)], $o);
+}
+
+func testGanttRefusesEmpty() {
+    testing.assertThrowsArgs("ganttOf", [[]], "value");
+}
+
+func testGanttRefusesBadId() {
+    def a as Task init mkTask("a", "", 0.0, 1.0);
+    def blank as Task init mkTask("", "", 0.0, 1.0);
+    ganttOf([$a]);
+    testing.assertThrowsArgs("ganttOf", [[$a, $blank]], "value");
+    testing.assertThrowsArgs("ganttOf", [[$a, $a]], "value");
+}
+
+# An end before its start is refused, except on a milestone, whose end is
+# ignored.
+func testGanttRefusesEndBeforeStart() {
+    def t as Task init mkTask("a", "", 2.0, 1.0);
+    testing.assertThrowsArgs("ganttOf", [[$t]], "value");
+    $t.milestone = true;
+    ganttOf([$t]);
+}
+
+func testGanttRefusesDoneOutOfRange() {
+    def t as Task init mkTask("a", "", 0.0, 1.0);
+    $t.done = 1.0;
+    ganttOf([$t]);
+    $t.done = 1.01;
+    testing.assertThrowsArgs("ganttOf", [[$t]], "value");
+    $t.done = -0.01;
+    testing.assertThrowsArgs("ganttOf", [[$t]], "value");
+}
+
+func testGanttRefusesUnknownAfter() {
+    def a as Task init mkTask("a", "", 0.0, 1.0);
+    def b as Task init mkTask("b", "", 1.0, 2.0);
+    $b.after = ["a"];
+    ganttOf([$a, $b]);
+    $b.after = ["c"];
+    testing.assertThrowsArgs("ganttOf", [[$a, $b]], "value");
+}
+
+# A cycle is refused however long, and whatever waits behind it; a task
+# waiting for itself is one.
+func testGanttRefusesCycle() {
+    def a as Task init mkTask("a", "", 0.0, 1.0);
+    def b as Task init mkTask("b", "", 1.0, 2.0);
+    def c as Task init mkTask("c", "", 2.0, 3.0);
+    def d as Task init mkTask("d", "", 3.0, 4.0);
+    $b.after = ["a", "c"];
+    $c.after = ["b"];
+    $d.after = ["c"];
+    testing.assertThrowsArgs("ganttOf", [[$a, $b, $c, $d]], "value");
+    $a.after = ["a"];
+    testing.assertThrowsArgs("ganttOf", [[$a]], "value");
+}
+
+# The links move no dates: a task starting before the one it waits for ends
+# is drawn where its dates say.
+func testGanttLinksMoveNoDates() {
+    def a as Task init mkTask("a", "", 0.0, 4.0);
+    def b as Task init mkTask("b", "", 1.0, 2.0);
+    def alone as string init gantt([$a, $b]);
+    $b.after = ["a"];
+    def linked as string init gantt([$a, $b]);
+    def i as int init strings.indexOf($linked, "<title>b:");
+    def j as int init strings.indexOf($alone, "<title>b:");
+    testing.assertEqual(
+        $linked[$i..strings.indexOf($linked, "</g>", $i)],
+        $alone[$j..strings.indexOf($alone, "</g>", $j)]);
+    testing.assertEqual(occurrences($linked, "<path "), 1);
+}
+
+# A reference line marks a date: one on the y axis is refused.
+func testGanttRefusesYRefLine() {
+    ganttWithRef(vline(T0, "now"));
+    testing.assertThrowsArgs("ganttWithRef", [hline(1.0, "")], "plot");
+}
+
+func testGanttOptionsArgumentOptional() {
+    def o as Options;
+    def ts as list of Task init [mkTask("a", "x", 0.0, 1.0), mkTask("b", "y", 1.0, 3.0)];
+    testing.assertEqual(gantt($ts), gantt($ts, $o));
+}
+
+# Each option a gantt draws nothing with is refused once set, naming it; at its
+# default it passes.
+func testGanttRefusesUnusedOptions() {
+    def ts as list of Task init [mkTask("a", "x", 0.0, 1.0)];
+    def cases as map of string to Options;
+    def o as Options init base();
+    $o.color = "#000000";
+    $cases["color"] = $o;
+    $o = base();
+    $o.xLog = true;
+    $cases["xLog"] = $o;
+    $o = base();
+    $o.yLog = true;
+    $cases["yLog"] = $o;
+    $o = base();
+    $o.xDate = true;
+    $cases["xDate"] = $o;
+    $o = base();
+    $o.legend = false;
+    $cases["legend"] = $o;
+    $o = base();
+    $o.legendPos = "bottom-left";
+    $cases["legendPos"] = $o;
+    $o = base();
+    $o.barMode = "stacked";
+    $cases["barMode"] = $o;
+    $o = base();
+    $o.barLabels = true;
+    $cases["barLabels"] = $o;
+    testing.assertEqual(len($cases), 8);
+    for (def name in maps.keys($cases)) {
+        def kind as string init "";
+        def msg as string init "";
+        try {
+            gantt($ts, $cases[$name]);
+        } catch (e) {
+            $kind = $e.kind;
+            $msg = $e.message;
+        }
+        testing.assertEqual($kind, "plot");
+        testing.assertContains($msg, "plot.gantt: ");
+        testing.assertContains($msg, "does not use option " + $name + ";");
+    }
+    gantt($ts, base());
+}
+
+# A date a time axis cannot label (time.fromUnix holds 1678 to 2262) is
+# refused up front: a gantt task's with "value", a reference line's and an
+# xDate chart's x with "plot"; the widest range still draws.
+func testDatesOutsideRangeRefused() {
+    def far as Task init mkTask("a", "", 0.0, 1.0);
+    $far.end = 1.0e13;
+    testing.assertThrowsArgs("ganttOf", [[$far]], "value");
+    $far.start = -1.0e13;
+    $far.milestone = true;
+    testing.assertThrowsArgs("ganttOf", [[$far]], "value");
+    def wide as Task init mkTask("w", "", 0.0, 1.0);
+    $wide.start = -9.2e9;
+    $wide.end = 9.2e9;
+    ganttOf([$wide]);
+    testing.assertThrowsArgs("ganttWithRef", [vline(1.0e13, "")], "plot");
+    testing.assertThrowsArgs("dateLine", [1.0e15], "plot");
+    dateLine(9.2e9);
+}
+
+func dateLine(x as float) {
+    def o as Options;
+    $o.xDate = true;
+    line([0.0, $x], [1.0, 2.0], $o);
+}
+
+# A dateFormat time.format refuses is refused as an option, by gantt and by an
+# xDate chart.
+func testBadDateFormatRefused() {
+    def o as Options;
+    $o.dateFormat = "%Q";
+    testing.assertThrowsArgs("ganttOpts", [$o], "plot");
+    $o.xDate = true;
+    testing.assertThrowsArgs("lineOpts", [$o], "plot");
+    $o.dateFormat = "%Y";
+    lineOpts($o);
+}
+
+func ganttOpts(o as Options) {
+    gantt([mkTask("a", "", 0.0, 1.0)], $o);
+}
+
+func lineOpts(o as Options) {
+    line([0.0, DAY], [1.0, 2.0], $o);
 }

@@ -9,7 +9,8 @@ axes with a positioned legend; `line` / `scatter` / `bar` / `bars` /
 series (negative values diverge from a zero baseline). Charts
 support log scales, a date axis, fonts, configurable margins,
 reference lines, data labels on bars, and native `<title>` hover
-tooltips. `save` writes the SVG to a file. Pure Jennifer, so it runs on
+tooltips. `gantt` draws a schedule: tasks as bars along a date axis, grouped
+by section, with arrows for what each waits for. `save` writes the SVG to a file. Pure Jennifer, so it runs on
 either binary; the visual companion to the `stats` / `ml` numeric stack.
 
 ```jennifer
@@ -40,6 +41,7 @@ Runnable: [`examples/modules/plot_demo.j`](https://github.com/jennifer-language/
 | `plot.bar(labels, values, opts?)` | `string`        | A single-series bar chart, one bar per category (negatives diverge).     |
 | `plot.bars(labels, series, opts?)`| `string`        | A multi-series bar chart - **grouped** or **stacked** per `opts.barMode`.|
 | `plot.histogram(data, bins, opts?)`| `string`        | A histogram of `data` into `bins` equal-width buckets.                   |
+| `plot.gantt(tasks, opts?)`        | `string`        | A schedule of `Task`s, one row each, over a date axis (see [`gantt`](#gantt)). |
 | `plot.hline(value, label)`        | `RefLine`       | A horizontal reference line (append to `opts.refLines`).                 |
 | `plot.vline(value, label)`        | `RefLine`       | A vertical reference line.                                               |
 | `plot.floats(xs)`                 | `list of float` | Lift a `list of int` to `list of float`.                                 |
@@ -51,7 +53,8 @@ series, a non-positive value on a log axis, an unknown `mark` / `shape` (in
 `chart`) or `legendPos` / `barMode`, a ref line's `axis` other than `"x"` / `"y"` or
 an empty ref line `color`, a `width` / `height` or `fontSize` below 1,
 a negative margin, margins that leave no plot area, or `histogram` `bins`
-outside 1 to 10000 throw a catchable `Error{kind: "plot"}`. Jennifer values have no
+outside 1 to 10000 throw a catchable `Error{kind: "plot"}`; a refused `gantt`
+schedule throws `Error{kind: "value"}` (see [`gantt`](#gantt)). Jennifer values have no
 methods, so saving is `plot.save($svg, path)`, not `$svg.save(path)`.
 
 The output is safe to build from untrusted data: text is XML-escaped, and every
@@ -95,7 +98,7 @@ out uses them; a literal names the fields that differ
 | `grid` | `true` | gridlines (`false` = short tick marks) |
 | `legend`, `legendPos` | `true`, `"top-right"` | legend on/off; `"top-right"` / `"top-left"` / `"bottom-right"` / `"bottom-left"` (`""` is refused) |
 | `xLog`, `yLog` | `false` | log10 scale, decade ticks, positive values only |
-| `xDate`, `dateFormat` | `false`, `""` | x values are Unix seconds, labelled as dates with calendar-boundary ticks; strftime pattern (`""` = chosen by tick spacing) |
+| `xDate`, `dateFormat` | `false`, `""` | x values are Unix seconds, labelled as dates with calendar-boundary ticks (an x value outside the years 1678 to 2262 throws `"plot"`); strftime pattern (`""` = chosen by tick spacing; one `time.format` refuses throws `"plot"`) |
 | `marginLeft`, `marginRight`, `marginTop`, `marginBottom` | `55`, `18`, `38`, `46` | margins in px |
 | `barMode` | `"grouped"` | `"grouped"` or `"stacked"` (`""` is refused) for a multi-series `bars`; negative values diverge below a zero baseline |
 | `barLabels` | `false` | draw each grouped bar's value |
@@ -109,6 +112,66 @@ out uses them; a literal names the fields that differ
 | `label` | `""` | a caption (`""` = none) |
 | `color` | `"#cc0000"` | the line colour; `""` is refused |
 | `dash` | `false` | dashed; `true` from both constructors |
+
+## `gantt`
+
+`plot.gantt(tasks as list of Task, opts? as Options) as string` draws one row
+per task, in the order given, along a date axis chosen as for `xDate`
+(`opts.dateFormat` applies). Each run of rows with the same `section` is a
+band, every other one shaded, with the section's name in a column on the
+left; each section takes the next palette colour. A task is a bar from
+`start` to `end`, its `done` part opaque over a lighter whole, or, with
+`milestone`, a diamond at `start`. Each `after` link is an arrow from the end
+of the task it names to the start of the task that waits. The links move no
+dates: a task that starts before the one it waits for ends is drawn where its
+dates say.
+
+```jennifer
+use convert;
+import "plot.j" as plot;
+
+def const T0 as float init 1799020800.0; # 2027-01-04 00:00 UTC
+
+func day(n as int) as float {
+    return T0 + convert.toFloat($n) * 86400.0;
+}
+
+def tasks as list of plot.Task init [
+    plot.Task{id: "spec", section: "Design", start: day(0), end: day(4), done: 1.0},
+    plot.Task{id: "code", section: "Code", start: day(4), end: day(16), done: 0.3, after: ["spec"]},
+    plot.Task{id: "docs", section: "Code", start: day(10), end: day(18), after: ["spec"]},
+    plot.Task{id: "rc", section: "Ship", start: day(21), milestone: true, after: ["code", "docs"]}
+];
+def opts as plot.Options init plot.Options{title: "0.31.0"};
+$opts.refLines = [plot.vline(day(8), "today")];
+plot.save(plot.gantt($tasks, $opts), "plan.svg");
+```
+
+| `Task` field | Type | Default | |
+| ------------ | ---- | ------- | - |
+| `id` | `string` | `""` | the task's identifier; `""` or a repeat is refused |
+| `name` | `string` | `""` | the label drawn by the bar (`""` = the id) |
+| `section` | `string` | `""` | the group named in the left column (`""` = none) |
+| `start`, `end` | `float` | `0.0` | Unix seconds, as an `xDate` chart takes x; an `end` before `start`, or a date outside the years 1678 to 2262, is refused |
+| `done` | `float` | `0.0` | the part finished, 0.0 to 1.0; outside it is refused |
+| `milestone` | `bool` | `false` | a diamond at `start`; `end` is ignored |
+| `after` | `list of string` | `[]` | the ids of the tasks it waits for; an id naming no task, or a cycle of links, is refused |
+| `color` | `string` | `""` | the bar colour (`""` = the section's palette colour) |
+
+| Option | In a `gantt` |
+| ------ | ------------ |
+| `height` | left at `400` (the default), it follows the rows: `marginTop + rows * (fontSize + 13) + marginBottom`; any other value is kept and the rows share it |
+| `marginLeft` | left at `55` (the default), it widens to the longest section name, up to a third of `width` |
+| `refLines` | `vline(date, label)` marks a date (today, a deadline) and widens the axis to it; an `hline` (axis `"y"`) is refused (`"plot"`) |
+| `hover` | each task's tooltip holds its label, dates and progress (`"code: 2027-01-08 to 2027-01-20, 30% done"`); the dates use `dateFormat`, else the day, with the time when any date is not at midnight UTC |
+| `dateFormat` | the axis and tooltip date pattern (`""` = chosen by tick spacing) |
+| `color`, `xLog`, `yLog`, `xDate`, `legend`, `legendPos`, `barMode`, `barLabels` | unused: any of them set to other than its default throws `"plot"` naming it (the rest apply as in the other charts) |
+
+Each label goes right of its mark; the axis leaves room on the right, up to
+half the span, so the last tasks' labels fit, and a label that still does not
+fit goes left of its mark. The refusals of tasks above throw
+`Error{kind: "value"}`; invalid options, an `hline`, and an unused option set
+throw `"plot"` as for the other charts.
 
 ## Scope
 
