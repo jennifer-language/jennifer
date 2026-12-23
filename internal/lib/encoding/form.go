@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
@@ -234,29 +235,72 @@ func parseMultipartFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value
 	if args[1].Kind != runtime.KindBytes {
 		return runtime.Null(), fmt.Errorf("encoding.parseMultipart: second argument must be bytes, got %s", args[1].Kind)
 	}
-	parts, err := parseMultipart(args[0].Str(), args[1].Bytes())
+	m, err := ParseMultipartView(args[0].Str(), args[1].Bytes())
 	if err != nil {
-		return runtime.Null(), named("encoding.parseMultipart", err)
+		return runtime.Null(), err
 	}
-	out := make([]runtime.Value, len(parts))
-	for i, p := range parts {
+	return m.Value(), nil
+}
+
+// Multipart is a parsed multipart/form-data body. Its parts' data are views
+// of the body it was parsed from, which must not change while it is in use.
+type Multipart struct {
+	parts []formPart
+}
+
+// multipartParses counts the bodies ParseMultipartView has parsed, for tests
+// that pin how often a request body is parsed.
+var multipartParses atomic.Int64
+
+// MultipartParsesForTest returns how many multipart bodies have been parsed.
+func MultipartParsesForTest() int64 { return multipartParses.Load() }
+
+// ParseMultipartView parses a multipart/form-data body as
+// encoding.parseMultipart does, with the same errors, its parts' data left
+// as views of body. httpd parses a request's body with it once and hands out
+// copies (httpd.formParts).
+func ParseMultipartView(contentType string, body []byte) (Multipart, error) {
+	multipartParses.Add(1)
+	parts, err := parseMultipartView(contentType, body)
+	if err != nil {
+		return Multipart{}, named("encoding.parseMultipart", err)
+	}
+	return Multipart{parts: parts}, nil
+}
+
+// Value returns the parts as a fresh list of encoding.FormPart, each part's
+// data a copy, so the caller may change it.
+func (m Multipart) Value() runtime.Value {
+	out := make([]runtime.Value, len(m.parts))
+	for i, p := range m.parts {
 		out[i] = runtime.NamespacedStructVal(LibraryName, "FormPart", []runtime.StructField{
 			{Name: "name", Value: runtime.StringVal(p.name)},
 			{Name: "filename", Value: runtime.StringVal(p.filename)},
 			{Name: "contentType", Value: runtime.StringVal(p.contentType)},
-			{Name: "data", Value: runtime.BytesVal(p.data)},
+			{Name: "data", Value: runtime.BytesVal(bytes.Clone(p.data))},
 		})
 	}
-	return runtime.ListVal(types.NamespacedStructType(LibraryName, "FormPart"), out), nil
+	return runtime.ListVal(types.NamespacedStructType(LibraryName, "FormPart"), out)
 }
 
-// parseMultipart splits body on "\r\n--boundary" as if body were preceded by
+// parseMultipart is parseMultipartView with each part's data copied out of
+// body.
+func parseMultipart(contentType string, body []byte) ([]formPart, error) {
+	parts, err := parseMultipartView(contentType, body)
+	for i := range parts {
+		parts[i].data = bytes.Clone(parts[i].data)
+	}
+	return parts, err
+}
+
+// parseMultipartView splits body on "\r\n--boundary" as if body were preceded by
 // a CRLF (so a body opening with the delimiter line matches). The segment
 // before the first delimiter (the preamble) is dropped; each later one is a
 // close delimiter ("--", required: a torn body is malformed, the epilogue after
 // it is dropped), a part (optional SP / HT padding, CRLF, then the part), or
 // else a line that only starts with the boundary, which RFC 2046 forbids.
-func parseMultipart(contentType string, body []byte) ([]formPart, error) {
+// Each part's data is a view of body.
+func parseMultipartView(contentType string, body []byte) ([]formPart, error) {
 	boundary := ""
 	if semi := strings.IndexByte(contentType, ';'); semi >= 0 {
 		b, _, err := headerParam(contentType[semi+1:], "boundary")
@@ -357,7 +401,7 @@ func parsePart(pb []byte) (formPart, error) {
 		name:        name,
 		filename:    filename,
 		contentType: strings.Clone(ct),
-		data:        bytes.Clone(pb[hEnd+4:]),
+		data:        pb[hEnd+4 : len(pb) : len(pb)],
 	}, nil
 }
 

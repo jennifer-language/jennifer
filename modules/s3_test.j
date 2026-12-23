@@ -322,6 +322,22 @@ func testBucketAndKeyGuards() {
     testing.assertEqual(bucketPath("Legacy_Bucket.1"), "/Legacy_Bucket.1");
 }
 
+# A "." or ".." key segment would be resolved by the URL (into another bucket,
+# for "../other/k"), so it is refused; dots inside a segment are names.
+func testDotKeySegmentsRefused() {
+    for (def key in ["../bkt2/evil.txt", "a/./b", "a/..", ".", "..", "x/../../y"]) {
+        try {
+            objectPath("b", $key);
+            throw Error{kind: "missed", message: $key};
+        } catch (e) {
+            testing.assertEqual($e.kind, "s3");
+            testing.assertContains($e.message, "path segment");
+        }
+    }
+    testing.assertEqual(objectPath("b", "a.b/..c/.d/e.."), "/b/a.b/..c/.d/e..");
+    testing.assertEqual(objectPath("b", "a//b/"), "/b/a//b/");
+}
+
 # Numeric character references in a listing decode; &amp; stays one level.
 func testObjectKeysCharRefs() {
     def xml as string init "<Key>a&#13;b</Key><Key>c&#x41;</Key><Key>&amp;#13;</Key><Key>" +

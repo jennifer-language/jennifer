@@ -170,7 +170,7 @@ func testHelpers() {
     testing.assertEqual(unescape("t", 1), "\t");
     testing.assertEqual(stripInlineComment("val # c"), "val");
     testing.assertEqual(stripInlineComment("val"), "val");
-    testing.assertEqual(unquoteSingle("'abc'", 1), "abc");
+    testing.assertEqual(unquoteSingle("'abc'", 1, "A='abc'"), "abc");
     testing.assertEqual(unquoteDouble("\"a\\tb\"", 1), "a\tb");
     testing.assertEqual(parseValue("  bare  "), "bare");
 }
@@ -536,5 +536,56 @@ func testResolveFiles() {
     testing.assertEqual(
         resolveFiles({"KEY_FILE": $open}, Options{allowInsecureFiles: true}),
         {"KEY": "x"});
+    fs.removeAll($dir);
+}
+
+# A parse error names the line and column, never the line's text: a malformed
+# line is often a secret value.
+func testParseErrorsQuoteNoText() {
+    for (def c in [
+        [
+            "PASSWORD=\"a\"hunter2secret",
+            "line 1, column 13: unexpected text after the closing quote"
+        ],
+        [
+            "X=1\nPASSWORD='a'hunter2secret",
+            "line 2, column 13: unexpected text after the closing quote"
+        ],
+        [
+            "A=\"multi\nline\"hunter2secret  ",
+            "line 2, column 6: unexpected text after the closing quote"
+        ],
+        ["PASSWORD=\"a\\qhunter2secret\"", "line 1: unknown escape in a double-quoted value"],
+        ["  export   hunter2 secret=x", "line 1, column 12: invalid key"]
+    ]) {
+        try {
+            parse($c[0]);
+            throw Error{kind: "missed", message: $c[1]};
+        } catch (e) {
+            testing.assertEqual($e.kind, "dotenv");
+            testing.assertContains($e.message, $c[1]);
+            testing.assertFalse(strings.contains($e.message, "hunter2"));
+        }
+    }
+}
+
+# A directory is refused without the allowInsecureFiles hint, which reads no
+# directory; a readable regular file keeps it.
+func testDirectoryRefusedWithoutHint() {
+    def dir as string init fs.makeTempDir("", "envdir-");
+    def wide as string init path.join($dir, "wide.env");
+    fs.writeString($wide, "K=v\n");
+    fs.chmod($wide, 0o644);
+    for (def c in [[$dir, "false"], [$wide, "true"]]) {
+        try {
+            read($c[0]);
+            throw Error{kind: "missed", message: $c[0]};
+        } catch (e) {
+            testing.assertEqual($e.kind, "dotenv");
+            testing.assertEqual(
+                convert.toString(strings.contains($e.message, "allowInsecureFiles")),
+                $c[1]);
+        }
+    }
     fs.removeAll($dir);
 }

@@ -572,3 +572,17 @@ func testNoUserSkipsAuth() {
         net.close($listener);
     }
 }
+
+# DATA ends with "." on a line of its own: a message already ending in CRLF (as
+# mime.encode output does) gains no empty line, one without gets its last line
+# ended, and an empty one is just the terminator.
+func testDataPayloadTerminator() {
+    testing.assertEqual(
+        dataPayload("Subject: t\r\n\r\nbody\r\n"),
+        "Subject: t\r\n\r\nbody\r\n.\r\n");
+    testing.assertEqual(dataPayload("Subject: t\n\nbody\n"), "Subject: t\r\n\r\nbody\r\n.\r\n");
+    testing.assertEqual(dataPayload("Subject: t\r\n\r\nbody"), "Subject: t\r\n\r\nbody\r\n.\r\n");
+    testing.assertEqual(dataPayload("a\r\n\r\n"), "a\r\n\r\n.\r\n");
+    testing.assertEqual(dataPayload(".x\r\n"), "..x\r\n.\r\n");
+    testing.assertEqual(dataPayload(""), ".\r\n");
+}

@@ -328,7 +328,7 @@ func checkSpawnMode(fn, which, mode string) error {
 		return nil
 	}
 	if !isSpawnPath(mode) {
-		return fmt.Errorf("%s: unknown %s mode %q; known: capture, inherit, discard, or a file path containing / (./%s)", fn, which, mode, mode)
+		return fmt.Errorf("%s: unknown %s mode %q; known: capture, inherit, discard, or a file path containing /%s", fn, which, mode, pathHint(mode))
 	}
 	return nil
 }
@@ -423,9 +423,18 @@ func checkStdinMode(fn, mode string) error {
 		return nil
 	}
 	if !isSpawnPath(mode) {
-		return fmt.Errorf("%s: unknown stdin mode %q; known: null, inherit, or a file path containing / (./%s)", fn, mode, mode)
+		return fmt.Errorf("%s: unknown stdin mode %q; known: null, inherit, or a file path containing /%s", fn, mode, pathHint(mode))
 	}
 	return nil
+}
+
+// pathHint suggests the file-path spelling of an unknown stream mode
+// (" (./out.log)"); an empty mode has none.
+func pathHint(mode string) string {
+	if mode == "" {
+		return ""
+	}
+	return " (./" + mode + ")"
 }
 
 // openSpawnStdin opens a stdin path (checked by checkStdinMode) for reading.
@@ -532,6 +541,13 @@ func spawnConfigFrom(fn string, o runtime.Value) (spawnConfig, error) {
 	}
 	if len(cfg.input) > 0 && cfg.inMode != "null" {
 		return cfg, fmt.Errorf("%s: os.SpawnOptions.input needs stdin \"null\", got stdin %q", fn, cfg.inMode)
+	}
+	// A child in a new process group is not the terminal's foreground group:
+	// its first read from an inherited terminal stdin stops it (SIGTTIN), and
+	// handing it the terminal would take it from this program. Refused always,
+	// not only when stdin is a terminal, so a script behaves the same anywhere.
+	if cfg.group && cfg.inMode == "inherit" {
+		return cfg, fmt.Errorf("%s: os.SpawnOptions{group: true} cannot take stdin \"inherit\": a child in its own process group stops (SIGTTIN) when it reads the terminal; use stdin \"null\", a file or input", fn)
 	}
 	if err := checkSpawnMode(fn, "stdout", cfg.outMode); err != nil {
 		return cfg, err
@@ -985,14 +1001,18 @@ func signalFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	return runtime.Null(), nil
 }
 
-// terminateProcess asks a child to stop, portably. On Unix it sends SIGTERM;
+// terminateProcess asks a child to stop, portably. On Unix it sends SIGTERM
+// and then SIGCONT, so a stopped child (SIGTSTP, SIGTTIN) acts on it;
 // on Windows, which supports only Kill/Interrupt through Process.Signal, it
 // falls back to Process.Kill so os.kill isn't a silent no-op.
 func terminateProcess(p *stdos.Process) error {
 	if goruntime.GOOS == "windows" {
 		return p.Kill()
 	}
-	return p.Signal(syscall.SIGTERM)
+	if err := p.Signal(syscall.SIGTERM); err != nil {
+		return err
+	}
+	return continueChild(p)
 }
 
 // parser import for the package - used in oslib.go's Install for

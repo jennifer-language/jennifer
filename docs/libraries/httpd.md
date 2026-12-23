@@ -67,6 +67,7 @@ for (def i in 0..4) {
 | `httpd.header(req, name)` | `string` | Request header (`""` if absent; case-insensitive name). Repeated header lines come back as one value joined with `", "` (RFC 9110 5.3), `Cookie` lines with `"; "`. `Host` is the host the client asked for, as `httpd.host`. |
 | `httpd.host(req)` | `string` | The host the client asked for: the request line's authority, else the `Host` header (with its port, if it names one). |
 | `httpd.body(req)` | `bytes` | The request body (buffered; a body over the 10 MiB cap is answered 413 by the engine). |
+| `httpd.formParts(req)` | `list of encoding.FormPart` | The body parsed as `multipart/form-data` with the request's `Content-Type`, as [`encoding.parseMultipart`](encoding.md) parses it (the same caps and errors). The parse runs once per request: a later call returns the same parts, or throws the same error. `web.multipartForm` reads it, so `web.csrfCheck` and the handler share one parse. |
 | `httpd.remoteAddr(req)` | `string` | Client `host:port`. |
 | `httpd.isOpen(req)` | `bool` | Whether the request still awaits its answer: `false` once it is answered, by the program or by the engine after the [respond timeout](#the-respond-timeout). A slow handler checks it before work whose reply could no longer be sent. |
 | `httpd.timedOut(req)` | `bool` | Whether the engine answered the request itself with `503` because the respond timeout passed. Tells "my reply came too late" from a real failure. |

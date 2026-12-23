@@ -1004,3 +1004,55 @@ func timeBudget(ms as int) as int {
     testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
     return math.ceil($ms * $f);
 }
+
+def struct PollRun {
+    ms as int,
+    scan as StdioScan
+};
+
+# pollMs appends a notification line to out `polls` times, calling readLines
+# after each, and returns the milliseconds it took and the final scan.
+func pollMs(out as string, scan as StdioScan, polls as int) {
+    def note as string init '{"jsonrpc":"2.0","method":"notifications/progress"}' + "\n";
+    def t0 as int init time.unixMilliseconds(time.now());
+    def s as StdioScan init $scan;
+    for (def i in 0..$polls) {
+        def f as fs.File init fs.open($out, "append");
+        fs.writeString($f, $note);
+        fs.close($f);
+        $s = readLines($s, $out, 9, false);
+        testing.assertFalse($s.found);
+    }
+    testing.assertEqual($s.consumed, $scan.consumed + $polls * len($note));
+    return PollRun{ms: time.unixMilliseconds(time.now()) - $t0, scan: $s};
+}
+
+# readLines reads stdout from `consumed` on: a poll after 15 MiB already
+# consumed costs what one after a few bytes does (re-reading the whole file per
+# poll makes it some 20 times slower), and the reply is found when it comes.
+func testReadLinesIsIncremental() {
+    def dir as string init fs.makeTempDir("", "mcpout-");
+    def small as string init path.join($dir, "small");
+    fs.writeString($small, "x\n");
+    def smallRun as PollRun init pollMs(
+        $small,
+        StdioScan{consumed: 2, found: false, reply: NULL_VALUE},
+        200);
+    def out as string init path.join($dir, "stdout");
+    def filler as string init strings.replicate(strings.replicate("x", 1023) + "\n", 15 * 1024);
+    fs.writeString($out, $filler);
+    def bigRun as PollRun init pollMs(
+        $out,
+        StdioScan{consumed: len($filler), found: false, reply: NULL_VALUE},
+        200);
+    def scan as StdioScan init $bigRun.scan;
+    def f as fs.File init fs.open($out, "append");
+    fs.writeString($f, '{"jsonrpc":"2.0","id":9,"result":{"ok":true}}');
+    fs.close($f);
+    testing.assertFalse(readLines($scan, $out, 9, false).found);
+    $scan = readLines($scan, $out, 9, true);
+    testing.assertTrue($scan.found);
+    testing.assertTrue(json.asBool($scan.reply, "/result/ok"));
+    fs.removeAll($dir);
+    testing.assertTrue($bigRun.ms < 3 * $smallRun.ms + 250);
+}

@@ -39,7 +39,7 @@ function; see [rejected.md > `os.exit(n)`](../technical/rejected.md#osexitn).
 | `os.waitTimeout(p, ms)` | `os.Result` | As `os.wait`, waiting at most `ms` milliseconds; throws `"timeout"` and leaves `$p` running. `0` polls. |
 | `os.waitBytesTimeout(p, ms)` | `os.BytesResult` | As `os.waitBytes`, bounded like `os.waitTimeout`. |
 | `os.poll(p)`       | bool         | Non-blocking: true once `$p` has exited (a following `os.wait` returns immediately). |
-| `os.kill(p)`       | null         | Send SIGTERM to `$p` alone, also when it leads a group: `os.signal($p, "term")` for a child spawned without `group`. |
+| `os.kill(p)`       | null         | Send SIGTERM, then SIGCONT, to `$p` alone, also when it leads a group: `os.signal($p, "term")` for a child spawned without `group`. |
 | `os.signal(p, name)` | null       | Send signal `name` (`"term"`, `"kill"`, `"int"`, `"hup"`, `"quit"`, `"usr1"`, `"usr2"`) to `$p`, or to its whole process group when it was spawned with `group: true`. An exited child is not signalled (no error). See "Stopping a child and its children". |
 | `os.release(p)`    | bool         | Drop a **finished** handle from the registry (frees its captured output); errors if `$p` is still running. Returns whether the handle existed. |
 | `os.isTerminal(stream)` | bool    | Is `stream` (`"stdout"` / `"stderr"` / `"stdin"`) an interactive terminal? See "Terminal detection". |
@@ -261,7 +261,8 @@ try {
 returns the same `os.Result` immediately. If the child did not
 terminate cleanly (an I/O failure draining its streams, not a non-zero
 exit), `os.wait` raises a catchable error instead of reporting exit
-code 0. `os.kill($p)` sends SIGTERM (falling back to a hard kill on
+code 0. `os.kill($p)` sends SIGTERM and then SIGCONT, so a stopped child
+(SIGTSTP, SIGTTIN) acts on it (falling back to a hard kill on
 Windows, which has no SIGTERM); a subsequent `os.wait` returns whatever
 the OS reports for the terminated child. `os.signal` sends other signals, and
 to a whole process group (see "Stopping a child and its children").
@@ -300,7 +301,7 @@ each stream independently:
 | `stdin` value               | Effect |
 | --------------------------- | ------ |
 | `"null"` (the default)      | The null device: a read sees end of file. |
-| `"inherit"`                 | The parent's own stdin. |
+| `"inherit"`                 | The parent's own stdin. Refused (`"runtime"`) together with `group: true`, see "Directory, environment and process group". |
 | a path containing `/`       | A **file**, opened for reading. A missing or unreadable file, or a directory, throws `"runtime"` before anything starts. |
 
 | `stdout` / `stderr` value     | Effect |
@@ -366,7 +367,7 @@ def struct os.SpawnOptions {
 | `dir` | The child's working directory. It must exist and be a directory, else `os.spawn` throws `"runtime"` before anything starts (no redirect file is created). A relative program path in `argv[0]` (`./tool`) is resolved against `dir`; a redirect file path against the parent's directory. |
 | `env` | Variables set for the child, replacing an inherited variable of the same name. A name must be non-empty with no `=` or NUL, a value no NUL (else `"runtime"`). |
 | `cleanEnv` | `true` drops the inherited environment: the child sees only `env`. Keeps the parent's secrets (tokens, keys in variables) out of a child. `PATH` is then unset in the child, but `argv[0]` is still looked up on the parent's `PATH`. |
-| `group` | `true` starts the child as the leader of a new process group (`setpgid`), whose id is `$p.pid`. `os.signal` then reaches every process in it, e.g. the jobs a shell started in the background. Unix only: on other platforms `group: true` throws `"runtime"`. |
+| `group` | `true` starts the child as the leader of a new process group (`setpgid`), whose id is `$p.pid`. `os.signal` then reaches every process in it, e.g. the jobs a shell started in the background. Unix only: on other platforms `group: true` throws `"runtime"`. With `stdin: "inherit"` it throws `"runtime"`: the new group is not the terminal's foreground group, so the child's first read of a terminal stdin would stop it (SIGTTIN) for good. |
 
 ```jennifer
 def p as os.Process init os.spawn(
@@ -382,7 +383,9 @@ def p as os.Process init os.spawn(
 **Stopping a child and its children.** `os.signal($p, name)` sends `"term"`,
 `"kill"`, `"int"`, `"hup"`, `"quit"`, `"usr1"` or `"usr2"` (the lowercase,
 `SIG`-less names of `os.catchSignal`). For a child spawned with `group: true` it
-signals the whole group (`kill(-pgid)`), otherwise the child alone. A child that
+signals the whole group (`kill(-pgid)`), otherwise the child alone. `"term"`,
+`"int"`, `"hup"` and `"quit"` are followed by SIGCONT to the same target, so a
+stopped process acts on them instead of keeping them pending. A child that
 has exited is not signalled and that is no error. A group is signalled even
 after its leader exited, since the remaining members keep the group alive; once
 none is left the call does nothing. Caveat: when every member has gone, the OS

@@ -1498,7 +1498,9 @@ func awaitReply(p as os.Process, outPath as string, opId as int, limitMs as int)
 }
 
 # readLines reads the complete lines stdout gained since the last call (and
-# the unterminated rest once the server has exited) and checks each.
+# the unterminated rest once the server has exited) and checks each. It reads
+# from `consumed` on, so a poll costs what the server wrote since the last one
+# (plus a line still unterminated then), not the whole file again.
 func readLines(scan as StdioScan, outPath as string, opId as int, final as bool) {
     def size as int init fs.stat($outPath).size;
     if ($size > MAX_STDOUT_BYTES) {
@@ -1507,13 +1509,19 @@ func readLines(scan as StdioScan, outPath as string, opId as int, final as bool)
     if ($size <= $scan.consumed) {
         return $scan;
     }
-    def data as bytes init fs.readBytes($outPath);
+    def f as fs.File init fs.open($outPath, "read");
+    defer fs.close($f);
+    fs.seek($f, $scan.consumed);
+    # Bytes from the file offset `base`; `pos` is the next unread one in data.
+    def data as bytes init fs.readBytes($f, $size - $scan.consumed);
+    def base as int init $scan.consumed;
+    def pos as int init 0;
     def nl as bytes init encoding.encode("utf-8", "\n");
     while (not $scan.found) {
-        def end as int init binary.indexOf($data, $nl, $scan.consumed);
+        def end as int init binary.indexOf($data, $nl, $pos);
         def next as int init $end + 1;
         if ($end < 0) {
-            if (not $final or $scan.consumed >= len($data)) {
+            if (not $final or $pos >= len($data)) {
                 return $scan;
             }
             $end = len($data);
@@ -1521,11 +1529,12 @@ func readLines(scan as StdioScan, outPath as string, opId as int, final as bool)
         }
         def text as string;
         try {
-            $text = encoding.decode("utf-8", $data[$scan.consumed..$end]);
+            $text = encoding.decode("utf-8", $data[$pos..$end]);
         } catch (e) {
             throw mcpError("protocol", "mcp: the stdio server wrote a line that is not UTF-8", 0);
         }
-        $scan.consumed = $next;
+        $pos = $next;
+        $scan.consumed = $base + $next;
         if (len(strings.trim($text)) > 0) {
             def line as StdioLine init stdioLine(strings.trim($text), $opId);
             if ($line.ours) {

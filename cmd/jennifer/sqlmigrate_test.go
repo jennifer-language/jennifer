@@ -353,8 +353,9 @@ sql.exec($conn, "DROP TABLE IF EXISTS schema_migrations");`, migMod, sqlmigrateC
 
 // TestSqlmigrateRun checks Migration.run: it gets the migration's transaction
 // after up (it sees up's uncommitted rows), its writes commit with the
-// migration, and a run that throws rolls the whole migration back, its error
-// passed on.
+// migration, a run left out or null is skipped, and a run that throws rolls
+// the whole migration back, its error passed on; after DDL in up (which MySQL
+// commits implicitly) the run's writes and the tracking row still roll back.
 func TestSqlmigrateRun(t *testing.T) {
 	driver, dsn, migMod := sqlmigrateLive(t)
 	runSqlmigrateProg(t, fmt.Sprintf(`use testing;
@@ -366,6 +367,7 @@ import %q as mig;
 %s
 def conn as sql.Connection init sql.open(%q, %q);
 defer sql.close($conn);
+sql.exec($conn, "DROP TABLE IF EXISTS mig_run_ddl");
 sql.exec($conn, "DROP TABLE IF EXISTS mig_run");
 sql.exec($conn, "DROP TABLE IF EXISTS schema_migrations");
 
@@ -425,12 +427,59 @@ def m3 as mig.Migration init mig.Migration{
 testing.assertEqual(mig.migrate($conn, [$m1, $m2]), 2);
 testing.assertEqual(ids($conn), "1,2,3");
 
+# run left out, or set to null: no data step (M32.35).
+def m4 as mig.Migration init mig.Migration{
+    version: "004",
+    description: "no run",
+    up: ["INSERT INTO mig_run (id, name) VALUES (6, 'up')"],
+    down: ["DELETE FROM mig_run WHERE id = 6"]
+};
+def m5 as mig.Migration init mig.Migration{
+    version: "005",
+    description: "null run",
+    up: ["INSERT INTO mig_run (id, name) VALUES (7, 'up')"],
+    down: ["DELETE FROM mig_run WHERE id = 7"],
+    run: null
+};
+testing.assertEqual(mig.migrate($conn, [$m1, $m2, $m4, $m5]), 2);
+testing.assertEqual(ids($conn), "1,2,3,6,7");
+testing.assertEqual(mig.rollbackMigrations($conn, [$m1, $m2, $m4, $m5], 2), 2);
+testing.assertEqual(ids($conn), "1,2,3");
+
 # A throwing run rolls back up's row, its own and the tracking row; its error
 # reaches the caller as it was thrown.
 testing.assertEqual(caught($conn, [$m1, $m2, $m3], false), "seed: bad data");
 testing.assertEqual(ids($conn), "1,2,3");
 testing.assertEqual(mig.migrationStatus($conn, [$m1, $m2, $m3])[2].applied, false);
 
+# DDL in up, then a throwing run: on MySQL / MariaDB the DDL has committed
+# implicitly, but the run's writes and the tracking row still roll back.
+def m6 as mig.Migration init mig.Migration{
+    version: "006",
+    description: "ddl then failing run",
+    up: ["CREATE TABLE mig_run_ddl (id INTEGER)"],
+    down: ["DROP TABLE mig_run_ddl"],
+    run: func(tx as sql.Tx) {
+        sql.exec($tx, "INSERT INTO mig_run (id, name) VALUES (8, 'run')");
+        sql.exec($tx, "INSERT INTO mig_run_ddl (id) VALUES (1)");
+        throw Error{kind: "seed", message: "bad data"};
+    }
+};
+testing.assertEqual(caught($conn, [$m1, $m2, $m6], false), "seed: bad data");
+testing.assertEqual(ids($conn), "1,2,3");
+testing.assertEqual(mig.migrationStatus($conn, [$m1, $m2, $m6])[2].applied, false);
+
+# The pooled connection is back in autocommit: a plain write is visible from
+# another connection.
+sql.exec($conn, "INSERT INTO mig_run (id, name) VALUES (9, 'plain')");
+def other as sql.Connection init sql.open(%[3]q, %[4]q);
+def seen as sql.Rows init sql.query($other, "SELECT COUNT(*) AS n FROM mig_run WHERE id = 9");
+testing.assertTrue(sql.next($seen));
+testing.assertEqual(sql.asInt($seen, "n"), 1);
+sql.closeRows($seen);
+sql.close($other);
+
+sql.exec($conn, "DROP TABLE IF EXISTS mig_run_ddl");
 sql.exec($conn, "DROP TABLE IF EXISTS mig_run");
 sql.exec($conn, "DROP TABLE IF EXISTS schema_migrations");`, migMod, sqlmigrateCatch, driver, dsn))
 }

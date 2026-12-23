@@ -126,7 +126,7 @@ func TestRedisCommands(t *testing.T) {
 	prog := fmt.Sprintf(`use testing;
 import %q as redis;
 import %q as transport;
-def o as redis.Options init redis.Options{host: "127.0.0.1", port: %d, security: transport.Security.None, user: "u", password: "p", db: 1};
+def o as redis.Options init redis.Options{host: "127.0.0.1", port: %d, security: transport.Security.None, user: "u", password: "p", db: 1, allowInsecureAuth: true};
 def s as redis.Session init redis.connect($o);
 testing.assertEqual(redis.ping($s), "PONG");
 redis.set($s, "greeting", "hello");

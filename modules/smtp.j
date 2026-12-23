@@ -198,6 +198,18 @@ func dotStuff(body as string) {
     return strings.join($lines, "\n");
 }
 
+# dataPayload is a message as DATA sends it: CRLF line endings, dot-stuffed, and
+# the end-of-data line ".". A message that ends in a line ending (as mime.encode
+# output always does) takes only ".\r\n", so the stored body gains no empty
+# line; one that does not gets its last line ended first.
+func dataPayload(message as string) {
+    def body as string init dotStuff(crlf($message));
+    if ($body == "" or strings.endsWith($body, "\r\n")) {
+        return $body + ".\r\n";
+    }
+    return $body + "\r\n.\r\n";
+}
+
 # crlf normalises every line ending - CRLF, bare LF and bare CR - to CRLF, so
 # dotStuff sees every line start: a server that ends lines on a bare CR or LF
 # must not find an unstuffed "." line (SMTP smuggling).
@@ -750,8 +762,7 @@ func sendWithin(
         expect(command($conn, "RCPT TO:<" + $rcpt + ">"), 250, 259, "RCPT TO");
     }
     expect(command($conn, "DATA"), 354, 354, "DATA");
-    def payload as string init dotStuff(crlf($message)) + "\r\n.\r\n";
-    writeAll($conn, encoding.encode("utf-8", $payload), $timeoutMs);
+    writeAll($conn, encoding.encode("utf-8", dataPayload($message)), $timeoutMs);
     expect(readReply($conn), 250, 259, "end of DATA");
     return;
 }

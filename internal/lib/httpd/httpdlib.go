@@ -89,6 +89,7 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "header", headerFn)
 	in.RegisterNamespaced(LibraryName, "host", hostFn)
 	in.RegisterNamespaced(LibraryName, "body", bodyFn)
+	in.RegisterNamespacedOwned(LibraryName, "formParts", formPartsFn)
 	in.RegisterNamespaced(LibraryName, "remoteAddr", remoteAddrFn)
 	in.RegisterNamespaced(LibraryName, "isOpen", isOpenFn)
 	in.RegisterNamespaced(LibraryName, "timedOut", timedOutFn)

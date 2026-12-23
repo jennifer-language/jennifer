@@ -39,6 +39,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	encodinglib "jennifer-lang.dev/jennifer/internal/lib/encoding"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/memlimit"
 	"jennifer-lang.dev/jennifer/internal/runtime"
@@ -299,6 +300,13 @@ type reqState struct {
 	// so a handler reading several parameters does not re-parse it per call.
 	queryOnce sync.Once
 	query     url.Values
+
+	// form is the body parsed as multipart/form-data, once, on the first
+	// httpd.formParts, so web.csrfCheck and the handler share one parse. Its
+	// parts are views of body; each call hands out copies.
+	formOnce sync.Once
+	form     encodinglib.Multipart
+	formErr  error
 }
 
 var (
@@ -1318,6 +1326,32 @@ func bodyFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	out := make([]byte, len(rs.body))
 	copy(out, rs.body)
 	return runtime.BytesVal(out), nil
+}
+
+// formPartsFn implements `httpd.formParts(req) -> list of encoding.FormPart`:
+// the body parsed as multipart/form-data with the request's Content-Type, as
+// encoding.parseMultipart parses it (the same caps and errors). The parse runs
+// once per request; a later call returns the same parts, or the same error.
+func formPartsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
+	if len(args) != 1 {
+		return runtime.Null(), fmt.Errorf("httpd.formParts expects 1 argument (httpd.Request), got %d", len(args))
+	}
+	rs, err := reqField("httpd.formParts", args)
+	if err != nil {
+		return runtime.Null(), err
+	}
+	rs.formOnce.Do(func() {
+		// The Content-Type as httpd.header returns it: repeated lines joined.
+		ct := strings.Join(rs.r.Header.Values("Content-Type"), ", ")
+		if rs.formErr = limits.CheckUTF8("httpd.formParts", ct); rs.formErr != nil {
+			return
+		}
+		rs.form, rs.formErr = encodinglib.ParseMultipartView(ct, rs.body)
+	})
+	if rs.formErr != nil {
+		return runtime.Null(), rs.formErr
+	}
+	return rs.form.Value(), nil
 }
 
 func remoteAddrFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {

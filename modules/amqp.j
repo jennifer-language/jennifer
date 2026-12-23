@@ -26,7 +26,8 @@
  *   after `confirmSelect`, `waitConfirm` once per publish.
  * @example
  * import "amqp.j" as amqp;
- * def c as amqp.Conn init amqp.connect(amqp.options("localhost", "guest", "guest"));
+ * def o as amqp.Options init amqp.options("localhost", "guest", "guest");
+ * def c as amqp.Conn init amqp.connect(amqp.withInsecureAuth($o)); # plaintext, local broker
  * amqp.declareQueue($c, "jobs", true);
  * amqp.publishText($c, "", "jobs", "hello");
  * def m as amqp.Message init amqp.get($c, "jobs", false);
@@ -154,6 +155,8 @@ def const DELIVERY_PERSISTENT as int init 2;
  * @field security {transport.Security} `transport.Security.None` (plaintext AMQP, the default) or
  *   `.Tls` (AMQPS - TLS on connect, verifying the broker certificate); `.Starttls` is rejected
  *   (AMQP has no in-band upgrade)
+ * @field allowInsecureAuth {bool} send the SASL PLAIN credentials over `.None` anyway (default
+ *   false: a `user` or `password` over plaintext is refused)
  */
 export def struct Options {
     host as string,
@@ -161,7 +164,8 @@ export def struct Options {
     user as string,
     password as string,
     vhost as string init "/",
-    security as transport.Security
+    security as transport.Security,
+    allowInsecureAuth as bool init false
 };
 
 # A publishMandatory publish in confirm mode, kept until waitConfirm reports
@@ -442,7 +446,8 @@ func emptyBytes() {
 # --- options (exported) -----------------------------------------------------
 
 /**
- * Default options for a broker: port 5672, vhost "/".
+ * Default options for a broker: port 5672, vhost "/", security None (plaintext, so connect
+ * refuses the credentials unless `withInsecureAuth` or `.Tls` is set).
  * @param host {string} the broker host
  * @param user {string} the username
  * @param password {string} the password
@@ -478,6 +483,18 @@ export func withPort(o as Options, port as int) as Options {
 export func withVhost(o as Options, vhost as string) as Options {
     def out as Options init $o;
     $out.vhost = $vhost;
+    return $out;
+}
+
+/**
+ * Copy options with `allowInsecureAuth` set: the credentials then go over a
+ * plaintext (`.None`) connection, e.g. to a broker on localhost.
+ * @param o {Options} the options
+ * @return {Options} a fresh options
+ */
+export func withInsecureAuth(o as Options) as Options {
+    def out as Options init $o;
+    $out.allowInsecureAuth = true; # lint-disable: L124
     return $out;
 }
 
@@ -1120,6 +1137,12 @@ func dial(opts as Options) {
     if ($opts.vhost == "") {
         fail("vhost must not be empty");
     }
+    if ((len($opts.user) > 0 or len($opts.password) > 0) and
+        not transport.encrypted($opts.security) and
+        not $opts.allowInsecureAuth) {
+        fail("refusing to send PLAIN credentials over an unencrypted connection (security None); " +
+            "use Tls, or set allowInsecureAuth to force");
+    }
     def addr as string init "{$opts.host}:{$opts.port}";
     match ($opts.security) {
         when Tls { return net.connect($addr, connectOptions(true)); }
@@ -1134,7 +1157,9 @@ func dial(opts as Options) {
  * Connect to a broker and open a channel.
  * @param opts {Options} the connection options
  * @return {Conn} the open connection
- * @throws {AmqpError} kind "amqp" on a handshake failure
+ * @throws {AmqpError} kind "amqp" on a handshake failure, or before connecting on a `port`
+ *   outside 1-65535, an empty `vhost`, `.Starttls`, or credentials over `.None` without
+ *   `allowInsecureAuth`
  */
 export func connect(opts as Options) as Conn {
     def socket as net.Conn init dial($opts);

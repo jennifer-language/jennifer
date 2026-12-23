@@ -37,7 +37,7 @@ Runnable: [`examples/modules/sqlmigrate_demo.j`](https://github.com/jennifer-lan
 | `description` | `string` | A human-readable label, recorded in the tracking table. |
 | `up` | `list of string` | The forward DDL statements. |
 | `down` | `list of string` | The reverse DDL statements. |
-| `run` | `func(sql.Tx)` | Optional data step, given the migration's transaction after `up` (see [Data steps](#data-steps)). Left out, there is none. |
+| `run` | `func(sql.Tx)`, `init null` | Optional data step, given the migration's transaction after `up` (see [Data steps](#data-steps)). Left out or `null`, there is none. |
 
 Migrations are ordered by `version` **lexically**, so zero-pad numeric versions
 (`"001"`, `"002"`, ...) or use a sortable timestamp (`"20260101120000"`).
@@ -117,8 +117,9 @@ list in hand is taken as the record once, and every later run checks it.
 `run` is called with the migration's transaction after its `up` statements and
 before the tracking row is written, under the migration lock, so a data step
 (filling a new column, moving rows) runs exactly once with its schema change.
-A `run` that throws rolls the migration back and its error reaches the caller
-as thrown; the migration stays pending.
+A `run` that throws rolls the migration back (on MySQL / MariaDB all but its
+DDL, below) and its error reaches the caller as thrown; the migration stays
+pending.
 
 ```jennifer
 def m3 as mig.Migration init mig.Migration{
@@ -133,16 +134,29 @@ def m3 as mig.Migration init mig.Migration{
 ```
 
 On MySQL / MariaDB the DDL in `up` has committed by the time `run` starts (see
-below), so a failing `run` undoes only its own writes and the tracking row.
+below), so a failing `run` undoes its own writes, the tracking row and any
+`up` statement after the last DDL one, but not the DDL.
 `rollbackMigrations` runs `down` only; there is no reverse data step.
 
 ## Transactions and DDL
+
+What one step's rollback undoes when a statement of it, its `run` or its
+tracking-row write fails:
+
+| Server | Undone | Kept |
+| ------ | ------ | ---- |
+| PostgreSQL | the whole step: every `up` (or `down`) statement, DDL included, the `run` writes, the tracking row | nothing |
+| MySQL / MariaDB | everything after the step's last DDL statement that ran: later `up` / `down` statements, the `run` writes, the tracking row | each DDL statement that ran, and every statement before it |
 
 - **PostgreSQL** has transactional DDL: a statement that fails rolls the whole
   step back, its earlier DDL included, and nothing is recorded.
 - **MySQL / MariaDB** commit implicitly before and after every DDL statement
   (`CREATE`, `ALTER`, `DROP`, `RENAME`, ...), so the transaction cannot undo
-  them. A step that fails after some of its DDL ran **keeps that DDL** and stays
+  them. The runner turns `autocommit` off for the step's transaction (and back
+  on when it ends), so the statements after a DDL statement still form one
+  transaction: a step without DDL is atomic, and with one leading DDL
+  statement its `run` and tracking row commit together or not at all. A step
+  that fails after some of its DDL ran **keeps that DDL** and stays
   unrecorded as pending, and the next `migrate` runs the step again from its
   first statement (which then fails, e.g. `Table 'x' already exists`) until the
   schema is repaired by hand. Keep **one DDL statement per migration** there, or
@@ -173,8 +187,9 @@ the lock; besides creating the tracking table when it is absent, it only reads.
   `orm`'s allowlist-checked helpers or hand-written); the runner executes them
   verbatim.
 - **Atomic per migration on PostgreSQL.** A migration that fails partway (its
-  `run` included) leaves nothing recorded and nothing half-applied. On MySQL / MariaDB only the
-  tracking-table write is atomic; DDL that already ran stays (see above).
+  `run` included) leaves nothing recorded and nothing half-applied. On MySQL /
+  MariaDB the statements after the last DDL one, the `run` and the tracking-table
+  write are atomic; DDL that already ran stays (see above).
 
 Needs `sql`, so the **default `jennifer`** binary.
 

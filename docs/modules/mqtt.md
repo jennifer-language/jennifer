@@ -45,7 +45,7 @@ A client is stateful: `connect`, subscribe / publish / receive, `disconnect`.
 
 | Call / type                          | Notes                                                                 |
 | ------------------------------------ | --------------------------------------------------------------------- |
-| `mqtt.Options`                       | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"mqtt"` before connecting), `clientId`, `keepalive` (seconds, 0 to 65535), `security`, `username`, `password`, `will`, `resumeSession`, `maxPending`, `maxPendingBytes`. |
+| `mqtt.Options`                       | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"mqtt"` before connecting), `clientId`, `keepalive` (seconds, 0 to 65535), `security`, `username`, `password`, `will`, `resumeSession`, `maxPending`, `maxPendingBytes`, `allowInsecureAuth` (default `false`). |
 | `mqtt.Will`                          | A Last-Will: `topic` (`""` disables it), `payload` (bytes), `qos`, `retain`. |
 | `mqtt.Subscription`                  | A tracked subscription: `topic`, `qos` (the granted QoS).             |
 | `mqtt.Client`                        | A live connection (from `connect`), carrying the settings and tracked subscriptions `reconnect` needs, and the queue of messages that arrived during an ack wait. |
@@ -67,7 +67,9 @@ A client is stateful: `connect`, subscribe / publish / receive, `disconnect`.
 `Options.security` is a [`transport.Security`](transport.md): `.None` (plaintext,
 port 1883) or `.Tls` (implicit TLS, `mqtts`, port 8883); `.Starttls` is rejected
 (MQTT has no in-band upgrade). Needs `import "transport.j" as transport;`.
-`username` / `password` `""` omit the CONNECT credentials. A non-empty
+`username` / `password` `""` omit the CONNECT credentials. CONNECT carries them
+as they are, so a non-empty `username` or `password` over `.None` is refused
+(kind `"mqtt"`, before connecting) unless `allowInsecureAuth` is `true`. A non-empty
 `clientId` identifies the session to the broker. The zero `will` and
 `resumeSession` (below) give a clean session with no Last-Will;
 `maxPending` / `maxPendingBytes` set the queue caps (below).

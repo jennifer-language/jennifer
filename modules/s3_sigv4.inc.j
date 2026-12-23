@@ -109,10 +109,20 @@ func bucketPath(bucketName as string) {
 
 # objectPath is the canonical URI for an object: /{bucket}/{encoded key}. An
 # empty key is refused: "/{bucket}/" addresses the bucket, so a PUT or DELETE
-# would create or delete the bucket itself.
+# would create or delete the bucket itself. So is a "." or ".." segment: S3
+# stores such a key literally, but a path-style URL resolves it (the HTTP
+# stack, a proxy or the server, which may also decode %2E first), so
+# "../other/k" in bucket "b" would address bucket "other", and MinIO refuses
+# such names outright.
 func objectPath(bucketName as string, key as string) {
     if ($key == "") {
         throw s3Error("s3: empty object key");
+    }
+    for (def seg in strings.split($key, "/")) {
+        if ($seg == "." or $seg == "..") {
+            throw s3Error("s3: object key has a \"" + $seg + "\" path segment, which a URL " +
+                "resolves; rename the key");
+        }
     }
     return bucketPath($bucketName) + "/" + uriEncodePath($key);
 }

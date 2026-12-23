@@ -60,19 +60,36 @@ only the columns that hold a value and leaves the `NULL` ones `NULL`; it never
 turns `NULL` into `''`. Read a nullable column with `maps.has` first, and clear
 one with `nulls`.
 
-Three kinds have one record form on both servers, converted on every write
-(records, `where` values, `updateWhere` assignments, primary-key lookups) and
-every read of a column the query's schema declares:
+Every value written (records, `where` values, `updateWhere` assignments,
+primary-key lookups) is checked against its column's kind, and three kinds have
+one record form on both servers, converted on every write and every read of a
+column a schema of the query declares:
 
 | Kind | Record value | Written as | Read from |
 | ---- | ------------ | ---------- | --------- |
+| `Int` | decimal digits, an optional sign (anything else throws `"orm"`: MySQL would read `"1abc"` as 1) | the text | the text |
+| `Float` | a decimal number, an optional exponent (`1.5`, `-2`, `1e-3`; anything else, `NaN` too, throws `"orm"`) | the text | the text |
 | `Bool` | `"true"` / `"false"` (anything else throws `"orm"`) | `1` / `0` on MySQL | `1` / `0`, PostgreSQL's `t` / `f` |
 | `Time` | ISO 8601 in UTC, up to six fraction digits (`2026-12-17T10:00:00.5Z`); read back with six (`...00.500000Z`) | `YYYY-MM-DD HH:MM:SS.ffffff` on MySQL | any RFC 3339 offset, converted to UTC |
 | `Bytes` | base64 (canonical; anything else throws `"orm"`) | text the server decodes: `decode($n, 'base64')` / `FROM_BASE64(?)` | the column's bytes, encoded |
 
-A result column the schema does not declare (an alias, a joined table's
-column) is read as text; an eager-loaded relation's rows are read by the
-target schema's kinds.
+A result column takes its kind from the projection: a column of the query's
+own table, or of a table joined with its schema (`JoinOptions.schema`,
+`joinRelation`), in that table's kind, also under a `selectAs` alias and through
+`MIN` / `MAX`; a `selectLength` is an `Int`. Any other result column (a
+`COUNT` / `SUM` / `AVG`, a column of a table joined without a schema) is read
+as the server's text, which differs between them for a `Bool` or `Time`. An
+eager-loaded relation's rows are read by the target schema's kinds.
+
+A `where` value on a column of a table joined without a schema throws `"orm"`:
+its kind, and so its wire form, is unknown (a `Bool` sent as `"true"` matches
+nothing on MySQL). Join the table with its schema:
+
+```jennifer
+def q as orm.Query init orm.join(orm.from($posts), "authors", "authors.id", "posts.authorId",
+    orm.JoinOptions{schema: $authors});
+$q = orm.where($q, "authors.active", "=", "true");   # bound as 1 on MySQL
+```
 
 ## MySQL and PostgreSQL
 
@@ -88,6 +105,7 @@ are checked before any SQL is sent (MariaDB follows the MySQL rules):
 | A key: the primary key, a `unique` column, a foreign-key column, an index | any column | a `String` needs `maxLength`, `Bytes` is refused, and the columns of one key together stay within 3,072 bytes (`utf8mb4`: 4 per character; `Int` 4, `Float` 8, `Bool` 1, `Time` 8) |
 | A `DEFAULT` on a `String` | any | only with `maxLength` (MySQL refuses one on `LONGTEXT`) |
 | Comparing text | the database's collation: `=` and keys are exact, the sort order the locale's | the database's collation, by default case- and accent-insensitive (`utf8mb4_0900_ai_ci`): `"Ada" = "ada"`, and a unique key refuses the second; `exact` makes a column compare by code point |
+| `upsert`'s `affected` | 1 for an insert, 1 for an update, 1 for a conflict that changes nothing; 0 with `doNothing` on a conflict | 1 for an insert, 2 for an update, 0 for a conflict that changes nothing (the row already holds the values) or with `doNothing` |
 | `defaultNow` | `DEFAULT CURRENT_TIMESTAMP` | `DEFAULT (UTC_TIMESTAMP(6))` |
 | `offset` without `limit` | `OFFSET n` | `LIMIT 18446744073709551615 OFFSET n` (MySQL has no `OFFSET` alone) |
 | `upsert` | `ON CONFLICT (conflictCols) DO UPDATE` | `ON DUPLICATE KEY UPDATE`: **any** unique key fires it, whichever columns are named; the conflict columns only choose what is not updated |
@@ -142,7 +160,7 @@ default or constraint.
 | `hasDefault` + `default` | `DEFAULT value`, the value in the record form of the kind | a value the kind does not take; a `default` without `hasDefault` |
 | `defaultNow` | a `Time` column defaulting to the current time (UTC) | on a kind other than `Time`; with `hasDefault` |
 | `references` | an `orm.ForeignKey{table, column, onDelete, onUpdate}`: `FOREIGN KEY (col) REFERENCES table (column)` | a `table` without a `column`; actions without a `table`; `"set null"` on a `notNull` column |
-| `exact` | the text compared and sorted by code point on either server: `COLLATE "C"` (PostgreSQL), `CHARACTER SET utf8mb4 COLLATE utf8mb4_bin` (MySQL / MariaDB) | on a kind other than `String` |
+| `exact` | the text compared and sorted by code point on either server, trailing spaces included (`"ada "` is not `"ada"`): `COLLATE "C"` (PostgreSQL), `CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin` (MySQL 8.0.17+, MariaDB 11.4.5+; a NO PAD collation, where `utf8mb4_bin` ignores trailing spaces); an older MariaDB has no `utf8mb4_0900_bin` and refuses the statement | on a kind other than `String` |
 
 A foreign key's `onDelete` / `onUpdate` is `""` (the server's default), `"cascade"`,
 `"set null"` or `"restrict"`. `createTable` renders it as a table constraint
@@ -184,7 +202,7 @@ dialect.
 | ---- | --------- |
 | `orm.dropTable(table, dialect, opts?)` | `DROP TABLE [IF EXISTS] table`; `opts` is `orm.DropOptions{ifExists}` |
 | `orm.addColumn(table, name, kind, dialect, opts?)` | `ALTER TABLE ... ADD COLUMN` with the whole definition from `orm.ColumnOptions` (a foreign key as a second `ADD FOREIGN KEY` action); the MySQL key rules apply to a `unique` or foreign-key column |
-| `orm.alterColumn(table, name, kind, dialect, opts?)` | changes a column to a new definition (kind, `maxLength`, `exact`, `notNull`, the default) in one statement: `ALTER COLUMN ... TYPE ... USING name::type`, `SET` / `DROP NOT NULL`, `SET` / `DROP DEFAULT` (PostgreSQL), `MODIFY COLUMN` with the whole definition (MySQL); `unique`, `autoIncrement` and `references` are refused (`createIndex`, `addForeignKey`) |
+| `orm.alterColumn(schema, name, kind, opts?)` | changes a column of `schema` (the table as it is before the change) to a new definition (kind, `maxLength`, `exact`, `notNull`, the default) in one statement: `DROP DEFAULT`, `TYPE ... USING name::type`, `SET` / `DROP NOT NULL`, then the new `SET DEFAULT` (PostgreSQL, so an old default of another kind never blocks the cast), `MODIFY COLUMN` with the whole definition (MySQL). `Bytes` to `String` and back keep the bytes as UTF-8 text on both servers (`convert_from` / `convert_to` on PostgreSQL). An auto-increment column needs `autoIncrement: true` (kept: `AUTO_INCREMENT` on MySQL, the sequence default untouched on PostgreSQL); leaving it out, adding it, a column `schema` lacks, `unique` and `references` (`createIndex`, `addForeignKey`) throw `"orm"` |
 | `orm.dropColumn(table, name, dialect)` | `ALTER TABLE ... DROP COLUMN name` |
 | `orm.renameColumn(table, fromName, toName, dialect)` | `ALTER TABLE ... RENAME COLUMN fromName TO toName` |
 | `orm.createIndex(schema, name, columns, isUnique)` | `CREATE [UNIQUE] INDEX name ON table (...)`; each column must be the schema's, and on MySQL they form one key (the rules above) |
@@ -241,8 +259,8 @@ Like the [`json`](../libraries/json.md) write surface, each step returns a fresh
 | `orm.whereNull(query, col)` / `orm.whereNotNull(query, col)` | `Query` | `col IS NULL` / `IS NOT NULL` (no bound value). |
 | `orm.whereBetween(query, col, lo, hi)` | `Query` | `col BETWEEN lo AND hi` (both bounds bound). |
 | `orm.distinct(query)` | `Query` | Render `SELECT DISTINCT`. |
-| `orm.page(query, pageNum, pageSize)` | `Query` | 1-based `LIMIT` / `OFFSET` sugar (page 1 starts at offset 0); `pageSize` 1 to 10000; a page whose offset passes the largest `int` throws `"orm"`. |
-| `orm.join` / `orm.leftJoin` / `orm.rightJoin` `(query, table, leftCol, rightCol, opts?)` | `Query` | An `INNER` / `LEFT` / `RIGHT JOIN` on `leftCol = rightCol`; `orm.JoinOptions{pairs}` adds more `left = right` pairs, AND-joined. |
+| `orm.page(query, pageNum, pageSize)` | `Query` | 1-based `LIMIT` / `OFFSET` sugar (page 1 starts at offset 0); `pageSize` 1 to 10000 (over it throws `"limit"`); a page whose offset passes the largest `int` throws `"orm"`. |
+| `orm.join` / `orm.leftJoin` / `orm.rightJoin` `(query, table, leftCol, rightCol, opts?)` | `Query` | An `INNER` / `LEFT` / `RIGHT JOIN` on `leftCol = rightCol`; `orm.JoinOptions{pairs}` adds more `left = right` pairs, AND-joined, and `schema` the joined table's schema, whose kinds convert `where` values on its columns and read its result columns (another table's or dialect's throws `"orm"`). |
 | `orm.groupBy(query, cols)` | `Query` | Add a `GROUP BY`. |
 | `orm.having(query, fn, col, op, value)` / `orm.orHaving` | `Query` | A `HAVING fn(col) op value` condition over an aggregate. |
 | `orm.orderBy(query, col, dir)` | `Query` | Add an `ORDER BY` term (`"asc"` / `"desc"`). |
@@ -315,7 +333,9 @@ on the `Schema`, each with an `orm.RelationKind`: `BelongsTo`, `HasOne`,
 `HasMany` or `ManyToMany`) that `joinRelation` turns into the right `JOIN`. Each builder
 returns a fresh schema, so they chain like `column`. `target` is the target
 table's `Schema`: its primary key is the key the relation references, its
-dialect must be the schema's, and its column kinds read the eager-loaded rows.
+dialect must be the schema's, and its column kinds read the eager-loaded rows
+and, through `joinRelation`, the joined target's `where` values and result
+columns (a many-to-many's join table has no schema).
 
 | Call | Kind | Foreign key is on ... |
 | ---- | ---- | --------------------- |
@@ -476,7 +496,7 @@ Everyday read helpers over a `Session` and a query:
 | ---- | ------- | ----- |
 | `orm.first(session, query)` | `map of string to string` | The first matching row (adds `LIMIT 1`), or `{}` if none. |
 | `orm.exists(session, query)` | `bool` | Whether any row matches: `SELECT 1 ... LIMIT 1`, fetching no column (a projection with an aggregate is kept). |
-| `orm.countRows(session, query)` | `int` | The rows the query matches: `SELECT COUNT(*)` without its `orderBy` / `limit` / `offset`; a grouped or distinct query counts its groups or distinct rows (as a derived table). |
+| `orm.countRows(session, query)` | `int` | The rows the query matches: `SELECT COUNT(*)` without its `orderBy` / `limit` / `offset`; a grouped or distinct query counts its groups or distinct rows (as a derived table); one over a join needs a projection (`select` / `selectAs`), its `SELECT *` throws `"orm"` (MySQL refuses the derived table's repeated column names). |
 | `orm.findBy(session, schema, col, value)` | `map of string to string` | The first row where `col = value`, or `{}`. |
 | `orm.pluck(session, query, col)` | `list of string` | One column's value for each matching row; a qualified `col` (`authors.id`) matches the result column `id`. A `NULL` in that column throws `"orm"` (filter with `whereNotNull`). |
 

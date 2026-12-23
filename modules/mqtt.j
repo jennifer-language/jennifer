@@ -87,6 +87,8 @@ export def struct Will {
  * @field maxPendingBytes {int} the most payload bytes queued while a call waits for an ack: 0 is
  *     the default `MAX_PENDING_BYTES` (64 MiB), `math.MAX_INT` is unlimited; negative throws kind
  *     "mqtt"
+ * @field allowInsecureAuth {bool} send `username` / `password` over `.None` anyway (default
+ *     false: credentials over plaintext are refused)
  */
 export def struct Options {
     host as string,
@@ -99,7 +101,8 @@ export def struct Options {
     will as Will,
     resumeSession as bool,
     maxPending as int,
-    maxPendingBytes as int
+    maxPendingBytes as int,
+    allowInsecureAuth as bool init false
 };
 
 /**
@@ -692,7 +695,8 @@ func connectOptions(tls as bool) {
  * @param opts {Options} the connection settings
  * @return {Client} the open client
  * @throws {MqttError} kind "mqtt" when the broker refuses the connection, or on
- *     a negative `maxPending` / `maxPendingBytes` or a `port` outside 1-65535
+ *     a negative `maxPending` / `maxPendingBytes`, a `port` outside 1-65535, or a `username` /
+ *     `password` over `.None` without `allowInsecureAuth` (before connecting)
  */
 export func connect(opts as Options) as Client {
     def maxMessages as int init pendingCap("maxPending", $opts.maxPending, MAX_PENDING);
@@ -701,6 +705,12 @@ export func connect(opts as Options) as Client {
     def hello as bytes init buildConnect($opts); # checks keepalive and will before dialing
     if ($opts.port < 1 or $opts.port > 65535) {
         throw mqttError("mqtt: port must be 1-65535, got {$opts.port}");
+    }
+    if ((len($opts.username) > 0 or len($opts.password) > 0) and
+        not transport.encrypted($opts.security) and
+        not $opts.allowInsecureAuth) {
+        throw mqttError("mqtt: refusing to send CONNECT credentials over an unencrypted " +
+            "connection (security None); use Tls, or set allowInsecureAuth to force");
     }
     def addr as string init "{$opts.host}:{$opts.port}";
     def conn as net.Conn;

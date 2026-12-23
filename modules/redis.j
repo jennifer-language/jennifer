@@ -49,6 +49,8 @@ import "./kvstore.j" as kvstore;
  * @field password {string} the AUTH password; "" skips AUTH
  * @field db {int} the database to SELECT (0, the server's default database, skips SELECT;
  *   negative throws "redis")
+ * @field allowInsecureAuth {bool} send AUTH over `transport.Security.None` anyway (default false:
+ *   a `password` over plaintext is refused)
  */
 export def struct Options {
     host as string,
@@ -56,7 +58,8 @@ export def struct Options {
     security as transport.Security,
     user as string,
     password as string,
-    db as int
+    db as int,
+    allowInsecureAuth as bool init false
 };
 
 # The default per-read idle timeout (ms), so a hung server fails instead of
@@ -850,12 +853,18 @@ export func command(session as Session, args as list of string) as Reply {
  * Open a session, authenticating and selecting a database when set.
  * @param opts {Options} the connection settings
  * @return {Session} the open session
- * @throws {RedisError} kind "redis" on a `port` outside 1-65535, a negative `db` or
- *   `.Starttls` (before connecting), or a refused AUTH / SELECT
+ * @throws {RedisError} kind "redis" on a `port` outside 1-65535, a negative `db`,
+ *   `.Starttls`, or a `password` over `.None` without `allowInsecureAuth` (before connecting),
+ *   or a refused AUTH / SELECT
  */
 export func connect(opts as Options) as Session {
     if ($opts.db < 0) {
         throw redisError("redis: Options.db must not be negative (0 = no SELECT), got {$opts.db}");
+    }
+    if (len($opts.password) > 0 and not transport.encrypted($opts.security) and
+        not $opts.allowInsecureAuth) {
+        throw redisError("redis: refusing to send AUTH credentials over an unencrypted " +
+            "connection (security None); use Tls, or set allowInsecureAuth to force");
     }
     def session as Session init newSession(dial($opts), DEFAULT_TIMEOUT_MS);
     # A refused AUTH / SELECT must not leak the socket; on success the caller

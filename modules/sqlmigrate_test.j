@@ -130,12 +130,21 @@ func testChecksum() {
 func seed(tx as sql.Tx) {
 }
 
-# `run` is optional: a literal may leave it out (no data step) or name one.
+# `run` is optional: a literal may leave it out or set it to null (no data
+# step), or name one.
 func testRunOptional() {
     def plain as Migration init mig("001", []);
-    testing.assertTrue($plain.run != null);
+    testing.assertTrue($plain.run == null);
     def zero as Migration;
-    testing.assertTrue($zero.run != null);
+    testing.assertTrue($zero.run == null);
+    def none as Migration init Migration{
+        version: "003",
+        description: "none",
+        up: [],
+        down: [],
+        run: null
+    };
+    testing.assertTrue($none.run == null);
     def withRun as Migration init Migration{
         version: "002",
         description: "seed",

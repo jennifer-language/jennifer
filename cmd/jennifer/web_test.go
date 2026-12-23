@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	encodinglib "jennifer-lang.dev/jennifer/internal/lib/encoding"
 )
 
 // A .j program builds a small app with the web framework, serves it on an
@@ -860,6 +862,146 @@ task.wait($server);`, webMod, httpMod)
 	}
 	if _, code := loadForTest(progPath); code != testExitPass {
 		t.Fatalf("web csrf multipart program failed with code %d", code)
+	}
+}
+
+// TestWebMultipartParsedOnce: a multipart body is parsed once per request.
+// csrfCheck reading the token and the handler's web.multipartForm (called
+// twice here) share the parse, with the same parts, and a malformed or capped
+// body gives the same 403 / 400 / 413 as before; the parse count proves it.
+func TestWebMultipartParsedOnce(t *testing.T) {
+	webMod, err := filepath.Abs(filepath.Join("..", "..", "modules", "web.j"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpMod, err := filepath.Abs(filepath.Join("..", "..", "modules", "http.j"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mpMod, err := filepath.Abs(filepath.Join("..", "..", "modules", "multipart.j"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	prog := fmt.Sprintf(`use testing;
+use httpd;
+use task;
+use strings;
+use convert;
+import %q as web;
+import %q as http;
+import %q as multipart;
+
+def const SECRET as string init "topsecret";
+def const TYPE as string init "multipart/form-data; boundary=B";
+
+func summary(parts as list of multipart.Part) as string {
+    def out as string init "";
+    for (def p in $parts) {
+        if (multipart.isFile($p)) {
+            $out = $out + $p.name + ":" + $p.filename + "(" + convert.toString(len($p.data)) + ");";
+        } else {
+            $out = $out + $p.name + "=" + multipart.text($p) + ";";
+        }
+    }
+    return $out;
+}
+
+# twice reads the form twice; it answers the summary, or the error thrown.
+func twice(ctx as web.Context) as string {
+    def first as string init "";
+    def second as string init "";
+    try {
+        $first = summary(web.multipartForm($ctx));
+    } catch (e) {
+        $first = $e.kind + " " + $e.message;
+    }
+    try {
+        $second = summary(web.multipartForm($ctx));
+    } catch (e) {
+        $second = $e.kind + " " + $e.message;
+    }
+    if ($first != $second) {
+        return "differ: " + $first + " | " + $second;
+    }
+    return $first;
+}
+
+func mint(ctx as web.Context) { web.text($ctx, 200, web.csrfToken($ctx, SECRET)); }
+func upload(ctx as web.Context) {
+    if (web.csrfCheck($ctx, SECRET)) {
+        web.text($ctx, 200, twice($ctx));
+        return;
+    }
+    web.text($ctx, 403, "forbidden");
+}
+func plain(ctx as web.Context) { web.text($ctx, 200, twice($ctx)); }
+
+func field(name as string, value as string) as string {
+    return "--B\r\nContent-Disposition: form-data; name=\"" + $name + "\"\r\n\r\n" + $value +
+        "\r\n";
+}
+
+func file(name as string, value as string) as string {
+    return "--B\r\nContent-Disposition: form-data; name=\"" + $name +
+        "\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\n" + $value + "\r\n";
+}
+
+def app as web.App init web.new();
+$app = web.get($app, "/form", mint);
+$app = web.post($app, "/upload", upload);
+$app = web.post($app, "/plain", plain);
+def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+def addr as string init httpd.address($srv);
+def server as task of null init spawn { web.serveOn($app, $srv); };
+def base as string init "http://" + $addr;
+
+def minted as http.Response init http.get($base + "/form", {});
+def token as string init $minted.body;
+def sc as string init http.header($minted, "Set-Cookie");
+def h as map of string to string init {"Cookie": $sc[..strings.indexOf($sc, ";")]};
+def form as string init field("title", "x") + field("csrf", $token) + file("doc", "hello") +
+    "--B--\r\n";
+def many as list of string init [];
+for (def i in 0..1001) {
+    $many[] = field("a", "1");
+}
+def capped as string init strings.join($many, "") + "--B--\r\n";
+def want as string init "title=x;csrf=" + $token + ";doc:a.txt(5);";
+
+def r as http.Response init http.post($base + "/upload", TYPE, $form, $h);
+testing.assertEqual($r.status, 200);
+testing.assertEqual($r.body, $want);
+$r = http.post($base + "/upload", "multipart/form-data", $form, $h);
+testing.assertEqual($r.status, 403);
+$r = http.post($base + "/upload", TYPE, $capped, $h);
+testing.assertEqual($r.status, 413);
+
+$r = http.post($base + "/plain", TYPE, $form, {});
+testing.assertEqual($r.body, $want);
+$r = http.post($base + "/plain", "multipart/form-data", $form, {});
+testing.assertEqual(
+    $r.body,
+    "web web.multipartForm: malformed request body: multipart: encoding.parseMultipart: no boundary in Content-Type");
+$r = http.post($base + "/plain", TYPE, $capped, {});
+testing.assertEqual(
+    $r.body,
+    "limit web.multipartForm: request body too large: encoding.parseMultipart: more than 1000 parts");
+
+httpd.shutdown($srv);
+task.wait($server);`, webMod, httpMod, mpMod)
+
+	progPath := filepath.Join(dir, "parsed_once.j")
+	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := encodinglib.MultipartParsesForTest()
+	if _, code := loadForTest(progPath); code != testExitPass {
+		t.Fatalf("web multipart parsed-once program failed with code %d", code)
+	}
+	// Six multipart requests, each body parsed once.
+	if n := encodinglib.MultipartParsesForTest() - before; n != 6 {
+		t.Errorf("%d multipart parses for 6 requests, want 6", n)
 	}
 }
 

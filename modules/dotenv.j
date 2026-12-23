@@ -62,7 +62,8 @@ export def struct Options {
 
 # --- value parsing (private) ------------------------------------------------
 
-# fail throws the module's positioned error for a malformed line.
+# fail throws the module's positioned error for a malformed line. A message
+# never quotes the line's text: a malformed line is often a secret value.
 func fail(lineNo as int, msg as string) {
     throw Error{
         kind: "dotenv",
@@ -70,6 +71,17 @@ func fail(lineNo as int, msg as string) {
         file: "",
         line: $lineNo,
         col: 0
+    };
+}
+
+# failAt is fail with the 1-based column of the offending character.
+func failAt(lineNo as int, col as int, msg as string) {
+    throw Error{
+        kind: "dotenv",
+        message: "dotenv: line {$lineNo}, column {$col}: " + $msg,
+        file: "",
+        line: $lineNo,
+        col: $col
     };
 }
 
@@ -88,7 +100,10 @@ func unescape(c as string, lineNo as int) {
     if ($c == "\"" or $c == "\\") {
         return $c;
     }
-    return fail($lineNo, "unknown escape `\\" + $c + "` in a double-quoted value");
+    return fail(
+        $lineNo,
+        "unknown escape in a double-quoted value (known: `\\n` `\\t` `\\r` " +
+            "`\\\"` `\\\\`)");
 }
 
 # closingDoubleFrom returns the index of the first unescaped `"` in s at or after
@@ -158,25 +173,28 @@ func unquoteDouble(v as string, lineNo as int) {
 
 # unquoteSingle reads a single-quoted value literally (no escapes, no
 # interpolation) up to the next quote; an unterminated one is an error.
-func unquoteSingle(v as string, lineNo as int) {
+func unquoteSingle(v as string, lineNo as int, lineText as string) {
     def rest as string init $v[1..];
     def close as int init strings.indexOf($rest, "'");
     if ($close < 0) {
         fail($lineNo, "unterminated single-quoted value");
     }
-    checkAfterQuote($rest[$close + 1..], $lineNo);
+    checkAfterQuote($rest[$close + 1..], $lineNo, $lineText);
     return $rest[..$close];
 }
 
 # checkAfterQuote accepts what follows a closing quote on its line: nothing, or
 # whitespace and a `#` comment. Anything else is malformed, not silently dropped.
-func checkAfterQuote(rest as string, lineNo as int) {
+# `rest` ends where `lineText` (the physical line) does, but for trailing white
+# space, which places the column; the text itself stays out of the message.
+func checkAfterQuote(rest as string, lineNo as int, lineText as string) {
     def t as string init strings.trim($rest);
     def spaced as bool init len($rest) > len(strings.trimLeft($rest));
     if (len($t) == 0 or (strings.startsWith($t, "#") and $spaced)) {
         return null;
     }
-    return fail($lineNo, "unexpected text after the closing quote: " + $t);
+    def col as int init len(strings.trimRight($lineText)) - len($t) + 1;
+    return failAt($lineNo, $col, "unexpected text after the closing quote");
 }
 
 # stripInlineComment drops an unquoted value's trailing ` #...` comment.
@@ -267,7 +285,12 @@ func expand(value as string, acc as map of string to string, budget as int, line
 # parseValueInterp turns the (already-trimmed) text after `=` into the value:
 # double-quoted (escapes + interpolation), single-quoted (fully literal), or a
 # bare token (inline comment stripped, then interpolation).
-func parseValueInterp(v as string, acc as map of string to string, lineNo as int, budget as int) {
+func parseValueInterp(
+    v as string,
+    acc as map of string to string,
+    lineNo as int,
+    budget as int,
+    lineText as string) {
     if (len($v) == 0) {
         return Expansion{text: "", inserted: 0};
     }
@@ -277,11 +300,11 @@ func parseValueInterp(v as string, acc as map of string to string, lineNo as int
         if ($close < 0) {
             fail($lineNo, "unterminated double-quoted value");
         }
-        checkAfterQuote($v[$close + 1..], $lineNo);
+        checkAfterQuote($v[$close + 1..], $lineNo, $lineText);
         return expand(unquoteDouble($v, $lineNo), $acc, $budget, $lineNo);
     }
     if ($first == "'") {
-        return Expansion{text: unquoteSingle($v, $lineNo), inserted: 0};
+        return Expansion{text: unquoteSingle($v, $lineNo, $lineText), inserted: 0};
     }
     return expand(stripInlineComment($v), $acc, $budget, $lineNo);
 }
@@ -290,7 +313,8 @@ func parseValueInterp(v as string, acc as map of string to string, lineNo as int
 # interpolation base (a `${VAR}` still consults the real OS env).
 func parseValue(raw as string) {
     def empty as map of string to string init {};
-    return parseValueInterp(strings.trim($raw), $empty, 0, MAX_EXPANSION).text;
+    def v as string init strings.trim($raw);
+    return parseValueInterp($v, $empty, 0, MAX_EXPANSION, $v).text;
 }
 
 # validEnvName reports whether name is a POSIX-shaped environment variable name:
@@ -385,10 +409,10 @@ func parseWithBase(text as string, base as map of string to string) {
             fail($lineNo, "empty key before `=`");
         }
         if (not validKey($key)) {
-            fail(
+            failAt(
                 $lineNo,
-                "invalid key `" + $key +
-                    "` (letters, digits, `_` or `.`, not starting with a digit or `.`)");
+                strings.indexOf($lines[$i], $key) + 1,
+                "invalid key (letters, digits, `_` or `.`, not starting with a digit or `.`)");
         }
         def tv as string init strings.trim($line[$eq + 1..]);
         # A double-quoted value with no closing quote on this line spans further
@@ -401,7 +425,7 @@ func parseWithBase(text as string, base as map of string to string) {
             for (def k in $i + 1..$j + 1) {
                 $parts[] = $lines[$k];
             }
-            checkAfterQuote($lines[$j][$closeAt + 1..], $j + 1);
+            checkAfterQuote($lines[$j][$closeAt + 1..], $j + 1, $lines[$j]);
             def ex as Expansion init expand(
                 unquoteDouble(strings.join($parts, "\n"), $lineNo),
                 $out,
@@ -412,7 +436,7 @@ func parseWithBase(text as string, base as map of string to string) {
             $i = $j + 1;
             continue;
         }
-        def ex as Expansion init parseValueInterp($tv, $out, $lineNo, $budget);
+        def ex as Expansion init parseValueInterp($tv, $out, $lineNo, $budget, $lines[$i]);
         $budget = $budget - $ex.inserted;
         $out[$key] = $ex.text;
         $i = $i + 1;
@@ -422,8 +446,9 @@ func parseWithBase(text as string, base as map of string to string) {
 
 # readEnvFile is the text of one file, read with the checks of
 # fs.readSecretBytes unless the options opt out. readSecretBytes throws kind
-# "fs" only for a refusal, which becomes a "dotenv" error naming the opt-out;
-# a missing file, "limit" and the other kinds pass on.
+# "fs" only for a refusal, which becomes a "dotenv" error; it names the opt-out
+# only for a regular file (a permission or owner refusal), since no option reads
+# a directory or a device. A missing file, "limit" and the other kinds pass on.
 func readEnvFile(p as string, opts as Options) {
     if ($opts.allowInsecureFiles) {
         return fs.readString($p);
@@ -433,10 +458,13 @@ func readEnvFile(p as string, opts as Options) {
         $data = fs.readSecretBytes($p);
     } catch (e) {
         if ($e.kind == "fs") {
+            def hint as string init "";
+            if (fs.isFile($p)) {
+                $hint = '; or read it anyway with dotenv.Options{allowInsecureFiles: true}';
+            }
             throw Error{
                 kind: "dotenv",
-                message: "dotenv: " + $e.message +
-                    '; or read it anyway with dotenv.Options{allowInsecureFiles: true}',
+                message: "dotenv: " + $e.message + $hint,
                 file: "",
                 line: 0,
                 col: 0
@@ -450,9 +478,9 @@ func readEnvFile(p as string, opts as Options) {
 /**
  * Read and parse a `.env` file, without touching the environment.
  * @param path {string} the file path
- * @param opts {Options} `allowInsecureFiles` reads a file others could read
+ * @param opts? {Options} `allowInsecureFiles` reads a file others could read
  * @return {map of string to string} the parsed variables
- * @throws {dotenv} when the file fails the checks of `fs.readSecretBytes`
+ * @throws {Error} kind "dotenv" when the file fails the checks of `fs.readSecretBytes`
  * @throws {Error} on a filesystem error, or invalid UTF-8 (kind "encoding")
  */
 export func read(path as string, opts? as Options) as map of string to string {
@@ -465,7 +493,7 @@ export func read(path as string, opts? as Options) as map of string to string {
  * low-level primitive; for a real-env-wins layered load use `loadCascade` /
  * `autoload`.
  * @param path {string} the file path
- * @param opts {Options} `allowInsecureFiles` reads a file others could read
+ * @param opts? {Options} `allowInsecureFiles` reads a file others could read
  * @return {map of string to string} the variables that were set
  * @throws {Error} on a filesystem error, or an invalid variable name
  */
@@ -507,7 +535,7 @@ func cascadeFiles(profile as string) {
  * @param dir {string} the single base directory (no search / no walk-up)
  * @param profile {string} the profile label, or "" for base files only
  * @return {map of string to string} the merged file variables
- * @param opts {Options} `allowInsecureFiles` reads a file others could read
+ * @param opts? {Options} `allowInsecureFiles` reads a file others could read
  * @throws {Error} kind "dotenv" on an invalid profile label or a layer that
  *   fails the checks of `fs.readSecretBytes`; an absent layer is skipped (not
  *   an error) but an unreadable one raises the filesystem error
@@ -543,7 +571,7 @@ export func readCascade(
  * Compose pass it); only an unset variable takes the file value.
  * @param dir {string} the base directory
  * @param profile {string} the profile label, or "" for base files only
- * @param opts {Options} `allowInsecureFiles` reads a file others could read
+ * @param opts? {Options} `allowInsecureFiles` reads a file others could read
  * @return {map of string to string} the effective values (real env wins)
  */
 export func resolve(dir as string, profile as string, opts? as Options) as map of string to string {
@@ -568,7 +596,7 @@ export func resolve(dir as string, profile as string, opts? as Options) as map o
  * use `readCascade` + your own `os.setEnv` loop.
  * @param dir {string} the base directory
  * @param profile {string} the profile label, or "" for base files only
- * @param opts {Options} `allowInsecureFiles` reads a file others could read
+ * @param opts? {Options} `allowInsecureFiles` reads a file others could read
  * @return {map of string to string} the merged file variables
  * @throws {Error} kind "dotenv" on an invalid profile label or variable name,
  *   or a layer that fails the checks of `fs.readSecretBytes`
@@ -599,7 +627,7 @@ export func loadCascade(
  * with the profile taken from the `JENNIFER_ENV` environment variable (empty =
  * base files only). The one env var this module reads to pick a profile.
  * @param dir {string} the base directory (usually `os.cwd()`)
- * @param opts {Options} `allowInsecureFiles` reads a file others could read
+ * @param opts? {Options} `allowInsecureFiles` reads a file others could read
  * @return {map of string to string} the merged file variables
  * @throws {Error} kind "dotenv" on an invalid profile label or variable name,
  *   or a layer that fails the checks of `fs.readSecretBytes`
@@ -616,10 +644,10 @@ export func autoload(dir as string, opts? as Options) as map of string to string
  * `echo` and most editors leave) is dropped. Other variables pass through.
  * @param env {map of string to string} the variables, from `resolve` or
  *   `readCascade`
- * @param opts {Options} `allowInsecureFiles` reads a file others could read
+ * @param opts? {Options} `allowInsecureFiles` reads a file others could read
  * @return {map of string to string} the variables with each `NAME_FILE`
  *   replaced by `NAME`
- * @throws {dotenv} when `NAME` and `NAME_FILE` are both set, the file cannot
+ * @throws {Error} kind "dotenv" when `NAME` and `NAME_FILE` are both set, the file cannot
  *   be read, or it fails the checks of `fs.readSecretBytes`
  */
 export func resolveFiles(

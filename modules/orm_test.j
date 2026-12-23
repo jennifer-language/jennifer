@@ -247,7 +247,7 @@ func testWhereIn() {
     testing.assertEqual(len($r.params), 3);
     testing.assertEqual($r.params[2], "3");
     testing.assertEqual(
-        toSql(whereIn(from(usersSchema(Dialect.Mysql)), "id", ["a", "b"])).sql,
+        toSql(whereIn(from(usersSchema(Dialect.Mysql)), "id", ["4", "5"])).sql,
         "SELECT * FROM `users` WHERE `id` IN (?, ?)");
     testing.assertEqual(
         toSql(whereNotIn(from(usersSchema(Dialect.Mysql)), "id", ["1"])).sql,
@@ -2510,7 +2510,9 @@ func testManyToManyChildQuery() {
             "\"post_tags\" ON \"post_tags\".\"tagId\" = \"tags\".\"id\" WHERE " +
             "\"post_tags\".\"postId\" IN ($1, $2)");
     testing.assertEqual($r.params, ["1", "2"]);
-    testing.assertEqual(kindOf($q.columns, "_orm_parent"), ColumnKind.Int);
+    testing.assertEqual(
+        resultKinds($q, ["id", "name", "_orm_parent"]),
+        [ColumnKind.Int, ColumnKind.String, ColumnKind.Int]);
     testing.assertEqual(childKeyColumn($posts.relations[0]), "_orm_parent");
 }
 
@@ -2591,8 +2593,8 @@ func testSchemaQualifiedRelations() {
         "SELECT * FROM \"app\".\"authors\" INNER JOIN \"app\".\"posts\" ON " +
             "\"app\".\"posts\".\"authorId\" = \"app\".\"authors\".\"id\"");
     def bq as Query init where(from($posts), "app.posts.authorId", "=", "1");
-    testing.assertEqual(refKind($bq, "app.posts.authorId"), ColumnKind.Int);
-    testing.assertEqual(refKind($bq, "posts.title"), ColumnKind.String);
+    testing.assertEqual(refKind($bq, "app.posts.authorId").kind, ColumnKind.Int);
+    testing.assertEqual(refKind($bq, "posts.title").kind, ColumnKind.String);
     def tags as Schema init tagsTbl(Dialect.Postgres);
     $tags.table = "app.tags";
     $posts = manyToMany($posts, "tags", $tags, "app.post_tags", "postId", "tagId");
@@ -3550,7 +3552,7 @@ func testExactColumn() {
     testing.assertEqual(
         createTable($my),
         "CREATE TABLE `pages` (`id` INTEGER, `name` VARCHAR(255) CHARACTER SET utf8mb4 COLLATE " +
-            "utf8mb4_bin NOT NULL, PRIMARY KEY (`id`))");
+            "utf8mb4_0900_bin NOT NULL, PRIMARY KEY (`id`))");
     testing.assertEqual(
         addColumn(
             "pages",
@@ -3568,7 +3570,8 @@ func testExactColumn() {
                 references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
                 exact: true
             }),
-        "ALTER TABLE `pages` ADD COLUMN `slug` LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
+        "ALTER TABLE `pages` ADD COLUMN `slug` LONGTEXT CHARACTER SET utf8mb4 COLLATE " +
+            "utf8mb4_0900_bin");
     testing.assertThrowsArgs("exactInt", [], "orm");
 }
 func exactInt() {
@@ -3589,70 +3592,384 @@ func exactInt() {
         });
 }
 
-func testAlterColumn() {
-    def opts as ColumnOptions init ColumnOptions{
-        notNull: true,
+# plainOptions is a ColumnOptions with nothing set, for a test to change.
+func plainOptions() as ColumnOptions {
+    return ColumnOptions{
+        notNull: false,
         unique: false,
         autoIncrement: false,
-        maxLength: 255,
+        maxLength: 0,
         hasDefault: false,
         default: "",
         defaultNow: false,
         references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
-        exact: true
+        exact: false
     };
+}
+
+# alterTable is the schema alterColumn reads: an auto-increment `id`, an Int
+# `n` with a default, a String `user_name`, Bytes `blob`.
+func alterTable(d as Dialect) as Schema {
+    def ai as ColumnOptions init plainOptions();
+    $ai.autoIncrement = true;
+    def withDefault as ColumnOptions init plainOptions();
+    $withDefault.hasDefault = true;
+    $withDefault.default = "0";
+    return column(
+        column(
+            column(
+                column(schema("t", "id", $d), "id", ColumnKind.Int, $ai),
+                "n",
+                ColumnKind.Int,
+                $withDefault),
+            "user_name",
+            ColumnKind.String),
+        "blob",
+        ColumnKind.Bytes);
+}
+
+func testAlterColumn() {
+    def opts as ColumnOptions init plainOptions();
+    $opts.notNull = true;
+    $opts.maxLength = 255;
+    $opts.exact = true;
+    def my as Schema init alterTable(Dialect.Mysql);
+    def pg as Schema init alterTable(Dialect.Postgres);
     testing.assertEqual(
-        alterColumn("tokens", "user_name", ColumnKind.String, Dialect.Mysql, $opts),
-        "ALTER TABLE `tokens` MODIFY COLUMN `user_name` VARCHAR(255) CHARACTER SET utf8mb4 " +
-            "COLLATE utf8mb4_bin NOT NULL");
+        alterColumn($my, "user_name", ColumnKind.String, $opts),
+        "ALTER TABLE `t` MODIFY COLUMN `user_name` VARCHAR(255) CHARACTER SET utf8mb4 " +
+            "COLLATE utf8mb4_0900_bin NOT NULL");
     testing.assertEqual(
-        alterColumn("tokens", "user_name", ColumnKind.String, Dialect.Postgres, $opts),
-        "ALTER TABLE \"tokens\" ALTER COLUMN \"user_name\" TYPE VARCHAR(255) COLLATE \"C\" " +
-            "USING \"user_name\"::VARCHAR(255), ALTER COLUMN \"user_name\" SET NOT NULL, " +
-            "ALTER COLUMN \"user_name\" DROP DEFAULT");
+        alterColumn($pg, "user_name", ColumnKind.String, $opts),
+        "ALTER TABLE \"t\" ALTER COLUMN \"user_name\" DROP DEFAULT, ALTER COLUMN \"user_name\" " +
+            "TYPE VARCHAR(255) COLLATE \"C\" USING \"user_name\"::VARCHAR(255), ALTER COLUMN " +
+            "\"user_name\" SET NOT NULL");
+    # the old default goes before the type changes (an INTEGER default 0
+    # cannot be cast to BOOLEAN), the new one after
+    def boolDefault as ColumnOptions init plainOptions();
+    $boolDefault.hasDefault = true;
+    $boolDefault.default = "false";
     testing.assertEqual(
-        alterColumn(
-            "t",
-            "n",
-            ColumnKind.Int,
-            Dialect.Postgres,
-            ColumnOptions{
-                notNull: false,
-                unique: false,
-                autoIncrement: false,
-                maxLength: 0,
-                hasDefault: true,
-                default: "0",
-                defaultNow: false,
-                references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
-                exact: false
-            }),
-        "ALTER TABLE \"t\" ALTER COLUMN \"n\" TYPE INTEGER USING \"n\"::INTEGER, ALTER COLUMN " +
-            "\"n\" DROP NOT NULL, ALTER COLUMN \"n\" SET DEFAULT 0");
+        alterColumn($pg, "n", ColumnKind.Bool, $boolDefault),
+        "ALTER TABLE \"t\" ALTER COLUMN \"n\" DROP DEFAULT, ALTER COLUMN \"n\" TYPE BOOLEAN " +
+            "USING \"n\"::BOOLEAN, ALTER COLUMN \"n\" DROP NOT NULL, ALTER COLUMN \"n\" SET " +
+            "DEFAULT FALSE");
     testing.assertEqual(
-        alterColumn("t", "n", ColumnKind.Int, Dialect.Mysql),
+        alterColumn($my, "n", ColumnKind.Int),
         "ALTER TABLE `t` MODIFY COLUMN `n` INTEGER");
+    # Bytes and String convert as UTF-8 on PostgreSQL, as MySQL's MODIFY does
+    testing.assertEqual(
+        alterColumn($pg, "blob", ColumnKind.String),
+        "ALTER TABLE \"t\" ALTER COLUMN \"blob\" DROP DEFAULT, ALTER COLUMN \"blob\" TYPE TEXT " +
+            "USING convert_from(\"blob\", 'UTF8')::TEXT, ALTER COLUMN \"blob\" DROP NOT NULL");
+    testing.assertEqual(
+        alterColumn($pg, "user_name", ColumnKind.Bytes),
+        "ALTER TABLE \"t\" ALTER COLUMN \"user_name\" DROP DEFAULT, ALTER COLUMN \"user_name\" " +
+            "TYPE BYTEA USING convert_to(\"user_name\", 'UTF8'), ALTER COLUMN \"user_name\" DROP " +
+            "NOT NULL");
+    # an auto-increment column keeps it: AUTO_INCREMENT on MySQL, the sequence
+    # default untouched on PostgreSQL
+    def keepAi as ColumnOptions init plainOptions();
+    $keepAi.notNull = true;
+    $keepAi.autoIncrement = true;
+    testing.assertEqual(
+        alterColumn($my, "id", ColumnKind.Int, $keepAi),
+        "ALTER TABLE `t` MODIFY COLUMN `id` INTEGER AUTO_INCREMENT NOT NULL");
+    testing.assertEqual(
+        alterColumn($pg, "id", ColumnKind.Int, $keepAi),
+        "ALTER TABLE \"t\" ALTER COLUMN \"id\" TYPE INTEGER USING \"id\"::INTEGER, ALTER COLUMN " +
+            "\"id\" SET NOT NULL");
+    testing.assertThrowsArgs("alterDropsAutoIncrement", [], "orm");
+    testing.assertThrowsArgs("alterAddsAutoIncrement", [], "orm");
+    testing.assertThrowsArgs("alterUnknownColumn", [], "orm");
     testing.assertThrowsArgs("alterUnique", [], "orm");
     testing.assertThrowsArgs("alterBadName", [], "orm");
 }
+func alterDropsAutoIncrement() {
+    alterColumn(alterTable(Dialect.Mysql), "id", ColumnKind.Int);
+}
+func alterAddsAutoIncrement() {
+    def o as ColumnOptions init plainOptions();
+    $o.autoIncrement = true;
+    alterColumn(alterTable(Dialect.Postgres), "n", ColumnKind.Int, $o);
+}
+func alterUnknownColumn() {
+    alterColumn(alterTable(Dialect.Mysql), "missing", ColumnKind.Int);
+}
 func alterUnique() {
-    alterColumn(
-        "t",
-        "n",
-        ColumnKind.Int,
-        Dialect.Mysql,
-        ColumnOptions{
-            notNull: false,
-            unique: true,
-            autoIncrement: false,
-            maxLength: 0,
-            hasDefault: false,
-            default: "",
-            defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
-            exact: false
-        });
+    def o as ColumnOptions init plainOptions();
+    $o.unique = true;
+    alterColumn(alterTable(Dialect.Mysql), "n", ColumnKind.Int, $o);
 }
 func alterBadName() {
-    alterColumn("t", "n; DROP", ColumnKind.Int, Dialect.Mysql);
+    alterColumn(alterTable(Dialect.Mysql), "n; DROP", ColumnKind.Int);
+}
+
+# ---- validation fixes (2026-12) ----
+
+# flagsTbl / labelsTbl: a Bool `flag` on the base table and a String `flag` on
+# the joined one, plus a Time and a Bytes column.
+func flagsTbl(d as Dialect) as Schema {
+    def s as Schema init column(schema("ormt_flags", "id", $d), "id", ColumnKind.Int);
+    $s = column($s, "labelId", ColumnKind.Int);
+    $s = column($s, "flag", ColumnKind.Bool);
+    return column($s, "seen", ColumnKind.Time);
+}
+func labelsTbl(d as Dialect) as Schema {
+    def s as Schema init column(schema("ormt_labels", "id", $d), "id", ColumnKind.Int);
+    $s = column($s, "flag", ColumnKind.String);
+    $s = column($s, "active", ColumnKind.Bool);
+    return column($s, "blob", ColumnKind.Bytes);
+}
+
+# Result kinds follow the projection: a joined table's column never takes the
+# kind of a base column of the same name; an alias and MIN / MAX of an own
+# column keep its kind.
+func testResultKindsFromProjection() {
+    def base as Query init join(
+        from(flagsTbl(Dialect.Mysql)),
+        "ormt_labels",
+        "ormt_labels.id",
+        "ormt_flags.labelId");
+    def q as Query init select($base, ["ormt_flags.id", "ormt_labels.flag"]);
+    testing.assertEqual(resultKinds($q, ["id", "flag"]), [ColumnKind.Int, ColumnKind.String]);
+    $q = selectAs(select($base, ["ormt_labels.id"]), "flag", "f");
+    $q = aggregate(aggregate($q, "MAX", "seen", "m"), "COUNT", "*", "n");
+    $q = selectLength($q, "ormt_labels.flag", "len");
+    testing.assertEqual(
+        resultKinds($q, ["id", "f", "m", "n", "len"]),
+        [ColumnKind.String, ColumnKind.Bool, ColumnKind.Time, ColumnKind.String, ColumnKind.Int]);
+    # a join with its schema reads that table's kinds, `table.*` too
+    def known as Query init join(
+        from(flagsTbl(Dialect.Mysql)),
+        "ormt_labels",
+        "ormt_labels.id",
+        "ormt_flags.labelId",
+        JoinOptions{schema: labelsTbl(Dialect.Mysql)});
+    testing.assertEqual(
+        resultKinds(select($known, ["ormt_labels.flag", "ormt_labels.active"]), ["flag", "active"]),
+        [ColumnKind.String, ColumnKind.Bool]);
+    testing.assertEqual(
+        resultKinds(select($known, ["ormt_labels.*"]), ["id", "flag", "active", "blob"]),
+        [ColumnKind.Int, ColumnKind.String, ColumnKind.Bool, ColumnKind.Bytes]);
+}
+
+# A where value on a joined table's column converts by that table's schema,
+# and is refused when the join carries none (its kind is unknown).
+func testWhereOnJoinedColumn() {
+    def known as Query init join(
+        from(flagsTbl(Dialect.Mysql)),
+        "ormt_labels",
+        "ormt_labels.id",
+        "ormt_flags.labelId",
+        JoinOptions{schema: labelsTbl(Dialect.Mysql)});
+    def r as Rendered init toSql(where(
+        where($known, "ormt_labels.active", "=", "true"),
+        "active",
+        "=",
+        "false"));
+    testing.assertEqual($r.params, ["1", "0"]);
+    testing.assertEqual(
+        toSql(where($known, "ormt_labels.blob", "=", "aGk=")).sql,
+        "SELECT * FROM `ormt_flags` INNER JOIN `ormt_labels` ON `ormt_labels`.`id` = " +
+            "`ormt_flags`.`labelId` WHERE `ormt_labels`.`blob` = FROM_BASE64(?)");
+    # IS NULL binds nothing, so it needs no kind
+    def blind as Query init join(
+        from(flagsTbl(Dialect.Mysql)),
+        "ormt_labels",
+        "ormt_labels.id",
+        "ormt_flags.labelId");
+    toSql(whereNull($blind, "ormt_labels.active"));
+    # an own column still converts
+    testing.assertEqual(toSql(where($blind, "ormt_flags.flag", "=", "true")).params, ["1"]);
+    testing.assertThrowsArgs("whereBlindQualified", [], "orm");
+    testing.assertThrowsArgs("whereBlindBare", [], "orm");
+    testing.assertThrowsArgs("joinWrongSchema", [], "orm");
+}
+func blindJoin() as Query {
+    return join(
+        from(flagsTbl(Dialect.Mysql)),
+        "ormt_labels",
+        "ormt_labels.id",
+        "ormt_flags.labelId");
+}
+func whereBlindQualified() {
+    toSql(where(blindJoin(), "ormt_labels.active", "=", "true"));
+}
+func whereBlindBare() {
+    toSql(where(blindJoin(), "active", "=", "true"));
+}
+func joinWrongSchema() {
+    join(
+        from(flagsTbl(Dialect.Mysql)),
+        "ormt_labels",
+        "ormt_labels.id",
+        "ormt_flags.labelId",
+        JoinOptions{schema: flagsTbl(Dialect.Mysql)});
+}
+
+# Int and Float values are checked like Bool / Time / Bytes, in records and
+# where values (MySQL read "1abc" as 1).
+func testIntFloatValues() {
+    def s as Schema init column(usersSchema(Dialect.Mysql), "score", ColumnKind.Float);
+    testing.assertEqual(
+        buildInsert($s, {"id": "-3", "score": "1.5e-3"}, []).params,
+        ["-3", "1.5e-3"]);
+    buildInsert($s, {"id": "+3", "score": ".5"}, []);
+    buildInsert($s, {"id": "3", "score": "2."}, []);
+    testing.assertThrowsArgs("findIntJunk", [], "orm");
+    testing.assertThrowsArgs("whereIntJunk", [], "orm");
+    testing.assertThrowsArgs("insertIntEmpty", [], "orm");
+    testing.assertThrowsArgs("insertFloatJunk", [], "orm");
+    testing.assertThrowsArgs("insertFloatNan", [], "orm");
+}
+func findIntJunk() {
+    buildByKey("SELECT *", usersSchema(Dialect.Mysql), "1abc");
+}
+func whereIntJunk() {
+    toSql(where(from(usersSchema(Dialect.Postgres)), "age", ">", "18 OR 1"));
+}
+func insertIntEmpty() {
+    buildInsert(usersSchema(Dialect.Mysql), {"id": ""}, []);
+}
+func insertFloatJunk() {
+    buildInsert(
+        column(usersSchema(Dialect.Mysql), "score", ColumnKind.Float),
+        {"score": "1,5"},
+        []);
+}
+func insertFloatNan() {
+    buildInsert(
+        column(usersSchema(Dialect.Mysql), "score", ColumnKind.Float),
+        {"score": "NaN"},
+        []);
+}
+
+# A page size over the cap is a reached limit; a Bool DEFAULT is the record
+# form only.
+func testPageCapAndBoolDefault() {
+    testing.assertThrowsArgs("pageTooBig", [], "limit");
+    def o as ColumnOptions init plainOptions();
+    $o.hasDefault = true;
+    $o.default = "true";
+    testing.assertEqual(
+        createTable(column(
+            column(schema("t", "id", Dialect.Postgres), "id", ColumnKind.Int),
+            "b",
+            ColumnKind.Bool,
+            $o)),
+        "CREATE TABLE \"t\" (\"id\" INTEGER, \"b\" BOOLEAN DEFAULT TRUE, PRIMARY KEY (\"id\"))");
+    testing.assertThrowsArgs("boolDefault", ["1"], "orm");
+    testing.assertThrowsArgs("boolDefault", ["0"], "orm");
+    testing.assertThrowsArgs("boolDefault", [" TRUE "], "orm");
+    testing.assertThrowsArgs("boolDefault", ["False"], "orm");
+}
+func pageTooBig() {
+    page(from(usersSchema(Dialect.Postgres)), 1, 10001);
+}
+func boolDefault(v as string) {
+    def o as ColumnOptions init plainOptions();
+    $o.hasDefault = true;
+    $o.default = $v;
+    column(schema("t", "id", Dialect.Postgres), "b", ColumnKind.Bool, $o);
+}
+
+# countRows of a distinct (or grouped) query over a join needs a projection:
+# MySQL refuses the derived table's repeated column names.
+func testCountDistinctJoin() {
+    def q as Query init distinct(join(
+        from(postsTbl(Dialect.Mysql)),
+        "authors",
+        "authors.id",
+        "posts.authorId"));
+    testing.assertThrowsArgs("countDistinctJoin", [], "orm");
+    testing.assertEqual(
+        countSql(select($q, ["posts.id"])).sql,
+        "SELECT COUNT(*) FROM (SELECT DISTINCT `posts`.`id` FROM `posts` INNER JOIN `authors` " +
+            "ON `authors`.`id` = `posts`.`authorId`) AS `ormCount`");
+}
+func countDistinctJoin() {
+    countSql(distinct(join(
+        from(postsTbl(Dialect.Mysql)),
+        "authors",
+        "authors.id",
+        "posts.authorId")));
+}
+
+# On a server: a joined table's column comes back in its own form, a where on
+# a joined Bool / Time column matches the right rows, aliases and MAX of own
+# Bool / Time columns read in the record form, a non-integer key finds no row
+# but throws.
+func testLiveJoinKinds() {
+    if (not liveEnabled()) {
+        return;
+    }
+    def d as Dialect init liveDialect(os.getEnv("ORM_TEST_DRIVER"));
+    def conn as sql.Connection init liveOpen();
+    defer sql.close($conn);
+    def flags as Schema init flagsTbl($d);
+    def labels as Schema init labelsTbl($d);
+    liveTable($conn, $flags);
+    liveTable($conn, $labels);
+    def sess as Session init session($conn);
+    insertMany(
+        $sess,
+        $labels,
+        [{"id": "7", "flag": "1", "active": "true"}, {"id": "8", "flag": "0", "active": "false"}]);
+    insertMany(
+        $sess,
+        $flags,
+        [
+            {"id": "1", "labelId": "7", "flag": "true", "seen": "2026-01-01T00:00:00Z"},
+            {"id": "2", "labelId": "8", "flag": "false", "seen": "2026-06-01T00:00:00Z"}
+        ]);
+    def blind as Query init join(
+        from($flags),
+        "ormt_labels",
+        "ormt_labels.id",
+        "ormt_flags.labelId");
+    testing.assertEqual(
+        all(
+            $sess,
+            orderBy(select($blind, ["ormt_flags.id", "ormt_labels.flag"]), "ormt_flags.id", "asc")),
+        [{"id": "1", "flag": "1"}, {"id": "2", "flag": "0"}]);
+    def known as Query init join(
+        from($flags),
+        "ormt_labels",
+        "ormt_labels.id",
+        "ormt_flags.labelId",
+        JoinOptions{schema: $labels});
+    def picked as Query init select($known, ["ormt_flags.id", "ormt_labels.active"]);
+    testing.assertEqual(
+        all($sess, where($picked, "ormt_labels.active", "=", "true")),
+        [{"id": "1", "active": "true"}]);
+    testing.assertEqual(
+        all(
+            $sess,
+            where(
+                select($known, ["ormt_flags.id"]),
+                "ormt_flags.seen",
+                ">",
+                "2026-03-01T00:00:00Z")),
+        [{"id": "2"}]);
+    testing.assertEqual(
+        all(
+            $sess,
+            orderBy(selectAs(selectAs(from($flags), "flag", "f"), "seen", "s"), "id", "asc")),
+        [
+            {"f": "true", "s": "2026-01-01T00:00:00.000000Z"},
+            {"f": "false", "s": "2026-06-01T00:00:00.000000Z"}
+        ]);
+    testing.assertEqual(
+        all($sess, aggregate(from($flags), "MAX", "seen", "m")),
+        [{"m": "2026-06-01T00:00:00.000000Z"}]);
+    def caught as string init "";
+    try {
+        find($sess, $flags, "1abc");
+    } catch (e) {
+        $caught = $e.kind;
+    }
+    testing.assertEqual($caught, "orm");
+    liveDrop($conn, $flags);
+    liveDrop($conn, $labels);
 }

@@ -25,7 +25,8 @@ the connection is unusable; open a new one.
 ```jennifer
 import "amqp.j" as amqp;
 
-def c as amqp.Conn init amqp.connect(amqp.options("localhost", "guest", "guest"));
+# A local broker over plaintext: the credentials need the opt-in.
+def c as amqp.Conn init amqp.connect(amqp.withInsecureAuth(amqp.options("localhost", "guest", "guest")));
 amqp.declareQueue($c, "jobs", true);
 amqp.publishText($c, "", "jobs", "hello");
 
@@ -59,7 +60,9 @@ support the capability drops the socket after `Start-Ok`, which is kind
 
 ```jennifer
 try {
-    def c as amqp.Conn init amqp.connect(amqp.options("localhost", "app", $password));
+    def o as amqp.Options init amqp.options("mq.example.com", "app", $password);
+    $o.security = transport.Security.Tls;
+    def c as amqp.Conn init amqp.connect($o);
     # ... use $c, then amqp.close($c);
 } catch (e) {
     if ($e.kind == "amqp" and $e.replyCode == 403) {
@@ -83,20 +86,24 @@ error, raised before anything is sent.
 | `user`, `password` | `""` | the credentials |
 | `vhost` | `"/"` | the virtual host; `""` is refused (kind `"amqp"`) |
 | `security` | `transport.Security.None` | see below |
+| `allowInsecureAuth` | `false` | send the credentials over `.None` anyway |
 
 `amqp.Options{host: "mq", user: "u", password: "p"}` equals `amqp.options("mq", "u", "p")`.
 
 `security` is a [`transport.Security`](transport.md): `.None` (plaintext AMQP, the
 default) or `.Tls` (AMQPS - TLS on connect, verifying the broker certificate);
 `.Starttls` is rejected (AMQP has no in-band upgrade). `amqp.options(...)` defaults it to
-`.None`; set it to `transport.Security.Tls` on the returned `Options` for a broker that requires
-TLS so credentials do not cross the wire in the clear.
+`.None`; set it to `transport.Security.Tls` on the returned `Options` so credentials do not cross
+the wire in the clear. SASL PLAIN sends the password as it is, so `connect` refuses a non-empty
+`user` or `password` over `.None` (kind `"amqp"`, before connecting) unless `allowInsecureAuth`
+is set (`amqp.withInsecureAuth(o)`), e.g. for a broker on localhost.
 
 | Call | Returns | |
 | ---- | ------- | - |
 | `amqp.options(host, user, password)` | `Options` | defaults: port 5672, vhost "/", security `transport.Security.None` |
 | `amqp.withPort(o, port)` | `Options` | copy with a different port |
 | `amqp.withVhost(o, vhost)` | `Options` | copy with a different virtual host |
+| `amqp.withInsecureAuth(o)` | `Options` | copy with `allowInsecureAuth` set |
 | `amqp.connect(opts)` | `Conn` | connect and open a channel |
 | `amqp.close(c)` | | `Connection.Close` and shut the socket |
 

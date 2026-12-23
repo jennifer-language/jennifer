@@ -35,7 +35,7 @@ A session is stateful: `connect`, issue commands, `quit`.
 
 | Call / type                          | Notes                                                                 |
 | ------------------------------------ | --------------------------------------------------------------------- |
-| `redis.Options`                      | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"redis"` before connecting), `security`, `user`, `password`, `db`. |
+| `redis.Options`                      | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"redis"` before connecting), `security`, `user`, `password`, `db`, `allowInsecureAuth` (default `false`). |
 | `redis.Session`                      | A live session over one connection (from `connect`).                  |
 | `redis.Reply`                        | A parsed reply: `kind`, `str`, `num`, `items` (see below).            |
 | `redis.Message`                      | A pushed pub/sub message: `kind`, `channel`, `pattern`, `payload`.    |
@@ -75,7 +75,10 @@ port 6379) or `.Tls` (implicit TLS, `rediss`); `.Starttls` is rejected (Redis ha
 no in-band upgrade). Needs `import "transport.j" as transport;`. `password` `""`
 skips `AUTH`; `db` `0` (the server's default database) skips `SELECT`, and a
 negative `db` throws `"redis"` before connecting. When a `user` is set alongside
-`password`, `AUTH user password` (ACL) is sent; otherwise `AUTH password`.
+`password`, `AUTH user password` (ACL) is sent; otherwise `AUTH password`. AUTH
+sends the password as it is, so a non-empty `password` over `.None` is refused
+(kind `"redis"`, before connecting) unless `allowInsecureAuth` is `true`; use
+`.Tls`, or set the opt-in for a server on localhost or a trusted network.
 
 ## The generic `command` and `Reply`
 

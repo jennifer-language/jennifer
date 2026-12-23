@@ -374,6 +374,9 @@ body: urlencoded, or `multipart/form-data` (an upload form, which cannot send
 a header), where it is the first non-file part named `csrf`. A JSON request
 must send the `X-CSRF-Token` header. A malformed multipart body carries no
 token (false); one past the part caps throws the `"limit"` `WebError` (413).
+A multipart body is parsed once per request (`httpd.formParts`): the
+handler's `web.multipartForm` after `csrfCheck`, or a second call of its own,
+returns the same parts, or throws the same error, without parsing it again.
 
 ## Authentication
 

@@ -571,7 +571,7 @@ func testBadCredentialsAreAccessRefused() {
     def addr as string init net.address($listener);
     def port as int init convert.toInt($addr[strings.lastIndexOf($addr, ":") + 1..len($addr)]);
     try {
-        connect(withPort(options("127.0.0.1", "guest", "wrong"), $port));
+        connect(withInsecureAuth(withPort(options("127.0.0.1", "guest", "wrong"), $port)));
         throw Error{kind: "missed", message: "a refused login"};
     } catch (err) {
         testing.assertEqual($err.kind, "amqp");
@@ -982,4 +982,21 @@ func testOptionsFieldDefaults() {
     $bad = options("127.0.0.1", "u", "p");
     $bad.vhost = "";
     testing.assertThrowsArgs("connectWith", [$bad], "amqp");
+}
+
+# Credentials over Security.None are refused before dialling unless
+# allowInsecureAuth (withInsecureAuth); port 1 on loopback refuses the dial, so
+# a "net" error shows the check let the call through.
+func testInsecureAuthRefused() {
+    def o as Options init withPort(options("127.0.0.1", "guest", "guest"), 1);
+    try {
+        connect($o);
+        throw Error{kind: "missed", message: "plaintext PLAIN credentials"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "amqp");
+        testing.assertContains($e.message, "refusing to send PLAIN credentials");
+    }
+    testing.assertThrowsArgs("connect", [withInsecureAuth($o)], "net");
+    testing.assertTrue(withInsecureAuth($o).allowInsecureAuth);
+    testing.assertTrue(not $o.allowInsecureAuth);
 }

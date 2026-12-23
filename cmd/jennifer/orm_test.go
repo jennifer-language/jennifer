@@ -290,9 +290,11 @@ sql.exec($conn, "DROP TABLE IF EXISTS wp_items");`, ormMod, driver, dsn, dialect
 // TestOrmExactAndAlter runs ColumnOptions.exact and orm.alterColumn on the
 // server: an exact unique column holds "Ada" and "ada" and finds only the one
 // asked for (MySQL's default collation would refuse the second and find both);
-// an unbounded nullable column altered to a bounded exact NOT NULL one takes a
-// unique index, which MySQL refuses on the LONGTEXT before, and then refuses a
-// NULL.
+// a trailing space makes another value (NO PAD); an unbounded nullable column
+// altered to a bounded exact NOT NULL one takes a unique index, which MySQL
+// refuses on the LONGTEXT before, and then refuses a NULL; a kind change keeps
+// working past a default, Bytes become the same text everywhere, and an
+// auto-increment key keeps auto-incrementing.
 func TestOrmExactAndAlter(t *testing.T) {
 	driver := os.Getenv("ORM_TEST_DRIVER")
 	dsn := os.Getenv("ORM_TEST_DSN")
@@ -328,6 +330,10 @@ orm.insert($sess, $s, {"id": "1", "name": "Ada"});
 orm.insert($sess, $s, {"id": "2", "name": "ada"});
 testing.assertEqual(len(orm.all($sess, orm.where(orm.from($s), "name", "=", "ada"))), 1);
 testing.assertEqual(orm.all($sess, orm.where(orm.from($s), "name", "=", "Ada"))[0]["id"], "1");
+# exact is NO PAD: a trailing space makes another value (utf8mb4_bin ignored it)
+testing.assertEqual(len(orm.all($sess, orm.where(orm.from($s), "name", "=", "ada  "))), 0);
+orm.insert($sess, $s, {"id": "3", "name": "ada "});
+testing.assertEqual(orm.all($sess, orm.where(orm.from($s), "name", "=", "ada "))[0]["id"], "3");
 sql.exec($conn, orm.dropTable("ex_names", $d));
 
 sql.exec($conn, orm.dropTable("ex_owned", $d, orm.DropOptions{ifExists: true}));
@@ -338,7 +344,7 @@ def ownerOpts as orm.ColumnOptions;
 $ownerOpts.notNull = true;
 $ownerOpts.maxLength = 64;
 $ownerOpts.exact = true;
-sql.exec($conn, orm.alterColumn("ex_owned", "owner", orm.ColumnKind.String, $d, $ownerOpts));
+sql.exec($conn, orm.alterColumn($loose, "owner", orm.ColumnKind.String, $ownerOpts));
 def tight as orm.Schema init orm.column(orm.column(orm.schema("ex_owned", "id", $d), "id", orm.ColumnKind.Int), "owner", orm.ColumnKind.String, $ownerOpts);
 sql.exec($conn, orm.createIndex($tight, "ex_owned_owner", ["owner"], true));
 testing.assertEqual(orm.all($sess, orm.from($tight))[0]["owner"], "ada");
@@ -352,10 +358,37 @@ testing.assertTrue($refused);
 def withDefault as orm.ColumnOptions init $ownerOpts;
 $withDefault.hasDefault = true;
 $withDefault.default = "nobody";
-sql.exec($conn, orm.alterColumn("ex_owned", "owner", orm.ColumnKind.String, $d, $withDefault));
+sql.exec($conn, orm.alterColumn($tight, "owner", orm.ColumnKind.String, $withDefault));
 sql.exec($conn, "INSERT INTO ex_owned (id) VALUES (3)");
 testing.assertEqual(orm.all($sess, orm.where(orm.from($tight), "id", "=", "3"))[0]["owner"], "nobody");
-sql.exec($conn, orm.dropTable("ex_owned", $d));`, ormMod, driver, dsn, dialect)
+sql.exec($conn, orm.dropTable("ex_owned", $d));
+
+# A kind change of a column with a default (PostgreSQL cannot cast an INTEGER
+# default to BOOLEAN), Bytes to String keeping the bytes as text on every
+# server, and an auto-increment key that keeps auto-incrementing.
+sql.exec($conn, orm.dropTable("ex_kinds", $d, orm.DropOptions{ifExists: true}));
+def ai as orm.ColumnOptions;
+$ai.autoIncrement = true;
+def zero as orm.ColumnOptions;
+$zero.hasDefault = true;
+$zero.default = "0";
+def k1 as orm.Schema init orm.column(orm.column(orm.column(orm.schema("ex_kinds", "id", $d), "id", orm.ColumnKind.Int, $ai), "n", orm.ColumnKind.Int, $zero), "blob", orm.ColumnKind.Bytes);
+sql.exec($conn, orm.createTable($k1));
+orm.insert($sess, $k1, {"n": "1", "blob": "aGk="});
+def falseDefault as orm.ColumnOptions;
+$falseDefault.hasDefault = true;
+$falseDefault.default = "false";
+sql.exec($conn, orm.alterColumn($k1, "n", orm.ColumnKind.Bool, $falseDefault));
+sql.exec($conn, orm.alterColumn($k1, "blob", orm.ColumnKind.String));
+def keepAi as orm.ColumnOptions;
+$keepAi.notNull = true;
+$keepAi.autoIncrement = true;
+sql.exec($conn, orm.alterColumn($k1, "id", orm.ColumnKind.Int, $keepAi));
+def k2 as orm.Schema init orm.column(orm.column(orm.column(orm.schema("ex_kinds", "id", $d), "id", orm.ColumnKind.Int, $ai), "n", orm.ColumnKind.Bool, $falseDefault), "blob", orm.ColumnKind.String);
+orm.insert($sess, $k2, {"blob": "x"});
+def got as list of map of string to string init orm.all($sess, orm.orderBy(orm.select(orm.from($k2), ["id", "n", "blob"]), "id", "asc"));
+testing.assertEqual($got, [{"id": "1", "n": "true", "blob": "hi"}, {"id": "2", "n": "false", "blob": "x"}]);
+sql.exec($conn, orm.dropTable("ex_kinds", $d));`, ormMod, driver, dsn, dialect)
 
 	dir := t.TempDir()
 	progPath := filepath.Join(dir, "exact.j")

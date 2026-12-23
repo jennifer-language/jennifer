@@ -22,6 +22,9 @@ func setProcessGroup(*exec.Cmd) error {
 	return fmt.Errorf("group is supported only on Unix (this is %s)", runtime.GOOS)
 }
 
+// continueChild has nothing to resume: os.kill is Process.Kill here.
+func continueChild(*stdos.Process) error { return nil }
+
 func signalChild(p *stdos.Process, name string) error {
 	switch name {
 	case "term", "kill":

@@ -24,6 +24,7 @@ rawQuery(httpd.Request) string -- Returns the query string as sent, still percen
 header(httpd.Request, string) string -- Returns the request header (case-insensitive name), repeated lines joined, or "" if absent.
 host(httpd.Request) string -- Returns the host the client asked for, from the request line or the Host header.
 body(httpd.Request) bytes -- Returns the buffered request body.
+owned formParts(httpd.Request) list of encoding.FormPart -- Parses the body as multipart/form-data with the request's Content-Type, once per request: later calls return the same parts or throw the same error.
 remoteAddr(httpd.Request) string -- Returns the client address as host:port.
 isOpen(httpd.Request) bool -- Reports whether the request still awaits its answer.
 timedOut(httpd.Request) bool -- Reports whether the server answered the request itself with 503 because the respond timeout passed.

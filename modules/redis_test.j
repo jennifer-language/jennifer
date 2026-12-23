@@ -921,3 +921,29 @@ func testKvStoreNegativeTimeoutThrows() {
     task.wait($server);
     net.close($listener);
 }
+
+# A password over Security.None is refused before dialling unless
+# allowInsecureAuth; port 1 on loopback refuses the dial, so a "net" error shows
+# the check let the call through.
+func testInsecureAuthRefused() {
+    def o as Options init Options{
+        host: "127.0.0.1",
+        port: 1,
+        security: transport.Security.None,
+        user: "",
+        password: "secret",
+        db: 0
+    };
+    try {
+        connect($o);
+        throw Error{kind: "missed", message: "a plaintext AUTH"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "redis");
+        testing.assertContains($e.message, "refusing to send AUTH credentials");
+    }
+    $o.allowInsecureAuth = true; # lint-disable: L124
+    testing.assertThrowsArgs("connect", [$o], "net");
+    $o.allowInsecureAuth = false;
+    $o.password = "";
+    testing.assertThrowsArgs("connect", [$o], "net");
+}

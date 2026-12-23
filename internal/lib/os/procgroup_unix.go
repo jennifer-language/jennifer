@@ -46,18 +46,46 @@ func sendSignal(name string) (syscall.Signal, error) {
 	return 0, fmt.Errorf("unknown signal %q", name)
 }
 
-// signalChild sends name to the child alone. os.Process.Signal does not signal
-// a reaped pid (it reports os.ErrProcessDone), so a recycled pid is safe.
+// resumes reports whether name is followed by SIGCONT: a stopped process
+// (SIGTSTP, SIGTTIN, SIGTTOU) only acts on these once it runs again, and
+// SIGKILL needs no help. The usr signals are left alone, so a child that is
+// stopped on purpose is not woken by a reload request.
+func resumes(name string) bool {
+	switch name {
+	case "term", "int", "hup", "quit":
+		return true
+	}
+	return false
+}
+
+// continueChild resumes a possibly stopped child after os.kill's SIGTERM.
+func continueChild(p *stdos.Process) error {
+	if err := p.Signal(syscall.SIGCONT); err != nil && !errors.Is(err, stdos.ErrProcessDone) {
+		return err
+	}
+	return nil
+}
+
+// signalChild sends name to the child alone, then SIGCONT for the signals in
+// resumes. os.Process.Signal does not signal a reaped pid (it reports
+// os.ErrProcessDone), so a recycled pid is safe.
 func signalChild(p *stdos.Process, name string) error {
 	sig, err := sendSignal(name)
 	if err != nil {
 		return err
 	}
-	return p.Signal(sig)
+	if err := p.Signal(sig); err != nil {
+		return err
+	}
+	if resumes(name) {
+		return continueChild(p)
+	}
+	return nil
 }
 
-// signalGroup sends name to every member of the process group pgid. ESRCH (no
-// member left) is no error: the group has already gone.
+// signalGroup sends name to every member of the process group pgid, then
+// SIGCONT for the signals in resumes. ESRCH (no member left) is no error: the
+// group has already gone.
 func signalGroup(pgid int, name string) error {
 	sig, err := sendSignal(name)
 	if err != nil {
@@ -66,8 +94,16 @@ func signalGroup(pgid int, name string) error {
 	if pgid <= 0 {
 		return fmt.Errorf("invalid process group %d", pgid)
 	}
-	if err := syscall.Kill(-pgid, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
+	if err := syscall.Kill(-pgid, sig); err != nil {
+		if errors.Is(err, syscall.ESRCH) {
+			return nil
+		}
 		return err
+	}
+	if resumes(name) {
+		if err := syscall.Kill(-pgid, syscall.SIGCONT); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return err
+		}
 	}
 	return nil
 }

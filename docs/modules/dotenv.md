@@ -134,7 +134,10 @@ EMPTY=
   of the value (`K='a\rb'` with a real CR keeps it).
 - **Malformed input is an error**, never skipped: a line with no `=`, an empty
   or invalid key, an unterminated quote, text after a closing quote or an unknown escape
-  throws `Error{kind: "dotenv"}` whose message and `line` field name the line.
+  throws `Error{kind: "dotenv"}` whose message and `line` field name the line
+  (for an invalid key or text after a closing quote, `col` and the message name
+  the column too). The message never quotes the line's text, which may be a
+  secret.
 
 ## Interpolation
 
@@ -171,7 +174,8 @@ directory; dotenv is not a sandbox. Within that model:
   read-only mount (`/run/secrets`, a Kubernetes secret volume) only the write
   bits count. A file that fails them is a `dotenv` error naming the file, the
   reason and the fix (`run chmod 600 PATH`), raised before any variable is
-  set. `dotenv.Options{allowInsecureFiles: true}` reads it anyway. A file git
+  set. `dotenv.Options{allowInsecureFiles: true}` reads a regular file anyway
+  (the message suggests it only then; a directory or device stays an error). A file git
   checks out is 0644 (git stores no other modes), so a committed fixture such
   as `.env.test` needs `chmod 600` after checkout or the option.
 - **Strict profile validation.** A profile label must match

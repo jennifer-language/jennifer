@@ -53,6 +53,9 @@ func rawQueryFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 func headerFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("httpd.header") }
 func hostFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)   { return unavailable("httpd.host") }
 func bodyFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)   { return unavailable("httpd.body") }
+func formPartsFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("httpd.formParts")
+}
 func remoteAddrFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.remoteAddr")
 }

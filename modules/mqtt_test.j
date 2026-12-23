@@ -1002,3 +1002,37 @@ func testPortRange() {
         testing.assertThrowsArgs("connectWithPort", [$p], "mqtt");
     }
 }
+
+# A username or password over Security.None is refused before dialling unless
+# allowInsecureAuth; port 1 on loopback refuses the dial, so a "net" error shows
+# the check let the call through.
+func testInsecureAuthRefused() {
+    def o as Options init Options{
+        host: "127.0.0.1",
+        port: 1,
+        clientId: "a",
+        keepalive: 0,
+        security: transport.Security.None,
+        username: "u",
+        password: "",
+        will: noWill(),
+        resumeSession: false,
+        maxPending: 0,
+        maxPendingBytes: 0
+    };
+    try {
+        connect($o);
+        throw Error{kind: "missed", message: "plaintext CONNECT credentials"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "mqtt");
+        testing.assertContains($e.message, "refusing to send CONNECT credentials");
+    }
+    $o.username = "";
+    $o.password = "p";
+    testing.assertThrowsArgs("connect", [$o], "mqtt");
+    $o.allowInsecureAuth = true; # lint-disable: L124
+    testing.assertThrowsArgs("connect", [$o], "net");
+    $o.allowInsecureAuth = false;
+    $o.password = "";
+    testing.assertThrowsArgs("connect", [$o], "net");
+}

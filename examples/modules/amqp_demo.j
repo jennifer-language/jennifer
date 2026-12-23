@@ -32,7 +32,9 @@ if (len(os.ARGS) > 3) {
 
 io.printf("connecting to %s (user %s) ...\n", $host, $user);
 try {
-    def c as amqp.Conn init amqp.connect(amqp.options($host, $user, $password));
+    # Plaintext AMQP: the credentials need the opt-in (use Tls off localhost).
+    def o as amqp.Options init amqp.options($host, $user, $password);
+    def c as amqp.Conn init amqp.connect(amqp.withInsecureAuth($o));
     io.printf("connected; handshake ok\n");
 
     def qi as amqp.QueueInfo init amqp.declareQueue($c, "jennifer.demo", false);

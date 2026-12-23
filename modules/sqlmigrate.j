@@ -16,12 +16,14 @@
  * `Query`. That keeps it usable for any `sql` program, ORM or not.
  *
  * The runner owns transaction control: each migration's `up` (or `down`)
- * statements plus its tracking-table write run inside **one** `sql` transaction.
- * On PostgreSQL (transactional DDL) a failed statement rolls the whole step back.
- * On MySQL / MariaDB every DDL statement commits implicitly, so a step that fails
- * after some of its DDL ran keeps that DDL and stays unrecorded: keep one DDL
- * statement per migration there. It takes a raw `sql.Connection` (not an
- * `orm.Session`) for that reason.
+ * statements, its `run` and its tracking-table write run inside **one** `sql`
+ * transaction. On PostgreSQL (transactional DDL) a failure rolls the whole step
+ * back. On MySQL / MariaDB every DDL statement commits implicitly, and what
+ * precedes it with it; the runner keeps autocommit off for the step, so a
+ * failure rolls back everything after the last DDL statement that ran (later
+ * statements, the `run` writes, the tracking row) and keeps that DDL, the step
+ * unrecorded: keep one DDL statement per migration there. It takes a raw
+ * `sql.Connection` (not an `orm.Session`) for that reason.
  *
  * `migrate` and `rollbackMigrations` hold a database-wide advisory lock for the
  * whole run (`pg_try_advisory_xact_lock` / `GET_LOCK`), so two instances
@@ -44,7 +46,7 @@
  *
  * A migration's optional `run` gets the transaction after its `up`, for a
  * data step (backfilling a new column, say) under the same lock; a `run` that
- * throws rolls the migration back.
+ * throws rolls the migration back (on MySQL / MariaDB all but the DDL).
  *
  * Needs `sql`, so the default `jennifer` binary.
  * @module sqlmigrate
@@ -101,20 +103,16 @@ def const MYSQL_LOCK_NAME as string init "SHA1(CONCAT('sqlmigrate.', COALESCE(DA
  * @field up {list of string} the forward DDL statements
  * @field down {list of string} the reverse DDL statements
  * @field run {func(sql.Tx)} a data step run after `up` in the same
- *   transaction, under the migration lock; a throw rolls the migration back.
- *   Left out, there is none
+ *   transaction, under the migration lock; a throw rolls the migration back
+ *   (on MySQL / MariaDB all but its DDL). Left out or null, there is none
  */
 export def struct Migration {
     version as string,
     description as string,
     up as list of string,
     down as list of string,
-    run as func(sql.Tx) init noRun
+    run as func(sql.Tx) init null
 };
-
-# noRun is the default `run` of a Migration: no data step.
-func noRun(tx as sql.Tx) {
-}
 
 /**
  * The applied / pending state of one migration, from `sqlmigrate.migrationStatus`.
@@ -371,11 +369,14 @@ func verifyApplied(conn as sql.Connection, postgres as bool, sorted as list of M
 
 # applyMigration runs one migration's `up` statements, then its `run`, and
 # records it with its checksum, all inside a single transaction (rolled back
-# on any error).
-func applyMigration(conn as sql.Connection, m as Migration) {
+# on any error). On MySQL the transaction runs with autocommit off (holdTx),
+# so the statements after an implicitly committing DDL statement still form
+# one transaction instead of committing one by one.
+func applyMigration(conn as sql.Connection, m as Migration, postgres as bool) {
     def noParams as list of string init [];
     def tx as sql.Tx init sql.begin($conn);
-    errdefer sql.rollback($tx);
+    errdefer abortTx($tx, $postgres);
+    holdTx($tx, $postgres);
     for (def stmt in $m.up) {
         sql.exec($tx, $stmt, $noParams);
     }
@@ -388,20 +389,62 @@ func applyMigration(conn as sql.Connection, m as Migration) {
         "INSERT INTO " + TABLE + " (version, description, checksum) VALUES ('" + $m.version +
             "', '" + escapeLiteral($m.description) + "', '" + checksum($m) + "')",
         $noParams);
-    sql.commit($tx);
+    commitTx($tx, $postgres);
 }
 
 # rollbackOne runs one migration's `down` statements and un-records it, in a
-# single transaction.
-func rollbackOne(conn as sql.Connection, m as Migration) {
+# single transaction (on MySQL as applyMigration does).
+func rollbackOne(conn as sql.Connection, m as Migration, postgres as bool) {
     def noParams as list of string init [];
     def tx as sql.Tx init sql.begin($conn);
-    errdefer sql.rollback($tx);
+    errdefer abortTx($tx, $postgres);
+    holdTx($tx, $postgres);
     for (def stmt in $m.down) {
         sql.exec($tx, $stmt, $noParams);
     }
     sql.exec($tx, "DELETE FROM " + TABLE + " WHERE version = '" + $m.version + "'", $noParams);
+    commitTx($tx, $postgres);
+}
+
+# holdTx turns autocommit off on a MySQL transaction's connection. A DDL
+# statement commits implicitly there; with autocommit on (the session default)
+# every statement after it would then commit on its own, so a failing `run`
+# would keep its writes. With autocommit off the server opens a new
+# transaction after the DDL, which the step's commit or rollback ends.
+# PostgreSQL's DDL is transactional and needs nothing.
+func holdTx(tx as sql.Tx, postgres as bool) {
+    if (not $postgres) {
+        def noParams as list of string init [];
+        sql.exec($tx, "SET autocommit = 0", $noParams);
+    }
+}
+
+# commitTx commits a step's transaction. On MySQL, turning autocommit back on
+# commits the open transaction (the one after the last DDL statement) and
+# leaves the pooled connection in its default state.
+func commitTx(tx as sql.Tx, postgres as bool) {
+    if (not $postgres) {
+        def noParams as list of string init [];
+        sql.exec($tx, "SET autocommit = 1", $noParams);
+    }
     sql.commit($tx);
+}
+
+# abortTx rolls a failed step back. On MySQL the rollback goes first, then
+# autocommit back on (which would otherwise commit what the rollback undoes);
+# an error there is the connection's, and the step's own error is the one
+# passed on.
+func abortTx(tx as sql.Tx, postgres as bool) {
+    if (not $postgres) {
+        def noParams as list of string init [];
+        try {
+            sql.exec($tx, "ROLLBACK", $noParams);
+            sql.exec($tx, "SET autocommit = 1", $noParams);
+        } catch (e) { # lint-disable: L103
+            # the connection failed; the step's own error is the one passed on
+        }
+    }
+    sql.rollback($tx);
 }
 
 /**
@@ -429,7 +472,7 @@ export func migrate(conn as sql.Connection, migrations as list of Migration) as 
         if (maps.has($applied, $m.version)) {
             continue;
         }
-        applyMigration($conn, $m);
+        applyMigration($conn, $m, $postgres);
         $count = $count + 1;
     }
     return $count;
@@ -463,7 +506,7 @@ export func rollbackMigrations(
         }
         def m as Migration init $sorted[$i];
         if (maps.has($applied, $m.version)) {
-            rollbackOne($conn, $m);
+            rollbackOne($conn, $m, $postgres);
             $count = $count + 1;
         }
     }

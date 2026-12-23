@@ -10,7 +10,8 @@
  * function passed by its bare name (`web.get($app, "/x", showUser)`) or a func
  * literal (`func(ctx as web.Context) { ... }`), which can capture what it
  * needs. It is called through its home interpreter, so an entry-program
- * handler runs in the entry program's context across the module boundary. Routing supports `:param` segments, a middleware
+ * handler runs in the entry program's context across the module boundary.
+ * Routing supports `:param` segments, a middleware
  * chain, and a custom not-found handler. Response and request helpers hang off
  * the `web.Context` so a handler rarely reaches for `httpd` directly. Needs the
  * default `jennifer` binary (the `httpd` engine is net-backed; the constrained
@@ -632,24 +633,39 @@ export func formValue(ctx as Context, name as string) as string {
  * file (`multipart.isFile` / `multipart.text` distinguish them); the handler
  * imports `multipart.j` to name the type. A missing boundary or a malformed
  * part throws a `WebError` with status 400, which the safety net answers as
- * such unless the handler catches it.
+ * such unless the handler catches it. The body is parsed once per request
+ * (`httpd.formParts`): a later call, `csrfCheck`'s included, returns the same
+ * parts, or throws the same error, without parsing it again.
  * @param ctx {Context} the request context
  * @return {list of multipart.Part} the form parts (fields and files)
  * @throws {WebError} kind "web", status 400, for a malformed body; kind
  *   "limit", status 413, past the part caps
  */
 export func multipartForm(ctx as Context) as list of multipart.Part {
+    def raw as list of encoding.FormPart;
     try {
-        return formdata.parse(httpd.header($ctx.req, "Content-Type"), httpd.body($ctx.req));
+        $raw = httpd.formParts($ctx.req);
     } catch (e) {
-        if ($e.kind == "multipart") {
-            throw badBody("web.multipartForm", $e.message);
+        # The message multipart.parse gives an "encoding" error.
+        if ($e.kind == "encoding") {
+            throw badBody("web.multipartForm", "multipart: " + $e.message);
         }
         if ($e.kind == "limit") {
             throw bodyTooLarge("web.multipartForm", $e.message);
         }
         throw $e;
     }
+    def parts as list of multipart.Part init [];
+    for (def p in $raw) {
+        $parts[] = formdata.Part{
+            name: $p.name,
+            filename: $p.filename,
+            contentType: $p.contentType,
+            data: $p.data,
+            path: ""
+        };
+    }
+    return $parts;
 }
 
 /**

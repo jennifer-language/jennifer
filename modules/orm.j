@@ -36,7 +36,10 @@
  * feature). The database coerces the string values to the column types; the
  * kinds whose wire form differs between the servers have one record form on
  * both: a `Bool` is `"true"` / `"false"`, a `Time` ISO 8601 in UTC with
- * microseconds (`2026-12-17T10:00:00.000000Z`) and a `Bytes` value base64. A
+ * microseconds (`2026-12-17T10:00:00.000000Z`) and a `Bytes` value base64; an
+ * `Int` or `Float` value is checked to be a number. Result columns take the kind
+ * of the column they project (the query's own, or a joined table's when the
+ * join carries its schema, `JoinOptions.schema`); any other is text. A
  * record key that is not a schema column throws `"orm"`, and a NULL column read
  * back is absent from the row map (`maps.has` tells NULL from ""), so saving a
  * row read back leaves its NULL columns NULL.
@@ -110,6 +113,11 @@ def const TIME_UTC_RE as string init
 def const DATETIME_RE as string init
     '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?$';
 
+# An Int value, and a Float value as both servers write and read one (a
+# decimal, optionally with an exponent; no NaN or infinity, which MySQL lacks).
+def const INT_RE as string init '^[+-]?[0-9]+$';
+def const FLOAT_RE as string init '^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$';
+
 # ---- schema ----
 
 /**
@@ -171,9 +179,10 @@ export def struct ForeignKey {
  * @field default {string} the `DEFAULT` value, in the record form of the column's kind
  * @field defaultNow {bool} a `Time` column defaulting to the current time
  * @field references {ForeignKey} the foreign key this column carries, if any
- * @field exact {bool} a `String` compared and sorted by code point, as on any
- *   server: `COLLATE "C"` on PostgreSQL, `CHARACTER SET utf8mb4 COLLATE
- *   utf8mb4_bin` on MySQL, whose default collation ignores case and accents
+ * @field exact {bool} a `String` compared and sorted by code point, trailing
+ *   spaces included, as on any server: `COLLATE "C"` on PostgreSQL, `CHARACTER
+ *   SET utf8mb4 COLLATE utf8mb4_0900_bin` (NO PAD) on MySQL 8.0.17+ / MariaDB
+ *   11.4.5+, whose default collation ignores case and accents
  */
 export def struct ColumnOptions {
     notNull as bool,
@@ -359,9 +368,20 @@ export def struct UpdateWhereOptions {
  * The options of `orm.join`, `orm.leftJoin` and `orm.rightJoin`.
  * @field pairs {map of string to string} more `left = right` column pairs, AND-joined to the
  *   first in `ON`
+ * @field schema {Schema} the joined table's schema (its `table` the joined table, its dialect
+ *   the query's): its column kinds convert `where` values on that table and read its result
+ *   columns. Left out (a zero `table`), the join knows no kinds: its columns read back as text
+ *   and a `where` value on one throws `"orm"`
  */
 export def struct JoinOptions {
-    pairs as map of string to string
+    pairs as map of string to string init {},
+    schema as Schema init Schema{
+        table: "",
+        columns: [],
+        primaryKey: "",
+        dialect: Dialect.Postgres,
+        relations: []
+    }
 };
 
 # ---- session (unit of work) ----
@@ -461,13 +481,16 @@ export def struct Order {
  * @field leftCol {string} the left join column (`table.col`)
  * @field rightCol {string} the right join column
  * @field pairs {map of string to string} more `left = right` pairs (`JoinOptions.pairs`)
+ * @field columns {list of Column} the joined table's columns (`JoinOptions.schema`, or the
+ *   relation's target for `joinRelation`); empty when the join knows none
  */
 export def struct Join {
     kind as string,
     table as string,
     leftCol as string,
     rightCol as string,
-    pairs as map of string to string
+    pairs as map of string to string,
+    columns as list of Column
 };
 
 /**
@@ -1226,19 +1249,139 @@ func kindOf(cols as list of Column, name as string) as ColumnKind {
     return ColumnKind.String;
 }
 
-# refKind is the kind of a column a query names, bare or qualified with the
-# query's own table (`posts.id`, or `app.posts.id` for the table `app.posts`).
-func refKind(q as Query, ref as string) as ColumnKind {
+# RefKind is the kind of a column a query names, and whether orm knows it: a
+# column of a table joined without a schema has none.
+def struct RefKind {
+    known as bool,
+    kind as ColumnKind
+};
+
+# findKind looks a column name up in a column list.
+func findKind(cols as list of Column, name as string) as RefKind {
+    for (def c in $cols) {
+        if ($c.name == $name) {
+            return RefKind{known: true, kind: $c.kind};
+        }
+    }
+    return RefKind{known: false, kind: ColumnKind.String};
+}
+
+# namesTable reports whether a reference's qualifier names a table: in full
+# (`app.posts`) or by its last part (`posts`).
+func namesTable(qual as string, table as string) as bool {
+    if ($qual == $table) {
+        return true;
+    }
+    def parts as list of string init strings.split($table, ".");
+    return $qual == $parts[len($parts) - 1];
+}
+
+# refKind is the kind of a column a query names. A bare name is the query's own
+# column, else a joined schema's; a qualified one (`posts.id`, `app.posts.id`)
+# the column of the table it names, the query's own or a joined one. A name
+# orm has no schema for (an alias, a column the schema lacks) is text, known;
+# a column of a table joined without a schema is unknown, and so is a bare
+# name none of the schemas has while such a join is present.
+func refKind(q as Query, ref as string) as RefKind {
+    def text as RefKind init RefKind{known: true, kind: ColumnKind.String};
     if (not strings.contains($ref, ".")) {
-        return kindOf($q.columns, $ref);
+        def own as RefKind init findKind($q.columns, $ref);
+        if ($own.known) {
+            return $own;
+        }
+        def blind as bool init false;
+        for (def j in $q.joins) {
+            if (len($j.columns) == 0) {
+                $blind = true;
+            }
+            def k as RefKind init findKind($j.columns, $ref);
+            if ($k.known) {
+                return $k;
+            }
+        }
+        if ($blind) {
+            return RefKind{known: false, kind: ColumnKind.String};
+        }
+        return $text;
     }
     def parts as list of string init strings.split($ref, ".");
     def qual as string init strings.join($parts[0..len($parts) - 1], ".");
-    def base as list of string init strings.split($q.table, ".");
-    if ($qual == $q.table or $qual == $base[len($base) - 1]) {
-        return kindOf($q.columns, $parts[len($parts) - 1]);
+    def name as string init $parts[len($parts) - 1];
+    if (namesTable($qual, $q.table)) {
+        return RefKind{known: true, kind: kindOf($q.columns, $name)};
     }
-    return ColumnKind.String;
+    for (def j in $q.joins) {
+        if (namesTable($qual, $j.table)) {
+            if (len($j.columns) == 0) {
+                return RefKind{known: false, kind: ColumnKind.String};
+            }
+            return RefKind{known: true, kind: kindOf($j.columns, $name)};
+        }
+    }
+    return $text;
+}
+
+# tableColumns is the columns orm knows of a table a query reads, its own or a
+# joined one (`table.*`); empty for one joined without a schema.
+func tableColumns(q as Query, table as string) as list of Column {
+    if (namesTable($table, $q.table)) {
+        return $q.columns;
+    }
+    for (def j in $q.joins) {
+        if (namesTable($table, $j.table)) {
+            return $j.columns;
+        }
+    }
+    def none as list of Column init [];
+    return $none;
+}
+
+# resultKinds is the kind of each result column of a query, from its
+# projection: a projected column (under its alias too) and a MIN / MAX of one
+# take that column's kind, a byte length is an Int, any other aggregate and a
+# column orm has no schema for are text. `SELECT *` reads the query's own
+# columns and each joined schema's.
+func resultKinds(q as Query, cols as list of string) as list of ColumnKind {
+    def byName as map of string to ColumnKind init {};
+    if (len($q.selects) == 0) {
+        for (def c in $q.columns) {
+            $byName[$c.name] = $c.kind;
+        }
+        # a name two tables share is refused before any row is read
+        for (def j in $q.joins) {
+            for (def c in $j.columns) {
+                $byName[$c.name] = $c.kind;
+            }
+        }
+    }
+    for (def si in $q.selects) {
+        if ($si.func == "" and strings.endsWith($si.column, ".*")) {
+            for (def c in tableColumns($q, strings.trimSuffix($si.column, ".*"))) {
+                $byName[$c.name] = $c.kind;
+            }
+        } elseif ($si.func == "") {
+            def name as string init $si.alias;
+            if ($name == "") {
+                $name = resultName($si.column);
+            }
+            $byName[$name] = refKind($q, $si.column).kind;
+        } elseif ($si.func == "OCTET_LENGTH") {
+            $byName[$si.alias] = ColumnKind.Int;
+        } elseif ($si.func == "MIN" or $si.func == "MAX") {
+            $byName[$si.alias] = refKind($q, $si.column).kind;
+        } else {
+            $byName[$si.alias] = ColumnKind.String;
+        }
+    }
+    def out as list of ColumnKind init [];
+    for (def c in $cols) {
+        if (maps.has($byName, $c)) {
+            $out[] = $byName[$c];
+        } else {
+            $out[] = ColumnKind.String;
+        }
+    }
+    return $out;
 }
 
 # bindValue renders the n-th placeholder for a value of a kind and converts the
@@ -1264,6 +1407,8 @@ func bindValue(
 
 # wireValue is a record value as the dialect takes it: a Bool `1` / `0` on
 # MySQL, a Time without its zone on MySQL (DATETIME holds none; orm writes UTC).
+# An Int or Float value is checked first: MySQL would otherwise read `1abc` as
+# 1 and match the wrong row.
 func wireValue(kind as ColumnKind, dialect as Dialect, value as string, col as string) as string {
     match ($kind) {
         when Bool {
@@ -1286,8 +1431,20 @@ func wireValue(kind as ColumnKind, dialect as Dialect, value as string, col as s
             }
             return $t;
         }
-        when Int { return $value; }
-        when Float { return $value; }
+        when Int {
+            if (not regex.matches(INT_RE, $value)) {
+                fail("column " + $col + " is Int: its value is an integer (decimal digits, an " +
+                    "optional sign), got: \"" + $value + "\"");
+            }
+            return $value;
+        }
+        when Float {
+            if (not regex.matches(FLOAT_RE, $value)) {
+                fail("column " + $col + " is Float: its value is a decimal number (1.5, -2, " +
+                    "1e-3), got: \"" + $value + "\"");
+            }
+            return $value;
+        }
         when String { return $value; }
         when Bytes { return $value; }
     }
@@ -1778,7 +1935,10 @@ export func page(q as Query, pageNum as int, pageSize as int) as Query {
         fail("page size must be >= 1");
     }
     if ($pageSize > MAX_PAGE_SIZE) {
-        fail("page size exceeds the maximum of {MAX_PAGE_SIZE}");
+        throw Error{
+            kind: "limit",
+            message: "orm: page size {$pageSize} exceeds the maximum of {MAX_PAGE_SIZE}"
+        };
     }
     if ($pageNum - 1 > math.MAX_INT // $pageSize) {
         fail("page {$pageNum} of {$pageSize} rows starts past the largest offset");
@@ -1790,6 +1950,7 @@ export func page(q as Query, pageNum as int, pageSize as int) as Query {
 
 # joinItem validates and builds a typed join clause.
 func joinItem(
+    q as Query,
     kind as string,
     table as string,
     leftCol as string,
@@ -1802,23 +1963,40 @@ func joinItem(
         checkIdent($k, "join column");
         checkIdent($opts.pairs[$k], "join column");
     }
+    def cols as list of Column init [];
+    if ($opts.schema.table != "") {
+        validateSchema($opts.schema);
+        if ($opts.schema.table != $table) {
+            fail("join of " + $table + ": JoinOptions.schema is the schema of " +
+                $opts.schema.table);
+        }
+        if ($opts.schema.dialect != $q.dialect) {
+            fail("join of " + $table + ": JoinOptions.schema has another dialect than the query");
+        }
+        $cols = $opts.schema.columns;
+    }
     return Join{
         kind: $kind,
         table: $table,
         leftCol: $leftCol,
         rightCol: $rightCol,
-        pairs: $opts.pairs
+        pairs: $opts.pairs,
+        columns: $cols
     };
 }
 
 /**
  * A copy of `q` with an INNER JOIN on `leftCol = rightCol` (and each pair of
- * `opts.pairs`, AND-joined).
+ * `opts.pairs`, AND-joined). With `opts.schema` the joined table's column kinds
+ * apply to its `where` values and result columns; without it a `where` value on
+ * one of its columns throws `"orm"` (its kind is unknown) and its columns read
+ * back as text.
  * @param q {Query} the source query
  * @param table {string} the table to join
  * @param leftCol {string} the left join column (`table.col`)
  * @param rightCol {string} the right join column
- * @param opts? {JoinOptions} more column pairs for `ON`; left out, the one pair
+ * @param opts? {JoinOptions} more column pairs for `ON`, the joined table's schema; left out,
+ *   the one pair and no schema
  * @return {Query} the extended query
  */
 export func join(
@@ -1827,7 +2005,7 @@ export func join(
     leftCol as string,
     rightCol as string,
     opts? as JoinOptions) as Query {
-    $q.joins[] = joinItem("INNER", $table, $leftCol, $rightCol, $opts);
+    $q.joins[] = joinItem($q, "INNER", $table, $leftCol, $rightCol, $opts);
     return $q;
 }
 
@@ -1837,7 +2015,8 @@ export func join(
  * @param table {string} the table to join
  * @param leftCol {string} the left join column (`table.col`)
  * @param rightCol {string} the right join column
- * @param opts? {JoinOptions} more column pairs for `ON`; left out, the one pair
+ * @param opts? {JoinOptions} more column pairs for `ON`, the joined table's schema; left out,
+ *   the one pair and no schema
  * @return {Query} the extended query
  */
 export func leftJoin(
@@ -1846,7 +2025,7 @@ export func leftJoin(
     leftCol as string,
     rightCol as string,
     opts? as JoinOptions) as Query {
-    $q.joins[] = joinItem("LEFT", $table, $leftCol, $rightCol, $opts);
+    $q.joins[] = joinItem($q, "LEFT", $table, $leftCol, $rightCol, $opts);
     return $q;
 }
 
@@ -1856,7 +2035,8 @@ export func leftJoin(
  * @param table {string} the table to join
  * @param leftCol {string} the left join column (`table.col`)
  * @param rightCol {string} the right join column
- * @param opts? {JoinOptions} more column pairs for `ON`; left out, the one pair
+ * @param opts? {JoinOptions} more column pairs for `ON`, the joined table's schema; left out,
+ *   the one pair and no schema
  * @return {Query} the extended query
  */
 export func rightJoin(
@@ -1865,7 +2045,7 @@ export func rightJoin(
     leftCol as string,
     rightCol as string,
     opts? as JoinOptions) as Query {
-    $q.joins[] = joinItem("RIGHT", $table, $leftCol, $rightCol, $opts);
+    $q.joins[] = joinItem($q, "RIGHT", $table, $leftCol, $rightCol, $opts);
     return $q;
 }
 
@@ -2064,7 +2244,8 @@ func findRelation(s as Schema, name as string) {
 /**
  * A copy of `q` with the `JOIN`(s) that a declared relation implies - an
  * `INNER JOIN` on the correct key columns (two joins for a many-to-many, through
- * its join table). Built over the `join` primitive.
+ * its join table). Built over the `join` primitive; the target's join carries
+ * the target schema's column kinds (a many-to-many's join table has none).
  * @param q {Query} the source query
  * @param s {Schema} the schema declaring the relation
  * @param relationName {string} the relation to join
@@ -2078,7 +2259,8 @@ export func joinRelation(q as Query, s as Schema, relationName as string) as Que
                 $q,
                 $rel.target,
                 $s.table + "." + $rel.foreignKey,
-                $rel.target + "." + $rel.localKey);
+                $rel.target + "." + $rel.localKey,
+                JoinOptions{schema: targetSchema($rel, $rel.localKey, $s.dialect)});
         }
         when HasOne { return joinChild($q, $s, $rel); }
         when HasMany { return joinChild($q, $s, $rel); }
@@ -2092,7 +2274,8 @@ export func joinRelation(q as Query, s as Schema, relationName as string) as Que
                 $q2,
                 $rel.target,
                 $rel.through + "." + $rel.throughTargetKey,
-                $rel.target + "." + $rel.foreignKey);
+                $rel.target + "." + $rel.foreignKey,
+                JoinOptions{schema: targetSchema($rel, $rel.foreignKey, $s.dialect)});
         }
     }
 }
@@ -2104,7 +2287,8 @@ func joinChild(q as Query, s as Schema, rel as Relation) {
         $q,
         $rel.target,
         $rel.target + "." + $rel.foreignKey,
-        $s.table + "." + $rel.localKey);
+        $s.table + "." + $rel.localKey,
+        JoinOptions{schema: targetSchema($rel, $rel.foreignKey, $s.dialect)});
 }
 
 /**
@@ -2268,6 +2452,11 @@ func countSql(q as Query) as Rendered {
         not hasAggregate($q)) {
         return renderQuery($q, "COUNT(*)", false);
     }
+    if (len($q.selects) == 0 and len($q.joins) > 0) {
+        fail("countRows: a distinct or grouped query over a join needs a projection " +
+            "(orm.select / orm.selectAs): its `SELECT *` repeats the joined tables' shared " +
+            "column names, which MySQL refuses in the counted derived table");
+    }
     def inner as Rendered init renderQuery($q, renderSelects($q), false);
     return Rendered{
         sql: "SELECT COUNT(*) FROM (" + $inner.sql + ") AS " + qi("ormCount", $d),
@@ -2369,11 +2558,13 @@ func renderDefault(c as Column, dialect as Dialect) as string {
             return $value;
         }
         when Bool {
-            def v as string init strings.lower(strings.trim($value));
-            match ($v) {
-                when "true", "1" { return "TRUE"; }
-                when "false", "0" { return "FALSE"; }
-                else { fail("boolean DEFAULT must be true/false/1/0, got: " + $value); }
+            match ($value) {
+                when "true" { return "TRUE"; }
+                when "false" { return "FALSE"; }
+                else {
+                    fail("column " + $c.name + ": a Bool DEFAULT is \"true\" or \"false\", " +
+                        "got: \"" + $value + "\"");
+                }
             }
         }
         when String {
@@ -2398,15 +2589,18 @@ func renderDefault(c as Column, dialect as Dialect) as string {
 }
 
 # collateClause is an exact String's collation after its type: byte order on
-# PostgreSQL ("C"), utf8mb4_bin on MySQL (with its character set, which a
+# PostgreSQL ("C"), utf8mb4_0900_bin on MySQL (with its character set, which a
 # database whose default is another would otherwise mismatch); "" otherwise.
+# utf8mb4_0900_bin is NO PAD (MySQL 8.0.17+, MariaDB 11.4.5+): utf8mb4_bin
+# would ignore trailing spaces, so `ada ` would equal `ada`. An older MariaDB
+# has no such collation and refuses the statement.
 func collateClause(c as Column, dialect as Dialect) as string {
     if (not $c.exact) {
         return "";
     }
     match ($dialect) {
         when Postgres { return " COLLATE \"C\""; }
-        when Mysql { return " CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"; }
+        when Mysql { return " CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin"; }
     }
     return "";
 }
@@ -2563,48 +2757,76 @@ export func dropColumn(table as string, name as string, dialect as Dialect) as s
  * The DDL that changes an existing column to a new definition: its kind, its
  * length, its collation (`exact`), `NOT NULL` and its default, from `opts` as
  * `orm.addColumn` takes them (left out, a nullable column without a default).
- * PostgreSQL gets `ALTER COLUMN` actions (the type with a `USING` cast of the
- * old values, `SET` / `DROP NOT NULL`, `SET` / `DROP DEFAULT`), MySQL a
- * `MODIFY COLUMN` with the whole definition; either is one statement. A
- * constraint is not a column change: `unique`, `autoIncrement` and
- * `references` are refused (`createIndex`, `addForeignKey`). The server
- * refuses values the new definition cannot hold (a longer text, a NULL).
- * @param table {string} the table name
+ * `s` is the table's schema as it is before the change: it gives the table, the
+ * dialect and the column's current kind and auto-increment. PostgreSQL gets
+ * `ALTER COLUMN` actions (`DROP DEFAULT` first, so a default of the old kind
+ * never blocks the cast; the type with a `USING` conversion of the old values;
+ * `SET` / `DROP NOT NULL`; the new `SET DEFAULT`), MySQL a `MODIFY COLUMN` with
+ * the whole definition; either is one statement. A `Bytes` column changed to
+ * `String` (or back) keeps the same bytes as UTF-8 text on both servers
+ * (`convert_from` / `convert_to` on PostgreSQL), so invalid UTF-8 is refused by
+ * the server. An auto-increment column keeps auto-incrementing only with
+ * `autoIncrement: true` (`AUTO_INCREMENT` on MySQL; PostgreSQL's sequence default
+ * is left alone), so leaving it out throws, as does adding it to a column that
+ * has none. A constraint is not a column change: `unique` and `references` are
+ * refused (`createIndex`, `addForeignKey`). The server refuses values the new
+ * definition cannot hold (a longer text, a NULL).
+ * @param s {Schema} the table's current schema (its column `name`, kind and auto-increment)
  * @param name {string} the column to change
  * @param kind {ColumnKind} its new value kind
- * @param dialect {Dialect} the SQL dialect
  * @param opts? {ColumnOptions} its new attributes
  * @return {string} the ALTER TABLE statement
- * @throws {Error} kind "orm" for a bad name or option, or a constraint among them
+ * @throws {Error} kind "orm" for a bad name or option, a column the schema lacks, a constraint
+ *   among the options, or an auto-increment dropped or added
  * @example
- *   orm.alterColumn("tokens", "user_name", orm.ColumnKind.String, orm.Dialect.Mysql,
+ *   orm.alterColumn($tokens, "user_name", orm.ColumnKind.String,
  *       orm.ColumnOptions{notNull: true, maxLength: 255, exact: true});
- *   # ALTER TABLE `tokens` MODIFY COLUMN `user_name` VARCHAR(255) CHARACTER SET
- *   #   utf8mb4 COLLATE utf8mb4_bin NOT NULL
+ *   # MySQL: ALTER TABLE `tokens` MODIFY COLUMN `user_name` VARCHAR(255) CHARACTER SET
+ *   #   utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL
  */
 export func alterColumn(
-    table as string,
+    s as Schema,
     name as string,
     kind as ColumnKind,
-    dialect as Dialect,
     opts? as ColumnOptions) as string {
-    checkTable($table, "table name");
+    validateSchema($s);
+    checkBare($name, "column name");
+    if (not hasColumn($s, $name)) {
+        fail("alterColumn: \"" + $name + "\" is not a column of " + $s.table);
+    }
+    def old as Column;
+    for (def oc in $s.columns) {
+        if ($oc.name == $name) {
+            $old = $oc;
+        }
+    }
     def c as Column init columnFrom($name, $kind, $opts);
     checkColumn($c);
-    if ($c.unique or $c.autoIncrement or $c.references.table != "") {
-        fail("alterColumn: column " + $name + ": unique, autoIncrement and references are " +
-            "constraints, not a column change (orm.createIndex, orm.addForeignKey)");
+    if ($c.unique or $c.references.table != "") {
+        fail("alterColumn: column " + $name + ": unique and references are constraints, not a " +
+            "column change (orm.createIndex, orm.addForeignKey)");
     }
-    def head as string init "ALTER TABLE " + qi($table, $dialect);
+    if ($old.autoIncrement and not $c.autoIncrement) {
+        fail("alterColumn: column " + $name + " auto-increments; keep autoIncrement: true " +
+            "(the new definition would drop it)");
+    }
+    if ($c.autoIncrement and not $old.autoIncrement) {
+        fail("alterColumn: column " + $name + " does not auto-increment; alterColumn adds no " +
+            "auto-increment to an existing column");
+    }
+    def dialect as Dialect init $s.dialect;
+    def head as string init "ALTER TABLE " + qi($s.table, $dialect);
     if ($dialect == Dialect.Mysql) {
         return $head + " MODIFY COLUMN " + renderColumnDef($c, $dialect);
     }
     def col as string init " ALTER COLUMN " + qi($name, $dialect);
     def typ as string init sqlType($c, $dialect);
-    def actions as list of string init [
-        $col + " TYPE " + $typ + collateClause($c, $dialect) + " USING " + qi($name, $dialect) +
-            "::" + $typ
-    ];
+    def actions as list of string init [];
+    if (not $c.autoIncrement) {
+        $actions[] = $col + " DROP DEFAULT";
+    }
+    $actions[] = $col + " TYPE " + $typ + collateClause($c, $dialect) + " USING " +
+        usingCast($old.kind, $c.kind, qi($name, $dialect), $typ);
     if ($c.nullable) {
         $actions[] = $col + " DROP NOT NULL";
     } else {
@@ -2614,10 +2836,26 @@ export func alterColumn(
         $actions[] = $col + " SET DEFAULT " + renderDefault($c, $dialect);
     } elseif ($c.defaultNow) {
         $actions[] = $col + " SET DEFAULT CURRENT_TIMESTAMP";
-    } else {
-        $actions[] = $col + " DROP DEFAULT";
     }
     return $head + strings.join($actions, ",");
+}
+
+# usingCast is PostgreSQL's conversion of a column's old values to its new
+# type: a plain cast, but text and bytes convert as UTF-8, as MySQL's MODIFY
+# does (a cast would write `\x6869` for the bytes of `hi`, and read `\x..` text
+# back as hex).
+func usingCast(
+    oldKind as ColumnKind,
+    newKind as ColumnKind,
+    col as string,
+    typ as string) as string {
+    if ($oldKind == ColumnKind.Bytes and $newKind == ColumnKind.String) {
+        return "convert_from(" + $col + ", 'UTF8')::" + $typ;
+    }
+    if ($oldKind == ColumnKind.String and $newKind == ColumnKind.Bytes) {
+        return "convert_to(" + $col + ", 'UTF8')";
+    }
+    return $col + "::" + $typ;
 }
 
 /**
@@ -3017,7 +3255,12 @@ func renderWhereClause(q as Query, startN as int) as Rendered {
             $parts[] = " " + $c.connector + " ";
         }
         def col as string init qi($c.column, $d);
-        def kind as ColumnKind init refKind($q, $c.column);
+        def rk as RefKind init refKind($q, $c.column);
+        if ($c.valueCount > 0 and not $rk.known) {
+            fail("where on " + $c.column + ": its table is joined without a schema, so the " +
+                "value's kind is unknown; pass the table's schema as JoinOptions.schema");
+        }
+        def kind as ColumnKind init $rk.kind;
         def phs as list of string init [];
         for (def k in 0..$c.valueCount) {
             def b as Bound init bindValue($kind, $d, $n + $k, $q.params[$at + $k], $c.column);
@@ -3316,7 +3559,7 @@ func runQuery(session as Session, q as Query) as QueryRows {
     defer sql.closeRows($rows);
     def cols as list of string init sql.columns($rows);
     checkDistinctNames($cols);
-    def kinds as list of ColumnKind init rowKinds($cols, $q.columns);
+    def kinds as list of ColumnKind init resultKinds($q, $cols);
     def out as list of map of string to string init [];
     repeat {
         if (not sql.next($rows)) {
@@ -3499,22 +3742,31 @@ func childQuery(schema as Schema, rel as Relation, keys as list of string) as Qu
     match ($rel.kind) {
         when ManyToMany {
             def target as Schema init targetSchema($rel, $rel.foreignKey, $schema.dialect);
+            # the join table's schema as far as orm knows it: its key to this
+            # table, of this table's key kind (the key values are in its form)
+            def parent as Column;
+            $parent.name = $rel.throughLocalKey;
+            $parent.kind = kindOf($schema.columns, $rel.localKey);
+            $parent.nullable = true;
+            def through as Schema init Schema{
+                table: $rel.through,
+                columns: [$parent],
+                primaryKey: $rel.throughLocalKey,
+                dialect: $schema.dialect,
+                relations: []
+            };
             def q as Query init join(
                 from($target),
                 $rel.through,
                 $rel.through + "." + $rel.throughTargetKey,
-                $rel.target + "." + $rel.foreignKey);
+                $rel.target + "." + $rel.foreignKey,
+                JoinOptions{schema: $through});
             $q.selects[] = SelectItem{func: "", column: $rel.target + ".*", alias: ""};
             $q.selects[] = SelectItem{
                 func: "",
                 column: $rel.through + "." + $rel.throughLocalKey,
                 alias: PARENT_KEY
             };
-            def parent as Column;
-            $parent.name = PARENT_KEY;
-            $parent.kind = kindOf($schema.columns, $rel.localKey);
-            $parent.nullable = true;
-            $q.columns[] = $parent;
             return whereIn($q, $rel.through + "." + $rel.throughLocalKey, $keys);
         }
         when BelongsTo { return childIn($schema, $rel, $rel.localKey, $keys); }
