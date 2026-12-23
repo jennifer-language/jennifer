@@ -11,6 +11,7 @@ min(int|float, int|float) int|float -- Returns the smaller of two numbers, as an
 max(int|float, int|float) int|float -- Returns the larger of two numbers, as an int when both are ints and a float otherwise.
 sqrt(int|float) float -- Returns the square root; throws for negative input.
 pow(int|float, int|float) float -- Returns the base raised to the exponent; throws when the result would be NaN or infinite.
+powInt(int, int) int -- Returns the base raised to a non-negative exponent exactly as an int; throws "value" for a negative exponent and "runtime" (integer overflow) past int.
 floor(int|float) int -- Rounds toward negative infinity to an int; throws when the result does not fit in 64 bits.
 ceil(int|float) int -- Rounds toward positive infinity to an int; throws when the result does not fit in 64 bits.
 round(int|float) int -- Rounds to the nearest int, halves away from zero; throws when the result does not fit in 64 bits.

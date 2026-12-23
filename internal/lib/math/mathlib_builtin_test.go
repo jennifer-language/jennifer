@@ -146,7 +146,7 @@ func TestRandIntBuiltin(t *testing.T) {
 func TestInstallAndSpecialBuiltins(t *testing.T) {
 	in := interpreter.New()
 	Install(in) // covers Install / installElementary / installSpecial
-	for _, name := range []string{"sin", "cos", "exp", "ln", "gamma", "lgamma", "beta", "erf", "abs", "min", "max", "sqrt", "pow", "rand", "randInt", "randSeed"} {
+	for _, name := range []string{"sin", "cos", "exp", "ln", "gamma", "lgamma", "beta", "erf", "abs", "min", "max", "sqrt", "pow", "powInt", "rand", "randInt", "randSeed"} {
 		if in.LookupNamespacedBuiltin("math", name) == nil {
 			t.Errorf("math.%s is not registered", name)
 		}

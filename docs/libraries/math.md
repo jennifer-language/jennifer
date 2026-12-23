@@ -9,7 +9,8 @@ regularized incomplete forms), and the constants `math.PI`, `math.E`,
 instead, so a domain slip
 (`math.ln(0)`, `math.asin(2)`) never yields a silent NaN. Every `math` error,
 domain, overflow or a wrong argument, is kind `"runtime"` and its message names
-the function (`math.sqrt: undefined for negative input -1.0`).
+the function (`math.sqrt: undefined for negative input -1.0`); the one
+exception is `math.powInt`'s negative exponent, kind `"value"`.
 
 ```jennifer
 use io;
@@ -20,6 +21,7 @@ io.printf("%d\n", math.abs(0 - 42));           # 42
 io.printf("%d\n", math.min(3, 7));             # 3
 io.printf("%f\n", math.sqrt(2));               # 1.4142135623730951
 io.printf("%f\n", math.pow(2, 10));            # 1024.0
+io.printf("%d\n", math.powInt(3, 39));         # 4052555153018976267
 io.printf("%d\n", math.floor(3.7));            # 3
 io.printf("%d\n", math.ceil(3.2));             # 4
 io.printf("%d\n", math.round(2.5));            # 3 (half away from zero)
@@ -34,6 +36,7 @@ io.printf("%d\n", math.round(2.5));            # 3 (half away from zero)
 | `math.max(a, b)` | int or float     | same rule as `min`                            |
 | `math.sqrt(x)`   | float            | errors on negative input                      |
 | `math.pow(x, y)` | float            | errors if the result would be NaN or Infinity |
+| `math.powInt(b, e)` | int          | exact `b^e` for int `b` and `e`; `powInt(0, 0)` is `1`; `e < 0` throws `"value"`; a result past `int` throws `"runtime"` (`integer overflow: math.powInt(2, 63)`), as `*` does. For larger results, `decimal.pow`. |
 | `math.floor(x)`  | int              | toward `-∞`; accepts int (identity); errors if the result does not fit in a 64-bit int (NaN / Inf / out of range) |
 | `math.ceil(x)`   | int              | toward `+∞`; same int-range error as `floor`  |
 | `math.round(x)`  | int              | half-away-from-zero (`math.round(2.5)` = `3`); same int-range error as `floor` |

@@ -33,6 +33,7 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "max", maxFn)
 	in.RegisterNamespaced(LibraryName, "sqrt", sqrtFn)
 	in.RegisterNamespaced(LibraryName, "pow", powFn)
+	in.RegisterNamespaced(LibraryName, "powInt", powIntFn)
 	in.RegisterNamespaced(LibraryName, "floor", floorFn)
 	in.RegisterNamespaced(LibraryName, "ceil", ceilFn)
 	in.RegisterNamespaced(LibraryName, "round", roundFn)
@@ -177,6 +178,73 @@ func powFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return runtime.Null(), fmt.Errorf("math.pow(%s, %s): result is undefined or infinite", runtime.DisplayFloat(a), runtime.DisplayFloat(b))
 	}
 	return runtime.FloatVal(r), nil
+}
+
+// powIntFn returns base**exp exactly as an int, by squaring. A negative
+// exponent throws "value"; a result past int64 throws "runtime" with the
+// "integer overflow: ..." message `*` uses. powInt(0, 0) is 1.
+func powIntFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	if err := arityTwo("math.powInt", args); err != nil {
+		return runtime.Null(), err
+	}
+	if args[0].Kind != runtime.KindInt || args[1].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("math.powInt: requires int operands, got %s and %s", args[0].Kind, args[1].Kind)
+	}
+	base, exp := args[0].Int(), args[1].Int()
+	if exp < 0 {
+		return runtime.Null(), runtime.KindedError("value", fmt.Sprintf("math.powInt: negative exponent %d", exp))
+	}
+	r, ok := powInt(base, exp)
+	if !ok {
+		return runtime.Null(), runtime.KindedError("runtime", fmt.Sprintf("integer overflow: math.powInt(%d, %d)", base, exp))
+	}
+	return runtime.IntVal(r), nil
+}
+
+// powInt computes base**exp for exp >= 0 by squaring, at most 63 rounds; ok
+// is false when the result does not fit in int64.
+func powInt(base, exp int64) (int64, bool) {
+	r := int64(1)
+	if exp == 0 {
+		return r, true
+	}
+	for {
+		if exp&1 == 1 {
+			p, ok := mulInt64(r, base)
+			if !ok {
+				return 0, false
+			}
+			r = p
+		}
+		exp >>= 1
+		if exp == 0 {
+			return r, true
+		}
+		// Squaring past int64 with bits of exp left means the result
+		// overflows too (|base| >= 2, as 0, 1 and -1 square to themselves
+		// or 1).
+		b, ok := mulInt64(base, base)
+		if !ok {
+			return 0, false
+		}
+		base = b
+	}
+}
+
+// mulInt64 returns a*b and whether it fits in int64 (the interpreter's `*`
+// check: MinInt64 * -1 has no image, and p/a != b detects the wrap).
+func mulInt64(a, b int64) (int64, bool) {
+	if a == 0 || b == 0 {
+		return 0, true
+	}
+	if (a == math.MinInt64 && b == -1) || (b == math.MinInt64 && a == -1) {
+		return 0, false
+	}
+	p := a * b
+	if p/a != b {
+		return 0, false
+	}
+	return p, true
 }
 
 // floatToInt converts an integral float to int64, rejecting the values int64
