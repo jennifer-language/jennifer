@@ -101,6 +101,10 @@ type BuiltinCtx struct {
 	// change (RegisterNamespacedInPlace) or to keep (RegisterNamespacedConsuming),
 	// 0 for none. Set by the engine; read it through Moved.
 	MovedArg int
+	// StableList says that no callback of this call can write the list in
+	// argument 0. False means unknown: a builtin that walks the list while it
+	// calls back must walk a copy (CallbackList). Set by the engine.
+	StableList bool
 	// Cancel is the caller goroutine's running task state (env.root.cancel):
 	// non-nil inside a spawn body, nil on the main goroutine. task.cancelled()
 	// reads its Cancelled flag as a non-raising poll, so a spawn body can check for
@@ -124,6 +128,17 @@ func errNoHost() error { return fmt.Errorf("no interpreter bound to this call co
 // registered with RegisterNamespacedConsuming may keep it without a copy.
 // Never true for any other argument or builtin.
 func (c BuiltinCtx) Moved(idx int) bool { return c.MovedArg == idx+1 }
+
+// CallbackList returns the elements of the list v for a builtin that walks them
+// while it calls back into the program: v's own elements when no callback can
+// write them, else a copy's, so that the callback's in-place write to the same
+// global does not change the elements still to come.
+func (c BuiltinCtx) CallbackList(v Value) []Value {
+	if !c.StableList {
+		v = v.Copy()
+	}
+	return v.List()
+}
 
 // Invoke calls a first-class function value with args, threading the caller's
 // call-depth counter so recursion through the callback still trips the catchable

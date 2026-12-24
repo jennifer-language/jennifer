@@ -213,6 +213,11 @@ more than one way in sibling blocks is not owned).
   once the call starts, and a deferred call holds copies of its arguments
   taken when it was scheduled. Callers other than these shapes pay one copy,
   at the bind.
+- **Literal moves on a global** - `$g = Node{kids: [$g]}` stores `$g`'s value
+  without a copy when nothing else in the literal may write `$g`; a call that
+  may makes it copy. These moves and the top-level moves below are off once a
+  spawned task can call back into the program (a `plugin.load` can add one at
+  run time).
 - **Top-level moves** (M32.38) - a top-level `$v = f(..., $v, ...)` on an
   owned top-level variable is marked too when nothing can reach the global `$v`
   while the call runs, because the moved parameter shares its backing until
@@ -339,6 +344,16 @@ bind each argument as it is evaluated) and is copied right after evaluation
 on the paths that evaluate every argument first (builtins, module calls,
 cross-module func values). Calls whose later arguments are pure, the
 overwhelming majority, are unmarked and unaffected.
+
+**Callback lists.** The `lists` callback functions read their list while the
+callback runs, so a callback writing the global the list comes from would
+change the elements still to come. They take the elements from
+`BuiltinCtx.CallbackList`, which copies the list unless the call is marked
+`StableList`. `stampStableLists` (`argsnap.go`) marks a call whose list aliases
+no global, or whose callback (a literal, a function named directly, a library
+function) has a write set without that global; in a module, one whose list
+comes from no re-entering call. Unmarked calls (the REPL, a callback in a
+variable, `lists.map` held in a func value) copy.
 
 The REPL (whose global set grows across inputs) keeps the copying bind.
 The borrow removes accidental quadratics in read-only helpers (a `markdown`

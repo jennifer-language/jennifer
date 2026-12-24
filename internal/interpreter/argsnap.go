@@ -105,7 +105,7 @@ func (w *argSnapWalker) aliasesGlobal(e parser.Expr) bool {
 
 // mayMutateGlobals reports whether evaluating e may run code that writes a
 // global: a call to a method not proven GlobalSafe, a dynamic or unresolved
-// call, a module call (meta.callMain re-entry), a callback builtin, or a spawn.
+// call, a module call that may re-enter (meta.callMain), a callback builtin, or a spawn.
 // Unknown nodes count as mutating.
 func (w *argSnapWalker) mayMutateGlobals(e parser.Expr) bool { return w.mayWrite(e, nil) }
 
@@ -169,7 +169,11 @@ func (w *argSnapWalker) mayWrite(e parser.Expr, roots map[string]bool) bool {
 		return w.anyWrites(n.Args, roots)
 	case *parser.QualifiedCallExpr:
 		if _, isModule := w.in.moduleAliases[n.Prefix]; isModule {
-			return true
+			// A module reaches this program's globals only by re-entering it.
+			if mt, ok := n.Fn.(moduleMethodTarget); !ok || !mt.method.ReentryFree {
+				return true
+			}
+			return w.anyWrites(n.Args, roots)
 		}
 		ns := n.Prefix
 		if canon, err := w.in.resolveNamespacePrefix(n.Prefix); err == nil {
@@ -225,6 +229,34 @@ func (w *argSnapWalker) globalRoots(e parser.Expr) map[string]bool {
 	return nil
 }
 
+// literalMove looks at the move of `$g = Node{kids: [$g, ...]}` (the resolver's
+// markMoveableAssign) when $g is a global. The literal takes $g's backing, so
+// nothing evaluated in it may write $g in place: `[$g, f()]` with an f that
+// does would change the element already stored. Such a literal copies; any
+// other is marked MoveGlobal for the check at run time.
+func (w *argSnapWalker) literalMove(st *parser.AssignStmt) {
+	if !w.globals[st.VarName] {
+		return
+	}
+	switch st.Value.(type) {
+	case *parser.ListLit, *parser.MapLit, *parser.StructLit:
+	default:
+		return
+	}
+	writes := w.mayWrite(st.Value, map[string]bool{st.VarName: true})
+	parser.Inspect(st.Value, func(n parser.Node) bool {
+		switch x := n.(type) {
+		case *parser.FuncLit, *parser.SpawnExpr:
+			return false
+		case *parser.VarExpr:
+			if x.Move && x.Name == st.VarName {
+				x.Move, x.MoveGlobal = !writes, !writes
+			}
+		}
+		return true
+	})
+}
+
 func (w *argSnapWalker) stmts(stmts []parser.Stmt) {
 	for _, s := range stmts {
 		w.stmt(s)
@@ -242,6 +274,7 @@ func (w *argSnapWalker) stmt(s parser.Stmt) {
 	case *parser.DefineStmt:
 		w.expr(st.InitExpr)
 	case *parser.AssignStmt:
+		w.literalMove(st)
 		w.expr(st.Value)
 	case *parser.IndexAssignStmt:
 		// The value is evaluated before the target's indexes.
@@ -381,4 +414,72 @@ func (w *argSnapWalker) expr(e parser.Expr) {
 	case *parser.FuncLit:
 		w.stmts(n.Method.Body.Stmts)
 	}
+}
+
+// stampStableLists marks the calls of the `lists` callback functions
+// (namedCallbackBuiltins) that may walk their list as it is. The builtin
+// reads the list while the callback runs, so a callback that writes the global
+// the list comes from would change the elements still to come; an unmarked
+// call walks a copy (BuiltinCtx.CallbackList). Unmarked is the safe default for
+// every path that is not seen here: the REPL, a builtin held in a func value.
+//
+// A call is marked when the list aliases no global, or when the callback is a
+// function whose write set leaves that global out. A module has no mutable
+// global of its own; there the list must not come from a call that re-enters
+// the host, which hands back a host global without a copy.
+func (i *Interpreter) stampStableLists(prog *parser.Program) {
+	if prog == nil || i.InREPL {
+		return
+	}
+	w := &argSnapWalker{in: i, globals: map[string]bool{}}
+	// Every name bound anywhere: a constant of a function's name hides it.
+	bound := map[string]bool{}
+	var calls []*parser.QualifiedCallExpr
+	for _, s := range prog.TopLevel {
+		if d, ok := s.(*parser.DefineStmt); ok && !d.IsConst {
+			w.globals[d.VarName] = true
+		}
+	}
+	parser.Inspect(prog, func(n parser.Node) bool {
+		switch x := n.(type) {
+		case *parser.DefineStmt:
+			bound[x.VarName] = true
+		case *parser.QualifiedCallExpr:
+			ns, err := i.resolveNamespacePrefix(x.Prefix)
+			if err == nil && namedCallbackBuiltins[[2]string{ns, x.Callee}] && len(x.Args) >= 2 {
+				calls = append(calls, x)
+			}
+		}
+		return true
+	})
+	for _, c := range calls {
+		switch {
+		case i.isModule:
+			c.StableList = i.hostFreeExpr(c.Args[0])
+		case i.entryGlobalsImmutable, !w.aliasesGlobal(c.Args[0]):
+			c.StableList = true
+		default:
+			c.StableList = !w.callbackMayWrite(c.Args[1], bound, w.globalRoots(c.Args[0]))
+		}
+	}
+}
+
+// callbackMayWrite reports whether calling the function value fn may write one
+// of roots (nil: any global). Only a func literal, a function named directly
+// and a library function are known; bound holds the names that could hide a
+// function.
+func (w *argSnapWalker) callbackMayWrite(fn parser.Expr, bound, roots map[string]bool) bool {
+	var m *parser.MethodDef
+	switch f := fn.(type) {
+	case *parser.FuncLit:
+		m = f.Method
+	case *parser.ConstRefExpr:
+		if _, isLibConst := w.in.LibConstants[f.Name]; !isLibConst && !bound[f.Name] {
+			m = w.in.methods[f.Name]
+		}
+	case *parser.QualifiedConstRefExpr:
+		ns, err := w.in.resolveNamespacePrefix(f.Prefix)
+		return err != nil || jCallbackBuiltins[[2]string{ns, f.Name}]
+	}
+	return m == nil || !m.GlobalSafe && w.methodMayWrite(m, roots)
 }

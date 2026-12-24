@@ -921,6 +921,10 @@ type VarExpr struct {
 	// write (`$segs[] = Seg{points: $xs}`, `$out[] = $x`): nothing reads the
 	// binding again, so the store takes its backing without a copy.
 	Move bool
+	// MoveGlobal is set by the interpreter on a Move whose variable is a
+	// top-level one: a live global, copied after all once a task can re-enter
+	// the program and hold its value.
+	MoveGlobal bool
 	// MoveIfOwned is set by markReturnFieldMoves on a parameter that is an
 	// element of the literal a `return` builds (`return Block{inlines:
 	// $inlines}`): taken without a copy when the call bound the parameter by
@@ -966,6 +970,10 @@ type CallExpr struct {
 	// without the value-semantics copy, and a callee that mutates and returns its
 	// parameter does so in place.
 	MoveArg int
+	// MoveGlobal says MoveArg names a top-level variable (TopMoves): a live
+	// global, copied after all once a task can re-enter the program, which a
+	// module loaded by plugin.load may bring about after the call was marked.
+	MoveGlobal bool
 	// ArgSnap marks the arguments to snapshot (deep-copy, or not borrow) as soon
 	// as they are evaluated, because a later argument may run code that mutates
 	// the global they alias (`f($g, mutatesG())`). Set by the interpreter's
@@ -1090,10 +1098,16 @@ type QualifiedCallExpr struct {
 	// MoveArg is CallExpr.MoveArg for a module method call; ignored for a
 	// builtin, which never copies its arguments.
 	MoveArg int
+	// MoveGlobal is CallExpr.MoveGlobal.
+	MoveGlobal bool
 	// ArgSnap is CallExpr.ArgSnap. A builtin and a module call evaluate every
 	// argument before using any, so a marked argument is copied right after it
 	// is evaluated.
 	ArgSnap []bool
+	// StableList is stamped on a call of a `lists` callback function whose
+	// callback cannot write the list being walked (stampStableLists); an
+	// unstamped one walks a copy.
+	StableList bool
 }
 
 func (*QualifiedCallExpr) exprNode() {}

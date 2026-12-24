@@ -369,7 +369,7 @@ func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef
 			return runtime.Value{}, moduleArgError(m, md, c, idx, v, p)
 		}
 		var bound runtime.Value
-		if c.MoveArg == idx+1 {
+		if c.MoveArg == idx+1 && (!c.MoveGlobal || i.movesGlobal()) {
 			bound = stampDeclaredType(v, p.Type) // taken by move: no copy
 		} else {
 			// An argument a later one may mutate (ArgSnap) is never borrowed.

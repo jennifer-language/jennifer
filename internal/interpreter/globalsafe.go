@@ -703,6 +703,11 @@ func funcLiterals(prog *parser.Program, methods map[string]*parser.MethodDef) []
 // REPL input, whose globals outlive a failed line, is not resolved. Under
 // `jennifer debug` it moves nothing: the debugger indexed the program's moves
 // before Run, and a global it shows mid-call must hold its own value.
+//
+// The verdict is not final: plugin.load may bring in a module whose task calls
+// back into the program. The call sites therefore ask movesGlobal too. No load
+// can happen during a moved call: TopMoves refuses a callee that reaches
+// plugin.load, and a spawn that does counts as re-entering from the start.
 func (i *Interpreter) stampTopMoves(prog *parser.Program) {
 	if prog == nil || i.isModule || i.InREPL || i.dbg != nil || i.Host().spawnReentry.Load() {
 		return
@@ -727,9 +732,14 @@ func (i *Interpreter) stampTopMoves(prog *parser.Program) {
 	for n, idx := range moves {
 		switch c := n.(type) {
 		case *parser.CallExpr:
-			c.MoveArg = idx
+			c.MoveArg, c.MoveGlobal = idx, true
 		case *parser.QualifiedCallExpr:
-			c.MoveArg = idx
+			c.MoveArg, c.MoveGlobal = idx, true
 		}
 	}
 }
+
+// movesGlobal reports whether a value marked for a move out of a live global
+// (MoveGlobal) may still be taken: not once a task can re-enter the program,
+// read the global while the call runs, or hold its value from an earlier read.
+func (i *Interpreter) movesGlobal() bool { return !i.Host().spawnReentry.Load() }

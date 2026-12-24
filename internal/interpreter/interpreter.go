@@ -1192,8 +1192,9 @@ func (i *Interpreter) Run(prog *parser.Program) error {
 		i.computeEntryGlobalSafe(prog)
 		i.stampTopMoves(prog)
 		i.stampArgSnapshots(prog)
-		i.methodWrites = nil
 	}
+	i.stampStableLists(prog)
+	i.methodWrites = nil
 	// Stamp every declared struct type once, single-threaded, before any
 	// statement (and therefore any spawn) runs, so the per-execution
 	// re-resolve in execDefine is a guarded no-op and a shared type node
@@ -1851,13 +1852,13 @@ func ownedCallResult(e parser.Expr) bool {
 // literalElemFresh reports whether literalElementValue stores the value a
 // literal's element expression src produced as it is, without a copy (the same
 // cases, kept apart so the store path stays a single inlined switch).
-func literalElemFresh(src parser.Expr) bool {
+func (i *Interpreter) literalElemFresh(src parser.Expr) bool {
 	switch e := src.(type) {
 	case *parser.ListLit, *parser.MapLit, *parser.StructLit,
 		*parser.RangeExpr, *parser.SliceExpr:
 		return true
 	case *parser.VarExpr:
-		return e.Move
+		return e.Move && (!e.MoveGlobal || i.movesGlobal())
 	}
 	return false
 }
@@ -1866,8 +1867,8 @@ func literalElemFresh(src parser.Expr) bool {
 // budget beyond its cell: the copy literalElementValue made of it, nothing for
 // a nested literal, range or slice (charged where it was built) or a moved
 // variable.
-func literalElemBytes(src parser.Expr, v runtime.Value) int64 {
-	if literalElemFresh(src) {
+func (i *Interpreter) literalElemBytes(src parser.Expr, v runtime.Value) int64 {
+	if i.literalElemFresh(src) {
 		return 0
 	}
 	return copyBytes(v)
@@ -1877,11 +1878,11 @@ func literalElemBytes(src parser.Expr, v runtime.Value) int64 {
 // allocation budget: one cell per field, plus the copy of each field whose
 // source is not fresh (literalElemBytes) and each zero value a left-out field
 // took.
-func literalFieldsBytes(out []runtime.StructField, lits []parser.StructLitField, idx []int) int64 {
+func (i *Interpreter) literalFieldsBytes(out []runtime.StructField, lits []parser.StructLitField, idx []int) int64 {
 	n := runtime.ValueCellBytes * int64(len(out))
 	for k, f := range out {
 		if k < len(idx) && idx[k] >= 0 {
-			n += literalElemBytes(lits[idx[k]].Expr, f.Value)
+			n += i.literalElemBytes(lits[idx[k]].Expr, f.Value)
 		} else {
 			n += copyBytes(f.Value)
 		}
@@ -1954,7 +1955,7 @@ func (i *Interpreter) literalElementValue(env *Environment, src parser.Expr, v r
 		*parser.RangeExpr, *parser.SliceExpr:
 		return v
 	case *parser.VarExpr:
-		if e.Move || (e.MoveIfOwned && ownedParam(env, e)) {
+		if (e.Move && (!e.MoveGlobal || i.movesGlobal())) || (e.MoveIfOwned && ownedParam(env, e)) {
 			return v
 		}
 	case *parser.FieldAccessExpr:
@@ -4334,7 +4335,7 @@ func (i *Interpreter) evalListLit(ex *parser.ListLit, env *Environment) (runtime
 	if b := env.allocBudget(); b != nil {
 		n := runtime.ValueCellBytes * int64(len(out))
 		for k, e := range ex.Elements {
-			n += literalElemBytes(e, out[k])
+			n += i.literalElemBytes(e, out[k])
 		}
 		if err := b.ChargeAt(n, ex); err != nil {
 			return runtime.Value{}, err
@@ -4397,7 +4398,7 @@ func (i *Interpreter) evalMapLit(ex *parser.MapLit, env *Environment) (runtime.V
 	if b := env.allocBudget(); b != nil {
 		n := 2 * runtime.ValueCellBytes * int64(len(entries))
 		for k, e := range entries {
-			n += copyBytes(e.Key) + literalElemBytes(ex.Values[k], e.Value)
+			n += copyBytes(e.Key) + i.literalElemBytes(ex.Values[k], e.Value)
 		}
 		if err := b.ChargeAt(n, ex); err != nil {
 			return runtime.Value{}, err
@@ -4569,7 +4570,7 @@ func (i *Interpreter) evalStructLit(ex *parser.StructLit, env *Environment) (run
 		sv.Nest = uint16(h + 1)
 	}
 	if b := env.allocBudget(); b != nil {
-		if err := b.ChargeAt(literalFieldsBytes(out, ex.Fields, idx), ex); err != nil {
+		if err := b.ChargeAt(i.literalFieldsBytes(out, ex.Fields, idx), ex); err != nil {
 			return runtime.Value{}, err
 		}
 	}
@@ -4863,7 +4864,7 @@ func (i *Interpreter) evalEnumLit(ex *parser.StructLit, env *Environment) (runti
 	ev := runtime.EnumValOf(runtime.LiteralIdentity(&ex.Ident, resolvedNS, resolvedModPath, def.Name, ex.Name), out)
 	ev.Nest = uint16(h + 1)
 	if b := env.allocBudget(); b != nil {
-		if err := b.ChargeAt(literalFieldsBytes(out, ex.Fields, idx), ex); err != nil {
+		if err := b.ChargeAt(i.literalFieldsBytes(out, ex.Fields, idx), ex); err != nil {
 			return runtime.Value{}, err
 		}
 	}
@@ -6527,7 +6528,7 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Va
 			}
 			var bound runtime.Value
 			owned := true
-			if c.MoveArg == idx+1 {
+			if c.MoveArg == idx+1 && (!c.MoveGlobal || i.movesGlobal()) {
 				// The caller's binding is dead after this call (parser.CallExpr.MoveArg),
 				// so the parameter takes the value by move: no copy.
 				bound = stampDeclaredType(v, p.Type)
@@ -6731,7 +6732,7 @@ func (i *Interpreter) evalQualifiedCall(c *parser.QualifiedCallExpr, env *Enviro
 		args = append(args, snapArg(v, c.ArgSnap, idx))
 	}
 	pf, pl, pc := posFor(c)
-	ctx := runtime.BuiltinCtx{Out: i.Out, Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, Host: i, Cancel: env.rootCancel(), Frame: effectiveGlobal(env)}
+	ctx := runtime.BuiltinCtx{Out: i.Out, Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, Host: i, Cancel: env.rootCancel(), Frame: effectiveGlobal(env), StableList: c.StableList}
 	var gate *hostGate
 	if c.InPlace {
 		ctx.MovedArg, gate = i.inPlaceHandOver(c, env)
