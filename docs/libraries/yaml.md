@@ -45,7 +45,7 @@ binaries**.
 | `yaml.map()` | `yaml.Value` | A fresh empty mapping, to build a document from scratch. |
 | `yaml.list()` | `yaml.Value` | A fresh empty sequence. |
 | `yaml.map(m)` / `yaml.list(xs)` | `yaml.Value` | A mapping / sequence built from a Jennifer map / list in one step (see json's "Building a large list or map"). |
-| `yaml.scalar(x)` | `yaml.Value` | One scalar (string, int, float, bool, decimal, `null`) as a `yaml.Value`; a list or map throws. |
+| `yaml.scalar(x)` | `yaml.Value` | One scalar (string, int, float, bool, `null`) as a `yaml.Value`; a list, a map or a `decimal.Decimal` throws ([json](json.md)). |
 | `yaml.set(v, ptr, val)` | `yaml.Value` | Upsert a map key / replace an in-range list index. |
 | `yaml.insert(v, ptr, val)` | `yaml.Value` | Insert into a list at an index or `-` (end). |
 | `yaml.append(v, ptr, val)` | `yaml.Value` | Push onto the list at `ptr`. |
@@ -78,8 +78,12 @@ Scalars are typed by YAML's implicit resolution: `42` is an `int` (decimal,
 included, though `yaml.asFloat` refuses those: Jennifer has no non-finite
 float), `true` / `false` a `bool`, `~` / `null` a `null`, a timestamp a
 `datetime`, and everything else a `string`. A quoted scalar keeps its string
-type (`"42"` stays a string), and `yaml.encode` re-quotes a string that reads
-like another type. A plain integer too large for a 64-bit `int`, of any
+type (`"42"` stays a string). `yaml.encode` quotes a string that reads like
+another type (`"0x5290..."` of any length, `"1e999"`) and writes one holding
+U+2028 or U+2029 with escapes, so every string value decodes to itself, here
+and in other YAML 1.2 parsers. A mapping key is written as its text, unquoted
+where the syntax allows (`200: ok`): decode reads every key as a string, other
+parsers may type it. A plain integer too large for a 64-bit `int`, of any
 length (a `0x` / `0o` one up to 4096 digits; longer is kind `"limit"`), keeps
 every digit: an `int` node that `asDecimal` reads and `encode` writes back as
 plain digits (a YAML 1.2 integer to any parser), not a lossy `float` or a
@@ -95,7 +99,11 @@ integer (`012` is octal 10 to a 1.1 parser and decimal 12 to a 1.2 one; a zip
 code `01234` would silently become 668), `0b` binary, `_` digit separators
 (`1_000`), and an upper-case or signed base prefix (`0X1F`, `-0o17`). Quote
 such a value for a string (`zip: '01234'`), or write the number as plain
-decimal, `0x` hex or `0o` octal.
+decimal, `0x` hex or `0o` octal. Text with a digit its base does not have is no
+number in either version and stays a string (`0b3f2a1`, `0o9`).
+
+A document may open with `%YAML 1.2` or `%YAML 1.1`; both are read by the rules
+above. Any other version is a decode error.
 
 An explicit core tag must fit its value: `!!int abc`, `!!binary @@@`,
 `!!null x`, `!!timestamp nope` and a collection tagged as another kind
@@ -145,7 +153,7 @@ each reference the previous one twice) from exhausting memory.
 
 | Kind | Raised for |
 |---|---|
-| `"yaml"` | malformed text in `decode` / `decodeAll`: a syntax error, a duplicate key, an undefined alias, a scalar that does not fit its tag, a float past float64's range, a YAML 1.1-only number, a bad merge source, invalid UTF-8; more than one document in `decode`; a number an accessor cannot return exactly (`asInt` past int64, `asFloat` past what a float holds) |
+| `"yaml"` | malformed text in `decode` / `decodeAll`: a syntax error, a duplicate key, an undefined alias, a scalar that does not fit its tag, a float past float64's range, a YAML 1.1-only number, a bad merge source, invalid UTF-8; more than one document in `decode`; a value an accessor cannot return (`asInt` past int64, `asFloat` past what a float holds, `.inf` / `.nan`, `asDatetime` outside the `time.Time` range) |
 | `"limit"` | a reached cap (above) |
 | `"runtime"` | misuse: a wrong argument, `DecodeOptions` out of range, an unencodable value, an accessor on a node of another type (`asBytes` on a string), a malformed pointer |
 

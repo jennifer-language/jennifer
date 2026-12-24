@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 	"jennifer-lang.dev/jennifer/internal/limits"
 )
@@ -263,6 +264,19 @@ func TestFloatWidth(t *testing.T) {
 		out, _ := encodeNode(doctree.Float(c.f))
 		if got := hex.EncodeToString(out); got != c.hex {
 			t.Errorf("%v: %s, want %s", c.f, got, c.hex)
+		}
+	}
+}
+
+// A decoded instant outside the time.Time range is a data error, "msgpack".
+func TestInstantOutOfRange(t *testing.T) {
+	for _, h := range []string{"c70cff000000007fffffffffffffff"} {
+		n, derr := decodeHex(t, h)
+		if derr != nil {
+			t.Fatalf("%s: %v", h, derr)
+		}
+		if _, err := asTime(n); dataerr.KindOf(err) != ErrorKind {
+			t.Errorf("%s: %v: kind %q, want %q", h, err, dataerr.KindOf(err), ErrorKind)
 		}
 	}
 }

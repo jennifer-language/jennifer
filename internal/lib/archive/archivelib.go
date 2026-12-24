@@ -280,6 +280,10 @@ func packFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		if err := checkEntryName(e.name); err != nil {
 			return runtime.Null(), fmt.Errorf("archive.pack: %v", err)
 		}
+		// A trailing "/" names a directory, which unpack skips.
+		if strings.HasSuffix(e.name, "/") {
+			return runtime.Null(), fmt.Errorf("archive.pack: archive entry %q names a directory; pack only its files", e.name)
+		}
 		if packed[memberKey(e.name)] {
 			return runtime.Null(), fmt.Errorf("archive.pack: archive entry %q appears more than once", e.name)
 		}

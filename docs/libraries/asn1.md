@@ -88,8 +88,8 @@ JSON Pointer the `json` family uses over map keys.)
 | `asn1.utf8String(s)` / `asn1.printableString(s)` / `asn1.ia5String(s)` | the named string type. `printableString` accepts only `A-Z a-z 0-9`, space and `'()+,-./:=?`; `ia5String` only ASCII. Other characters are an error. |
 | `asn1.oid(dotted)`                       | `OBJECT IDENTIFIER` from a dotted string (`"1.3.6.1"`). |
 | `asn1.sequence(items)` / `asn1.set(items)` | `SEQUENCE` / `SET` from a `list of asn1.Value`. `encode` writes a `SET`'s children in ascending order of their encodings (DER SET OF order), not list order. |
-| `asn1.tagged(class, tagNumber, value)`   | **EXPLICIT** tag: a constructed `[class tagNumber]` wrapping `value` as its single child (its own tag intact). |
-| `asn1.retag(class, tagNumber, value)`    | **IMPLICIT** tag: `value` with its outer tag replaced by `[class tagNumber]`, content and constructed-ness kept. To a `"universal"` tag, content or a form `decode` refuses for that type is an `"asn1"` error. |
+| `asn1.tagged(class, tagNumber, value)`   | **EXPLICIT** tag: a constructed `[class tagNumber]` wrapping `value` as its single child (its own tag intact). As a `"universal"` tag it must be one with a constructed form (not `BOOLEAN`, `INTEGER`, `ENUMERATED`, `NULL` or `OID`), else an `"asn1"` error. |
+| `asn1.retag(class, tagNumber, value)`    | **IMPLICIT** tag: `value` with its outer tag replaced by `[class tagNumber]`, content and constructed-ness kept. To a `"universal"` tag, content or a form `decode` refuses for that type is an `"asn1"` error. Universal tag 0 (end of contents) is refused by both. |
 | `asn1.encode(v)`                         | The DER `bytes` of an `asn1.Value`. |
 
 `class` is `"universal"`, `"application"`, `"context"`, or `"private"`. EXPLICIT
@@ -122,7 +122,7 @@ def msg as asn1.Value init asn1.decode($wire, asn1.DecodeOptions{maxDepth: 16, m
 
 | Kind | Raised for |
 |---|---|
-| `"asn1"` | malformed input in `decode`: a truncated element, a length past the data, an indefinite length on a primitive, an unterminated indefinite element, trailing bytes, the forms listed above; the same forms from `retag` to a universal tag. Malformed content a leaf extractor reads: a text type that is not UTF-8, or a PrintableString / IA5String byte outside its character set (`asString`) |
+| `"asn1"` | malformed input in `decode`: a truncated element, a length past the data, an indefinite length on a primitive, an unterminated indefinite element, trailing bytes, the forms listed above; the same forms from `retag` and `tagged` with a universal tag. Malformed content a leaf extractor reads: a text type that is not UTF-8, or a PrintableString / IA5String byte outside its character set (`asString`) |
 | `"limit"` | a reached cap (above) |
 | `"runtime"` | misuse: a wrong argument, `DecodeOptions` out of range, a builder value out of range, a leaf extractor on an element of another type, a pointer past the tree; content well-formed but past what the extractor returns (an `INTEGER` wider than 64 bits, an `OID` arc too large, an `OCTET STRING` that is not UTF-8 read with `asString`) |
 

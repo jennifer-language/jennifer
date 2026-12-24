@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 	"jennifer-lang.dev/jennifer/internal/limits"
 )
@@ -361,6 +362,19 @@ func TestFloatWidths(t *testing.T) {
 func TestEncodeInvalidUTF8(t *testing.T) {
 	if _, err := encodeNode(doctree.String("\xff")); err == nil {
 		t.Fatal("want an error for invalid UTF-8 text")
+	}
+}
+
+// A decoded instant outside the time.Time range is a data error, "cbor".
+func TestInstantOutOfRange(t *testing.T) {
+	for _, h := range []string{"c11b7fffffffffffffff", "c1fb7e37e43c8800759c"} {
+		n, derr := decodeHex(t, h)
+		if derr != nil {
+			t.Fatalf("%s: %v", h, derr)
+		}
+		if _, err := asTime(n); dataerr.KindOf(err) != ErrorKind {
+			t.Errorf("%s: %v: kind %q, want %q", h, err, dataerr.KindOf(err), ErrorKind)
+		}
 	}
 }
 

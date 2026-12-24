@@ -183,7 +183,7 @@ it has to match another system's hashes). A `string` password is a
 | `algo` | Hash | Parameters |
 | --- | --- | --- |
 | `"argon2id"` (use this) | `$argon2id$v=19$m=65536,t=3,p=4$<salt>$<hash>` | RFC 9106's second recommendation: 64 MiB, 3 passes, 4 lanes |
-| `"bcrypt"` | `$2a$12$...` | cost 12; at most 72 bytes of password (more is an error, not a silent cut) |
+| `"bcrypt"` | `$2a$12$...` | cost 12; at most 72 bytes of password: `hashPassword` refuses more, `verifyPassword` answers `false` |
 | `"scrypt"` | `$scrypt$ln=17,r=8,p=1$<salt>$<hash>` | N = 2^17, r 8, p 1 (128 MiB) |
 
 The `$argon2id$` and `$scrypt$` strings are the PHC string format (unpadded
@@ -191,7 +191,9 @@ standard base64); `verifyPassword` also reads hashes other libraries wrote
 in these forms (argon2-cffi, libsodium, PHP's `password_hash`, bcrypt's
 `$2b$` / `$2y$`). A wrong password is `false`; a hash that is malformed,
 of another kind, or asks for more work than the [key derivation](#key-derivation)
-caps allow (bcrypt above cost 18) is an error. PBKDF2 stays for protocols
+caps allow (bcrypt above cost 18) is an error. A bcrypt hash another library
+made from the first 72 bytes of a longer password verifies with those 72 bytes
+only, not with the whole password. PBKDF2 stays for protocols
 that require it (SCRAM), not as a password store.
 
 ```jennifer
@@ -366,7 +368,7 @@ only):
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
 | `crypto.jwkPublic(privatePem)` | `string` | The **RFC 7638 canonical** public JWK JSON of an RSA or EC key (members sorted, no whitespace). |
-| `crypto.jwkToPem(jwkJson)` | `bytes` | The inverse: a public JWK (RSA `{kty, n, e}` or EC `{kty, crv, x, y}`) as a PKIX `PUBLIC KEY` PEM, the form `verify` takes. Resolves a JWKS entry (by `kid`) to a verification key. Curves `P-256` / `P-384` / `P-521`; an off-curve point or malformed JWK is an error, as are a member given twice or under another case (`"KTY"`), an even or sub-3 RSA exponent, and an even or sub-1024-bit modulus. |
+| `crypto.jwkToPem(jwkJson)` | `bytes` | The inverse: a public JWK (RSA `{kty, n, e}` or EC `{kty, crv, x, y}`) as a PKIX `PUBLIC KEY` PEM, the form `verify` takes. Resolves a JWKS entry (by `kid`) to a verification key. The numbers are unpadded base64url in its canonical form, without line breaks. Curves `P-256` / `P-384` / `P-521`; an off-curve point or malformed JWK is an error, as are a member given twice or under another case (`"KTY"`), an even or sub-3 RSA exponent, and an even or sub-1024-bit modulus. |
 | `crypto.csr(privatePem, domains)` | `bytes` | A DER PKCS#10 certificate-signing request over a `list of string` of domains (subject-alt DNS names; the first is the common name), signed with the key: RSA, EC, Ed25519 or ML-DSA (the last two as [PEM keys](#pem-keys)). |
 
 `jwkPublic` is canonical, so its SHA-256 is the **JWK thumbprint** (RFC 7638),

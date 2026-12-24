@@ -13,6 +13,7 @@ import (
 	stdtime "time"
 	"unicode/utf8"
 
+	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 )
 
@@ -781,7 +782,7 @@ func asTime(n node) (stdtime.Time, error) {
 			return stdtime.Time{}, err
 		}
 		if i < minNanoSec || i > maxNanoSec {
-			return stdtime.Time{}, fmt.Errorf("epoch seconds %d are outside the time.Time range (1677-09-21 .. 2262-04-11)", i)
+			return stdtime.Time{}, dataerr.New(ErrorKind, "epoch seconds %d are outside the time.Time range (1677-09-21 .. 2262-04-11)", i)
 		}
 		return stdtime.Unix(i, 0).UTC(), nil
 	case formEpochFloat:
@@ -790,7 +791,7 @@ func asTime(n node) (stdtime.Time, error) {
 			return stdtime.Time{}, err
 		}
 		if f < float64(minNanoSec) || f > float64(maxNanoSec) {
-			return stdtime.Time{}, fmt.Errorf("epoch seconds %s are outside the time.Time range (1677-09-21 .. 2262-04-11)", n.Str())
+			return stdtime.Time{}, dataerr.New(ErrorKind, "epoch seconds %s are outside the time.Time range (1677-09-21 .. 2262-04-11)", n.Str())
 		}
 		sec := math.Floor(f)
 		nsec := math.Round((f - sec) * 1e9)

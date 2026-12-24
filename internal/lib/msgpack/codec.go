@@ -11,6 +11,7 @@ import (
 	stdtime "time"
 	"unicode/utf8"
 
+	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 )
 
@@ -467,7 +468,7 @@ var (
 func asTime(n node) (stdtime.Time, error) {
 	sec, nsec := timestampParts(n)
 	if sec < minNanoSec || sec > maxNanoSec {
-		return stdtime.Time{}, fmt.Errorf("timestamp seconds %d are outside the time.Time range (1677-09-21 .. 2262-04-11)", sec)
+		return stdtime.Time{}, dataerr.New(ErrorKind, "timestamp seconds %d are outside the time.Time range (1677-09-21 .. 2262-04-11)", sec)
 	}
 	return stdtime.Unix(sec, int64(nsec)).UTC(), nil
 }

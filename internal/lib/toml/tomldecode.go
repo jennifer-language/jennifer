@@ -55,6 +55,12 @@ func defaultCaps() doctree.DecodeCaps {
 	return doctree.DecodeCaps{Depth: maxNestingDepth, Nodes: maxDecodedNodes}
 }
 
+// Decode parses a TOML document for the interpreter's own tools (jennifer fix
+// reads a deck manifest with it), as toml.decode does.
+func Decode(src string) (doctree.Node, error) {
+	return decodeToml(src)
+}
+
 // decodeToml is toml.decode: the document under the default caps.
 func decodeToml(src string) (node, error) {
 	return decodeTomlCaps("toml.decode", src, defaultCaps())

@@ -44,6 +44,52 @@ type decoder struct {
 	// closes, so no per-element slice is left with append's spare capacity.
 	kids  []node
 	attrs []attr
+	// ns holds the bindings in force at the element being read, marks[i] how
+	// many of them lie outside the open element at depth i. Names resolve here
+	// rather than by a walk of their scope's chain, which may be long.
+	ns    outScope
+	marks []int
+	// uris numbers the namespace URIs of prefixed attributes, so expanded
+	// names compare by number: a URI may be long and many attributes use it.
+	uris map[string]int
+}
+
+// enter drops the bindings of the elements closed since the last start tag and
+// opens the element at depth. The first one binds seed, the caller's
+// namespaces.
+func (d *decoder) enter(depth int, seed *nsScope) {
+	if len(d.marks) == 0 {
+		for s := seed; s != nil; s = s.parent {
+			d.ns.push(s.prefix, s.uri) // each prefix once, so in any order
+		}
+	}
+	if depth < len(d.marks) {
+		d.ns.truncate(d.marks[depth])
+		d.marks = d.marks[:depth]
+	}
+	d.marks = append(d.marks, len(d.ns.b))
+}
+
+// uriID is the number of the URI bound to prefix; each binding looks its URI
+// up once. The implicit xml binding is 0.
+func (d *decoder) uriID(prefix string) int {
+	i := d.ns.find(prefix)
+	if i < 0 {
+		return 0
+	}
+	b := &d.ns.b[i]
+	if b.id == 0 {
+		id, ok := d.uris[b.uri]
+		if !ok {
+			if d.uris == nil {
+				d.uris = map[string]int{}
+			}
+			id = len(d.uris) + 1
+			d.uris[b.uri] = id
+		}
+		b.id = id
+	}
+	return b.id
 }
 
 // maxDecodedNodes bounds how many nodes (elements, attributes, text runs) one
@@ -463,7 +509,7 @@ func (d *decoder) parseStartTag(depth int, scope *nsScope) (*element, bool, erro
 		return nil, false, err
 	}
 	e := &element{name: name, attrs: attrs, aware: true}
-	if err := d.resolveNames(start, e, scope); err != nil {
+	if err := d.resolveNames(start, depth, e, scope); err != nil {
 		return nil, false, err
 	}
 	return e, selfClose, nil
@@ -505,12 +551,13 @@ func seedScope(ns map[string]string) (*nsScope, error) {
 // bindings and resolves e's name and attribute names to namespace URIs,
 // enforcing the namespace constraints of Namespaces in XML 1.0. A violation is
 // reported at the start tag (start).
-func (d *decoder) resolveNames(start int, e *element, parent *nsScope) error {
+func (d *decoder) resolveNames(start, depth int, e *element, parent *nsScope) error {
 	fail := func(format string, a ...any) error {
 		d.pos = start
 		return d.errf(format, a...)
 	}
 	scope := parent
+	d.enter(depth, parent)
 	decls := 0
 	for i := range e.attrs {
 		a := &e.attrs[i]
@@ -538,6 +585,7 @@ func (d *decoder) resolveNames(start int, e *element, parent *nsScope) error {
 			return fail("%s=\"\" is not allowed: a prefix cannot be undeclared", a.name)
 		}
 		scope = &nsScope{prefix: p, uri: a.value, parent: scope}
+		d.ns.push(p, a.value)
 		decls++
 	}
 	if decls > manyDecls {
@@ -559,7 +607,7 @@ func (d *decoder) resolveNames(start int, e *element, parent *nsScope) error {
 	if prefix == "xmlns" {
 		return fail("element <%s> uses the reserved xmlns prefix", e.name)
 	}
-	uri, ok := scope.lookup(prefix)
+	uri, ok := d.ns.lookup(prefix)
 	if !ok {
 		return fail("namespace prefix %q of <%s> is not declared", prefix, e.name)
 	}
@@ -574,7 +622,7 @@ func (d *decoder) resolveNames(start int, e *element, parent *nsScope) error {
 		if p == "" {
 			continue
 		}
-		if a.ns, ok = scope.lookup(p); !ok {
+		if a.ns, ok = d.ns.lookup(p); !ok {
 			return fail("namespace prefix %q of attribute %q is not declared", p, a.name)
 		}
 		prefixed++
@@ -588,13 +636,17 @@ func (d *decoder) resolveNames(start int, e *element, parent *nsScope) error {
 // checkExpandedAttrs rejects two prefixed attributes of one element that name
 // the same (namespace, local name) under different prefixes.
 func (d *decoder) checkExpandedAttrs(fail func(string, ...any) error, attrs []attr) error {
-	seen := make(map[[2]string]string, len(attrs))
+	type expanded struct {
+		uri   int
+		local string
+	}
+	seen := make(map[expanded]string, len(attrs))
 	for _, a := range attrs {
 		p, local := splitQName(a.name)
 		if p == "" || a.ns == xmlnsNamespace {
 			continue
 		}
-		key := [2]string{a.ns, local}
+		key := expanded{d.uriID(p), local}
 		if other, dup := seen[key]; dup {
 			return fail("attributes %q and %q are the same name {%s}%s", other, a.name, a.ns, local)
 		}

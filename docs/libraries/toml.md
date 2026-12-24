@@ -37,7 +37,7 @@ compare two handles by value), so use the accessors below.
 | `toml.map()` | `toml.Value` | A fresh empty table, to build a document from scratch. |
 | `toml.list()` | `toml.Value` | A fresh empty array. |
 | `toml.map(m)` / `toml.list(xs)` | `toml.Value` | A table / array built from a Jennifer map / list in one step (see json's "Building a large list or map"). |
-| `toml.scalar(x)` | `toml.Value` | One scalar (string, int, float, bool, decimal, datetime) as a `toml.Value`; a list or map throws. |
+| `toml.scalar(x)` | `toml.Value` | One scalar (string, int, float, bool, datetime) as a `toml.Value`; a list, a map or a `decimal.Decimal` throws ([json](json.md)). |
 | `toml.set(v, ptr, val)` | `toml.Value` | Upsert a table key / replace an in-range list index. |
 | `toml.insert(v, ptr, val)` | `toml.Value` | Insert into a list at an index or `-` (end). |
 | `toml.append(v, ptr, val)` | `toml.Value` | Push onto the list at `ptr`. |
@@ -72,7 +72,7 @@ bracket is due reads `unexpected end of input`.
 
 | Kind | Raised for |
 |---|---|
-| `"toml"` | malformed text in `decode`: a syntax error, a duplicate key or table, an invalid escape, number or date-time, invalid UTF-8, an integer outside int64 (TOML 1.0 requires the error; quote it as a string); an integer `asFloat` cannot return exactly |
+| `"toml"` | malformed text in `decode`: a syntax error, a duplicate key or table, an invalid escape, number or date-time, invalid UTF-8, an integer outside int64 (TOML 1.0 requires the error; quote it as a string); a value an accessor cannot return: an integer `asFloat` cannot hold exactly, `inf` / `nan`, an `asDatetime` outside the `time.Time` range |
 | `"limit"` | a reached cap (above) |
 | `"runtime"` | misuse: a wrong argument, `DecodeOptions` out of range, an unencodable value (`null`, a non-table root), an accessor on a node of another type (`asDatetime` on a local form, `asLocal` on an offset date-time), a malformed pointer |
 

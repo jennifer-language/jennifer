@@ -227,6 +227,16 @@ func jwkMembers(text string) (map[string]string, error) {
 	return out, nil
 }
 
+// jwkBytes decodes a member's base64url (RFC 7515 section 2: no padding, no line
+// breaks). DecodeString skips line breaks, and ignores non-zero trailing bits
+// unless Strict, so one key would have many spellings.
+func jwkBytes(s string) ([]byte, error) {
+	if i := strings.IndexAny(s, "\r\n"); i >= 0 {
+		return nil, base64.CorruptInputError(i)
+	}
+	return b64uRaw.Strict().DecodeString(s)
+}
+
 func jwkToPemFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 || args[0].Kind != runtime.KindString {
 		return runtime.Null(), fmt.Errorf("crypto.jwkToPem expects 1 string argument (JWK JSON)")
@@ -251,11 +261,11 @@ func jwkToPemFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 		if jwk.N == "" || jwk.E == "" {
 			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: RSA JWK is missing \"n\" or \"e\"")
 		}
-		nb, err := b64uRaw.DecodeString(jwk.N)
+		nb, err := jwkBytes(jwk.N)
 		if err != nil {
 			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: bad RSA modulus \"n\": %v", err)
 		}
-		eb, err := b64uRaw.DecodeString(jwk.E)
+		eb, err := jwkBytes(jwk.E)
 		if err != nil {
 			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: bad RSA exponent \"e\": %v", err)
 		}
@@ -286,11 +296,11 @@ func jwkToPemFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 		if jwk.X == "" || jwk.Y == "" {
 			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: EC JWK is missing \"x\" or \"y\"")
 		}
-		xb, err := b64uRaw.DecodeString(jwk.X)
+		xb, err := jwkBytes(jwk.X)
 		if err != nil {
 			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: bad EC coordinate \"x\": %v", err)
 		}
-		yb, err := b64uRaw.DecodeString(jwk.Y)
+		yb, err := jwkBytes(jwk.Y)
 		if err != nil {
 			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: bad EC coordinate \"y\": %v", err)
 		}

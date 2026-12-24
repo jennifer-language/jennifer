@@ -263,9 +263,14 @@ func encodeFn(args []runtime.Value, pretty bool) (runtime.Value, error) {
 // date-time). The root must be a table; TOML has no top-level array or scalar
 // form.
 func encodeToml(v runtime.Value, pretty bool) (string, error) {
-	root, err := lib.ToNode(v, false)
-	if err != nil {
-		return "", err
+	// A toml.Value is written as it is: decode holds it to the depth cap below
+	// its implicit root table, one level more than ToNode takes.
+	root, ok := lib.AsNode(v)
+	if !ok {
+		var err error
+		if root, err = lib.ToNode(v, false); err != nil {
+			return "", err
+		}
 	}
 	if root.Kind() != doctree.KindMap {
 		return "", fmt.Errorf("a TOML document root must be a table, got %s", root.TypeName())

@@ -131,3 +131,34 @@ func TestRetagToUniversalIsCanonical(t *testing.T) {
 		}
 	}
 }
+
+// A builder makes no universal element decode refuses: tag 0 is the
+// end-of-contents marker, and the primitive-only types take no child.
+func TestUniversalTagsThatHoldNoValue(t *testing.T) {
+	v, err := decodeHex(t, "80020005")
+	if err != nil {
+		t.Fatal(err)
+	}
+	universal := func(fn runtime.Builtin, tag int64) error {
+		_, err := call(fn, runtime.StringVal("universal"), runtime.IntVal(tag), v)
+		return err
+	}
+	for name, fn := range map[string]runtime.Builtin{"retag": retagFn, "tagged": taggedFn} {
+		if err := universal(fn, 0); err == nil || dataerr.KindOf(err) != "" {
+			t.Errorf("%s to universal 0: %v, want a misuse error", name, err)
+		}
+	}
+	for _, tag := range []int64{tagBoolean, tagInteger, tagEnumerated, tagNull, tagOID} {
+		if err := universal(taggedFn, tag); dataerr.KindOf(err) != "asn1" {
+			t.Errorf("tagged universal %d: %v, want an asn1 error", tag, err)
+		}
+	}
+	for _, tag := range []int64{tagSequence, tagOctetString} {
+		if err := universal(taggedFn, tag); err != nil {
+			t.Errorf("tagged universal %d: %v", tag, err)
+		}
+	}
+	if _, err := call(taggedFn, runtime.StringVal("context"), runtime.IntVal(0), v); err != nil {
+		t.Errorf("tagged context 0: %v", err)
+	}
+}

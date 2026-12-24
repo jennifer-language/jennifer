@@ -192,6 +192,12 @@ func parseCookiesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, 
 	return parseCookies(args[0].Str())
 }
 
+// trimOWS trims the space and tab a header allows around a part (RFC 9110
+// 5.6.3). Unicode's other white space is content: a cookie whose name starts
+// with one is not the cookie without it, and a browser lets any page set it
+// even where the bare name is protected (`__Host-`).
+func trimOWS(s string) string { return strings.Trim(s, " \t") }
+
 func parseCookies(header string) (runtime.Value, error) {
 	out := runtime.MapVal(stringType, stringType, nil)
 	seen := map[string]bool{}
@@ -201,7 +207,7 @@ func parseCookies(header string) (runtime.Value, error) {
 		if semi >= 0 {
 			piece = rest[:semi]
 		}
-		kv := strings.TrimSpace(piece)
+		kv := trimOWS(piece)
 		if eq := strings.IndexByte(kv, '='); eq > 0 && !seen[kv[:eq]] {
 			if len(seen) == MaxCookies {
 				return runtime.Null(), limits.Capf("encoding.parseCookies: more than %d cookies", MaxCookies)
@@ -376,7 +382,7 @@ func parsePart(pb []byte) (formPart, error) {
 	if semi := strings.IndexByte(disp, ';'); semi >= 0 {
 		dtype, params = disp[:semi], disp[semi+1:]
 	}
-	if strings.ToLower(strings.TrimSpace(dtype)) != "form-data" {
+	if strings.ToLower(trimOWS(dtype)) != "form-data" {
 		return formPart{}, inputErrf("part without Content-Disposition: form-data")
 	}
 	name, found, err := headerParam(params, "name")
@@ -419,8 +425,8 @@ func partHeader(headers, name string) (string, error) {
 		if colon < 0 {
 			return "", inputErrf("malformed part header line (no colon)")
 		}
-		if strings.ToLower(strings.TrimSpace(line[:colon])) == name {
-			return strings.TrimSpace(line[colon+1:]), nil
+		if strings.ToLower(trimOWS(line[:colon])) == name {
+			return trimOWS(line[colon+1:]), nil
 		}
 		if end < 0 {
 			return "", nil
@@ -475,8 +481,8 @@ func headerParam(h, key string) (value string, found bool, err error) {
 			}
 			v = h[vs:i]
 		}
-		if strings.ToLower(strings.TrimSpace(k)) == target {
-			return strings.Clone(strings.TrimSpace(v)), true, nil
+		if strings.ToLower(trimOWS(k)) == target {
+			return strings.Clone(trimOWS(v)), true, nil
 		}
 	}
 	return "", false, nil

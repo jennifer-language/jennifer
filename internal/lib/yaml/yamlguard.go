@@ -27,6 +27,7 @@ package yamllib
 
 import (
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
@@ -44,26 +45,38 @@ const maxDirectives = 100
 
 // guardDepth rejects src when its collections nest deeper than
 // maxParseDepth.
-func guardDepth(src string) error { return guardDepthAs("yaml.decode", src) }
+func guardDepth(src string) error {
+	_, err := guardText("yaml.decode", src)
+	return err
+}
 
-// guardDepthAs is guardDepth with verb (yaml.decode, yaml.decodeWith, ...)
-// opening its messages.
-func guardDepthAs(verb, src string) error {
+// guardText is guardDepth with verb (yaml.decode, yaml.decodeWith, ...)
+// opening its messages. It returns the text for yaml.v3, which accepts only
+// `%YAML 1.1`: a `%YAML 1.2` directive is spelled 1.1 there. That changes
+// nothing else, as yaml.v3 only checks the version, and offsets stay the same.
+func guardText(verb, src string) (string, error) {
 	// yaml.v3 reads a UTF-16 byte-order mark and decodes the rest as UTF-16,
 	// which this byte scan would misread. Such text is never valid UTF-8, and
 	// neither is anything else a Jennifer string should hold, so it is
 	// refused outright.
 	if !utf8.ValidString(src) {
-		return fmt.Errorf("%s: input is not valid UTF-8", verb)
+		return "", fmt.Errorf("%s: input is not valid UTF-8", verb)
 	}
 	d := scanText(src, maxParseDepth)
 	if d.directives > maxDirectives {
-		return limits.Capf("%s: a document has over %d directives", verb, maxDirectives)
+		return "", limits.Capf("%s: a document has over %d directives", verb, maxDirectives)
 	}
 	if d.depth > maxParseDepth {
-		return limits.Capf("%s: nesting too deep (limit %d); refusing to parse to avoid a stack overflow", verb, maxParseDepth)
+		return "", limits.Capf("%s: nesting too deep (limit %d); refusing to parse to avoid a stack overflow", verb, maxParseDepth)
 	}
-	return nil
+	if len(d.version12) == 0 {
+		return src, nil
+	}
+	text := []byte(src)
+	for _, i := range d.version12 {
+		text[i] = '1'
+	}
+	return string(text), nil
 }
 
 // blockLevel is one entry of the block indent stack: a block collection
@@ -126,7 +139,8 @@ type depthScanner struct {
 	depth int // deepest nesting seen
 	limit int // stop once depth passes this
 
-	directives int // `%` lines of the current document; stop past maxDirectives
+	directives int   // `%` lines of the current document; stop past maxDirectives
+	version12  []int // offsets of the minor version digit of each `%YAML 1.2`
 }
 
 // scanDepth returns an upper bound on the collection nesting yaml.v3 builds
@@ -329,6 +343,7 @@ func (d *depthScanner) run() {
 		s, c := d.s, d.s[d.i]
 		if d.column == 0 && c == '%' { // a directive
 			d.directives++
+			d.noteVersion()
 			d.skipLine()
 			continue
 		}
@@ -441,6 +456,21 @@ func (d *depthScanner) run() {
 				d.skip()
 			}
 		}
+	}
+}
+
+// noteVersion records the directive at d.i when it is `%YAML 1.2`.
+func (d *depthScanner) noteVersion() {
+	const name, version = "%YAML", "1.2"
+	i := d.i + len(name)
+	if !strings.HasPrefix(d.s[d.i:], name) || !d.isBlank(i) {
+		return
+	}
+	for d.isBlank(i) {
+		i++
+	}
+	if strings.HasPrefix(d.s[i:], version) && d.isBlankz(i+len(version)) {
+		d.version12 = append(d.version12, i+len(version)-1)
 	}
 }
 

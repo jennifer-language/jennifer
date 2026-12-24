@@ -369,6 +369,17 @@ func TestDecodeDepthCap(t *testing.T) {
 	if _, err := decodeToml(okArr); err != nil {
 		t.Errorf("depth-%d document should decode, got %v", maxNestingDepth, err)
 	}
+	// What decodes also encodes, though the root table is a level to ToNode.
+	header := "[" + strings.TrimSuffix(strings.Repeat("h.", maxNestingDepth), ".") + "]\n"
+	for _, src := range []string{okArr, header} {
+		tree, err := decodeToml(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := encodeToml(lib.Wrap(tree), false); err != nil {
+			t.Errorf("encoding %.10s...: %v", src, err)
+		}
+	}
 	// Truncated deep input (openers only, the cheap-to-build attack shape)
 	// must error normally instead of crashing the process.
 	if _, err := decodeToml("x = " + strings.Repeat("[", 5_000_000)); err == nil {

@@ -634,3 +634,15 @@ func TestUnpackOptionalOptions(t *testing.T) {
 		}
 	}
 }
+
+// A name ending in "/" is a directory, which unpack would drop.
+func TestPackRefusesDirectoryNames(t *testing.T) {
+	for _, format := range []string{"zip", "tar", "tar.gz"} {
+		for _, e := range []entry{{name: "dir/"}, {name: "a/b/", data: []byte("x")}, {name: "dir/", stored: format == "zip"}} {
+			_, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str(format), entriesVal([]entry{e})})
+			if err == nil || !strings.Contains(err.Error(), "names a directory") {
+				t.Errorf("%s %q: err = %v, want a directory refusal", format, e.name, err)
+			}
+		}
+	}
+}

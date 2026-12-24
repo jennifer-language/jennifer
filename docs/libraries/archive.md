@@ -47,7 +47,7 @@ outside the target directory or an overwrite of another member:
 - a name that is not valid UTF-8;
 - a name given twice (`a.txt` and `./a.txt` are one).
 
-`pack` refuses the same names, so it never writes an archive `unpack` would
+`pack` refuses the same names, and one ending in `/` (a directory), so it never writes an archive `unpack` would
 reject.
 
 ### Links and special members

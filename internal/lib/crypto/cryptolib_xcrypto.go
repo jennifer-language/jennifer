@@ -150,11 +150,15 @@ const (
 	argonSalt    = 16
 	argonKey     = 32
 	bcryptCost   = 12
-	scryptLogN   = 17
-	scryptR      = 8
-	scryptP      = 1
-	scryptSalt   = 16
-	scryptKey    = 32
+
+	bcryptHashLen     = 60 // `$2b$12$`, 22 characters of salt, 31 of hash
+	maxBcryptPassword = 72 // bytes; bcrypt has no input beyond them
+
+	scryptLogN = 17
+	scryptR    = 8
+	scryptP    = 1
+	scryptSalt = 16
+	scryptKey  = 32
 )
 
 // The most work a hash or a raw KDF call may ask for, so a hostile stored
@@ -268,12 +272,18 @@ func verifyPasswordFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value
 		if err != nil {
 			return runtime.Null(), dataerr.New("crypto", "crypto.verifyPassword: a malformed bcrypt hash: %v", err)
 		}
+		// bcrypt reads no further than this and would ignore what follows.
+		if len(stored) != bcryptHashLen {
+			return runtime.Null(), dataerr.New("crypto", "crypto.verifyPassword: a malformed bcrypt hash: %d characters, not %d", len(stored), bcryptHashLen)
+		}
 		if cost > maxBcryptCost {
 			return runtime.Null(), limits.Capf("crypto.verifyPassword: bcrypt cost %d is over the limit of %d", cost, maxBcryptCost)
 		}
 		err = bcrypt.CompareHashAndPassword([]byte(stored), pw)
 		if err == nil {
-			return runtime.BoolVal(true), nil
+			// Compared by its first 72 bytes alone. No hash is made from a
+			// longer password, so it is a wrong one.
+			return runtime.BoolVal(len(pw) <= maxBcryptPassword), nil
 		}
 		if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
 			return runtime.BoolVal(false), nil
@@ -285,7 +295,7 @@ func verifyPasswordFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value
 
 func bcryptError(fn string, err error) error {
 	if errors.Is(err, bcrypt.ErrPasswordTooLong) {
-		return fmt.Errorf("crypto.%s: bcrypt takes at most 72 bytes of password", fn)
+		return fmt.Errorf("crypto.%s: bcrypt takes at most %d bytes of password", fn, maxBcryptPassword)
 	}
 	return fmt.Errorf("crypto.%s: %v", fn, err)
 }
@@ -316,7 +326,7 @@ func phcParams(text string, names ...string) ([]int64, error) {
 // outside the bounds.
 func phcBytes(field, what string, lo, hi int) ([]byte, error) {
 	b, err := b64.Strict().DecodeString(field)
-	if err != nil {
+	if err != nil || strings.ContainsAny(field, "\r\n") { // DecodeString skips line breaks
 		return nil, fmt.Errorf("the %s is not unpadded base64", what)
 	}
 	if len(b) < lo || len(b) > hi {

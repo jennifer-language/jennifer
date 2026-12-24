@@ -15,10 +15,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"maps"
 	"math/big"
 	"strings"
 	"testing"
 
+	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/types"
 )
@@ -321,3 +323,47 @@ func TestJwkToPemCoordinates(t *testing.T) {
 		t.Error("x = p accepted")
 	}
 }
+
+// Every number of a JWK has one spelling: no line breaks, no stray trailing
+// bits, no padding.
+func TestJwkToPemCanonicalBase64(t *testing.T) {
+	for _, algo := range []string{"p256", "rsa2048"} {
+		_, key := genKeypair(t, algo)
+		jv, err := jwkPublicFn(noCtx, []runtime.Value{bytesArg(key)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var jwk map[string]string
+		if err := json.Unmarshal([]byte(jv.Str()), &jwk); err != nil {
+			t.Fatal(err)
+		}
+		toPem := func(member, value string) error {
+			m := maps.Clone(jwk)
+			m[member] = value
+			text, _ := json.Marshal(m)
+			_, err := jwkToPemFn(noCtx, []runtime.Value{strArg(string(text))})
+			return err
+		}
+		for member, value := range jwk {
+			if member == "kty" || member == "crv" {
+				continue
+			}
+			if err := toPem(member, value); err != nil {
+				t.Fatalf("%s %q: %v", algo, member, err)
+			}
+			bad := []string{value + "\n", value[:2] + "\r\n" + value[2:], value + "="}
+			if len(value)%4 != 0 {
+				// The last character carries unused bits; canonically zero.
+				last := strings.IndexByte(b64urlAlphabet, value[len(value)-1])
+				bad = append(bad, value[:len(value)-1]+string(b64urlAlphabet[last+1]))
+			}
+			for _, v := range bad {
+				if err := toPem(member, v); dataerr.KindOf(err) != "crypto" {
+					t.Errorf("%s %q as %q: %v, want a crypto error", algo, member, v, err)
+				}
+			}
+		}
+	}
+}
+
+const b64urlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"

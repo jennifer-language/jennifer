@@ -547,6 +547,9 @@ func classAndTag(fnName string, args []runtime.Value) (int, int, *elem, error) {
 	if args[1].Kind != runtime.KindInt || args[1].Int() < 0 || args[1].Int() > maxTagNumber {
 		return 0, 0, nil, fmt.Errorf("%s: tagNumber must be between 0 and %d", fnName, maxTagNumber)
 	}
+	if class == classUniversal && args[1].Int() == 0 {
+		return 0, 0, nil, fmt.Errorf("%s: universal tag 0 marks the end of an indefinite-length element and holds no value", fnName)
+	}
 	inner, err := takeElem(fnName, args[2])
 	if err != nil {
 		return 0, 0, nil, err
@@ -560,6 +563,11 @@ func taggedFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	class, tag, inner, err := classAndTag("asn1.tagged", args)
 	if err != nil {
 		return runtime.Null(), err
+	}
+	if class == classUniversal {
+		if err := checkForm("asn1.tagged", tag, true); err != nil {
+			return runtime.Null(), dataerr.Wrap("asn1", err)
+		}
 	}
 	return wrap(makeElem(class, tag, true, nil, []*elem{inner})), nil
 }

@@ -92,6 +92,7 @@ func newStreamIn(src string, seed *nsScope, caps doctree.DecodeCaps) (*stream, e
 func (s *stream) release() {
 	s.d.s = ""
 	s.d.kids, s.d.attrs = nil, nil
+	s.d.ns, s.d.marks, s.d.uris = outScope{}, nil, nil
 	s.open = nil
 }
 

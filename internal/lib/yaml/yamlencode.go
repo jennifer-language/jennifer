@@ -107,9 +107,10 @@ func toYaml(n node, flow bool) *yaml.Node {
 		// string whose text resolves to another type (`"true"`, `"42"`, `"null"`)
 		// comes back mistyped on the next decode. With the tag, yaml.v3 quotes
 		// exactly those ambiguous values (and leaves ordinary strings plain), so
-		// the round-trip preserves the string type.
+		// the round-trip preserves the string type. yaml.v3 does not know every
+		// YAML 1.2 number as one (`0x` with 40 digits, `1e999`): quote those here.
 		y := scalarNode("!!str", n.Str())
-		if literalUnsafe(y.Value) {
+		if numberShape(y.Value) || quoteBreaks(y.Value) {
 			y.Style = yaml.DoubleQuotedStyle
 		}
 		return y
@@ -134,7 +135,7 @@ func toYaml(n node, flow bool) *yaml.Node {
 		y := &yaml.Node{Kind: yaml.MappingNode, Style: style, Content: make([]*yaml.Node, 0, 2*n.Len())}
 		for i, e := range n.Elems() {
 			k := &yaml.Node{Kind: yaml.ScalarNode, Value: n.Key(i)}
-			if k.Value == "<<" || strings.ContainsAny(k.Value, "\n\r\t") {
+			if k.Value == "<<" || strings.ContainsAny(k.Value, "\n\r\t\u2028\u2029") {
 				// A plain `<<` key is a merge key on decode (a tag does not
 				// change how yaml.v3 emits it); quoted, it stays a string. A
 				// key with a line break or tab is written as a block scalar
@@ -149,13 +150,18 @@ func toYaml(n node, flow bool) *yaml.Node {
 	return scalarNode("!!null", "null")
 }
 
-// literalUnsafe reports a multi-line string that yaml.v3 would emit as a
-// literal block scalar it cannot read back: one starting with a line break
-// (the leading empty line is dropped), with a space (the indentation
-// indicator it writes is wrong below the top level), or holding a tab (a
-// whitespace-only line with a tab is refused as indentation). Such a string
-// is double-quoted instead, which round-trips any text.
-func literalUnsafe(s string) bool {
+// quoteBreaks reports a string whose line breaks yaml.v3 would write in a form
+// that reads back as another string, or not at all: U+2028 or U+2029, which it
+// folds and indents after as a line break while YAML 1.2 reads them as plain
+// characters, or a literal block scalar for a text starting with a line break
+// (the leading empty line is dropped) or a space (the indentation indicator it
+// writes is wrong below the top level), or holding a tab (a whitespace-only
+// line with a tab is refused as indentation). Such a string is double-quoted
+// instead, which round-trips any text.
+func quoteBreaks(s string) bool {
+	if strings.Contains(s, "\u2028") || strings.Contains(s, "\u2029") {
+		return true
+	}
 	return strings.IndexByte(s, '\n') >= 0 && (s[0] == '\n' || s[0] == ' ' || strings.IndexByte(s, '\t') >= 0)
 }
 

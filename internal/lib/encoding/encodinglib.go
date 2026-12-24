@@ -21,6 +21,7 @@
 package encodinglib
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/ascii85"
 	"encoding/base32"
@@ -141,16 +142,7 @@ func textEncode(format string, b []byte) (string, error) {
 	case "z85":
 		return z85Encode(b)
 	case "quoted-printable":
-		var buf bytes.Buffer
-		w := quotedprintable.NewWriter(&buf)
-		if _, err := w.Write(b); err != nil {
-			w.Close()
-			return "", err
-		}
-		if err := w.Close(); err != nil {
-			return "", err
-		}
-		return buf.String(), nil
+		return qpEncode(b)
 	case "uri-percent":
 		return percentEncode(b), nil
 	case "uri-form":
@@ -203,7 +195,7 @@ func decodeText(format string, s string) ([]byte, error) {
 		if err := checkQPEscapes(s); err != nil {
 			return nil, err
 		}
-		out, err := io.ReadAll(quotedprintable.NewReader(strings.NewReader(s)))
+		out, err := io.ReadAll(quotedprintable.NewReader(bufio.NewReaderSize(strings.NewReader(s), longestLine(s)+1)))
 		if err != nil {
 			return nil, err
 		}
@@ -214,6 +206,51 @@ func decodeText(format string, s string) ([]byte, error) {
 		return formDecode(s)
 	}
 	return nil, errUnknownTextFormat
+}
+
+// qpEncode writes a CRLF as a line break and any other byte so that it decodes
+// to itself: a lone CR or LF is no line break in a MIME body (RFC 2045 6.7),
+// so it is escaped. Go's writer on its own turns both into CRLF, or (Binary)
+// escapes CRLF too.
+func qpEncode(b []byte) (string, error) {
+	var buf bytes.Buffer
+	w := quotedprintable.NewWriter(&buf)
+	crlf := []byte("\r\n")
+	for {
+		line, rest, found := bytes.Cut(b, crlf)
+		w.Binary = true
+		if _, err := w.Write(line); err != nil {
+			return "", err
+		}
+		if !found {
+			break
+		}
+		w.Binary = false
+		if _, err := w.Write(crlf); err != nil {
+			return "", err
+		}
+		b = rest
+	}
+	if err := w.Close(); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
+}
+
+// longestLine is the length of the longest line of s, its LF included. Go's
+// quoted-printable reader fails on a line longer than its buffer, which it
+// takes from the reader it is given.
+func longestLine(s string) int {
+	longest := 0
+	for s != "" {
+		n := strings.IndexByte(s, '\n') + 1
+		if n == 0 {
+			n = len(s)
+		}
+		longest = max(longest, n)
+		s = s[n:]
+	}
+	return longest
 }
 
 // checkQPEscapes refuses a "=" that is neither an escape of two hex digits

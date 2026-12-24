@@ -149,12 +149,12 @@ func wrapLines(s as string) {
 def const ENCODINGS as list of string init ["7bit", "8bit", "binary", "base64", "quoted-printable"];
 
 func encodeBody(body as string, enc as string) {
-    def b as bytes init encoding.encode("utf-8", $body);
     if ($enc == "base64") {
-        return wrapLines(encoding.toText("base64", $b));
+        return wrapLines(encoding.toText("base64", encoding.encode("utf-8", $body)));
     }
     if ($enc == "quoted-printable") {
-        return crlf(encoding.toText("quoted-printable", $b));
+        # The codec keeps a CRLF as a line break and escapes a lone LF.
+        return encoding.toText("quoted-printable", encoding.encode("utf-8", crlf($body)));
     }
     return crlf($body);
 }

@@ -12,7 +12,6 @@
 package yamllib
 
 import (
-	"bytes"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -131,10 +130,11 @@ func decodeStreamRaw(verb, src string, caps doctree.DecodeCaps) ([]node, error) 
 	if len(src) > maxDecodeBytes {
 		return nil, limits.Capf("%s: input is %d bytes, over the %d-byte limit (input rejected as a decode bomb)", verb, len(src), maxDecodeBytes)
 	}
-	if err := guardDepthAs(verb, src); err != nil {
+	text, err := guardText(verb, src)
+	if err != nil {
 		return nil, err
 	}
-	dec := yaml.NewDecoder(bytes.NewReader([]byte(src)))
+	dec := yaml.NewDecoder(strings.NewReader(text))
 	var out []node
 	// One converter for the whole stream: its node budget bounds the decode,
 	// not each document (a many-document file of alias bombs would otherwise
@@ -449,9 +449,6 @@ func (c *converter) scalar(n *yaml.Node) (node, error) {
 			if v, ok, err := c.bigInteger(n); ok {
 				return v, err
 			}
-			if strings.ContainsAny(n.Value, "xo") {
-				return doctree.String(n.Value), nil // `0o9`: not a number in YAML 1.2
-			}
 			return bad("a float in range")
 		}
 		return doctree.String(n.Value), nil
@@ -506,9 +503,10 @@ func digitVal(b byte) int {
 
 // numberShape reports text spelled like a YAML number (a decimal integer or
 // float, or a base-prefixed integer, `_` separators allowed so checkCoreNumber
-// names them): a sign, then a digit or a '.' and a digit, then only digits,
-// letters (base digits, prefixes, exponent), '.', '_' and an exponent's sign.
-// It is checked only on plain scalars yaml.v3 did not resolve to a number.
+// names them). A digit the base does not have makes it no number: `0b3f2a1`
+// and `0o9` are strings in every YAML version.
+// It is checked only on plain scalars yaml.v3 did not resolve to a number, and
+// on the strings encode writes, which it must not leave plain.
 func numberShape(s string) bool {
 	body := strings.TrimLeft(s, "+-")
 	if len(s)-len(body) > 1 || body == "" {
@@ -519,26 +517,32 @@ func numberShape(s string) bool {
 		if body == "" || body[0] < '0' || body[0] > '9' {
 			return false
 		}
-		return floatShape(body)
+		return floatShape(body, true)
 	}
 	if body[0] < '0' || body[0] > '9' {
 		return false
 	}
 	if len(body) > 2 && body[0] == '0' && strings.IndexByte("xXoObB", body[1]) >= 0 {
+		base := 16
+		switch body[1] {
+		case 'o', 'O':
+			base = 8
+		case 'b', 'B':
+			base = 2
+		}
 		for i := 2; i < len(body); i++ {
-			if digitVal(body[i]) == 99 && body[i] != '_' {
+			if digitVal(body[i]) >= base && body[i] != '_' {
 				return false
 			}
 		}
 		return true
 	}
-	return floatShape(body)
+	return floatShape(body, false)
 }
 
-// floatShape reports digits with '_', at most one '.', and an optional
-// exponent (e, an optional sign, digits).
-func floatShape(s string) bool {
-	dot := false
+// floatShape reports digits with '_', at most one '.' (none once dot, when one
+// came before s), and an optional exponent (e, an optional sign, digits).
+func floatShape(s string, dot bool) bool {
 	for i := 0; i < len(s); i++ {
 		switch b := s[i]; {
 		case b >= '0' && b <= '9' || b == '_':

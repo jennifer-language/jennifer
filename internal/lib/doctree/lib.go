@@ -550,7 +550,7 @@ func (l *Lib) numberFloat(fnName, at string, n Node) (float64, bool, error) {
 	case KindFloat:
 		f := n.FloatVal()
 		if math.IsNaN(f) || math.IsInf(f, 0) {
-			return 0, true, fmt.Errorf("%s: %s a non-finite float (%v), which has no Jennifer value", fnName, strings.TrimSpace(at+"is"), f)
+			return 0, true, dataerr.New(l.Name, "%s: %s a non-finite float (%v), which has no Jennifer value", fnName, strings.TrimSpace(at+"is"), f)
 		}
 		return f, true, nil
 	case KindInt:
@@ -590,7 +590,7 @@ func (l *Lib) asDecimal(fnName string, args []runtime.Value) (runtime.Value, err
 	case KindFloat:
 		f := n.FloatVal()
 		if math.IsNaN(f) || math.IsInf(f, 0) {
-			return runtime.Null(), fmt.Errorf("%s: node is a non-finite float (%v), which has no Jennifer value", fnName, f)
+			return runtime.Null(), dataerr.New(l.Name, "%s: node is a non-finite float (%v), which has no Jennifer value", fnName, f)
 		}
 		text = strconv.FormatFloat(f, 'g', -1, 64)
 	default:
@@ -605,7 +605,7 @@ func (l *Lib) asDecimal(fnName string, args []runtime.Value) (runtime.Value, err
 
 // asFloat promotes an int node, since the formats' numbers are one family. A
 // non-finite float (TOML's `inf` / `nan`, YAML's `.inf` / `.nan`) has no
-// Jennifer value, so it is an error rather than a NaN leaking into arithmetic;
+// Jennifer value, so it is a data error rather than a NaN leaking into arithmetic;
 // typeOf still reports it as a float, and it encodes back unchanged.
 func (l *Lib) asFloat(fnName string, args []runtime.Value) (runtime.Value, error) {
 	n, err := l.nodeAt(fnName, args)
@@ -739,7 +739,7 @@ var (
 
 // asDatetime converts a datetime node to a `time.Time` (nanoseconds since the
 // Unix epoch plus a zone offset). An instant outside the int64 nanosecond range
-// is an error, not a wrapped value.
+// is a data error (the document's, not the caller's), not a wrapped value.
 func (l *Lib) asDatetime(fnName string, args []runtime.Value) (runtime.Value, error) {
 	n, err := l.nodeAt(fnName, args)
 	if err != nil {
@@ -753,7 +753,7 @@ func (l *Lib) asDatetime(fnName string, args []runtime.Value) (runtime.Value, er
 		return runtime.Null(), fmt.Errorf("%s: %w", fnName, err)
 	}
 	if t.Before(minNanoTime) || t.After(maxNanoTime) {
-		return runtime.Null(), fmt.Errorf("%s: %s is outside the time.Time range (1677-09-21 .. 2262-04-11)",
+		return runtime.Null(), dataerr.New(l.Name, "%s: %s is outside the time.Time range (1677-09-21 .. 2262-04-11)",
 			fnName, t.Format(stdtime.RFC3339Nano))
 	}
 	_, offset := t.Zone()
@@ -779,9 +779,10 @@ func (l *Lib) mapFn(fnName string, args []runtime.Value) (runtime.Value, error) 
 }
 
 // scalar returns a Value holding one scalar, converted as a written value
-// is (a string, int, float, bool, decimal, and where the library has them
-// null, a datetime or bytes). A list or map is refused: list and map build
-// those.
+// is (a string, int, float, bool, and where the library has them null, a
+// datetime or bytes). A list or map is refused: list and map build those. So
+// is a decimal.Decimal: a tree holds floats, and which digits to give up, or
+// whether to write a string, is the caller's choice.
 func (l *Lib) scalar(fnName string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
 		return runtime.Null(), fmt.Errorf("%s expects 1 argument, got %d", fnName, len(args))

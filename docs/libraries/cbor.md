@@ -122,7 +122,7 @@ try {
 
 | Kind | Raised for |
 |---|---|
-| `"cbor"` | malformed input in `decode`: truncation, a reserved or invalid additional information value, a stray break, trailing bytes, invalid UTF-8, the unsupported items above; an integer `asFloat` cannot return exactly |
+| `"cbor"` | malformed input in `decode`: truncation, a reserved or invalid additional information value, a stray break, trailing bytes, invalid UTF-8, the unsupported items above; a value an accessor cannot return: an integer `asFloat` cannot hold exactly, a NaN or infinity, an `asDatetime` outside the `time.Time` range |
 | `"limit"` | a reached cap (above) |
 | `"runtime"` | misuse: a wrong argument, `DecodeOptions` out of range, an unencodable value (text that is not UTF-8), an accessor on a node of another type, a malformed pointer |
 

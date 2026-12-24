@@ -74,7 +74,9 @@ is unwrapped first, as the [`mime`](../modules/mime.md) module does:
 
 **Quoted-printable** keeps printable ASCII literal, turns `=`, control, and
 8-bit bytes into `=XX`, and soft-wraps lines to 76 columns with a trailing
-`=`. Decode reverses it and round-trips `bytes`. Every `=` on decode is an
+`=`. A CRLF is a line break and stays one; a lone CR or LF is not (RFC 2045
+6.7) and becomes `=0D` / `=0A`, so decode returns the exact `bytes`. For a mail
+body, whose lines end in CRLF, convert the line ends first. Every `=` on decode is an
 escape of two hex digits (upper or lower case, RFC 2045 6.7) or a soft line
 break (`=`, optional spaces / tabs, then LF, CRLF or the end of the text);
 anything else (`"a=ZZb"`, a trailing `"=4"`) is kind `"encoding"`.
@@ -239,7 +241,8 @@ Every `%` needs two hex digits and each decoded half must be UTF-8, else kind
 `"encoding"`; there is no lenient mode. More than 10000 non-empty pairs: kind
 `"limit"`.
 
-**`parseCookies`** splits the header on `;` and trims each piece; a piece
+**`parseCookies`** splits the header on `;` and trims spaces and tabs
+around each piece (no other white space: it is part of the name); a piece
 `name=value` (a non-empty name before its first `=`) gives `name` ->
 `value`, as sent (no decoding). The first of a repeated name wins, and a
 piece without a name is skipped. A missing cookie is a missing key (test with

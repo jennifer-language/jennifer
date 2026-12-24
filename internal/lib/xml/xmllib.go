@@ -175,37 +175,64 @@ func encodeFn(args []runtime.Value, pretty bool) (runtime.Value, error) {
 	return runtime.StringVal(sb.String()), nil
 }
 
-// outScope is the namespace bindings in force at the point encode has reached:
-// the declarations written so far on the open elements, innermost last.
+// outScope is the namespace bindings in force at the point encode (or decode)
+// has reached: the declarations on the open elements, innermost last.
 type outScope struct {
 	b []nsBinding
 	// at maps a prefix to the positions in b that bind it, innermost last,
-	// so a lookup costs one map read however many bindings are in force.
+	// so a lookup costs one map read however many bindings are in force. Built
+	// once there are more than manyDecls: a few are scanned faster.
 	at map[string][]int
 }
 
-type nsBinding struct{ prefix, uri string }
+type nsBinding struct {
+	prefix, uri string
+	id          int // the URI's number once decode needs it (decoder.uriID), else 0
+}
 
 func (s *outScope) push(prefix, uri string) {
-	if s.at == nil {
-		s.at = map[string][]int{}
+	s.b = append(s.b, nsBinding{prefix: prefix, uri: uri})
+	switch {
+	case s.at != nil:
+		s.at[prefix] = append(s.at[prefix], len(s.b)-1)
+	case len(s.b) > manyDecls:
+		s.at = make(map[string][]int, 2*len(s.b))
+		for i, b := range s.b {
+			s.at[b.prefix] = append(s.at[b.prefix], i)
+		}
 	}
-	s.at[prefix] = append(s.at[prefix], len(s.b))
-	s.b = append(s.b, nsBinding{prefix, uri})
 }
 
 // truncate drops the bindings pushed since b had length mark.
 func (s *outScope) truncate(mark int) {
-	for i := len(s.b) - 1; i >= mark; i-- {
-		p := s.b[i].prefix
-		s.at[p] = s.at[p][:len(s.at[p])-1]
+	if s.at != nil {
+		for i := len(s.b) - 1; i >= mark; i-- {
+			p := s.b[i].prefix
+			s.at[p] = s.at[p][:len(s.at[p])-1]
+		}
 	}
 	s.b = s.b[:mark]
 }
 
+// find is the position in b of the innermost binding of prefix, or -1.
+func (s *outScope) find(prefix string) int {
+	if s.at != nil {
+		if st := s.at[prefix]; len(st) > 0 {
+			return st[len(st)-1]
+		}
+		return -1
+	}
+	for i := len(s.b) - 1; i >= 0; i-- {
+		if s.b[i].prefix == prefix {
+			return i
+		}
+	}
+	return -1
+}
+
 func (s *outScope) lookup(prefix string) (string, bool) {
-	if st := s.at[prefix]; len(st) > 0 {
-		return s.b[st[len(st)-1]].uri, true
+	if i := s.find(prefix); i >= 0 {
+		return s.b[i].uri, true
 	}
 	return (*nsScope)(nil).lookup(prefix)
 }
@@ -216,27 +243,23 @@ func (s *outScope) lookup(prefix string) (string, bool) {
 // encoded on its own, or an element built with xml.elementNS, does. A
 // namespace-unaware element (xml.element) needs none: its name is verbatim.
 func (s *outScope) declarations(e *element) ([]nsBinding, error) {
+	mark := len(s.b)
 	for _, a := range e.attrs {
 		if p, decl := isNSDecl(a.name); decl {
 			s.push(p, a.value)
 		}
 	}
-	var extra []nsBinding
+	own := len(s.b) // e's own declarations are s.b[mark:own], the extra ones s.b[own:]
 	need := func(prefix, uri string) error {
 		if got, _ := s.lookup(prefix); got == uri {
 			return nil
 		}
-		for _, a := range e.attrs {
-			if p, decl := isNSDecl(a.name); decl && p == prefix {
-				return fmt.Errorf("prefix %q on <%s> is declared as %s but names %s", prefix, e.name, a.value, uri)
+		if i := s.find(prefix); i >= mark {
+			if i < own {
+				return fmt.Errorf("prefix %q on <%s> is declared as %s but names %s", prefix, e.name, s.b[i].uri, uri)
 			}
+			return fmt.Errorf("prefix %q on <%s> names both %s and %s", prefix, e.name, s.b[i].uri, uri)
 		}
-		for _, x := range extra {
-			if x.prefix == prefix {
-				return fmt.Errorf("prefix %q on <%s> names both %s and %s", prefix, e.name, x.uri, uri)
-			}
-		}
-		extra = append(extra, nsBinding{prefix, uri})
 		s.push(prefix, uri)
 		return nil
 	}
@@ -256,7 +279,7 @@ func (s *outScope) declarations(e *element) ([]nsBinding, error) {
 			return nil, err
 		}
 	}
-	return extra, nil
+	return s.b[own:], nil
 }
 
 // maxEncodeBytes caps the text one encode may build: indentation, and the
@@ -269,20 +292,21 @@ var maxEncodeBytes = limits.MaxStringBytes
 // character data stays byte-exact. sc carries the namespace declarations in
 // force, so an element gets an xmlns declaration only where it needs one.
 func encodeNode(sb *strings.Builder, n node, pretty bool, depth int, sc *outScope) error {
+	if sb.Len() > maxEncodeBytes {
+		return limits.Capf("encoded text exceeds the %d-byte limit", maxEncodeBytes)
+	}
+	e := n.el
+	if e == nil {
+		// Before the depth check: only elements nest, as decode counts.
+		escapeText(sb, n.text)
+		return nil
+	}
 	// Guard the recursion: a tree built deep via xml.append in a loop (or a
 	// value printed with %v) would otherwise overflow the Go stack, an
 	// uncatchable crash. Matches the decode-side maxDepth; deeper than that
 	// cannot come from decode anyway.
 	if depth >= maxDepth {
 		return limits.Capf("element nesting exceeds %d levels", maxDepth)
-	}
-	if sb.Len() > maxEncodeBytes {
-		return limits.Capf("encoded text exceeds the %d-byte limit", maxEncodeBytes)
-	}
-	e := n.el
-	if e == nil {
-		escapeText(sb, n.text)
-		return nil
 	}
 	mark := len(sc.b)
 	defer sc.truncate(mark)
