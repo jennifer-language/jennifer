@@ -1097,6 +1097,11 @@ func newServer(ln net.Listener, lim serverLimits) *serverState {
 		ReadHeaderTimeout: readHeaderTimeout,
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    lim.maxHeader,
+		// Over HTTP/2 the write deadline is per stream, and an expired one still
+		// waits to write its RST_STREAM. A peer that stops reading the connection
+		// would keep its handlers, and their in-flight slots, for as long as it
+		// likes: close a connection that takes no bytes for writeTimeout.
+		HTTP2: &http.HTTP2Config{WriteByteTimeout: lim.writeTimeout},
 	}
 	return st
 }
