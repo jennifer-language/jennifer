@@ -159,12 +159,17 @@ Close every statement, ideally with a `defer` right after `prepare`.
 
 | Kind | Raised for |
 |---|---|
-| `"sql"` | always a `sql.SqlError`: an error the server reports (a constraint, a syntax error, a deadlock, a refused login), and column data an accessor cannot return (above) |
+| `"sql"` | always a `sql.SqlError`: an error the server reports (a constraint, a syntax error, a deadlock, a refused login), column data an accessor cannot return (above), and a server reply the driver cannot read (`code` 0; the connection is dropped) |
 | `"timeout"` | the client query deadline passed (`queryTimeoutMs`): in a query, an exec, a `sql.next` read, the ping of `open`, or waiting for a pool connection |
 | `"net"` | the network failed (refused, reset, unreachable, DNS, a certificate that does not verify); always a [`net.NetError`](net.md#errors) |
-| `"limit"` | 4096 open connections, cursors, statements or transactions (each counted on its own) |
+| `"limit"` | 4096 open connections, cursors, statements or transactions (each counted on its own); a server message over 256 MiB |
 | `"closed"` | a closed connection, statement or cursor (exhausted or `closeRows`), a statement whose connection is closed, a committed or rolled-back transaction (`sql.query: sql.Connection id 1 is closed`); `close`, `closeRows`, `closeStmt` and `rollback` on such a handle do nothing |
 | `"runtime"` | misuse: a DSN refused by the TLS rules, a DSN the driver cannot parse, an unknown driver, a negative `queryTimeoutMs`, a parameter that cannot bind, a `NULL` column read without `sql.isNull`, a column read as a type it does not hold |
+
+The message cap and the check of a result's column count do not reach a MySQL
+session under TLS or `compress=true`: there a server that passed the
+certificate check can still make the process run out of memory. Connect only
+to MySQL servers you trust.
 
 ### `sql.SqlError`
 

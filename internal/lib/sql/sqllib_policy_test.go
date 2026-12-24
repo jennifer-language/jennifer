@@ -84,7 +84,7 @@ func TestPostgresTLSPolicy(t *testing.T) {
 	cases := []struct {
 		dsn      string
 		insecure bool
-		want     string // the DSN opened, added (the input + sslmode=verify-full), or "refused"
+		want     string // the DSN opened, added (sslmode=verify-full + the input), or "refused"
 	}{
 		// URL form, remote host.
 		{"postgres://u:secret@db.example.com/app", false, "postgres://u:secret@db.example.com/app?sslmode=verify-full"},
@@ -113,6 +113,10 @@ func TestPostgresTLSPolicy(t *testing.T) {
 		{"postgres://u:secret@db:5432/app", false, "postgres://u:secret@db:5432/app?sslmode=verify-full"},
 		// Keyword form.
 		{"host=db.example.com user=u password=secret dbname=app", false, added},
+		// A trailing empty value must not swallow the added setting.
+		{"host=db.example.com user=u dbname=app password=", false, added},
+		{"host=db.example.com user=u password= ", false, added},
+		{"host=db.example.com user=u dbname =", false, added},
 		{"host=db.example.com user=u password='se cret' sslmode=disable", false, "refused"},
 		{"host=db.example.com user=u password=secret sslmode=prefer", false, "refused"},
 		{"host=db.example.com user=u password=secret sslmode=require", false, "refused"},
@@ -136,7 +140,7 @@ func TestPostgresTLSPolicy(t *testing.T) {
 		case "":
 			want = c.dsn
 		case added:
-			want = c.dsn + " sslmode=verify-full"
+			want = "sslmode=verify-full " + c.dsn
 		}
 		if want == "refused" {
 			if err == nil {

@@ -25,8 +25,10 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgproto3"
 
 	"jennifer-lang.dev/jennifer/internal/dnsconf"
+	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
@@ -152,6 +154,15 @@ func dbFailure(ctx runtime.BuiltinCtx, fn, defaultOp string, err error, limit ti
 	msg := fmt.Sprintf("%s: %s", fn, redactDSN(err.Error()))
 	if code, state, ok := serverError(err); ok {
 		return newSqlError(ctx, msg, code, state)
+	}
+	var tooBig *limits.CapError
+	var pgTooBig *pgproto3.ExceededMaxBodyLenErr
+	if errors.As(err, &tooBig) || errors.As(err, &pgTooBig) {
+		return limits.Capf("%s", msg)
+	}
+	var bad *malformedReply
+	if errors.As(err, &bad) {
+		return newSqlError(ctx, msg, 0, "")
 	}
 	if isTimeout(err) {
 		if errors.Is(err, context.DeadlineExceeded) && limit > 0 {

@@ -22,6 +22,7 @@ package sqllib
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -322,12 +323,46 @@ func securePostgresDSN(fn, dsn string, allowInsecure bool) (string, error) {
 		if hasFrag {
 			out += "#" + frag
 		}
-		return out, nil
+		return out, checkPostgresTLS(fn, out)
 	}
 	if strings.TrimSpace(dsn) == "" {
 		return "sslmode=verify-full", nil
 	}
-	return dsn + " sslmode=verify-full", nil
+	// In front: after a trailing empty value (`password=`) pgx would read an
+	// appended setting as that value, and connect with sslmode "prefer".
+	out := "sslmode=verify-full " + dsn
+	return out, checkPostgresTLS(fn, out)
+}
+
+// checkPostgresTLS refuses a DSN the policy completed whose parsed form would
+// still reach a remote host without a verified certificate, so a parsing
+// difference fails closed.
+func checkPostgresTLS(fn, dsn string) error {
+	cfg, err := pgconn.ParseConfig(dsn)
+	if err != nil {
+		if inner := errors.Unwrap(err); inner != nil {
+			err = inner
+		}
+		return fmt.Errorf("%s: the Postgres DSN cannot be parsed: %s", fn, redactDSN(err.Error()))
+	}
+	check := func(host string, port uint16, tc *tls.Config) error {
+		if network, _ := pgconn.NetworkAddress(host, port); network == "unix" || isLoopbackHost(host) {
+			return nil
+		}
+		if tc == nil || tc.InsecureSkipVerify {
+			return fmt.Errorf("%s: the Postgres DSN does not give verified TLS for host %q; name sslmode=verify-full in it", fn, host)
+		}
+		return nil
+	}
+	if err := check(cfg.Host, cfg.Port, cfg.TLSConfig); err != nil {
+		return err
+	}
+	for _, fb := range cfg.Fallbacks {
+		if err := check(fb.Host, fb.Port, fb.TLSConfig); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ---- MySQL ----

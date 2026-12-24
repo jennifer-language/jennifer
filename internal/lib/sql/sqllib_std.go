@@ -14,6 +14,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"io"
 	"math"
 	"regexp"
 	"strconv"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/stdlib"
 
 	"jennifer-lang.dev/jennifer/internal/lib/devio"
@@ -454,11 +456,12 @@ func openDB(fn, driver, dsn string, allowInsecure bool) (*sql.DB, error) {
 		if err != nil {
 			return nil, err
 		}
+		wireDial(cfg)
 		connector, err := mysql.NewConnector(cfg)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %s", fn, redactDSN(err.Error()))
 		}
-		return sql.OpenDB(connector), nil
+		return sql.OpenDB(guardConnector{connector}), nil
 	case "postgres":
 		final, err := securePostgresDSN(fn, dsn, allowInsecure)
 		if err != nil {
@@ -468,7 +471,7 @@ func openDB(fn, driver, dsn string, allowInsecure bool) (*sql.DB, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %s", fn, redactDSN(err.Error()))
 		}
-		return stdlib.OpenDB(*cfg), nil
+		return sql.OpenDB(guardConnector{stdlib.GetConnector(*cfg)}), nil
 	}
 	return nil, fmt.Errorf(`%s: unknown driver %q; use "mysql" or "postgres"`, fn, driver)
 }
@@ -481,6 +484,12 @@ func postgresConnConfig(dsn string) (*pgx.ConnConfig, error) {
 		return nil, err
 	}
 	cfg.LookupFunc = loopbackLookup(cfg.LookupFunc)
+	// pgx allocates a message at its declared length, up to 1 GiB.
+	cfg.BuildFrontend = func(r io.Reader, w io.Writer) *pgproto3.Frontend {
+		f := pgproto3.NewFrontend(r, w)
+		f.SetMaxBodyLen(limits.MaxAllocBytes)
+		return f
+	}
 	return cfg, nil
 }
 
