@@ -17,8 +17,8 @@ import (
 // type's zero value.
 
 // checkFieldDefaults refuses, at load, a field default that is not a constant:
-// a literal, a `def const`, an enum variant, or a list, map or struct literal of
-// those. No calls and no variables, so a default is fixed before the program
+// a literal, a `def const` or a field of one, an enum variant, or a list, map or
+// struct literal of those. No calls and no variables, so a default is fixed before the program
 // runs and is the same wherever the value is built.
 func (i *Interpreter) checkFieldDefaults(prog *parser.Program) error {
 	check := func(owner string, fields []parser.StructField) error {
@@ -27,7 +27,7 @@ func (i *Interpreter) checkFieldDefaults(prog *parser.Program) error {
 				continue
 			}
 			return &runtime.RuntimeError{
-				Msg: fmt.Sprintf("default of field %q in %s must be a constant: a literal, a `def const`, "+
+				Msg: fmt.Sprintf("default of field %q in %s must be a constant: a literal, a `def const` or a field of one, "+
 					"an enum variant, or a list, map or struct literal of those", f.Name, owner),
 				File: f.File, Line: f.Line, Col: f.Col,
 			}
@@ -64,7 +64,8 @@ func (i *Interpreter) checkDefaultCycles(prog *parser.Program) error {
 
 // constantDefault reports whether a default expression is one of the constant
 // forms: a literal (or one the parser folded to a literal), a `def const` or a
-// module constant, the negation of a number, or a list, map, struct or enum
+// module constant or a field of one (also the shape of a variant of an enum
+// named in capitals, `RGB.Red`), the negation of a number, or a list, map, struct or enum
 // variant literal whose parts are constant.
 func constantDefault(e parser.Expr) bool {
 	switch ex := e.(type) {
@@ -73,6 +74,8 @@ func constantDefault(e parser.Expr) bool {
 		return true
 	case *parser.UnaryExpr:
 		return ex.Op == parser.OpNeg && constantDefault(ex.Operand)
+	case *parser.FieldAccessExpr:
+		return constantDefault(ex.Target)
 	case *parser.ListLit:
 		for _, el := range ex.Elements {
 			if !constantDefault(el) {

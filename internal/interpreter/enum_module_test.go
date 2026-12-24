@@ -264,3 +264,40 @@ io.printf("%d\n", m.show($o));
 		t.Errorf("got %q, want %q", out, "7\n")
 	}
 }
+
+// An enum named in capitals works like any other: its variants as field
+// defaults, bare or with a payload, and from an importing file. A field of a
+// constant of a module keeps its meaning.
+func TestEnumNamedInCapitals(t *testing.T) {
+	out, err := runModuleMainAllErr(t, map[string]string{
+		"m.j": `export def enum RGB { Red, Mix { v as int } };
+export def struct Px { c as RGB init RGB.Red, d as RGB init RGB.Mix{v: 3} };
+export def struct Pt { x as int };
+export def const ORIGIN as Pt init Pt{x: 4};
+export func show(c as RGB) { match ($c) { when Red { return "red"; } when Mix(m) { return "mix {$m.v}"; } } }`,
+		"main.j": `use io;
+import "./m.j" as m;
+def struct Here { c as m.RGB init m.RGB.Red, x as int init m.ORIGIN.x };
+def p as m.Px;
+def h as Here;
+io.printf("%s, %s, ", m.show($p.c), m.show($p.d));
+io.printf("%s, %s, ", m.show(m.RGB.Red), m.show(m.RGB.Mix{v: 8}));
+io.printf("%s %d, ", m.show($h.c), $h.x);
+match (m.ORIGIN.x) { when 4 { io.printf("four"); } else { io.printf("no"); } }`,
+	})
+	if err != nil || out != "red, mix 3, red, mix 8, red 4, four" {
+		t.Errorf("got %q, %v", out, err)
+	}
+	for expr, want := range map[string]string{
+		"m.RGB.Blue": `enum RGB has no variant "Blue"`,
+		"m.RGB.Mix":  "carries a payload",
+	} {
+		_, err := runModuleMainAllErr(t, map[string]string{
+			"m.j":    `export def enum RGB { Red, Mix { v as int } };`,
+			"main.j": "import \"./m.j\" as m;\ndef x as m.RGB init " + expr + ";",
+		})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v, want %q", expr, err, want)
+		}
+	}
+}

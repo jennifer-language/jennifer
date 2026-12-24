@@ -944,6 +944,9 @@ type ConstRefExpr struct {
 	// Same shape as VarExpr - see the comment there.
 	Depth int
 	Slot  int
+	// Later marks a name in a func literal's body whose top-level `def const`
+	// stands further down, for the error of a call that comes too early.
+	Later bool
 }
 
 func (*ConstRefExpr) exprNode() {}

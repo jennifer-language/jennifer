@@ -278,6 +278,20 @@ func NewChannelState(capacity int) *ChannelState {
 // IsClosed reports whether the channel has been closed.
 func (c *ChannelState) IsClosed() bool { return c != nil && c.closed.Load() }
 
+// Drained reports whether nothing can be received from the channel any more: it
+// is closed, no send is in flight and no value is left. Final once true.
+func (c *ChannelState) Drained() bool {
+	if !c.closed.Load() {
+		return false
+	}
+	select {
+	case <-c.quiet:
+		return len(c.Ch) == 0
+	default:
+		return false
+	}
+}
+
 // CloseOnce closes the channel exactly once, reporting whether this call did the
 // close (false = it was already closed). Used by channel.close to make a
 // double-close a catchable error instead of a Go panic. A sender parked on the

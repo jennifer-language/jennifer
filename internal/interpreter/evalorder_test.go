@@ -188,3 +188,20 @@ io.printf("%d %d %d\n", $s, $calls, $ys[grow(0)]);`)
 		t.Errorf("got %q", out)
 	}
 }
+
+// A map literal's compound key keeps the value it had before its value
+// expression ran.
+func TestMapLiteralKeyFixedBeforeValue(t *testing.T) {
+	out, err := run(t, `use io;
+def g as list of int init [1, 2];
+func mut() { $g[0] = 99; return 5; }
+def m as map of list of int to int init {$g: mut()};
+io.printf("%a", $m);
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "{[1, 2]: 5}" {
+		t.Errorf("got %q", out)
+	}
+}

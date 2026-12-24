@@ -41,6 +41,8 @@ type Host interface {
 	// SetAllocBudget and AllocBudget back task.setAllocBudget and its readers.
 	SetAllocBudget(c BuiltinCtx, limit int64) error
 	AllocBudget(c BuiltinCtx) *AllocBudget
+	// ChargeCopy backs BuiltinCtx.ChargeCopy.
+	ChargeCopy(c BuiltinCtx, v Value) error
 }
 
 // Registry is what a library's Install registers its builtins, constants,
@@ -299,4 +301,15 @@ func (c BuiltinCtx) AllocBudget() *AllocBudget {
 		return nil
 	}
 	return c.Host.AllocBudget(c)
+}
+
+// ChargeCopy counts v, a copy the builtin made and keeps, against the calling
+// task's allocation budget and returns the budget's "limit" error once it is
+// passed. Only for a copy the result does not show (channel.send): a builtin's
+// result is charged at its call site.
+func (c BuiltinCtx) ChargeCopy(v Value) error {
+	if c.Host == nil || c.Depth == nil {
+		return nil
+	}
+	return c.Host.ChargeCopy(c, v)
 }

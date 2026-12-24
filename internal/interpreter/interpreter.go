@@ -135,6 +135,7 @@ type Interpreter struct {
 	// methodWrites is the per-method global write sets computeEntryGlobalSafe
 	// finds, read by stampArgSnapshots during Run's setup and dropped after.
 	methodWrites map[*parser.MethodDef]*globalWrites
+	writeNames   *parser.NameTable // numbers the names in methodWrites
 
 	// spawnReentry is set (on the host, for the whole run) when some spawn body
 	// can re-enter the host and write its live globals (computeEntryGlobalSafe),
@@ -1194,7 +1195,7 @@ func (i *Interpreter) Run(prog *parser.Program) error {
 		i.stampArgSnapshots(prog)
 	}
 	i.stampStableLists(prog)
-	i.methodWrites = nil
+	i.methodWrites, i.writeNames = nil, nil
 	// Stamp every declared struct type once, single-threaded, before any
 	// statement (and therefore any spawn) runs, so the per-execution
 	// re-resolve in execDefine is a guarded no-op and a shared type node
@@ -1521,8 +1522,7 @@ func (i *Interpreter) EvalInteractive(prog *parser.Program) (runtime.Value, erro
 		if es, ok := st.(*parser.ExprStmt); ok {
 			v, err := i.evalExpr(es.Expr, i.global)
 			if err != nil {
-				i.runDeferredCalls(i.global, errdeferFires(err))
-				return runtime.Null(), err
+				return runtime.Null(), i.unwindInput(err)
 			}
 			last = v
 			continue
@@ -1530,22 +1530,33 @@ func (i *Interpreter) EvalInteractive(prog *parser.Program) (runtime.Value, erro
 		last = runtime.Null()
 		res, err := i.execStmt(st, i.global)
 		if err != nil {
-			i.runDeferredCalls(i.global, errdeferFires(err))
-			return runtime.Null(), err
+			return runtime.Null(), i.unwindInput(err)
 		}
 		if res.hasBreak || res.hasContinue {
 			// Plain defers run on any exit; an unhandled break / continue is
 			// control flow, not a propagating error, so errdefers do NOT fire -
 			// matching finishFrame and the documented semantics (errdefer is
 			// skipped on break / continue).
-			i.runDeferredCalls(i.global, false)
+			if derr := i.runDeferredCalls(i.global, nil); isExit(derr) {
+				return runtime.Null(), derr
+			}
 			return runtime.Null(), unhandledLoopFlowError(res)
 		}
 	}
-	if derr := i.runDeferredCalls(i.global, false); derr != nil {
+	if derr := i.runDeferredCalls(i.global, nil); derr != nil {
 		return runtime.Null(), derr
 	}
 	return last, nil
+}
+
+// unwindInput runs the deferred calls of a REPL input that failed with err and
+// returns the error to report: err, which wins over a deferred call's failure,
+// or the exit a deferred call ran, which nothing supersedes.
+func (i *Interpreter) unwindInput(err error) error {
+	if derr := i.runDeferredCalls(i.global, err); isExit(derr) {
+		return derr
+	}
+	return err
 }
 
 // blockResult carries control flow info out of a block, a few words wide so
@@ -3431,10 +3442,7 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 		return blockResult{}, &runtime.RuntimeError{Msg: fmt.Sprintf("for-each requires a list, map, bytes or channel, got %s", coll.Kind), File: file, Line: line, Col: col}
 	}
 
-	emit := func(iter runtime.Value) (blockResult, error) {
-		if err := i.loopCheckpoint(env, st); err != nil {
-			return blockResult{}, err
-		}
+	body := func(iter runtime.Value) (blockResult, error) {
 		// Each iteration opens its own scope so the binding is fresh. The
 		// iterator and the body's defs share this one frame (matching the
 		// resolver, which numbers the iterator slot 0 and body defs after
@@ -3470,11 +3478,21 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 		releaseBlockEnv(iterEnv)
 		return res, err
 	}
+	emit := func(iter runtime.Value) (blockResult, error) {
+		if err := i.loopCheckpoint(env, st); err != nil {
+			return blockResult{}, err
+		}
+		return body(iter)
+	}
 
 	// A channel is not a collection to snapshot: each pass receives one value,
 	// as channel.recv does (a cancellation point, the received value the
 	// loop's own), until the channel is closed and drained. Only the receive
 	// ends the loop: a "closed" the body throws propagates like any error.
+	// The checkpoint comes before the receive: a value taken from the channel
+	// always reaches the body, so a cancelled consumer leaves the rest of the
+	// queue to the others. The end of the stream is no iteration and has no
+	// checkpoint, as with the other collections.
 	if coll.Kind == runtime.KindChannel {
 		state := coll.Chan()
 		if state == nil {
@@ -3483,6 +3501,12 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 		}
 		cancel := env.rootCancel().CancelSignal()
 		for {
+			if state.Drained() {
+				return blockResult{}, nil
+			}
+			if err := i.loopCheckpoint(env, st); err != nil {
+				return blockResult{}, err
+			}
 			v, ok, err := state.Recv(cancel)
 			if err != nil {
 				file, line, col := posFor(st)
@@ -3496,7 +3520,7 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 					return blockResult{}, err
 				}
 			}
-			res, err := emit(v)
+			res, err := body(v)
 			if err != nil {
 				return blockResult{}, err
 			}
@@ -3983,14 +4007,11 @@ func (i *Interpreter) finishFrame(env *Environment, res blockResult, err error) 
 			ret = ret.DeepCopy()
 		}
 	}
-	derr := i.runDeferredCalls(env, errdeferFires(err))
+	derr := i.runDeferredCalls(env, err)
 	if res.hasReturn {
 		env.depth.ret = ret
 	}
-	if derr == nil {
-		return res, err
-	}
-	if _, isExit := err.(*runtime.ExitSignal); isExit {
+	if derr == nil || isExit(err) {
 		return res, err
 	}
 	return blockResult{}, derr
@@ -4000,35 +4021,45 @@ func (i *Interpreter) finishFrame(env *Environment, res blockResult, err error) 
 // err: only a genuinely propagating error (a `throw` or a runtime error) arms
 // errdefers, never a nil (success / return / break / continue, none of which
 // reach here as an error) or an *ExitSignal (a deliberate termination, not a
-// failure). Shared by finishFrame and the REPL teardown so both agree.
-func errdeferFires(err error) bool {
-	if err == nil {
-		return false
-	}
-	_, isExit := err.(*runtime.ExitSignal)
-	return !isExit
+// failure).
+func errdeferFires(err error) bool { return err != nil && !isExit(err) }
+
+// isExit reports whether err is an `exit` on its way out.
+func isExit(err error) bool {
+	_, ok := err.(*runtime.ExitSignal)
+	return ok
 }
 
 // runDeferredCalls invokes env.deferred in LIFO order, always running every one
-// (a failure does not stop the rest - cleanup should complete). failed reports
-// whether the frame is exiting with a propagating error: an `errdefer` entry
-// runs only then. A deferred call that itself errors flips failed to true for
-// the entries still to run - the frame IS now exiting with an error, so an
+// (a failure does not stop the rest - cleanup should complete). err is what the
+// frame is exiting with; an `errdefer` entry runs only while that is a
+// propagating error. A deferred call that itself errors replaces it for the
+// entries still to run - the frame IS now exiting with an error, so an
 // earlier-registered errdefer (e.g. the release of a resource acquired before
-// the failing defer) still fires. Returns the last error a deferred call
-// produced, or nil, and clears the frame's list first so a deferred call cannot
-// re-enter its own frame's list.
-func (i *Interpreter) runDeferredCalls(env *Environment, failed bool) error {
+// the failing defer) still fires. An `exit`, the frame's or a deferred call's,
+// is final: a later failure does not replace it, and no errdefer runs after it.
+// Returns the last error a deferred call produced, or the exit one ran, or nil,
+// and clears the frame's list first so a deferred call cannot re-enter its own
+// frame's list.
+//
+// Loops in the calls do not stop at their cancellation checkpoint
+// (loopCheckpoint): a cancelled task runs its cleanup to the end.
+func (i *Interpreter) runDeferredCalls(env *Environment, err error) error {
 	d := env.deferred
+	if len(d) == 0 {
+		return nil
+	}
 	env.deferred = nil
+	chain := env.depth
+	chain.deferring++
+	defer func() { chain.deferring-- }()
 	var derr error
 	for j := len(d) - 1; j >= 0; j-- {
-		if d[j].onError && !failed {
+		if d[j].onError && !errdeferFires(err) {
 			continue
 		}
-		if e := i.invokeDeferred(d[j], env); e != nil {
-			derr = e
-			failed = true
+		if e := i.invokeDeferred(d[j], env); e != nil && !isExit(err) {
+			derr, err = e, e
 		}
 	}
 	return derr
@@ -4237,11 +4268,7 @@ func (i *Interpreter) evalExpr(e parser.Expr, env *Environment) (runtime.Value, 
 				// The resolver bound this name to a global slot whose `def const`
 				// has not run yet: a method reached during top-level init reads a
 				// constant defined further down.
-				file, line, col := posFor(ex)
-				return runtime.Value{}, &runtime.RuntimeError{
-					Msg:  fmt.Sprintf("constant %s is read before its definition has run; top-level constants are defined in source order, so define it above the code that first reaches this read", ex.Name),
-					File: file, Line: line, Col: col,
-				}
+				return runtime.Value{}, earlyConstError(ex)
 			}
 			if !b.IsConst {
 				file, line, col := posFor(ex)
@@ -4269,6 +4296,9 @@ func (i *Interpreter) evalExpr(e parser.Expr, env *Environment) (runtime.Value, 
 			// Record the defining interpreter so a cross-module call runs the body
 			// in its home context (its own `use` / `import` namespaces resolve).
 			return runtime.FuncValIn(m, i), nil
+		}
+		if ex.Later {
+			return runtime.Value{}, earlyConstError(ex)
 		}
 		file, line, col := posFor(ex)
 		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("undefined name %q", ex.Name), File: file, Line: line, Col: col}
@@ -4307,6 +4337,16 @@ func (i *Interpreter) evalExpr(e parser.Expr, env *Environment) (runtime.Value, 
 	}
 	file, line, col := posFor(e)
 	return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unsupported expression type %T", e), File: file, Line: line, Col: col}
+}
+
+// earlyConstError is the error of a function or func literal that reads a
+// top-level constant before its `def const` has run.
+func earlyConstError(ex *parser.ConstRefExpr) error {
+	file, line, col := posFor(ex)
+	return &runtime.RuntimeError{
+		Msg:  fmt.Sprintf("constant %s is read before its definition has run; top-level constants are defined in source order, so define it above the code that first reaches this read", ex.Name),
+		File: file, Line: line, Col: col,
+	}
 }
 
 // evalListLit builds a runtime list from a literal. Element types come
@@ -4384,6 +4424,9 @@ func (i *Interpreter) evalMapLit(ex *parser.MapLit, env *Environment) (runtime.V
 			}
 			nonHashable = append(nonHashable, key)
 		}
+		// Copied before the value is evaluated, which may write the global the
+		// key came from.
+		key = key.Copy()
 		env.depth.n++
 		val, err := i.evalExpr(ex.Values[k], env)
 		env.depth.n--
@@ -4393,7 +4436,7 @@ func (i *Interpreter) evalMapLit(ex *parser.MapLit, env *Environment) (runtime.V
 		if err := literalChild(&val, ex.Values[k], &h); err != nil {
 			return runtime.Value{}, err
 		}
-		entries = append(entries, runtime.MapEntry{Key: key.Copy(), Value: i.literalElementValue(env, ex.Values[k], val)})
+		entries = append(entries, runtime.MapEntry{Key: key, Value: i.literalElementValue(env, ex.Values[k], val)})
 	}
 	if b := env.allocBudget(); b != nil {
 		n := 2 * runtime.ValueCellBytes * int64(len(entries))
@@ -4871,24 +4914,40 @@ func (i *Interpreter) evalEnumLit(ex *parser.StructLit, env *Environment) (runti
 	return ev, nil
 }
 
-// evalFieldAccess reads a struct field. Errors on a non-struct target
-// (with a positioned message naming the field that was requested) and
-// on an unknown field name (which can happen if the user mistypes a
-// field in a getter chain - the struct value carries the field list
-// so we can spot it here).
-// enumVariantFromFieldAccess reads a `Enum.Variant` that the parser shaped as
-// field access on a constant, which happens whenever the enum's type name is
-// spelled in caps (`RGB.Red`): the constant-name rule sends `RGB` down the
-// `ORIGIN.x` deep-const field-access path. handled is false when the target is
-// a real binding or is not an enum, leaving ordinary field access to run.
-func (i *Interpreter) enumVariantFromFieldAccess(ref *parser.ConstRefExpr, ex *parser.FieldAccessExpr, env *Environment) (runtime.Value, bool, error) {
-	// A real binding always wins: `ORIGIN.x` keeps meaning field access even if
-	// an enum of the same name exists.
-	if _, err := env.GetBinding(ref.Name); err == nil {
-		return runtime.Value{}, false, nil
+// capsVariant resolves an `Enum.Variant` or `alias.Enum.Variant` that the parser
+// shaped as field access on a constant, which happens whenever the enum's type
+// name is spelled in capitals (`RGB.Red`, `m.RGB.Red`): the constant-name rule
+// sends `RGB` down the `ORIGIN.x` deep-const field-access path. It returns the
+// enum and its identity, nil when ex.Target names no enum. The caller has made
+// sure that no constant of that name exists: a real binding always wins.
+func (i *Interpreter) capsVariant(ex *parser.FieldAccessExpr) (ed *parser.EnumDef, ns, modPath string) {
+	switch ref := ex.Target.(type) {
+	case *parser.ConstRefExpr:
+		return i.enums[ref.Name], i.moduleNS, i.modulePath
+	case *parser.QualifiedConstRefExpr:
+		if m := i.moduleAliases[ref.Prefix]; m != nil && m.exports[ref.Name] {
+			return m.interp.enums[ref.Name], m.ns, m.path
+		}
 	}
-	ed, isEnum := i.enums[ref.Name]
-	if !isEnum {
+	return nil, "", ""
+}
+
+// enumVariantFromFieldAccess evaluates a capsVariant. handled is false when the
+// target is a real binding or is not an enum, leaving ordinary field access to
+// run.
+func (i *Interpreter) enumVariantFromFieldAccess(ex *parser.FieldAccessExpr, env *Environment) (runtime.Value, bool, error) {
+	switch ref := ex.Target.(type) {
+	case *parser.ConstRefExpr:
+		if _, err := env.GetBinding(ref.Name); err == nil {
+			return runtime.Value{}, false, nil
+		}
+	case *parser.QualifiedConstRefExpr:
+		if ref.Const != nil { // a constant, stamped at load
+			return runtime.Value{}, false, nil
+		}
+	}
+	ed, ns, modPath := i.capsVariant(ex)
+	if ed == nil {
 		return runtime.Value{}, false, nil
 	}
 	for vi := range ed.Variants {
@@ -4899,23 +4958,27 @@ func (i *Interpreter) enumVariantFromFieldAccess(ref *parser.ConstRefExpr, ex *p
 			file, line, col := posFor(ex)
 			return runtime.Value{}, true, &runtime.RuntimeError{Msg: fmt.Sprintf("variant %s.%s carries a payload; construct it as %s.%s{ ... }", ed.Name, ex.Field, ed.Name, ex.Field), File: file, Line: line, Col: col}
 		}
-		return runtime.EnumVal(i.moduleNS, i.modulePath, ed.Name, ex.Field, nil), true, nil
+		return runtime.EnumVal(ns, modPath, ed.Name, ex.Field, nil), true, nil
 	}
 	file, line, col := posFor(ex)
 	return runtime.Value{}, true, &runtime.RuntimeError{Msg: fmt.Sprintf("enum %s has no variant %q", ed.Name, ex.Field), File: file, Line: line, Col: col}
 }
 
+// evalFieldAccess reads a struct field. Errors on a non-struct target
+// (with a positioned message naming the field that was requested) and
+// on an unknown field name (which can happen if the user mistypes a
+// field in a getter chain - the struct value carries the field list
+// so we can spot it here).
 func (i *Interpreter) evalFieldAccess(ex *parser.FieldAccessExpr, env *Environment) (runtime.Value, error) {
 	// `Prefix.name` with a constant-shaped Prefix and a non-constant-shaped name
 	// parses as field access on a (deep-const) struct - the `ORIGIN.x` form. An
-	// enum whose type name happens to be spelled in caps (`RGB.Red`) lands in
-	// exactly that shape, so try the variant reading before evaluating the
-	// target: without this the target lookup fails with a baffling
-	// "undefined name RGB" even though `def c as RGB;` and `match ($c)` both
-	// resolve the type fine. A real binding always wins, so `ORIGIN.x` keeps
-	// meaning field access.
-	if ref, isRef := ex.Target.(*parser.ConstRefExpr); isRef {
-		if v, handled, verr := i.enumVariantFromFieldAccess(ref, ex, env); handled {
+	// enum named in capitals lands in exactly that shape, so try the variant
+	// reading before evaluating the target: without this the target lookup fails
+	// with a baffling "undefined name RGB" even though `def c as RGB;` and
+	// `match ($c)` both resolve the type fine.
+	switch ex.Target.(type) {
+	case *parser.ConstRefExpr, *parser.QualifiedConstRefExpr:
+		if v, handled, verr := i.enumVariantFromFieldAccess(ex, env); handled {
 			return v, verr
 		}
 	}
@@ -6018,18 +6081,25 @@ func (i *Interpreter) RequestExit(code int) { i.Host().exitReq.Store(int32(code)
 // checkpoints (not evalCall) keeps the call hot path untouched, matching where
 // the diagnostics poll already lives; a non-terminating recursion with no loop is
 // still bounded by the call-depth guard.
+//
+// A cancellation does not stop a loop while deferred calls run
+// (CallChain.deferring): `defer closeAll($conns)` must release every connection
+// of a cancelled task. The loop that was to stop is the body's, and it has ended
+// by then or meets its next checkpoint after them. A requested exit is raised
+// once, as nothing catches it, so it too leaves the loops of the deferred calls
+// it unwinds through alone.
 func (i *Interpreter) loopCheckpoint(env *Environment, node positioned) error {
 	if i.diagReq.Load() {
 		i.dumpDiagnostics(node)
 	}
-	if code := i.Host().exitReq.Load(); code != 0 && env.rootCancel() == nil {
+	if code := i.Host().exitReq.Load(); code != 0 && env.rootCancel() == nil && i.Host().exitReq.CompareAndSwap(code, 0) {
 		return &runtime.ExitSignal{Code: int(code)}
 	}
 	// Inside a cancelled spawn body, raise a catchable "task cancelled" so the loop
 	// stops at this safe point. The body catches it to exit cleanly with a partial
 	// result; uncaught, it becomes the task's error (surfaced by task.wait). On the
 	// main goroutine env.rootCancel() is nil, so this never fires.
-	if ts := env.rootCancel(); ts != nil && ts.Cancelled.Load() {
+	if ts := env.rootCancel(); ts != nil && ts.Cancelled.Load() && !env.deferring() {
 		file, line, col := posOf(node)
 		return &runtime.RuntimeError{Kind: "cancelled", Msg: "task cancelled", File: file, Line: line, Col: col}
 	}
@@ -6330,7 +6400,7 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, captured []Binding, ar
 		start := time.Now()
 		res, err = i.execBlock(m.Body, callFrame)
 		pf, pl, pc := posFor(node)
-		i.prof.RecordCall(m.Name, pf, pl, pc, start, time.Now())
+		i.prof.RecordCall(m.Name, pf, pl, pc, start, time.Now(), i.traceTrack(dc))
 	} else {
 		res, err = i.execBlock(m.Body, callFrame)
 	}
@@ -6586,7 +6656,7 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Va
 			start := time.Now()
 			res, err = i.execBlock(m.Body, callFrame)
 			pf, pl, pc := posFor(c)
-			i.prof.RecordCall(m.Name, pf, pl, pc, start, time.Now())
+			i.prof.RecordCall(m.Name, pf, pl, pc, start, time.Now(), i.traceTrack(dc))
 		} else {
 			res, err = i.execBlock(m.Body, callFrame)
 		}

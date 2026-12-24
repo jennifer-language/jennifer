@@ -834,11 +834,13 @@ func TestResolveRejectsDuplicateDeclarations(t *testing.T) {
 // TestResolveRejectsTopLevelForwardConst pins that top-level code reading a
 // `def const` defined further down is a load-time error naming the definition:
 // top-level statements run in source order, so the read can never succeed. A
-// method body reading the same constant stays legal (it usually runs later).
+// method or func literal body reading the same constant stays legal (it usually
+// runs later).
 func TestResolveRejectsTopLevelForwardConst(t *testing.T) {
 	for _, src := range []string{
 		"def x as int init B;\ndef const B as int init 2;",
 		"if (true) { def y as int init B + 1; }\ndef const B as int init 2;",
+		"def f as func init func() { return 1; }; def x as int init B;\ndef const B as int init 2;",
 	} {
 		prog, err := Parse(src)
 		if err != nil {
@@ -852,6 +854,7 @@ func TestResolveRejectsTopLevelForwardConst(t *testing.T) {
 		"func f() { return B; }\ndef const B as int init 2;",
 		"def const B as int init 2;\ndef x as int init B;",
 		"func B() { return 1; }\ndef f as func init B;",
+		"def f as func init func() { return B; };\ndef const B as int init 2;",
 	} {
 		prog, err := Parse(src)
 		if err != nil {
@@ -940,5 +943,36 @@ func TestStructLiteralInsideLenAndSpawnInWhen(t *testing.T) {
 func TestBOMInSlotRefused(t *testing.T) {
 	if _, err := Parse("def s as string init \"{\ufeff1}\";"); err == nil {
 		t.Fatal("want an error for a BOM in a slot")
+	}
+}
+
+// A value arm that calls a function of the file with a constant or a function
+// is a call even when an enum variant has the function's name; with a plain name
+// it is still the destructuring the resolver refuses on an untyped subject.
+func TestValueArmCallsFunctionNamedAsVariant(t *testing.T) {
+	const decls = `def const MAX as int init 3;
+def enum Sh { area { v as int }, dot { v as int } };
+func area(x as int) { return $x; }
+`
+	for _, tc := range []struct {
+		arm string
+		ok  bool
+	}{
+		{"area(MAX)", true},
+		{"area(area)", true},
+		{"area(a)", false},
+		{"dot(MAX)", false},
+	} {
+		prog, err := Parse(decls + "match (3) { when " + tc.arm + " { } else { } }")
+		if err != nil {
+			t.Fatalf("%s: %v", tc.arm, err)
+		}
+		err = Resolve(prog)
+		if tc.ok && err != nil {
+			t.Errorf("%s: %v", tc.arm, err)
+		}
+		if !tc.ok && (err == nil || !strings.Contains(err.Error(), "destructures enum Sh")) {
+			t.Errorf("%s: got %v", tc.arm, err)
+		}
 	}
 }

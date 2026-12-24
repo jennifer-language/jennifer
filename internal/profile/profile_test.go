@@ -83,7 +83,7 @@ func TestCallDepthMetric(t *testing.T) {
 	var buf bytes.Buffer
 	c.Table(&buf)
 	out := buf.String()
-	if !strings.Contains(out, "Max call depth (deepest chain of nested function calls): 12") {
+	if !strings.Contains(out, "Max call depth (nested calls, blocks and expressions, as the depth limit counts them): 12") {
 		t.Fatalf("overall max-depth line missing/wrong:\n%s", out)
 	}
 	// The deep site keeps its max of 12 and sorts before the shallow site.
@@ -141,8 +141,8 @@ func TestTraceIsValidJSON(t *testing.T) {
 	c := profile.NewCollector(profile.ModeStatement, 0)
 	c.Start(time.Time{})
 	base := time.Time{}
-	c.RecordCall("fib", "a.j", 3, 5, base.Add(time.Millisecond), base.Add(3*time.Millisecond))
-	c.RecordCall("build", "a.j", 7, 1, base.Add(4*time.Millisecond), base.Add(5*time.Millisecond))
+	c.RecordCall("fib", "a.j", 3, 5, base.Add(time.Millisecond), base.Add(3*time.Millisecond), 0)
+	c.RecordCall("build", "a.j", 7, 1, base.Add(4*time.Millisecond), base.Add(5*time.Millisecond), 0)
 
 	var buf bytes.Buffer
 	if err := c.Trace(&buf); err != nil {
@@ -180,8 +180,8 @@ func TestTraceIsValidJSON(t *testing.T) {
 func TestTraceWithoutStartHasSaneTimestamps(t *testing.T) {
 	c := profile.NewCollector(profile.ModeStatement, 0) // no Start()
 	base := time.Date(2026, 8, 8, 12, 0, 0, 0, time.UTC)
-	c.RecordCall("f", "a.j", 1, 1, base, base.Add(2*time.Millisecond))
-	c.RecordCall("g", "a.j", 2, 1, base.Add(3*time.Millisecond), base.Add(4*time.Millisecond))
+	c.RecordCall("f", "a.j", 1, 1, base, base.Add(2*time.Millisecond), 0)
+	c.RecordCall("g", "a.j", 2, 1, base.Add(3*time.Millisecond), base.Add(4*time.Millisecond), 0)
 
 	var buf bytes.Buffer
 	if err := c.Trace(&buf); err != nil {
@@ -215,7 +215,7 @@ func TestCallCapDropsExcess(t *testing.T) {
 	c := profile.NewCollector(profile.ModeStatement, 2)
 	base := time.Time{}
 	for k := 0; k < 5; k++ {
-		c.RecordCall("f", "a.j", 1, 1, base, base.Add(time.Millisecond))
+		c.RecordCall("f", "a.j", 1, 1, base, base.Add(time.Millisecond), 0)
 	}
 	var buf bytes.Buffer
 	if err := c.Trace(&buf); err != nil {
@@ -236,7 +236,7 @@ func TestNegativeCapIsUnlimited(t *testing.T) {
 	c := profile.NewCollector(profile.ModeStatement, -1)
 	base := time.Time{}
 	for k := 0; k < 1000; k++ {
-		c.RecordCall("f", "a.j", 1, 1, base, base.Add(time.Millisecond))
+		c.RecordCall("f", "a.j", 1, 1, base, base.Add(time.Millisecond), 0)
 	}
 	var buf bytes.Buffer
 	if err := c.Trace(&buf); err != nil {

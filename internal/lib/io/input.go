@@ -86,8 +86,7 @@ const maxReadChars = limits.MaxAllocBytes / 4
 
 // readCappedLine reads through the next '\n', at most maxLineBytes bytes.
 func readCappedLine(r *stdinbuf.Reader) (string, error) {
-	b, err := r.ReadDelim('\n', maxLineBytes)
-	return string(b), err
+	return r.ReadDelimString('\n', maxLineBytes)
 }
 
 // stripLineEnding removes the trailing line terminator, treating `\r` as part

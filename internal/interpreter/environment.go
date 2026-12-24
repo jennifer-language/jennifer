@@ -225,6 +225,9 @@ func (e *Environment) rootCancel() *runtime.TaskState {
 	return nil
 }
 
+// deferring reports whether this frame runs in or below a deferred call.
+func (e *Environment) deferring() bool { return e.depth != nil && e.depth.deferring > 0 }
+
 // rootFor computes the root marker for a fresh Environment. When
 // parent is nil the env IS the root (globals frame or a spawn
 // globals snapshot); otherwise inherit whatever the parent's root
@@ -282,6 +285,9 @@ type callChainState struct {
 	// (sampling.go), set up by the first sampled statement. Held inline, not
 	// behind a pointer, as the sampled path reads it per statement.
 	samp sampleState
+	// track is this chain's track in the call timeline of `jennifer profile
+	// --format=trace`, 0 until it has one (traceTrack).
+	track int
 	// dbg is this chain's statement stack and step state under `jennifer
 	// debug` (debug.go), set up by the chain's first statement there.
 	dbg *dbgChain
@@ -312,6 +318,9 @@ type callChainState struct {
 	// ret is the value of the `return` that ended the innermost function body
 	// on this chain, until its call site takes it (setReturn / takeReturn).
 	ret runtime.Value
+	// deferring counts the deferred-call runs in progress on this chain: loops
+	// under one ignore cancellation (loopCheckpoint).
+	deferring int
 	// gateHeld marks a write statement holding the host gate, so the binding
 	// write it ends with does not take the gate again.
 	gateHeld bool

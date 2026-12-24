@@ -76,8 +76,12 @@ type resolver struct {
 	// read of one is reported as a use before its definition: top-level code
 	// runs in source order, so such a read can never succeed. A method body may
 	// read a constant defined further down - it usually runs after the whole top
-	// level - so methods are resolved with laterConsts nil.
+	// level - so methods are resolved with laterConsts nil, and so is the body of
+	// a func literal, which runs when the value is called.
 	laterConsts map[string]*DefineStmt
+	// litLater is laterConsts as it was around the func literal being resolved
+	// (see ConstRefExpr.Later).
+	litLater map[string]*DefineStmt
 }
 
 // namedTypeOf returns a pointer to t when t names a struct / enum type, else
@@ -1071,7 +1075,7 @@ func (r *resolver) rejectBinderPatternOnUntypedSubject(v Expr) error {
 	if !ok || len(call.Args) != 1 {
 		return nil
 	}
-	if _, ok := call.Args[0].(*ConstRefExpr); !ok {
+	if _, ok := call.Args[0].(*ConstRefExpr); !ok || r.callsFunction(call) {
 		return nil
 	}
 	if ed, ok := r.variantEnum[call.Callee]; ok {
@@ -1082,6 +1086,17 @@ func (r *resolver) rejectBinderPatternOnUntypedSubject(v Expr) error {
 		}
 	}
 	return nil
+}
+
+// callsFunction reports whether a one-name head `f(X)` is a call and not a
+// pattern: f is a function of this file and X is spelled like a constant or
+// names a function, so it has a value to pass.
+func (r *resolver) callsFunction(call *CallExpr) bool {
+	if !r.isMethod(call.Callee) {
+		return false
+	}
+	arg := call.Args[0].(*ConstRefExpr)
+	return isValidConstName(arg.Name) || r.isMethod(arg.Name)
 }
 
 // localEnumOf returns the locally-declared EnumDef t names, or nil. Only a type
@@ -1733,6 +1748,9 @@ func (r *resolver) resolveExpr(e Expr) error {
 				File: file, Line: line, Col: col,
 			}
 		}
+		if _, later := r.litLater[ex.Name]; later {
+			ex.Later = true
+		}
 		// Not a slot binding. Might be a method name (bare method
 		// reference is a runtime error today; leave it for the
 		// interpreter's classifier). Might be an undefined name.
@@ -1944,10 +1962,13 @@ func (r *resolver) resolveFuncLit(m *MethodDef) error {
 		callFrame.count = i + 1
 	}
 	r.push(callFrame)
-	fn := r.fn
-	r.fn = m
+	fn, later, litLater := r.fn, r.laterConsts, r.litLater
+	r.fn, r.laterConsts = m, nil
+	if later != nil {
+		r.litLater = later
+	}
 	err := r.resolveBlock(m.Body)
-	r.fn = fn
+	r.fn, r.laterConsts, r.litLater = fn, later, litLater
 	r.pop()
 	if err != nil {
 		return err

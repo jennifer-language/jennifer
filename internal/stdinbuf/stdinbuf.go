@@ -38,6 +38,13 @@ const chunkSize = 4096
 // io.ErrNoProgress, as bufio does, instead of spinning forever.
 const maxEmptyReads = 100
 
+// readyGrace bounds the wait for a fill that has input to return, and
+// unknownGrace the one for a source that cannot be asked.
+const (
+	readyGrace   = 250 * time.Millisecond
+	unknownGrace = 5 * time.Millisecond
+)
+
 // Reader is the shared buffered reader over one input source.
 type Reader struct {
 	src io.Reader
@@ -73,6 +80,20 @@ func For(src io.Reader) *Reader {
 		readers[src] = r
 	}
 	return r
+}
+
+// Buffered returns how many bytes read from src wait in its shared reader, 0
+// when nothing reads src through one.
+func Buffered(src io.Reader) int {
+	regMu.Lock()
+	r := readers[src]
+	regMu.Unlock()
+	if r == nil {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.avail())
 }
 
 // ResetForTest forgets every reader (and stops idle pumps), so a test can
@@ -168,11 +189,30 @@ func (r *Reader) ReadByte() (byte, error) {
 
 // ReadByteTimeout is ReadByte giving up after d (0 polls): ok is false when
 // no byte arrived in time. The fill it started stays in flight, so the byte
-// is not lost: the next read of any kind returns it.
+// is not lost: the next read of any kind returns it. Input that is already
+// waiting is returned however short d is.
 func (r *Reader) ReadByteTimeout(d time.Duration) (b byte, ok bool, err error) {
+	if d < readyGrace && !r.settled() {
+		// The fill runs on another goroutine, so a short timer can win
+		// although there is something to read.
+		ready, known := inputReady(r.src)
+		switch {
+		case ready:
+			d = readyGrace
+		case !known:
+			d = max(d, unknownGrace)
+		}
+	}
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	return r.readByte(timer.C)
+}
+
+// settled reports whether a read needs no fill.
+func (r *Reader) settled() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.avail()) > 0 || r.err != nil
 }
 
 func (r *Reader) readByte(timer <-chan time.Time) (byte, bool, error) {
@@ -232,9 +272,20 @@ func (r *Reader) ReadRune() (rune, int, error) {
 // sticky error (io.EOF at a clean end). More than limit bytes is a
 // *limits.TooLargeError; the bytes up to there are consumed.
 func (r *Reader) ReadDelim(delim byte, limit int64) ([]byte, error) {
+	c, err := r.collectDelim(delim, limit)
+	return c.Bytes(), err
+}
+
+// ReadDelimString is ReadDelim returning a string, without a second copy.
+func (r *Reader) ReadDelimString(delim byte, limit int64) (string, error) {
+	c, err := r.collectDelim(delim, limit)
+	return c.String(), err
+}
+
+func (r *Reader) collectDelim(delim byte, limit int64) (limits.Chunks, error) {
+	var out limits.Chunks
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var out []byte
 	for {
 		a := r.avail()
 		take := len(a)
@@ -245,11 +296,11 @@ func (r *Reader) ReadDelim(delim byte, limit int64) ([]byte, error) {
 				break
 			}
 		}
-		if int64(len(out))+int64(take) > limit {
+		if out.Len()+int64(take) > limit {
 			r.consume(take)
-			return nil, &limits.TooLargeError{Limit: limit}
+			return limits.Chunks{}, &limits.TooLargeError{Limit: limit}
 		}
-		out = append(out, a[:take]...)
+		out.Append(a[:take])
 		r.consume(take)
 		if found {
 			return out, nil

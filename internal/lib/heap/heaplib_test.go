@@ -453,3 +453,33 @@ try {
 		t.Fatalf("got %q, want the budget to stop the pushes", got)
 	}
 }
+
+// TestHeapNestingIsCapped: a heap counts as a nesting level like a list, so a
+// heap pushed into heaps without end stops with a catchable "limit" before a
+// comparison would recurse that deep. The height is the elements' at hand: one
+// that held a deep element and gave it up is flat again.
+func TestHeapNestingIsCapped(t *testing.T) {
+	out := run(t, `
+use io;
+use heap;
+func one(h as heap.Heap) { return 1; }
+func nested() {
+    def h as heap.Heap init heap.new(one);
+    def n as int init 0;
+    try {
+        while (true) { $h = heap.push(heap.new(one), $h); $n = $n + 1; }
+    } catch (e) {
+        io.printf("%s ", $e.kind);
+    }
+    return $h;
+}
+def a as heap.Heap init nested();
+def b as heap.Heap init nested();
+io.printf("%t ", $a == $b);
+try { def xs as list of heap.Heap init [$a]; } catch (e) { io.printf("%s ", $e.kind); }
+def flat as heap.Heap init heap.pop(heap.push(heap.new(one), heap.peek($a)));
+for (def i in 0..3) { $flat = heap.push(heap.new(one), $flat); }
+io.printf("%d\n", heap.size($flat));
+`)
+	expect(t, out, "limit limit true limit 1\n")
+}

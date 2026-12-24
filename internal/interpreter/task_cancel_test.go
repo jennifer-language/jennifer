@@ -5,6 +5,7 @@ package interpreter_test
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
 	tasklib "jennifer-lang.dev/jennifer/internal/lib/task"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // runTask runs a program with io + task installed, returning stdout, the run
@@ -259,5 +261,63 @@ func TestTaskTimeoutArgErrors(t *testing.T) {
 				t.Fatalf("expected an error")
 			}
 		})
+	}
+}
+
+// TestTaskCancelDeferredLoopsRun: the deferred calls of a cancelled task run
+// their loops to the end, in the function they call and below it; the task still
+// ends "cancelled", and a loop outside a deferred call stops as before.
+func TestTaskCancelDeferredLoopsRun(t *testing.T) {
+	out, err, _ := runTask(t, `
+use io;
+use task;
+func release(n as string) { repeat { io.printf("%s ", $n); } until (true); }
+func cleanup(names as list of string) {
+    for (def n in $names) { release($n); }
+    io.printf("done\n");
+}
+def t as task of null init spawn {
+    defer cleanup(["a", "b"]);
+    try {
+        while (true) { }
+    } catch (e) {
+        for (def x in [1]) { io.printf("not reached"); }
+    }
+    return null;
+};
+task.cancel($t);
+try { task.wait($t); } catch (e) { io.printf("%s\n", $e.kind); }
+`)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if out != "a b done\ncancelled\n" {
+		t.Errorf("out = %q", out)
+	}
+}
+
+// TestRequestExitDeferredLoopsRun: an exit requested from outside stops the
+// running loop once; the loops of the deferred calls it unwinds through run.
+func TestRequestExitDeferredLoopsRun(t *testing.T) {
+	prog, err := parser.Parse(`
+use io;
+func cleanup() { for (def n in [1, 2]) { io.printf("%d ", $n); } }
+defer cleanup();
+while (true) { }
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := interpreter.New()
+	var buf bytes.Buffer
+	in.Out = &buf
+	iolib.Install(in)
+	in.RequestExit(130)
+	var ex *runtime.ExitSignal
+	if err := in.Run(prog); !errors.As(err, &ex) || ex.Code != 130 {
+		t.Fatalf("err = %v, want exit 130", err)
+	}
+	if buf.String() != "1 2 " {
+		t.Errorf("out = %q", buf.String())
 	}
 }

@@ -112,6 +112,27 @@ func TestResolveModuleSearchPath(t *testing.T) {
 	}
 }
 
+// A plain file on the search path where the import names a directory is a miss
+// like any other: the later dirs are still searched.
+func TestResolveModulePastFileNamedAsDir(t *testing.T) {
+	root := t.TempDir()
+	a, b := filepath.Join(root, "a"), filepath.Join(root, "b")
+	mustMkdir(t, a)
+	mustMkdir(t, filepath.Join(b, "sub"))
+	mustWrite(t, filepath.Join(a, "sub"), "")
+	mustWrite(t, filepath.Join(b, "sub", "f.j"), "")
+	got, err := Resolve("sub/f.j", "/irrelevant", []string{a, b}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(b, "sub", "f.j"); got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if _, err := Resolve("sub/f.j", "/irrelevant", []string{a}, ""); err == nil || !strings.Contains(err.Error(), "not found on the search path") {
+		t.Errorf("only a file: got %v", err)
+	}
+}
+
 // A bare (Module-kind) import is jailed to the search path: a `.`/`..` segment
 // must be rejected so it cannot climb above a search dir and load a file the
 // search path was meant to bound. Local `./` / `../` navigation stays legal.

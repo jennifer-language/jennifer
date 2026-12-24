@@ -166,3 +166,18 @@ func gunzip(t *testing.T, b []byte) []byte {
 	}
 	return raw
 }
+
+// Control characters of a source line reach the table as escapes.
+func TestTableEscapesSourceControls(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "a.j")
+	if err := os.WriteFile(file, []byte("x(); /* \x1b[2J */\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := profile.NewCollector(profile.ModeStatement, 0)
+	c.RecordStmt(file, 1, 1, time.Millisecond, 0, time.Millisecond)
+	var out strings.Builder
+	c.Table(&out)
+	if s := out.String(); strings.Contains(s, "\x1b") || !strings.Contains(s, `x(); /* \u001b[2J */`) {
+		t.Errorf("table:\n%q", s)
+	}
+}

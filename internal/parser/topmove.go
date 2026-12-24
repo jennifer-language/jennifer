@@ -173,7 +173,16 @@ func TopMoves(p *Program, o TopMoveOracle) map[Node]int {
 		return nil
 	}
 
-	touch := topTouches(p, o)
+	// Only the candidates' own variables matter.
+	track := NewNameTable()
+	kept := cands[:0]
+	for _, c := range cands {
+		if track.Track(c.name) {
+			kept = append(kept, c)
+		}
+	}
+	cands = kept
+	touch := topTouches(p, o, track)
 	// A spawn body anywhere that re-enters runs host code against the live
 	// globals while any top-level call is in progress.
 	spawnReenters := false
@@ -217,7 +226,7 @@ func TopMoves(p *Program, o TopMoveOracle) map[Node]int {
 		}
 		for _, m := range callees {
 			t := touch[m]
-			if t == nil || t.any || t.names[c.name] {
+			if t == nil || t.any || t.reach.Has(track, c.name) {
 				ok = false
 				break
 			}
@@ -232,12 +241,14 @@ func TopMoves(p *Program, o TopMoveOracle) map[Node]int {
 // methodTouch is a function's own scan plus, after propagation, its callees'.
 type methodTouch struct {
 	topTouch
+	reach         NameSet // the tracked names it and its callees touch
 	spawnReenters bool
 	spawnCallees  []*MethodDef
 }
 
-// topTouches scans every function of p and closes each over its callees.
-func topTouches(p *Program, o TopMoveOracle) map[*MethodDef]*methodTouch {
+// topTouches scans every function of p and closes each over its callees. Of the
+// names, it keeps those in track (methodTouch.reach).
+func topTouches(p *Program, o TopMoveOracle, track *NameTable) map[*MethodDef]*methodTouch {
 	touch := make(map[*MethodDef]*methodTouch, len(p.Methods))
 	for _, m := range p.Methods {
 		t := scanTopTouch(m.Body, o)
@@ -247,6 +258,10 @@ func topTouches(p *Program, o TopMoveOracle) map[*MethodDef]*methodTouch {
 		for n := range boundNames(m) {
 			delete(t.names, n)
 		}
+		for n := range t.names {
+			t.reach.Add(track, n)
+		}
+		t.names = nil
 		touch[m] = t
 	}
 	callers := map[*MethodDef][]*MethodDef{}
@@ -275,10 +290,8 @@ func topTouches(p *Program, o TopMoveOracle) map[*MethodDef]*methodTouch {
 			if from.reenters && !to.reenters {
 				to.reenters, grew = true, true
 			}
-			for n := range from.names {
-				if !to.names[n] {
-					to.names[n], grew = true, true
-				}
+			if to.reach.Union(&from.reach) {
+				grew = true
 			}
 			if grew {
 				work = append(work, caller)

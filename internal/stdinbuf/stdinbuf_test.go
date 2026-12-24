@@ -330,3 +330,33 @@ func TestConcurrentReadersShareBytes(t *testing.T) {
 		t.Errorf("readers saw %d bytes (sum %d), want %d (sum %d)", seen, sum, n, want)
 	}
 }
+
+// A poll finds input that is already waiting, and the end of input, every time.
+func TestPollFindsWaitingInput(t *testing.T) {
+	for i := 0; i < 200; i++ {
+		ResetForTest()
+		pr, pw, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := For(pr)
+		_, _ = pw.Write([]byte("x"))
+		if b, ok, err := r.ReadByteTimeout(0); !ok || err != nil || b != 'x' {
+			t.Fatalf("round %d: poll = %q ok=%v err=%v with a byte waiting", i, b, ok, err)
+		}
+		_ = pw.Close()
+		if _, ok, err := r.ReadByteTimeout(0); !ok || err != io.EOF {
+			t.Fatalf("round %d: poll at the end: ok=%v err=%v", i, ok, err)
+		}
+		_ = pr.Close()
+	}
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.Close()
+	defer pw.Close()
+	if _, ok, err := For(pr).ReadByteTimeout(0); ok || err != nil {
+		t.Errorf("poll of an empty pipe: ok=%v err=%v", ok, err)
+	}
+}

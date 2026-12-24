@@ -502,3 +502,26 @@ func TestIncludeThroughSymlinkUsesRealDir(t *testing.T) {
 		t.Fatalf("nested include through a symlink: %v", err)
 	}
 }
+
+// A device reports size 0, so the read itself is bounded too: an include of one
+// is refused at the cap instead of filling the memory.
+func TestIncludeOfDeviceIsBounded(t *testing.T) {
+	if _, err := os.Stat("/dev/zero"); err != nil {
+		t.Skip("no /dev/zero")
+	}
+	saved := maxSourceBytes
+	maxSourceBytes = 1 << 16
+	defer func() { maxSourceBytes = saved }()
+	dir := t.TempDir()
+	if err := os.Symlink("/dev/zero", filepath.Join(dir, "z.j")); err != nil {
+		t.Skip(err)
+	}
+	mainPath := filepath.Join(dir, "main.j")
+	toks, err := lexer.TokenizeWithFile(`include "z.j";`, mainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Process(toks, dir, mainPath); err == nil || !strings.Contains(err.Error(), "is too large") {
+		t.Fatalf("got %v, want a too-large error", err)
+	}
+}

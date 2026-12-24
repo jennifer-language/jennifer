@@ -176,15 +176,16 @@ func (c *Collector) tableFunctions(w io.Writer, rows []*stmtSample, fi funcIndex
 // runaway recursion.
 const depthSitesShown = 10
 
-// tableCallDepth renders the max nested method-call depth reached in the run -
-// overall and per deepest call site. Silent when no method call was recorded.
+// tableCallDepth renders the max call depth reached in the run, in the units of
+// the interpreter's depth limit (calls, blocks and nested expressions), overall
+// and per deepest call site. Silent when no method call was recorded.
 func (c *Collector) tableCallDepth(w io.Writer, fi funcIndex, v View) {
 	rows, overall := c.depthsSorted()
 	if overall == 0 {
 		return
 	}
 	fmt.Fprintln(w)
-	fmt.Fprintf(w, "Max call depth (deepest chain of nested function calls): %d\n", overall)
+	fmt.Fprintf(w, "Max call depth (nested calls, blocks and expressions, as the depth limit counts them): %d\n", overall)
 	var grid [][]string
 	for idx, d := range rows {
 		if idx >= depthSitesShown {

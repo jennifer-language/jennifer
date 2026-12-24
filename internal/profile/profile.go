@@ -17,11 +17,8 @@
 package profile
 
 import (
-	"bytes"
 	"regexp"
-	"runtime"
 	"sort"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -91,7 +88,7 @@ type callEvent struct {
 	col   int
 	start time.Duration // since run start
 	end   time.Duration // since run start
-	gid   int           // goroutine id, so concurrent spawn spans land on separate trace tracks
+	track int           // the task that ran it (NewTrack), so concurrent spans land on separate trace tracks
 }
 
 // Collector accumulates instrumentation events. It is safe for concurrent
@@ -114,12 +111,13 @@ type Collector struct {
 	callCount atomic.Int64 // mirror of len(calls) for a lock-free past-cap fast-drop (atomic.Int64 stays 64-bit aligned on 32-bit targets)
 	started   bool         // whether Start has fixed runStart (else it is lazily set)
 
-	depths   map[posKey]int // max nested method-call depth observed per call site
-	maxDepth int            // deepest nested method-call chain reached in the run
+	depths   map[posKey]int // max call depth (RecordCallDepth) observed per call site
+	maxDepth int            // max call depth reached in the run
 
 	regions  map[string][]funcRegion // per file, in declaration order (DeclareFunc)
 	declared map[posKey]bool         // regions already declared, so a re-declare is a no-op
 	tasks    atomic.Int64            // spawned tasks (RecordTask)
+	tracks   atomic.Int64            // trace tracks handed out (NewTrack)
 
 	wallStart, wallEnd time.Time // the run's wall-clock span (SetWall); zero end = now
 	view               View
@@ -178,6 +176,9 @@ func (c *Collector) DeclareFunc(name, file string, line, col int, body [][2]int)
 
 // RecordTask counts one spawned task.
 func (c *Collector) RecordTask() { c.tasks.Add(1) }
+
+// NewTrack returns the next trace track for a spawned task, from 1.
+func (c *Collector) NewTrack() int { return int(c.tracks.Add(1)) }
 
 // NewCollector returns a Collector for the given mode. maxCallEvents bounds the
 // call timeline recorded for the trace format: 0 applies DefaultMaxCallEvents (so
@@ -261,21 +262,15 @@ func (c *Collector) RecordStmt(file string, line, col int, self, wait, cum time.
 }
 
 // RecordCall appends one method-call span to the trace timeline (bounded by
-// maxCall). start/end are absolute times; they are stored relative to runStart.
-func (c *Collector) RecordCall(name, file string, line, col int, start, end time.Time) {
+// maxCall). start/end are absolute times; they are stored relative to runStart. track is 0 for the
+// main task, else its NewTrack number.
+func (c *Collector) RecordCall(name, file string, line, col int, start, end time.Time, track int) {
 	// Fast past-cap drop, lock-free: once the timeline is full every further call
-	// is discarded, and it must not pay for the goroutine-id stack walk below. The
-	// atomic mirror of len(calls) makes this an int load with no mutex; the
-	// authoritative bound is re-checked under the lock.
+	// is discarded. The atomic mirror of len(calls) makes this an int load with no
+	// mutex; the authoritative bound is re-checked under the lock.
 	if c.maxCall > 0 && c.callCount.Load() >= int64(c.maxCall) {
 		return
 	}
-	// goroutineID() runs runtime.Stack, which is slow (microseconds). Do it
-	// OUTSIDE the mutex so a `spawn` recording concurrently is not serialized
-	// behind another goroutine's stack walk. end is already captured by the
-	// caller, so this never inflates the recorded span.
-	gid := goroutineID()
-
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.maxCall > 0 && len(c.calls) >= c.maxCall {
@@ -295,32 +290,13 @@ func (c *Collector) RecordCall(name, file string, line, col int, start, end time
 		col:   col,
 		start: start.Sub(c.runStart),
 		end:   end.Sub(c.runStart),
-		gid:   gid,
+		track: track,
 	})
 	c.callCount.Add(1)
 }
 
-// goroutineID returns the current goroutine's id by parsing the header of a
-// single-goroutine stack dump. RecordCall calls it outside the collector mutex
-// (and skips it entirely once the timeline is full), so its microsecond cost
-// neither serializes concurrent spawn recording nor is paid per dropped call; it
-// lets the Chrome trace put each spawn goroutine's spans on its own track instead
-// of overlapping them all on tid 1.
-func goroutineID() int {
-	var buf [64]byte
-	n := runtime.Stack(buf[:], false)
-	s := buf[:n]
-	s = bytes.TrimPrefix(s, []byte("goroutine "))
-	i := bytes.IndexByte(s, ' ')
-	if i < 0 {
-		return 0
-	}
-	id, _ := strconv.Atoi(string(s[:i]))
-	return id
-}
-
-// RecordCallDepth keeps the maximum nested method-call depth seen at a call
-// site (and overall). Called on every method entry while statement profiling
+// RecordCallDepth keeps the maximum call depth seen at a call site (and
+// overall): the interpreter's count of nested calls, blocks and expressions. Called on every method entry while statement profiling
 // is active, so it only ever grows a running max - never allocates per call
 // after the first sighting of a position.
 func (c *Collector) RecordCallDepth(file string, line, col int, depth int) {

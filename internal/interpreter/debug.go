@@ -232,12 +232,15 @@ type Debugger struct {
 	// armed is set while anything can stop a task: a breakpoint, a catch, a
 	// pause request, a step into the entry program, or the session's end.
 	// debugStmt checks nothing else for a task that is not stepping.
-	armed     atomic.Bool
-	pauseReq  atomic.Bool
-	stepEntry atomic.Bool
-	killed    atomic.Bool
-	catchOn   atomic.Bool
-	done      chan struct{}
+	armed atomic.Bool
+	// beforeDisarm, if set, runs in rearm just before armed is cleared, for a
+	// test of a request that arrives there.
+	beforeDisarm func()
+	pauseReq     atomic.Bool
+	stepEntry    atomic.Bool
+	killed       atomic.Bool
+	catchOn      atomic.Bool
+	done         chan struct{}
 
 	info atomic.Pointer[map[parser.Stmt]*stmtInfo] // replaced, never changed
 	bps  atomic.Pointer[map[parser.Stmt]int]       // statement -> breakpoint ID
@@ -323,10 +326,28 @@ func (d *Debugger) StepIntoEntry() {
 	d.armed.Store(true)
 }
 
-// rearm recomputes armed after a change. Call with mu held.
+// rearm recomputes armed after a change. Call with mu held. RequestPause,
+// StepIntoEntry and Kill do not take mu: each sets its flag, then armed. One
+// that does so between the check and the store here would lose its armed, so
+// the flags are read again after a store of false.
 func (d *Debugger) rearm() {
-	d.armed.Store(len(*d.bps.Load()) > 0 || d.catchOn.Load() || d.pauseReq.Load() ||
-		d.stepEntry.Load() || d.killed.Load())
+	if d.wantsStop() {
+		d.armed.Store(true)
+		return
+	}
+	if d.beforeDisarm != nil {
+		d.beforeDisarm()
+	}
+	d.armed.Store(false)
+	if d.wantsStop() {
+		d.armed.Store(true)
+	}
+}
+
+// wantsStop reports whether anything can stop a task (see armed).
+func (d *Debugger) wantsStop() bool {
+	return len(*d.bps.Load()) > 0 || d.catchOn.Load() || d.pauseReq.Load() ||
+		d.stepEntry.Load() || d.killed.Load()
 }
 
 // SetCatch makes a thrown error stop the task that throws it: any error when

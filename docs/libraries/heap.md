@@ -68,6 +68,10 @@ task works on its own copy, and a `def const` heap never changes. `==`
 compares contents: two heaps are equal when they have the same order and key
 function and hand out equal elements in the same order.
 
+A heap counts as one nesting level, like a list: a `push` of an element (a
+heap included) that would nest the result deeper than 1000 levels (64 in the
+TinyGo build) throws kind `"limit"`.
+
 The heap is persistent: a new heap shares every part it did not change with
 the old one, so `push` and `pop` cost O(log n), and an assignment, a call or
 a copy into a task copies nothing. Under `task.setAllocBudget`, a push counts

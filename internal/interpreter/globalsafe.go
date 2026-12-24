@@ -142,11 +142,15 @@ func (i *Interpreter) computeEntryGlobalSafe(prog *parser.Program) {
 	// Which globals each method may write, itself or through its callees, for
 	// the evaluation-order snapshots (argsnap.go): a value read from one
 	// global needs a copy only when what runs after it may write that one.
+	track := parser.NewNameTable()
 	writes := make(map[*parser.MethodDef]*globalWrites, len(scans))
 	for m, scan := range scans {
-		gw := &globalWrites{names: map[string]bool{}, any: scan.writesAny}
+		gw := &globalWrites{any: scan.writesAny}
 		for n := range scan.writes {
-			gw.names[n] = true
+			if !track.Track(n) {
+				gw.any = true
+			}
+			gw.names.Add(track, n)
 		}
 		writes[m] = gw
 	}
@@ -164,17 +168,15 @@ func (i *Interpreter) computeEntryGlobalSafe(prog *parser.Program) {
 			if from.any && !to.any {
 				to.any, grew = true, true
 			}
-			for n := range from.names {
-				if !to.names[n] {
-					to.names[n], grew = true, true
-				}
+			if to.names.Union(&from.names) {
+				grew = true
 			}
 			if grew {
 				work = append(work, caller)
 			}
 		}
 	}
-	i.methodWrites = writes
+	i.methodWrites, i.writeNames = writes, track
 
 	// A spawn body re-enters when it holds a re-entering node itself or calls a
 	// method that (transitively) re-enters. Spawns sit in method bodies and in
@@ -306,10 +308,10 @@ type globalHazardScan struct {
 	spawnCallees  []*parser.MethodDef
 }
 
-// globalWrites is what a method may write among the live globals: the names,
-// or any global at all.
+// globalWrites is what a method may write among the live globals: the names
+// (numbered by Interpreter.writeNames), or any global at all.
 type globalWrites struct {
-	names map[string]bool
+	names parser.NameSet
 	any   bool
 }
 

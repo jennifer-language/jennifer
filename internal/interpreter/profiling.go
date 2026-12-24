@@ -30,11 +30,16 @@ type Profiler interface {
 	DeclareFunc(name, file string, line, col int, body [][2]int)
 	// RecordTask counts one spawned task.
 	RecordTask()
-	// RecordCall reports one method-call span for the trace timeline.
-	RecordCall(name, file string, line, col int, start, end time.Time)
-	// RecordCallDepth reports the current nested method-call depth at a call
-	// site, so the statement profile can surface the deepest recursion reached
-	// (per call site and overall).
+	// NewTrack returns a number for a spawned task's own row in the trace
+	// timeline, from 1; 0 is the main task's.
+	NewTrack() int
+	// RecordCall reports one method-call span for the trace timeline, on the
+	// track of the task that ran it.
+	RecordCall(name, file string, line, col int, start, end time.Time, track int)
+	// RecordCallDepth reports the current depth at a call site, as the depth
+	// limit counts it (nested calls, blocks and expressions), so the statement
+	// profile can surface how close to it the program came (per call site and
+	// overall).
 	RecordCallDepth(file string, line, col int, depth int)
 	// RecordEagerCopy counts one eager deep copy at a value-storage site
 	// (def / assignment / parameter binding), where value semantics turn a
@@ -45,6 +50,17 @@ type Profiler interface {
 	// RecordSpawnCopy counts one spawn-frame deep copy and its cost at the
 	// spawn site.
 	RecordSpawnCopy(file string, line, col int, dur time.Duration)
+}
+
+// traceTrack returns the trace track of a call chain: 0 for the main task, a
+// number of its own for a spawned one, taken at its first call. Kept on the
+// chain, as asking the Go runtime which goroutine runs costs far more than the
+// call being timed, and every enclosing span would include that.
+func (i *Interpreter) traceTrack(chain *CallChain) int {
+	if chain.cancel != nil && chain.track == 0 {
+		chain.track = i.prof.NewTrack()
+	}
+	return chain.track
 }
 
 // SetProfiler installs a profiler and selects which streams to record.

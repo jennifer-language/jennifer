@@ -91,21 +91,6 @@ func (m *loadedModule) isOwnStruct(name string) bool {
 	return ok
 }
 
-// primitiveType reports whether t is a declared scalar or bytes type. A list / map
-// stamped with one can hold only values of that kind (every element write is
-// checked against it), so no struct can sit among its elements and a walk
-// looking for one (findImpostorStruct) need not visit them.
-func primitiveType(t *types.Type) bool {
-	if t == nil {
-		return false
-	}
-	switch t.Kind {
-	case types.TypeInt, types.TypeFloat, types.TypeString, types.TypeBool, types.TypeBytes, types.TypeNull:
-		return true
-	}
-	return false
-}
-
 // collectExports gathers the names a module publishes: every `export`-marked
 // top-level `func`, `def struct`, and `def const`.
 func collectExports(prog *parser.Program) map[string]bool {
@@ -260,7 +245,7 @@ func findImpostorStruct(v runtime.Value, m *loadedModule) (runtime.Value, bool) 
 			}
 		}
 	case runtime.KindList:
-		if primitiveType(v.ElemTyp()) {
+		if types.IsPrimitive(v.ElemTyp()) {
 			return runtime.Value{}, false // typed elements of a primitive kind hold no struct
 		}
 		for _, e := range v.List() {
@@ -269,7 +254,7 @@ func findImpostorStruct(v runtime.Value, m *loadedModule) (runtime.Value, bool) 
 			}
 		}
 	case runtime.KindMap:
-		if primitiveType(v.KeyTyp()) && primitiveType(v.ValTyp()) {
+		if types.IsPrimitive(v.KeyTyp()) && types.IsPrimitive(v.ValTyp()) {
 			return runtime.Value{}, false
 		}
 		for _, e := range v.Map() {
@@ -985,19 +970,22 @@ func checkModuleDeclarationsOnly(prog *parser.Program) error {
 }
 
 // checkReferentialClosure enforces that a module's public surface is
-// self-contained: an exported struct field, or an exported function
-// parameter, whose type is one of the module's *private* structs is a
+// self-contained: an exported struct field, enum payload field or function
+// parameter whose type names one of the module's *private* structs is a
 // positioned error at the annotation - a caller could receive or be asked for
 // a value of a type it can never name. Library / namespaced struct types
 // (StructNS != "") always cross the boundary freely, so only the module's own
-// bare struct types are checked.
+// bare struct types are checked. A function's result carries no declared type,
+// so a private struct it returns is not seen here.
 func checkReferentialClosure(prog *parser.Program, exports map[string]bool) error {
 	moduleStructs := map[string]bool{}
 	for _, s := range prog.Structs {
 		moduleStructs[s.Name] = true
 	}
 	// privateStructIn returns the name of a private module struct reachable
-	// through t (directly or as a list / map / task element), or "".
+	// through t (directly, as a list / map / task element, or in a func
+	// signature), or "". A channel's element may be private: an exported handle
+	// struct keeps the module's own state in one (`pending as channel of T`).
 	var privateStructIn func(t types.Type) string
 	privateStructIn = func(t types.Type) string {
 		switch t.Kind {
@@ -1008,6 +996,18 @@ func checkReferentialClosure(prog *parser.Program, exports map[string]bool) erro
 		case types.TypeList, types.TypeTask:
 			if t.Element != nil {
 				return privateStructIn(*t.Element)
+			}
+		case types.TypeFunc:
+			if t.Sig == nil {
+				return ""
+			}
+			for _, p := range t.Sig.Params {
+				if n := privateStructIn(p); n != "" {
+					return n
+				}
+			}
+			if t.Sig.Result != nil {
+				return privateStructIn(*t.Sig.Result)
 			}
 		case types.TypeMap:
 			if t.KeyType != nil {
@@ -1028,6 +1028,18 @@ func checkReferentialClosure(prog *parser.Program, exports map[string]bool) erro
 		for _, f := range s.Fields {
 			if bad := privateStructIn(f.Type); bad != "" {
 				return &runtime.RuntimeError{Msg: fmt.Sprintf("exported struct %q exposes private struct %q through field %q; `export` %q too, or drop the field", s.Name, bad, f.Name, bad), File: f.File, Line: f.Line, Col: f.Col}
+			}
+		}
+	}
+	for _, e := range prog.Enums {
+		if !e.Exported {
+			continue
+		}
+		for _, v := range e.Variants {
+			for _, f := range v.Fields {
+				if bad := privateStructIn(f.Type); bad != "" {
+					return &runtime.RuntimeError{Msg: fmt.Sprintf("exported enum %q exposes private struct %q through field %q of variant %q; `export` %q too, or drop the field", e.Name, bad, f.Name, v.Name, bad), File: f.File, Line: f.Line, Col: f.Col}
+				}
 			}
 		}
 	}

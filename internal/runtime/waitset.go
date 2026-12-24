@@ -94,7 +94,9 @@ var ErrChannelClosed = errors.New("send on a closed channel")
 // Send delivers v, blocking per the channel's capacity, and wakes multi-way
 // waiters. It returns ErrChannelClosed when the channel is or becomes closed
 // before the value is taken, and ErrTaskCancelled when cancel fires first (nil
-// never fires). The pending count covers the one window a poke cannot: a sender
+// never fires). A send that need not wait goes through whatever cancel says, as
+// a receive of a waiting value does: a cancelled task can still give back a
+// token it holds. The pending count covers the one window a poke cannot: a sender
 // that has poked but not yet parked on an unbuffered (or full) channel is not yet
 // receivable, so a waiter whose poll finds nothing while HasPendingSend is true
 // retries shortly instead of sleeping. Once the sender parks, a non-blocking
@@ -112,12 +114,17 @@ func (c *ChannelState) Send(v Value, cancel <-chan struct{}) error {
 		return ErrChannelClosed
 	}
 	c.waiters.notify()
+	// Tried alone first: Go's select picks among ready cases at random.
 	select {
 	case c.Ch <- v:
-	case <-c.done:
-		return ErrChannelClosed
-	case <-cancel:
-		return ErrTaskCancelled()
+	default:
+		select {
+		case c.Ch <- v:
+		case <-c.done:
+			return ErrChannelClosed
+		case <-cancel:
+			return ErrTaskCancelled()
+		}
 	}
 	// A buffered send completes without a receiver; poke again so a waiter that
 	// polled before the value landed picks it up.

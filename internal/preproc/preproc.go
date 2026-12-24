@@ -349,6 +349,22 @@ func validateModuleImport(tokens []lexer.Token, i int) error {
 	return nil
 }
 
+// readInclude reads an included file of at most maxSourceBytes, else fails with
+// limits.ErrTooLarge. A regular file's size is checked before the read (the
+// token budget bounds the token stream, not a huge file of few tokens); the
+// read is bounded too, for a device or a file still growing.
+func readInclude(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err == nil && info.Mode().IsRegular() && info.Size() > maxSourceBytes {
+		return nil, limits.ErrTooLarge
+	}
+	return limits.ReadAll(f, maxSourceBytes)
+}
+
 func spliceFile(path, baseDir string, visited map[string]bool, originTok lexer.Token, ctx *expandCtx, out []lexer.Token) ([]lexer.Token, error) {
 	fullPath := path
 	if !filepath.IsAbs(fullPath) {
@@ -379,16 +395,13 @@ func spliceFile(path, baseDir string, visited map[string]bool, originTok lexer.T
 	// trip the bound below from memory rather than after N re-reads.
 	incToks, cached := ctx.cache[absPath]
 	if !cached {
-		// Reject an oversized file from its stat before os.ReadFile slurps the
-		// whole thing into memory (the token budget bounds the token stream, but a
-		// huge non-token-dense file would still be committed by the read).
-		if info, serr := os.Stat(fullPath); serr == nil && info.Size() > maxSourceBytes {
+		srcBytes, rerr := readInclude(fullPath)
+		if errors.Is(rerr, limits.ErrTooLarge) {
 			return nil, &PreprocessError{
-				Msg:  fmt.Sprintf("imported file %q is too large (%d bytes; limit %d)", truncPath(fullPath), info.Size(), maxSourceBytes),
+				Msg:  fmt.Sprintf("imported file %q is too large (over %d bytes)", truncPath(fullPath), maxSourceBytes),
 				File: originTok.File, Line: originTok.Line, Col: originTok.Col,
 			}
 		}
-		srcBytes, rerr := os.ReadFile(fullPath)
 		if rerr != nil {
 			return nil, &PreprocessError{
 				Msg:  fmt.Sprintf("cannot read imported file %q: %s", truncPath(fullPath), errReason(rerr)),

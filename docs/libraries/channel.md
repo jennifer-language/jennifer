@@ -93,8 +93,10 @@ for (def v in $ch) {
 A `"closed"` thrown by the body (a socket it reads) propagates as any error
 does; it is not taken for the end of the stream. `break` leaves the loop with
 the channel still open, so a later receive gets the next value; `continue`
-receives the next value. The receive is a cancellation point, as
-`channel.recv` is: a cancelled task throws `"cancelled"` there. A nil or
+receives the next value. Each pass is a cancellation point: a cancelled task
+throws `"cancelled"` before it takes a value, or while it waits for one, so
+every value taken reaches the body and the rest stay for the other receivers.
+On a closed and drained channel the loop ends normally. A nil or
 non-channel source is a runtime error.
 
 `channel.recv` on a closed and drained channel throws a catchable
@@ -145,9 +147,12 @@ Go's "all goroutines asleep" deadlock abort: the interpreter keeps a
 signal-handler goroutine alive (for `SIGUSR1` diagnostics), so the runtime never
 sees every goroutine blocked, and the program waits until it is killed. A spawn
 body blocked in `channel.send` / `recv` / `select` (or a timeout form) wakes on
-[`task.cancel`](task.md#cancellation): the call raises "task cancelled". `channel.close` also unblocks waiters: a parked `send` raises "send on
-a closed channel", a drained `recv` raises "receive on a closed channel" (both
-kind `"closed"`).
+[`task.cancel`](task.md#cancellation): the call raises "task cancelled". A call
+that need not wait (a `send` with room, a `recv` of a waiting value) succeeds in
+a cancelled task too, so `defer channel.send($lock, true);` gives a one-slot
+lock back. `channel.close` also unblocks waiters: a parked `send` raises "send
+on a closed channel", a drained `recv` raises "receive on a closed channel"
+(both kind `"closed"`).
 
 ## Patterns
 

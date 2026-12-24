@@ -134,6 +134,18 @@ func (i *Interpreter) AllocBudget(c runtime.BuiltinCtx) *runtime.AllocBudget {
 	return chain.budget
 }
 
+// ctxPos is the position of the builtin call c belongs to.
+func ctxPos(c runtime.BuiltinCtx) posNode { return posNode{file: c.File, line: c.Line, col: c.Col} }
+
+// ChargeCopy charges a copy a builtin keeps (see runtime.BuiltinCtx.ChargeCopy).
+func (i *Interpreter) ChargeCopy(c runtime.BuiltinCtx, v runtime.Value) error {
+	b := i.AllocBudget(c)
+	if b == nil {
+		return nil
+	}
+	return b.ChargeAt(copyBytes(v), ctxPos(c))
+}
+
 // LoadPlugin loads the module at path (resolved like an `import` written in
 // the calling file) and runs its constant initialisers once, returning its
 // canonical path and namespace (file stem). A second load of the same file

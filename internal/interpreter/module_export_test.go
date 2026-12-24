@@ -241,3 +241,32 @@ def p as b.Point init a.mk();`,
 		t.Errorf("error should be a struct type mismatch: %v", err)
 	}
 }
+
+// A private struct is refused wherever an exported type names it: an enum
+// payload, a func signature's parameter or result. A channel's element may be
+// private: an exported handle keeps the module's own state in one.
+func TestModuleReferentialClosureNestedTypes(t *testing.T) {
+	const priv = "def struct Priv { a as int };\n"
+	for _, tc := range []struct{ name, decl, want string }{
+		{"enum payload", `export def enum En { V { p as Priv }, W };`, `exported enum "En" exposes private struct "Priv" through field "p" of variant "V"`},
+		{"channel", `export def struct S { state as channel of Priv };`, ""},
+		{"func parameter", `export func f(g as func(Priv) as int) { return 1; }`, `takes private struct "Priv" as parameter "g"`},
+		{"func result", `export def struct S { g as func(int) as list of Priv };`, `exposes private struct "Priv" through field "g"`},
+		{"plain func", `export func f(g as func, c as channel of int, h as func(int) as int) { return 1; }`, ""},
+		{"private enum", `def enum En { V { p as Priv }, W };`, ""},
+	} {
+		_, err := runScopedModuleMain(t, map[string]string{
+			"lib.j":  priv + tc.decl,
+			"main.j": `import "./lib.j" as lib;`,
+		})
+		if tc.want == "" {
+			if err != nil {
+				t.Errorf("%s: %v", tc.name, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v", tc.name, err)
+		}
+	}
+}

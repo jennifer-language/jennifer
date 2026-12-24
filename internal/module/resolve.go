@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // errReason returns a filesystem error's reason without the path it operated on.
@@ -235,10 +236,11 @@ func resolveModule(importPath, native string, searchDirs []string) (string, erro
 		cand := filepath.Join(dir, native)
 		fi, err := os.Stat(cand)
 		if err != nil {
-			// A genuine not-exist just means "not here" - keep searching. Any
+			// A genuine not-exist just means "not here" - keep searching; so does
+			// a plain file where the import names a directory (`sub/f.j`). Any
 			// other stat failure (EACCES on the candidate) is surfaced rather
 			// than swallowed as a misleading "module not found".
-			if !os.IsNotExist(err) {
+			if !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) {
 				return "", fmt.Errorf("module %q: cannot access a candidate on the search path: %s", truncPath(importPath), errReason(err))
 			}
 			continue

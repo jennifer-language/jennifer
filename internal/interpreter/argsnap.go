@@ -208,7 +208,7 @@ func (w *argSnapWalker) methodMayWrite(m *parser.MethodDef, roots map[string]boo
 		return true
 	}
 	for r := range roots {
-		if gw.names[r] {
+		if gw.names.Has(w.in.writeNames, r) {
 			return true
 		}
 	}

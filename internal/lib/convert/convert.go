@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
+	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
@@ -62,7 +63,7 @@ func toCodepointFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, e
 	}
 	s := args[0].Str()
 	if utf8.RuneCountInString(s) != 1 {
-		return runtime.Null(), fmt.Errorf("convert.toCodepoint: argument must be exactly one code point, got %q", s)
+		return runtime.Null(), fmt.Errorf("convert.toCodepoint: argument must be exactly one code point, got %s", limits.Quote(s))
 	}
 	// A lone invalid byte counts as one rune and decodes to U+FFFD; it is not
 	// a code point of the input.
@@ -134,9 +135,9 @@ func toIntFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 			// letter is not a digit in the base), so the parse fails rather than
 			// misreads - point the caller at the fix instead of a bare "invalid".
 			if hasBasePrefix(v.Str()) {
-				return runtime.Null(), dataerr.New(dataKind, "convert.toInt: %q (radix %d): a 0x / 0o / 0b prefix is not accepted; pass the bare digits", v.Str(), radix)
+				return runtime.Null(), dataerr.New(dataKind, "convert.toInt: %s (radix %d): a 0x / 0o / 0b prefix is not accepted; pass the bare digits", limits.Quote(v.Str()), radix)
 			}
-			return runtime.Null(), dataerr.New(dataKind, "convert.toInt: %q is not a valid base-%d integer", v.Str(), radix)
+			return runtime.Null(), dataerr.New(dataKind, "convert.toInt: %s is not a valid base-%d integer", limits.Quote(v.Str()), radix)
 		}
 		return runtime.IntVal(n), nil
 	}
@@ -165,9 +166,9 @@ func toIntFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 			// The one-arg form is decimal only, so a 0x / 0o / 0b number lands here;
 			// point at the radix form rather than a bare "invalid".
 			if hasBasePrefix(v.Str()) {
-				return runtime.Null(), dataerr.New(dataKind, "convert.toInt: %q is not a decimal integer; for a 0x / 0o / 0b number use convert.toInt(s, radix) with the bare digits", v.Str())
+				return runtime.Null(), dataerr.New(dataKind, "convert.toInt: %s is not a decimal integer; for a 0x / 0o / 0b number use convert.toInt(s, radix) with the bare digits", limits.Quote(v.Str()))
 			}
-			return runtime.Null(), dataerr.New(dataKind, "convert.toInt: %q is not a valid integer", v.Str())
+			return runtime.Null(), dataerr.New(dataKind, "convert.toInt: %s is not a valid integer", limits.Quote(v.Str()))
 		}
 		return runtime.IntVal(n), nil
 	case runtime.KindBool:
@@ -252,14 +253,14 @@ func toFloatFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error
 		// accepts only decimal digits. Jennifer's float model forbids NaN and
 		// Infinity (the numeric stdlib assumes they cannot exist).
 		if !isDecimalFloat(v.Str()) {
-			return runtime.Null(), dataerr.New(dataKind, "convert.toFloat: %q is not a valid float", v.Str())
+			return runtime.Null(), dataerr.New(dataKind, "convert.toFloat: %s is not a valid float", limits.Quote(v.Str()))
 		}
 		f, err := strconv.ParseFloat(v.Str(), 64)
 		if err != nil {
-			return runtime.Null(), dataerr.New(dataKind, "convert.toFloat: %q is not a valid float", v.Str())
+			return runtime.Null(), dataerr.New(dataKind, "convert.toFloat: %s is not a valid float", limits.Quote(v.Str()))
 		}
 		if math.IsNaN(f) || math.IsInf(f, 0) {
-			return runtime.Null(), dataerr.New(dataKind, "convert.toFloat: %q: NaN and Infinity are not representable", v.Str())
+			return runtime.Null(), dataerr.New(dataKind, "convert.toFloat: %s: NaN and Infinity are not representable", limits.Quote(v.Str()))
 		}
 		return runtime.FloatVal(f), nil
 	case runtime.KindBool:
@@ -331,7 +332,7 @@ func toBoolFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 		case "false":
 			return runtime.BoolVal(false), nil
 		}
-		return runtime.Null(), dataerr.New(dataKind, "convert.toBool: %q: only \"true\" or \"false\" are accepted", v.Str())
+		return runtime.Null(), dataerr.New(dataKind, "convert.toBool: %s: only \"true\" or \"false\" are accepted", limits.Quote(v.Str()))
 	}
 	return runtime.Null(), fmt.Errorf("convert.toBool: cannot convert %s to bool", v.Kind)
 }

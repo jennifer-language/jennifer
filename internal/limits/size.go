@@ -89,20 +89,19 @@ func LimitPlusOne(limit int64) int64 {
 }
 
 // ReadAll reads r to EOF, keeping at most limit bytes. The buffer grows as
-// data arrives, so a large limit costs nothing up front. More than limit bytes
-// is a *TooLargeError (the data read is discarded). A negative limit is 0.
+// data arrives, so a large limit costs nothing up front and running into it
+// costs no more than the limit. More than limit bytes is a *TooLargeError (the
+// data read is discarded). A negative limit is 0.
 func ReadAll(r io.Reader, limit int64) ([]byte, error) {
 	if limit < 0 {
 		limit = 0
 	}
-	data, err := io.ReadAll(io.LimitReader(r, LimitPlusOne(limit)))
-	if err != nil {
-		return data, err
-	}
-	if int64(len(data)) > limit {
+	var c Chunks
+	err := c.readAll(io.LimitReader(r, LimitPlusOne(limit)))
+	if err == nil && c.Len() > limit {
 		return nil, &TooLargeError{Limit: limit}
 	}
-	return data, nil
+	return c.Bytes(), err
 }
 
 // readNChunk is ReadN's first buffer size and growth floor.
@@ -154,13 +153,24 @@ func ReadN(r io.Reader, n int64, before func()) ([]byte, error) {
 // *TooLargeError after limit bytes are consumed, never an unbounded buffer. At
 // EOF it returns the bytes read with io.EOF.
 func ReadDelim(br *bufio.Reader, delim byte, limit int64) ([]byte, error) {
-	var out []byte
+	c, err := collectDelim(br, delim, limit)
+	return c.Bytes(), err
+}
+
+// ReadDelimString is ReadDelim returning a string, without a second copy.
+func ReadDelimString(br *bufio.Reader, delim byte, limit int64) (string, error) {
+	c, err := collectDelim(br, delim, limit)
+	return c.String(), err
+}
+
+func collectDelim(br *bufio.Reader, delim byte, limit int64) (Chunks, error) {
+	var out Chunks
 	for {
 		frag, err := br.ReadSlice(delim)
-		if int64(len(out))+int64(len(frag)) > limit {
-			return nil, &TooLargeError{Limit: limit}
+		if out.Len()+int64(len(frag)) > limit {
+			return Chunks{}, &TooLargeError{Limit: limit}
 		}
-		out = append(out, frag...)
+		out.Append(frag)
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
 		}

@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/termtext"
 )
 
 // topLevelName is the function a row outside every function is shown under.
@@ -119,6 +121,7 @@ func (c *Collector) source(file string, n int) string {
 		return ""
 	}
 	s := strings.TrimSpace(strings.ReplaceAll(lines[n-1], "\t", " "))
+	s = termtext.Escape(s)
 	if r := []rune(s); len(r) > sourceWidth {
 		s = string(r[:sourceWidth-3]) + "..."
 	}

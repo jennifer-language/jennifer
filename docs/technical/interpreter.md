@@ -963,8 +963,10 @@ set on the `loadedModule`, and `callModuleMethod` / `moduleConst` /
 with a positioned "not exported from module" error. `export` is illegal in
 a script: `Run` calls `rejectExportInScript` unless `isModule` is set (only
 `loadModule`, and the `jennifer test` overlay via `SetModuleContext`, set
-it). `checkReferentialClosure` (at load) rejects an exported struct field
-or exported function parameter typed as a *private* module struct; only the
+it). `checkReferentialClosure` (at load) rejects an exported struct field,
+enum payload field or function parameter whose type names a *private* module
+struct, through list, map and task elements and func signatures too (not channel
+elements: a handle keeps the module's own state in one); only the
 module's own bare struct types are checked, so library / namespaced types
 cross freely.
 

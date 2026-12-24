@@ -93,6 +93,7 @@ type entry struct {
 	key  runtime.Value
 	seq  uint64
 	elem runtime.Value
+	nest int32 // elem's nesting height
 }
 
 // node is a leftist-heap node. Never written after it is built, so any number
@@ -103,14 +104,22 @@ type entry struct {
 type node struct {
 	e           *entry
 	left, right *node
-	rank        int // length of the right spine
+	rank        int32 // length of the right spine
+	nest        int32 // nesting height of the deepest element below and here
 }
 
-func rank(n *node) int {
+func rank(n *node) int32 {
 	if n == nil {
 		return 0
 	}
 	return n.rank
+}
+
+func nest(n *node) int32 {
+	if n == nil {
+		return 0
+	}
+	return n.nest
 }
 
 // heapBox is the payload of one heap.Heap value. Immutable: push and pop
@@ -136,6 +145,10 @@ var (
 // AllocBytes implements runtime.AllocSizer: the nodes, entry and element copy
 // this value's operation built (a new heap shares the rest with the old one).
 func (h *heapBox) AllocBytes() int64 { return h.alloc }
+
+// NestHeight implements runtime.NativeNester. Exact, as every node carries its
+// subtree's: a heap that gave up its deepest element is less deep again.
+func (h *heapBox) NestHeight() int { return int(nest(h.root)) + 1 }
 
 // EqualNative: two heaps are equal when they have the same order and key
 // function and would hand out equal elements in the same order.
@@ -221,7 +234,7 @@ func (h *heapBox) merge(a, b *node) *node {
 	if rank(l) < rank(r) {
 		l, r = r, l
 	}
-	return &node{e: a.e, left: l, right: r, rank: rank(r) + 1}
+	return &node{e: a.e, left: l, right: r, rank: rank(r) + 1, nest: max(a.e.nest, nest(l), nest(r))}
 }
 
 // resolve returns the heap behind a heap.Heap argument.
@@ -315,6 +328,10 @@ func pushFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	if h.n >= maxElements {
 		return runtime.Null(), limits.Capf("heap.push: the heap holds the limit of %d elements", maxElements)
 	}
+	height := runtime.NestHeight(&args[1], limits.MaxNestingDepth-1)
+	if height >= limits.MaxNestingDepth {
+		return runtime.Null(), limits.Capf("heap.push: the heap would nest deeper than the %d-level limit", limits.MaxNestingDepth)
+	}
 	elem := args[1].Copy()
 	// The key function's parameter binds its own copy (or borrows a value its
 	// body never writes), so elem is passed as it is: no second copy.
@@ -333,7 +350,7 @@ func pushFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	out.class = class
 	out.seq++
 	out.n++
-	out.root = h.merge(h.root, &node{e: &entry{key: key, seq: out.seq, elem: elem}, rank: 1})
+	out.root = h.merge(h.root, &node{e: &entry{key: key, seq: out.seq, elem: elem, nest: int32(height)}, rank: 1, nest: int32(height)})
 	// A merge with one node rebuilds at most the root's right spine.
 	out.alloc = boxBytes + entryBytes + nodeBytes*int64(rank(h.root)+1) +
 		runtime.ValueCellBytes + runtime.ShallowValueBytes(elem)

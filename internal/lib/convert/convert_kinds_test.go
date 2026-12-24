@@ -5,6 +5,7 @@ package convert
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
@@ -51,4 +52,23 @@ func TestErrorKinds(t *testing.T) {
 			t.Errorf("%s: %v: kind %q, want %q", c.name, err, got, c.kind)
 		}
 	}
+}
+
+// TestLongInputIsCut: an error quotes the start of a long string, so that a
+// bad input does not become an equally long log line.
+func TestLongInputIsCut(t *testing.T) {
+	long := runtime.StringVal(strings.Repeat("x", 100000))
+	for name, fn := range map[string]runtime.Builtin{"toInt": toIntFn, "toFloat": toFloatFn, "toBool": toBoolFn, "toCodepoint": toCodepointFn} {
+		_, err := fn(runtime.BuiltinCtx{}, []runtime.Value{long})
+		if err == nil || len(err.Error()) > 300 {
+			t.Errorf("%s: want an error of at most 300 bytes, got %d", name, len(fmtErr(err)))
+		}
+	}
+}
+
+func fmtErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }

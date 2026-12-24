@@ -211,3 +211,16 @@ io.printf("%s %d\n", $t("y"), run(3));
 		t.Fatalf("got %q, %v", out, err)
 	}
 }
+
+// A func literal at top level may read a constant defined further down, once
+// that definition has run; a call before it says so.
+func TestFuncLiteralReadsLaterConstant(t *testing.T) {
+	const lit = "use io;\ndef f as func init func() as int { def g as func init func() as int { return LATER; }; return $g(); };\n"
+	out, err := run(t, lit+"def const LATER as int init 5;\nio.printf(\"%d\", $f());")
+	if err != nil || out != "5" {
+		t.Errorf("got %q, %v", out, err)
+	}
+	if _, err = run(t, lit+"$f();\ndef const LATER as int init 5;"); err == nil || !strings.Contains(err.Error(), "constant LATER is read before its definition has run") {
+		t.Errorf("early call: got %v", err)
+	}
+}

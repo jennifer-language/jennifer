@@ -197,3 +197,50 @@ connect(true);`)
 		t.Errorf("got %q", out)
 	}
 }
+
+// An `exit` run by a deferred call is final, like one in the body: a deferred
+// call that fails after it does not replace it, and no errdefer runs from then
+// on, not even one armed by an earlier error.
+func TestDeferredExitIsNotSuperseded(t *testing.T) {
+	const decls = `use io;
+func bad() { io.printf("bad "); throw "boom"; }
+func quit() { exit 7; }
+func undo() { io.printf("undo "); }
+`
+	for name, body := range map[string]string{
+		"throw after exit":       `defer bad(); defer quit();`,
+		"errdefer after exit":    `errdefer undo(); defer bad(); defer quit();`,
+		"throw then exit":        `errdefer undo(); defer quit(); defer bad();`,
+		"exit in the body":       `errdefer undo(); defer bad(); exit 7;`,
+		"second exit is ignored": `defer quit(); exit 7;`,
+	} {
+		out, err := run(t, decls+"func f() { "+body+" }\ntry { f(); } catch (e) { io.printf(\"caught\"); }\nio.printf(\"alive\");")
+		var ex *runtime.ExitSignal
+		if !errors.As(err, &ex) || ex.Code != 7 {
+			t.Errorf("%s: err = %v, want exit 7", name, err)
+		}
+		want := "bad "
+		if name == "second exit is ignored" {
+			want = ""
+		}
+		if out != want {
+			t.Errorf("%s: out = %q, want %q", name, out, want)
+		}
+	}
+}
+
+// In the REPL an error of the input wins over a deferred failure, but not over
+// a deferred exit.
+func TestDeferredExitReplWinsOverError(t *testing.T) {
+	in := interpreter.New()
+	var buf bytes.Buffer
+	in.Out = &buf
+	iolib.Install(in)
+	_, err := evalRepl(t, in, "", `func quit() { exit 7; }
+defer quit();
+throw "boom";`)
+	var ex *runtime.ExitSignal
+	if !errors.As(err, &ex) || ex.Code != 7 {
+		t.Errorf("err = %v, want exit 7", err)
+	}
+}

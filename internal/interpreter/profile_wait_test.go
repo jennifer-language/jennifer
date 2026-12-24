@@ -34,12 +34,13 @@ func (r *waitRecorder) RecordStmt(_ string, line, _ int, self, wait, _ time.Dura
 	r.wait[line] += wait
 	r.mu.Unlock()
 }
-func (r *waitRecorder) DeclareFunc(string, string, int, int, [][2]int)            {}
-func (r *waitRecorder) RecordTask()                                               {}
-func (r *waitRecorder) RecordCall(string, string, int, int, time.Time, time.Time) {}
-func (r *waitRecorder) RecordCallDepth(string, int, int, int)                     {}
-func (r *waitRecorder) RecordEagerCopy(string, int, int, int64, string)           {}
-func (r *waitRecorder) RecordSpawnCopy(string, int, int, time.Duration)           {}
+func (r *waitRecorder) DeclareFunc(string, string, int, int, [][2]int)                 {}
+func (r *waitRecorder) RecordTask()                                                    {}
+func (r *waitRecorder) RecordCall(string, string, int, int, time.Time, time.Time, int) {}
+func (r *waitRecorder) NewTrack() int                                                  { return 1 }
+func (r *waitRecorder) RecordCallDepth(string, int, int, int)                          {}
+func (r *waitRecorder) RecordEagerCopy(string, int, int, int64, string)                {}
+func (r *waitRecorder) RecordSpawnCopy(string, int, int, time.Duration)                {}
 
 // The bounded waits block like their unbounded forms, so the statement
 // profiler reports their time as WAIT, not SELF: channel.selectTimeout,

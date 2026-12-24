@@ -2425,8 +2425,11 @@ func (p *parser) parseQualifiedTail(prefix lexer.Token) (Expr, error) {
 	// payload-less `alias.Enum.Variant`. A third `.` segment is an enum variant
 	// only when neither the module alias nor the enum-type middle is a constant
 	// name - `CONST.sub.field` and `mod.CONST.field` are ordinary field-access /
-	// module-const chains and must fall through to the postfix loop.
-	if p.check(lexer.TOKEN_DOT) && !isValidConstName(prefix.Lexeme) && !isValidConstName(name.Lexeme) {
+	// module-const chains and must fall through to the postfix loop. A `{` after
+	// the third segment settles it for an enum named in capitals: no expression
+	// goes on that way, so `mod.RGB.Mix{...}` can only be a construction.
+	if p.check(lexer.TOKEN_DOT) &&
+		(!isValidConstName(prefix.Lexeme) && !isValidConstName(name.Lexeme) || p.variantLitAfterDot()) {
 		p.advance() // consume the second `.`
 		var variant lexer.Token
 		if isPostDotName(p.peek()) {
@@ -2530,6 +2533,15 @@ func (p *parser) parseQualifiedTail(prefix lexer.Token) (Expr, error) {
 		Prefix: prefix.Lexeme,
 		Name:   name.Lexeme,
 	}, nil
+}
+
+// variantLitAfterDot reports whether the tokens at the current DOT read
+// `.Variant {` where a struct literal is allowed.
+func (p *parser) variantLitAfterDot() bool {
+	if p.noStructLit || p.pos+2 >= len(p.tokens) {
+		return false
+	}
+	return isPostDotName(p.tokens[p.pos+1]) && p.tokens[p.pos+2].Type == lexer.TOKEN_LBRACE
 }
 
 // parseUnaryMinus handles the `-EXPR` and `~EXPR` prefix forms. Sits
@@ -2731,7 +2743,10 @@ func (p *parser) buildInterpString(t lexer.Token) (Expr, error) {
 				File: t.File, Line: sp.Line, Col: sp.Col,
 			}
 		}
-		sub := &parser{tokens: stripTrivia(toks), exprDepth: p.exprDepth, sublexBudget: budget, slotTokens: p.slotTokens}
+		// Every nesting count carries on into the slot: a slot can hold blocks
+		// and types (a func literal, a spawn), so a depth restarting at 0 in each
+		// would multiply the cap by the slot depth.
+		sub := &parser{tokens: stripTrivia(toks), exprDepth: p.exprDepth, stmtDepth: p.stmtDepth, typeDepth: p.typeDepth, sublexBudget: budget, slotTokens: p.slotTokens}
 		expr, err := sub.parseExpr()
 		if err != nil {
 			return nil, err

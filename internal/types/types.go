@@ -106,6 +106,21 @@ type FuncSig struct {
 	Optional bool
 }
 
+// IsPrimitive reports whether t is a declared scalar or bytes type. A list / map
+// stamped with one can hold only values of that kind (every element write is
+// checked against it), so a walk looking for a struct among its elements, or
+// measuring their nesting, need not visit them.
+func IsPrimitive(t *Type) bool {
+	if t == nil {
+		return false
+	}
+	switch t.Kind {
+	case TypeInt, TypeFloat, TypeString, TypeBool, TypeBytes, TypeNull:
+		return true
+	}
+	return false
+}
+
 func (t Type) String() string {
 	switch t.Kind {
 	case TypeList:

@@ -96,7 +96,8 @@ func makeFn(_ runtime.BuiltinCtx, args []runtime.Value) (retVal runtime.Value, r
 // sendFn: channel.send(ch, value) -> null. The value is deep-copied in (value
 // semantics: the receiver gets its own copy), then sent - blocking per the
 // channel's capacity. Sending on a closed channel, or one closed while the send
-// waits, is a catchable error; so is task.cancel of the spawn blocked here.
+// waits, is a catchable error; so is task.cancel of the spawn blocked here. The
+// copy counts toward the sender's allocation budget before it is sent.
 func sendFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("channel.send expects 2 arguments (channel, value), got %d", len(args))
@@ -118,6 +119,9 @@ func sendFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	v := args[1]
 	if !ctx.Moved(1) {
 		v = v.Copy() // the sender keeps its value; the receiver gets its own
+		if err := ctx.ChargeCopy(v); err != nil {
+			return runtime.Null(), err
+		}
 	}
 	if err := state.Send(v, ctx.Cancel.CancelSignal()); err != nil {
 		if errors.Is(err, runtime.ErrChannelClosed) {

@@ -384,3 +384,39 @@ func TestAllocBudgetDeepCopiesTrip(t *testing.T) {
 		t.Fatalf("got %q", out)
 	}
 }
+
+// The copy channel.send makes counts toward the sender's budget, and a send
+// over it sends nothing; a value handed over without a copy, or a scalar,
+// counts nothing at the send.
+func TestAllocBudgetCountsChannelSend(t *testing.T) {
+	out := runBudget(t, `
+		use io;
+		use task;
+		use channel;
+		use lists;
+		def big as list of int init lists.replicate([1], 1000);
+		def c as channel of list of int init channel.make(100);
+		def t as task of string init spawn {
+			task.setAllocBudget(100000);
+			try {
+				for (def i in 0..100) { channel.send($c, $big); }
+			} catch (e) {
+				return $e.kind;
+			}
+			return "no trip";
+		};
+		io.printf("%s %d", task.wait($t), channel.size($c));
+		def n as channel of int init channel.make(1);
+		def u as task of int init spawn {
+			task.setAllocBudget(100000);
+			def before as int init task.allocatedBytes();
+			channel.send($n, 1);
+			return task.allocatedBytes() - $before;
+		};
+		io.printf(" %d", task.wait($u));
+	`)
+	want := fmt.Sprintf("limit %d 0", 100000/(1000*runtime.ValueCellBytes))
+	if out != want {
+		t.Fatalf("got %q, want %q", out, want)
+	}
+}

@@ -185,3 +185,50 @@ for (def x in null) {
 		t.Errorf("null source: %v", err)
 	}
 }
+
+// TestForEachChannelCancelTakesNoValue: a cancelled task stops before the next
+// receive, so the values it did not handle stay in the channel; and a task
+// cancelled while it handles the last value of a closed channel ends its loop
+// as usual, as there is no further pass.
+func TestForEachChannelCancelTakesNoValue(t *testing.T) {
+	out, err := runChan(t, `
+use io;
+use task;
+use channel;
+func consume(c as channel of int, self as channel of task of string) as string {
+    def seen as int init 0;
+    try {
+        for (def x in $c) {
+            $seen = $seen + 1;
+            if ($seen == 1) {
+                task.cancel(channel.recv($self));
+            }
+        }
+    } catch (e) {
+        return "{$e.kind} seen {$seen} left {channel.size($c)}";
+    }
+    return "ended seen {$seen}";
+}
+func start(c as channel of int) as task of string {
+    def self as channel of task of string init channel.make(1);
+    def t as task of string init spawn { return consume($c, $self); };
+    channel.send($self, $t);
+    return $t;
+}
+def five as channel of int init channel.make(5);
+for (def i in 0..5) {
+    channel.send($five, $i);
+}
+io.printf("%s\n", task.wait(start($five)));
+def one as channel of int init channel.make(1);
+channel.send($one, 1);
+channel.close($one);
+io.printf("%s\n", task.wait(start($one)));
+`)
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if out != "cancelled seen 1 left 4\nended seen 1\n" {
+		t.Errorf("got %q", out)
+	}
+}

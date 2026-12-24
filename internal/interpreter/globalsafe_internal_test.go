@@ -6,6 +6,7 @@ package interpreter
 import (
 	"bytes"
 	"fmt"
+	goruntime "runtime"
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/parser"
@@ -213,5 +214,33 @@ func f() as list of func { return [func(xs as list of int) as int { return $xs[0
 func mk(f as func) as func { return func() as task of int { return spawn { return $f(); }; }; }`)
 	if !in.Host().spawnReentry.Load() {
 		t.Error("a re-entering spawn inside a func literal did not set spawnReentry")
+	}
+}
+
+// The global-write sets stay small on a long call chain in which every function
+// writes a global of its own: a set per function that lists its callees' names
+// one by one takes memory quadratic in the program.
+func TestGlobalWriteSetsStayBounded(t *testing.T) {
+	const n = 1500
+	var src bytes.Buffer
+	for k := range n {
+		fmt.Fprintf(&src, "def g%d as list of int init [1];\n", k)
+	}
+	for k := range n - 1 {
+		fmt.Fprintf(&src, "func f%d(q as list of int) as list of int { $g%d[] = 1; f%d($q); return $q; }\n", k, k, k+1)
+	}
+	fmt.Fprintf(&src, "func f%d(q as list of int) as list of int { $g%d[] = 1; return $q; }\n$g0 = f%d($g0);", n-1, n-1, n-1)
+	prog, err := parser.Parse(src.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after goruntime.MemStats
+	goruntime.ReadMemStats(&before)
+	if err := New().Run(prog); err != nil {
+		t.Fatal(err)
+	}
+	goruntime.ReadMemStats(&after)
+	if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; mb > 40 {
+		t.Errorf("the load allocated %d MB", mb)
 	}
 }
