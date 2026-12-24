@@ -311,7 +311,15 @@ func decodeImage(ctx runtime.BuiltinCtx, fn string, data []byte, limit int64) (V
 	if int64(cfg.Width)*int64(cfg.Height) > limit {
 		return runtime.Null(), limitErr(ctx, fn, cfg.Width, cfg.Height, limit)
 	}
-	src, format, err := image.Decode(bytes.NewReader(data))
+	if err := checkJPEG(fn, data, limit); err != nil {
+		return runtime.Null(), err
+	}
+	src, format, err := image.Decode(&cancelReader{data: data, task: ctx.Cancel})
+	if err != nil && ctx.Cancel != nil && ctx.Cancel.Cancelled.Load() {
+		// Not errors.Is(err, errCancelled): image.Decode reports a failed read
+		// of the first bytes as an unknown format.
+		return runtime.Null(), runtime.ErrTaskCancelled()
+	}
 	if err != nil {
 		return runtime.Null(), dataerr.New(dataKind, "%s: %v", fn, err)
 	}

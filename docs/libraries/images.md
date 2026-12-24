@@ -121,8 +121,12 @@ before allocating anything. The default is what one 256 MiB buffer holds at 4
 bytes a pixel: 67108864 = 64 Mpx (on `jennifer-tiny`, 32 MiB and 8388608 =
 8 Mpx). Decoding peaks above the pixel memory, since the decoder's own image
 and the RGBA copy exist together: about 3x for a 16-bit PNG (8 bytes a pixel
-decoded, 768 MiB at 64 Mpx), 2x for an 8-bit color PNG (512 MiB), up to 1.75x for a
-color JPEG and 1.25x for a grayscale image. [`compress`](compress.md)`.unpack`
+decoded, 768 MiB at 64 Mpx), 2x for an 8-bit color PNG (512 MiB), 1.75x for a
+baseline color JPEG and 1.25x for a baseline grayscale one. A progressive
+JPEG also keeps 4 bytes a sample until its last scan; one that would peak
+above 3x the cap (full-resolution color from about 40 Mpx) is refused. A JPEG
+of over 100 scans is refused whatever the cap: each scan costs a pass over the
+image and may take only a few bytes. [`compress`](compress.md)`.unpack`
 and [`archive`](archive.md) use the same `limit` kind for their caps.
 `images.decode`'s options set the cap per call; lower it for uploads, or check
 `info` first:
@@ -131,7 +135,7 @@ and [`archive`](archive.md) use the same `limit` kind for their caps.
 |---|---|
 | `0` | the default (64 Mpx; 8 Mpx on `jennifer-tiny`) |
 | `1` and up | that many pixels, also above the default for trusted input |
-| `math.MAX_INT` | none |
+| `math.MAX_INT` | none (the scan cap stays) |
 | negative | a `"runtime"` error |
 
 ```jennifer
