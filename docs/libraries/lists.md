@@ -56,7 +56,9 @@ per call.
 each take a **`func`** value (see the language guide) and call it once per
 element (`sortWith` once per comparison). A bare function name in expression
 position is the function value, so pass a function by name; a library function
-works the same way (`lists.map($names, strings.upper)`):
+works the same way (`lists.map($names, strings.upper)`). The list is the one
+passed at the call: a callback that changes the same global does not change the
+elements still to come.
 
 ```jennifer
 use lists;

@@ -93,7 +93,7 @@ func mapFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 	if err := requireFunc("map", args[1], "second argument"); err != nil {
 		return runtime.Null(), err
 	}
-	src := args[0].List()
+	src := ctx.CallbackList(args[0])
 	out := make([]runtime.Value, len(src))
 	for idx, x := range src {
 		r, err := ctx.Invoke(args[1], x.Copy())
@@ -117,7 +117,7 @@ func filterFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 	if err := requireFunc("filter", args[1], "second argument"); err != nil {
 		return runtime.Null(), err
 	}
-	src := args[0].List()
+	src := ctx.CallbackList(args[0])
 	out := args[0]
 	out.SetList(make([]runtime.Value, 0, len(src)))
 	for _, x := range src {
@@ -153,7 +153,7 @@ func reduceFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 	// a list costs O(n), not a copy of the accumulator per element.
 	acc := args[2].Copy()
 	owned := runtime.FuncReturnsOwned(args[1])
-	for _, x := range args[0].List() {
+	for _, x := range ctx.CallbackList(args[0]) {
 		r, err := ctx.InvokeMove(args[1], 1, acc, x.Copy())
 		if err != nil {
 			return runtime.Null(), err
@@ -179,7 +179,7 @@ func findFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	if err := requireFunc("find", args[1], "second argument"); err != nil {
 		return runtime.Null(), err
 	}
-	for _, x := range args[0].List() {
+	for _, x := range ctx.CallbackList(args[0]) {
 		r, err := ctx.Invoke(args[1], x.Copy())
 		if err != nil {
 			return runtime.Null(), err
@@ -206,7 +206,7 @@ func anyFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 	if err := requireFunc("any", args[1], "second argument"); err != nil {
 		return runtime.Null(), err
 	}
-	for _, x := range args[0].List() {
+	for _, x := range ctx.CallbackList(args[0]) {
 		r, err := ctx.Invoke(args[1], x.Copy())
 		if err != nil {
 			return runtime.Null(), err
@@ -234,7 +234,7 @@ func allFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 	if err := requireFunc("all", args[1], "second argument"); err != nil {
 		return runtime.Null(), err
 	}
-	for _, x := range args[0].List() {
+	for _, x := range ctx.CallbackList(args[0]) {
 		r, err := ctx.Invoke(args[1], x.Copy())
 		if err != nil {
 			return runtime.Null(), err
@@ -264,7 +264,7 @@ func sortByFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 	if err := requireFunc("sortBy", args[1], "second argument"); err != nil {
 		return runtime.Null(), err
 	}
-	src := args[0].List()
+	src := ctx.CallbackList(args[0])
 	// An empty or single-element list is already sorted - return it without
 	// invoking the key function or validateSortable (which dereferences keys[0]).
 	// A copy, not args[0] itself: the result is owned (RegisterNamespacedOwned).
@@ -318,7 +318,7 @@ func sortWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, er
 	if err := requireFunc("sortWith", args[1], "second argument"); err != nil {
 		return runtime.Null(), err
 	}
-	src := args[0].List()
+	src := ctx.CallbackList(args[0])
 	if len(src) < 2 {
 		return args[0].Copy(), nil // owned result: never args[0] itself
 	}
