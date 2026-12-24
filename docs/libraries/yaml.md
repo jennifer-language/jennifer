@@ -112,6 +112,8 @@ block of defaults merged into many places is held once in memory.
 |---|---|---|
 | Nesting depth of the tree (aliases included) | 1000 / 64 | `maxDepth` |
 | Tree nodes (an alias counted at every place it appears) | 2,097,152 / 262,144 | `maxNodes` |
+| Text of all scalars and keys (an alias counted at every place it appears) | 256 MiB / 32 MiB | - |
+| Directives (`%` lines) of one document | 100 | - |
 | Nesting depth of the text, before the parse | 128 | - |
 | Input size | 4 MiB / 512 KiB | - |
 
@@ -124,7 +126,8 @@ def doc as yaml.Value init yaml.decode($text, yaml.DecodeOptions{maxDepth: 16, m
 ```
 
 `yaml.encode` refuses a value nested deeper than 128 levels (kind `"limit"`):
-its text would not decode again.
+its text would not decode again. Text over 256 MiB (32 MiB on `jennifer-tiny`)
+is refused the same way.
 
 How the caps work: a raw-text pre-scan rejects structural nesting deeper than 128
 levels **before** the parse runs (the underlying parser is recursive, so a

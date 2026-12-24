@@ -11,6 +11,7 @@ package yamllib
 
 import (
 	"encoding/base64"
+	"errors"
 	"math"
 	"strconv"
 	"strings"
@@ -40,11 +41,37 @@ func encodeNode(n node, flow bool) (string, error) {
 	if n.ExceedsDepth(maxParseDepth) {
 		return "", limits.Capf("value nesting exceeds %d levels, the depth yaml.decode reads", maxParseDepth)
 	}
-	out, err := yaml.Marshal(toYaml(n, flow))
+	out := &cappedText{}
+	enc := yaml.NewEncoder(out)
+	err := enc.Encode(toYaml(n, flow))
+	if err == nil {
+		err = enc.Close()
+	}
+	if out.full {
+		return "", limits.Capf("encoded text exceeds the %d-byte limit", maxEncodeBytes)
+	}
 	if err != nil {
 		return "", err
 	}
-	return string(out), nil
+	return out.String(), nil
+}
+
+// maxEncodeBytes caps the text one encode may build: indentation repeats per
+// line. A variable so a test can lower it.
+var maxEncodeBytes = limits.MaxStringBytes
+
+// cappedText collects yaml.v3's output and stops it at maxEncodeBytes.
+type cappedText struct {
+	strings.Builder
+	full bool
+}
+
+func (w *cappedText) Write(p []byte) (int, error) {
+	if w.Len()+len(p) > maxEncodeBytes {
+		w.full = true
+		return 0, errors.New("over the size limit")
+	}
+	return w.Builder.Write(p)
 }
 
 // scalarNode builds a scalar yaml.Node with an explicit tag and value.

@@ -62,7 +62,28 @@ type converter struct {
 	// anchored holds each anchored node's conversion, so an alias shares it
 	// instead of converting the subtree again: the tree is immutable, and a
 	// document that reuses a block of defaults stays one copy in memory.
-	anchored map[*yaml.Node]node
+	anchored map[*yaml.Node]anchorValue
+	// text counts the bytes of every scalar and key, those behind an alias once
+	// per use: the tree shares them, but reading or encoding it writes each out.
+	text uint64
+}
+
+// anchorValue is an anchored node's conversion and the text it expands to.
+type anchorValue struct {
+	node
+	text uint64
+}
+
+// maxExpandedText caps converter.text, so aliases of one long string can't
+// make a small document expand to gigabytes. A variable so a test can lower it.
+var maxExpandedText uint64 = limits.MaxAllocBytes
+
+func (c *converter) addText(n uint64) error {
+	c.text += n // both far below 2^63: no wrap
+	if c.text > maxExpandedText {
+		return limits.Capf("%s: document expands to over %d bytes of text; possible alias bomb", c.verb, maxExpandedText)
+	}
+	return nil
 }
 
 // decodeYaml parses a single-document YAML string into its root value. A stream
@@ -192,16 +213,20 @@ func (c *converter) node(n *yaml.Node, depth int) (node, error) {
 			if depth+v.Height() > c.maxDepth {
 				return node{}, limits.Capf("%s: nesting too deep (limit %d)", c.verb, c.maxDepth)
 			}
-			return v, nil
+			return v.node, c.addText(v.text)
 		}
 		return c.node(n.Alias, depth+1)
 	case yaml.MappingNode, yaml.SequenceNode, yaml.ScalarNode:
+		before := c.text
+		if err := c.addText(uint64(len(n.Value))); err != nil {
+			return node{}, err
+		}
 		v, err := c.value(n, depth)
 		if err == nil && n.Anchor != "" {
 			if c.anchored == nil {
-				c.anchored = map[*yaml.Node]node{}
+				c.anchored = map[*yaml.Node]anchorValue{}
 			}
-			c.anchored[n] = v
+			c.anchored[n] = anchorValue{v, c.text - before}
 		}
 		return v, err
 	case 0:
@@ -261,6 +286,9 @@ func (c *converter) mapping(n *yaml.Node, depth int) (node, error) {
 		}
 		val, err := c.node(n.Content[i+1], depth+1)
 		if err != nil {
+			return node{}, err
+		}
+		if err := c.addText(uint64(len(keyNode.Value))); err != nil {
 			return node{}, err
 		}
 		seen[keyNode.Value] = true

@@ -37,6 +37,11 @@ import (
 // point (measured at ~350-400 levels).
 const maxParseDepth = 128
 
+// maxDirectives caps the directives of one document: yaml.v3 compares each
+// %TAG with every earlier one, so a megabyte of them takes minutes. Real
+// documents have one or two.
+const maxDirectives = 100
+
 // guardDepth rejects src when its collections nest deeper than
 // maxParseDepth.
 func guardDepth(src string) error { return guardDepthAs("yaml.decode", src) }
@@ -51,7 +56,11 @@ func guardDepthAs(verb, src string) error {
 	if !utf8.ValidString(src) {
 		return fmt.Errorf("%s: input is not valid UTF-8", verb)
 	}
-	if scanDepth(src, maxParseDepth) > maxParseDepth {
+	d := scanText(src, maxParseDepth)
+	if d.directives > maxDirectives {
+		return limits.Capf("%s: a document has over %d directives", verb, maxDirectives)
+	}
+	if d.depth > maxParseDepth {
 		return limits.Capf("%s: nesting too deep (limit %d); refusing to parse to avoid a stack overflow", verb, maxParseDepth)
 	}
 	return nil
@@ -116,15 +125,19 @@ type depthScanner struct {
 
 	depth int // deepest nesting seen
 	limit int // stop once depth passes this
+
+	directives int // `%` lines of the current document; stop past maxDirectives
 }
 
 // scanDepth returns an upper bound on the collection nesting yaml.v3 builds
 // for src. It stops early, returning a value above limit, once the bound
 // passes limit.
-func scanDepth(src string, limit int) int {
+func scanDepth(src string, limit int) int { return scanText(src, limit).depth }
+
+func scanText(src string, limit int) *depthScanner {
 	d := &depthScanner{s: src, indent: -1, keys: []simpleKey{{}}, keyAllowed: true, limit: limit}
 	d.run()
-	return d.depth
+	return d
 }
 
 func (d *depthScanner) level() int { return len(d.blocks) + d.indentless + len(d.flows) + d.pairs }
@@ -307,7 +320,7 @@ func (d *depthScanner) removeKey() { d.keys[len(d.keys)-1].possible = false }
 // ----- the token loop --------------------------------------------------------
 
 func (d *depthScanner) run() {
-	for d.depth <= d.limit {
+	for d.depth <= d.limit && d.directives <= maxDirectives {
 		d.toNextToken()
 		if d.eof() {
 			return
@@ -315,10 +328,12 @@ func (d *depthScanner) run() {
 		d.unroll(d.column)
 		s, c := d.s, d.s[d.i]
 		if d.column == 0 && c == '%' { // a directive
+			d.directives++
 			d.skipLine()
 			continue
 		}
 		if d.docMarker() {
+			d.directives = 0
 			d.unroll(-1)
 			d.removeKey()
 			d.keyAllowed = false
