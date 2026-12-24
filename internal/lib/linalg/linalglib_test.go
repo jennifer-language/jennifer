@@ -387,3 +387,32 @@ func TestNormNoUnderOrOverflow(t *testing.T) {
 		t.Errorf("distance = %v, %v", d, err)
 	}
 }
+
+// TestDeterminantIntermediateRange: the product of the pivots may leave the
+// float range as long as the determinant does not.
+func TestDeterminantIntermediateRange(t *testing.T) {
+	none := func() error { return nil }
+	diag := func(d ...float64) [][]float64 {
+		m := make([][]float64, len(d))
+		for i := range m {
+			m[i] = make([]float64, len(d))
+			m[i][i] = d[i]
+		}
+		return m
+	}
+	for _, c := range []struct {
+		m    [][]float64
+		want float64
+	}{
+		{diag(1e200, 1e200, 1e-300), 1e100},
+		{diag(1e-200, 1e-200, 1e300), 1e-100},
+		{diag(2, -3, 4), -24},
+		{diag(1e200, 1e200), math.Inf(1)},
+		{diag(1e-200, 1e-200), 0},
+	} {
+		got, err := determinant(c.m, none)
+		if err != nil || got != c.want && math.Abs(got-c.want) > 1e-14*math.Abs(c.want) {
+			t.Errorf("determinant = %v (%v), want %v", got, err, c.want)
+		}
+	}
+}

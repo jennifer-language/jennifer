@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"jennifer-lang.dev/jennifer/internal/limits"
 )
 
 // dec is an exact decimal: the value coef * 10^-scale, scale >= 0. It is
@@ -24,6 +26,13 @@ type dec struct {
 // may carry (coefficient digits and scale alike), so a pow or a parsed
 // exponent cannot allocate without bound. parse and every result enforce the
 // same exact count, so every value's toString parses back.
+
+// maxExpZeros bounds the zeros an exponent may write out in a parsed string.
+// maxDigits alone let 8 bytes of input ("1e999999") build a 415 KB
+// coefficient, so a short list of strings cost seconds and gigabytes; digits
+// that are spelled out cost their sender as much as they cost the reader. A
+// float's exponent (up to 324) is far below it.
+const maxExpZeros = 10000
 
 // maxBits is a coefficient size past maxDigits: 2^maxBits > 10^maxDigits
 // (log2(10) ~ 3.32193 < 3.3220), so a coefficient of more than maxBits bits
@@ -51,7 +60,11 @@ func tooManyDigits(c *big.Int) bool {
 	return c.CmpAbs(digitBound()) >= 0
 }
 
-var errLimit = errors.New("limit")
+var (
+	errLimit = errors.New("limit")
+	// errExponent is a parsed exponent past maxExpZeros.
+	errExponent = fmt.Errorf("exponent: %w", errLimit)
+)
 
 var (
 	bigOne = big.NewInt(1)
@@ -92,7 +105,7 @@ func fromInt(n int64) dec {
 // parse reads [+-]digits[.digits][e[+-]digits], or [+-].digits[...]. No spaces,
 // separators, NaN or infinities.
 func parse(s string) (dec, error) {
-	bad := fmt.Errorf("%q is not a decimal number", s)
+	bad := func() error { return fmt.Errorf("%s is not a decimal number", limits.Quote(s)) }
 	in := s
 	neg := false
 	if in != "" && (in[0] == '+' || in[0] == '-') {
@@ -103,7 +116,7 @@ func parse(s string) (dec, error) {
 	if i := strings.IndexAny(in, "eE"); i >= 0 {
 		mant, exp = in[:i], in[i+1:]
 		if exp == "" {
-			return dec{}, bad
+			return dec{}, bad()
 		}
 	}
 	intPart, frac := mant, ""
@@ -111,12 +124,12 @@ func parse(s string) (dec, error) {
 		intPart, frac = mant[:i], mant[i+1:]
 	}
 	if intPart == "" && frac == "" {
-		return dec{}, bad
+		return dec{}, bad()
 	}
 	for _, part := range []string{intPart, frac} {
 		for i := 0; i < len(part); i++ {
 			if part[i] < '0' || part[i] > '9' {
-				return dec{}, bad
+				return dec{}, bad()
 			}
 		}
 	}
@@ -124,12 +137,13 @@ func parse(s string) (dec, error) {
 	if exp != "" {
 		// ParseInt at 64 bits, not Atoi: on a 32-bit int an exponent past
 		// 2^31 would fail to parse ("bad") instead of reaching the cap.
+		// A well-formed exponent past int64 is ErrRange, a limit too.
 		n, err := strconv.ParseInt(exp, 10, 64)
-		if err != nil {
-			return dec{}, bad
+		if err != nil && !errors.Is(err, strconv.ErrRange) {
+			return dec{}, bad()
 		}
 		if n > maxDigits || n < -maxDigits {
-			return dec{}, errLimit
+			return dec{}, errExponent
 		}
 		e = int(n)
 	}
@@ -140,6 +154,12 @@ func parse(s string) (dec, error) {
 	if len(digits) > maxDigits {
 		return dec{}, errLimit
 	}
+	// The zeros the exponent adds after the last digit, or between the point
+	// and the first one ("1e-9999" costs nothing yet, but every sum with it
+	// and its toString write them out). A zero has none of the first kind.
+	if digits != "" && e-len(frac) > maxExpZeros || -e-len(intPart) > maxExpZeros {
+		return dec{}, errExponent
+	}
 	coef := scanDigits(digits)
 	if neg {
 		coef.Neg(coef)
@@ -147,10 +167,12 @@ func parse(s string) (dec, error) {
 	scale := len(frac) - e
 	if scale < 0 {
 		// The exponent appends -scale zeros to the coefficient's digits.
-		if digits != "" && len(digits)-scale > maxDigits {
-			return dec{}, errLimit
+		if digits != "" {
+			if len(digits)-scale > maxDigits {
+				return dec{}, errLimit
+			}
+			coef.Mul(coef, pow10(-scale))
 		}
-		coef.Mul(coef, pow10(-scale))
 		scale = 0
 	}
 	return checked(dec{coef: coef, scale: scale})

@@ -38,6 +38,25 @@ func twoVectors(name string, args []runtime.Value, max int) ([]float64, []float6
 	return a, b, nil
 }
 
+// labelVectors is twoVectors for class labels: no int label, nor the positive
+// label, may lose digits as a float.
+func labelVectors(name string, args []runtime.Value, max int) ([]float64, []float64, error) {
+	a, b, err := twoVectors(name, args, max)
+	if err != nil {
+		return nil, nil, err
+	}
+	lists := []runtime.Value{args[0], args[1]}
+	if len(args) == 3 {
+		lists = append(lists, runtime.GenericListVal(args[2:]))
+	}
+	for _, v := range lists {
+		if err := exactInts(name, v); err != nil {
+			return nil, nil, err
+		}
+	}
+	return a, b, nil
+}
+
 func floatResult(name string, r float64) (runtime.Value, error) {
 	if !isFinite(r) {
 		return runtime.Null(), fmt.Errorf("ml.%s: result is undefined or infinite", name)
@@ -48,7 +67,7 @@ func floatResult(name string, r float64) (runtime.Value, error) {
 // --- classification metrics ---
 
 func accuracyFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	yt, yp, err := twoVectors("accuracy", args, 2)
+	yt, yp, err := labelVectors("accuracy", args, 2)
 	if err != nil {
 		return runtime.Null(), err
 	}
@@ -92,7 +111,7 @@ func posLabelArg(args []runtime.Value) (float64, error) {
 }
 
 func precisionFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	yt, yp, err := twoVectors("precision", args, 3)
+	yt, yp, err := labelVectors("precision", args, 3)
 	if err != nil {
 		return runtime.Null(), err
 	}
@@ -108,7 +127,7 @@ func precisionFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, err
 }
 
 func recallFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	yt, yp, err := twoVectors("recall", args, 3)
+	yt, yp, err := labelVectors("recall", args, 3)
 	if err != nil {
 		return runtime.Null(), err
 	}
@@ -124,7 +143,7 @@ func recallFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 }
 
 func f1Fn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	yt, yp, err := twoVectors("f1", args, 3)
+	yt, yp, err := labelVectors("f1", args, 3)
 	if err != nil {
 		return runtime.Null(), err
 	}
@@ -144,10 +163,10 @@ func confusionMatrixFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Valu
 	if err != nil {
 		return runtime.Null(), err
 	}
-	if err := classLabels("confusionMatrix", yt); err != nil {
+	if err := classLabels("confusionMatrix", args[0], yt); err != nil {
 		return runtime.Null(), err
 	}
-	if err := classLabels("confusionMatrix", yp); err != nil {
+	if err := classLabels("confusionMatrix", args[1], yp); err != nil {
 		return runtime.Null(), err
 	}
 	// Labels = sorted union of true and predicted.
@@ -239,9 +258,18 @@ func rmseFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return runtime.Null(), err
 	}
 	s := 0.0
+	d := make([]float64, len(yt))
 	for i := range yt {
-		d := yt[i] - yp[i]
-		s += d * d
+		d[i] = yt[i] - yp[i]
+		s += d[i] * d[i]
+	}
+	if k := maxAbs(d); (math.IsInf(s, 0) || s < minSquares) && k > 0 {
+		// The squares leave the float range, not their root.
+		s = 0
+		for _, v := range d {
+			s += (v / k) * (v / k)
+		}
+		return floatResult("rmse", math.Sqrt(s/float64(len(yt)))*k)
 	}
 	return floatResult("rmse", math.Sqrt(s/float64(len(yt))))
 }

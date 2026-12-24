@@ -149,11 +149,12 @@ func makeTime(t stdtime.Time) (runtime.Value, error) {
 
 // makeTimeUnchecked skips the range check for instants known to be in range
 // (the wall clock, and a nanosecond count that is itself the stored value).
+// The offset is stored in whole minutes, as every reader requires.
 func makeTimeUnchecked(t stdtime.Time) runtime.Value {
 	_, offset := t.Zone()
 	return runtime.NamespacedStructVal(LibraryName, "Time", []runtime.StructField{
 		{Name: "nanos", Value: runtime.IntVal(t.UnixNano())},
-		{Name: "offset", Value: runtime.IntVal(int64(offset))},
+		{Name: "offset", Value: runtime.IntVal(int64(wholeMinutes(offset)))},
 	})
 }
 

@@ -461,3 +461,17 @@ func TestDisplayAndEquality(t *testing.T) {
 		t.Errorf("display = %q", got)
 	}
 }
+
+// TestJPEGGrayAlpha: a translucent pixel of a gray image is composited over
+// black like one of a color image; the gray path wrote its value unchanged.
+func TestJPEGGrayAlpha(t *testing.T) {
+	for _, a := range []uint8{0, 128, 255} {
+		c := color.NRGBA{200, 200, 200, a}
+		gray := call(t, grayscaleFn, call(t, createFn, num(16), num(16), col(c)))
+		got := at(t, call(t, decodeFn, call(t, encodeFn, str("jpeg"), gray)), 8, 8)
+		v := uint8(200 * int(a) / 255)
+		if want := (color.NRGBA{v, v, v, 255}); diff(got, want) > 2 {
+			t.Errorf("alpha %d: %v, want %v", a, got, want)
+		}
+	}
+}

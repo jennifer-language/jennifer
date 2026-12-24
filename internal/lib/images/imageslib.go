@@ -70,6 +70,10 @@ func (v *imageValue) EqualNative(other runtime.NativeObject) bool {
 	return v.img.Rect.Eq(o.img.Rect) && bytes.Equal(v.img.Pix, o.img.Pix)
 }
 
+// AllocBytes implements runtime.AllocSizer: the pixel buffer. Every operation
+// builds its result in a new one.
+func (v *imageValue) AllocBytes() int64 { return int64(len(v.img.Pix)) }
+
 func (v *imageValue) DisplayNative() string {
 	return fmt.Sprintf("<images.Image %dx%d>", v.img.Rect.Dx(), v.img.Rect.Dy())
 }
@@ -461,7 +465,7 @@ func encodeImage(fn, format string, m *imageValue, quality int) (Value, error) {
 		// JPEG has no alpha: a translucent pixel is composited over black.
 		var out image.Image
 		if m.gray {
-			out = grayPlane(m.img)
+			out = premultipliedGray(m.img)
 		} else {
 			out = premultiplied(m.img)
 		}

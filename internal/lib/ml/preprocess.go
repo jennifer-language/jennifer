@@ -56,7 +56,7 @@ func fitScaler(name string, args []runtime.Value, standard bool) (runtime.Value,
 		}
 		if standard {
 			center[j] = mean(col)
-			scale[j] = math.Sqrt(popVar(col))
+			scale[j] = popStddev(col)
 		} else {
 			lo, hi := col[0], col[0]
 			for _, v := range col {
@@ -65,7 +65,10 @@ func fitScaler(name string, args []runtime.Value, standard bool) (runtime.Value,
 			center[j] = lo
 			scale[j] = hi - lo
 		}
-		if scale[j] == 0 || !isFinite(scale[j]) {
+		if !isFinite(scale[j]) {
+			return runtime.Null(), fmt.Errorf("ml.%s: %v (the spread of feature %d)", name, errOverflow, j)
+		}
+		if scale[j] == 0 {
 			scale[j] = 1
 		}
 	}

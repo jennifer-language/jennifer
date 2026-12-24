@@ -8,6 +8,8 @@ import (
 	"math/big"
 	"strings"
 	"testing"
+
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // roundTrip checks that v's toString parses back to the same value.
@@ -35,11 +37,19 @@ func roundTrip(t *testing.T, what string, v Value) {
 func TestDigitLimitRoundTrip(t *testing.T) {
 	nines := strings.Repeat("9", maxDigits)
 	add := binary("add", add)
+	// tens is digit * 10^n, which no exponent may write out.
+	tens := func(digit string, n int) Value {
+		p, err := powFn(runtime.BuiltinCtx{}, []Value{num(10), num(int64(n))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return call(t, binary("mul", mul), str(digit), p)
+	}
 	mul := binary("mul", mul)
 
 	// At the limit: maxDigits coefficient digits, or scale maxDigits.
 	half := maxDigits / 2
-	roundTrip(t, "1e(max-1)", call(t, fromFn, str(fmt.Sprintf("1e%d", maxDigits-1))))
+	roundTrip(t, "1e(max-1)", tens("1", maxDigits-1))
 	roundTrip(t, "99...9", call(t, fromFn, str(nines)))
 	roundTrip(t, "-99...9", call(t, fromFn, str("-"+nines)))
 	roundTrip(t, "0.99...9", call(t, fromFn, str("0."+nines)))
@@ -47,21 +57,61 @@ func TestDigitLimitRoundTrip(t *testing.T) {
 	roundTrip(t, "divRound(1, 3, max)", call(t, divRoundFn, num(1), num(3), num(maxDigits)))
 	roundTrip(t, "divRound(-1, 7, max)", call(t, divRoundFn, num(-1), num(7), num(maxDigits)))
 	roundTrip(t, "99...8 + 1", call(t, add, str(nines[1:]+"8"), num(1)))
-	roundTrip(t, "1e(half-1) * 9e(half)", call(t, mul, str(fmt.Sprintf("1e%d", half-1)), str(fmt.Sprintf("9e%d", half))))
+	roundTrip(t, "1e(half-1) * 9e(half)", call(t, mul, tens("1", half-1), tens("9", half)))
 
 	// Just over: one digit more is kind "limit" wherever it arises.
 	over := fmt.Sprintf("more than %d digits", maxDigits)
-	fails(t, "limit", over, fromFn, str(fmt.Sprintf("1e%d", maxDigits)))
-	fails(t, "limit", over, fromFn, str(fmt.Sprintf("10e%d", maxDigits-1)))
+	fails(t, "limit", over, fromFn, str(nines+"e1"))
 	fails(t, "limit", over, fromFn, str("1"+nines))
 	fails(t, "limit", over, fromFn, str("0.0"+nines))
 	fails(t, "limit", over, add, str(nines), num(1))
 	fails(t, "limit", over, add, str("-"+nines), num(-1))
-	fails(t, "limit", over, mul, str(fmt.Sprintf("1e%d", half)), str(fmt.Sprintf("1e%d", half)))
+	fails(t, "limit", over, mul, tens("1", half), tens("1", half))
 	fails(t, "limit", over, powFn, num(10), num(maxDigits))
 	fails(t, "limit", over, roundFn, str(nines), num(1))
 	// Leading zeros are not digits.
 	roundTrip(t, "00099...9", call(t, fromFn, str("000"+nines)))
+}
+
+// TestExponentCap: an exponent may write out maxExpZeros zeros on either side
+// of the digits, so a few bytes of input stay a few KB of number; spelled-out
+// digits keep the maxDigits cap.
+func TestExponentCap(t *testing.T) {
+	n := maxExpZeros
+	for in, scale := range map[string]int{
+		fmt.Sprintf("1e%d", n):                                  0,
+		fmt.Sprintf("1.5e%d", n+1):                              0,
+		fmt.Sprintf("1e-%d", n+1):                               n + 1,
+		"1" + strings.Repeat("0", n) + fmt.Sprintf("e-%d", 2*n): 2 * n,
+		fmt.Sprintf("0e%d", maxDigits):                          0,
+		"1.7976931348623157e308":                                0,
+		"5e-324":                                                324,
+	} {
+		v := call(t, fromFn, str(in))
+		roundTrip(t, in[:3], v)
+		if got := call(t, info("scale", func(d dec) Value { return num(int64(d.scale)) }), v); got.Int() != int64(scale) {
+			t.Errorf("%.12s: scale %d, want %d", in, got.Int(), scale)
+		}
+	}
+	msg := fmt.Sprintf("the exponent adds more than %d zeros", n)
+	for _, in := range []string{
+		fmt.Sprintf("1e%d", n+1), fmt.Sprintf("-1.5e%d", n+2), fmt.Sprintf("1e-%d", n+2), fmt.Sprintf("0e-%d", n+2),
+		"1e999999", "1e-999999", "1e99999999999999999999", "1e-99999999999999999999",
+	} {
+		fails(t, "limit", msg, fromFn, str(in))
+	}
+	for _, in := range []string{"1e", "1e+", "1e+-5", "1e9x", "1e1_0"} {
+		fails(t, "decimal", "is not a decimal number", fromFn, str(in))
+	}
+}
+
+// TestBadStringIsCut: the message quotes the start of a bad input, not all of
+// it.
+func TestBadStringIsCut(t *testing.T) {
+	_, err := parse(strings.Repeat("x", 100000))
+	if err == nil || len(err.Error()) > 200 {
+		t.Fatalf("message of %d bytes", len(fmt.Sprint(err)))
+	}
 }
 
 // TestDigitCapFitsBigPowers: 5^4^3^2 = 5^262144 (Rosetta Code's

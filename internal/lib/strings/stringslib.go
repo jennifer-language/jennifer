@@ -527,8 +527,11 @@ func replicate(name string, args []runtime.Value) (runtime.Value, error) {
 	// Cap the result size with a catchable error rather than attempting a
 	// multi-gigabyte allocation (Go's strings.Repeat would otherwise OOM/panic).
 	if n > 0 && len(s) > 0 {
-		total := int64(len(s)) * n
-		if total/n != int64(len(s)) || total > maxRepeatBytes {
+		total, ok := limits.MulInt64(int64(len(s)), n)
+		if !ok {
+			return runtime.Null(), limits.Capf("strings.%s: %d copies of %d bytes exceed the %d-byte limit", name, n, len(s), int64(maxRepeatBytes))
+		}
+		if total > maxRepeatBytes {
 			return runtime.Null(), limits.Capf("strings.%s: result of %d bytes exceeds the %d-byte limit", name, total, int64(maxRepeatBytes))
 		}
 	}

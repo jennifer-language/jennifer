@@ -164,3 +164,20 @@ func TestNormalizeCap(t *testing.T) {
 		t.Errorf("nfc changed U+FDFA")
 	}
 }
+
+// TestNormalizeLongMarkRun pins the documented exception for a run of more than
+// 30 combining marks: U+034F is inserted after the 30th.
+func TestNormalizeLongMarkRun(t *testing.T) {
+	marks := func(n int) string { return strings.Repeat("\u0301", n) }
+	if s := "a" + marks(30); normalize(t, "nfd", s) != s || !isNormalized(t, "nfd", s) {
+		t.Error("a run of 30 marks should stay as it is")
+	}
+	long := "a" + marks(40)
+	want := "a" + marks(30) + "\u034f" + marks(10)
+	if got := normalize(t, "nfd", long); got != want {
+		t.Errorf("normalize: %+q", got)
+	}
+	if isNormalized(t, "nfd", long) || !isNormalized(t, "nfd", want) {
+		t.Error("isNormalized should ask for the inserted U+034F")
+	}
+}

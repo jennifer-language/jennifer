@@ -149,7 +149,9 @@ regularized incomplete gamma / beta; the quantiles (inverse CDFs) invert them
 numerically. `tPdf`, `binomialPmf` and `poissonPmf` use Loader's saddle-point
 form (as R's `dt` / `dbinom` / `dpois`), so they stay at about `1e-14` relative
 for parameters up to `1e15`. `tQuantile` inverts the tail directly, so a small
-`p` keeps its precision (checked down to `1e-300`). Sampling draws on `math`'s
+`p` keeps its precision (checked down to `1e-300`). `fQuantile` inverts the
+nearer tail, and the quantiles of `chiSquare`, `t` and `f` are resolved to the
+last float at any size of result. Sampling draws on `math`'s
 shared random source (so `math.randSeed` makes it reproducible).
 
 | Call | Meaning |
@@ -237,8 +239,10 @@ overflows `int64` all raise a catchable positioned error of kind `"runtime"`
 overflow the computation: values near the float64 ceiling (`~1.8e308`) can push an intermediate sum or power to `+/-Inf`
 (and then `NaN`), and every real-valued reduction rejects such a non-finite
 result instead of returning it. A result that fits is returned:
-`mean`, `variance`, `stddev`, `sampleVariance`, `sampleStddev`, `zscore` and
-`describe` scale by the largest magnitude when a sum or square overflows
+`mean`, `variance`, `stddev`, `sampleVariance`, `sampleStddev`, `zscore`,
+`describe`, `skewness`, `kurtosis`, `weightedMean`, `harmonicMean`,
+`linearRegression` and `confidenceInterval` scale the data when a sum, a square
+or a reciprocal leaves the float range at either end
 (`stats.mean([1.7e308, 1.6e308])` is `1.6499999999999999e+308`, `stats.variance([1e154,
 -1e154])` is `1e+308`).
 

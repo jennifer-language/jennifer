@@ -21,8 +21,10 @@ package statslib
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 
+	mathlib "jennifer-lang.dev/jennifer/internal/lib/math"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/types"
 )
@@ -76,7 +78,10 @@ func percentileOf(sorted []float64, p float64) float64 {
 		return sorted[lo]
 	}
 	frac := rank - float64(lo)
-	return sorted[lo] + frac*(sorted[hi]-sorted[lo])
+	if d := sorted[hi] - sorted[lo]; !math.IsInf(d, 0) {
+		return sorted[lo] + frac*d
+	}
+	return (1-frac)*sorted[lo] + frac*sorted[hi]
 }
 
 // sortedCopy returns a sorted copy of fs (leaving the input untouched).
@@ -267,16 +272,17 @@ func maxAbs(fs []float64) float64 {
 }
 
 // sqDev is the sum of squared deviations from m divided by div, as v*k*k: k is
-// 1 unless a deviation or the squares leave the float range, when they are
-// summed scaled by the largest magnitude k, so a variance or deviation that
-// is representable still comes back (variance v*k*k, deviation sqrt(v)*k).
+// 1 unless a deviation or the squares leave the float range, at either end,
+// when they are summed scaled by the largest magnitude k, so a variance or
+// deviation that is representable still comes back (variance v*k*k, deviation
+// sqrt(v)*k).
 func sqDev(fs []float64, m, div float64) (v, k float64) {
 	s := 0.0
 	for _, f := range fs {
 		d := f - m
 		s += d * d
 	}
-	if math.IsInf(s, 0) {
+	if math.IsInf(s, 0) || s < minSquares {
 		if k := maxAbs(fs); k > 0 && !math.IsInf(k, 0) && !math.IsNaN(k) {
 			t := 0.0
 			for _, f := range fs {
@@ -287,6 +293,22 @@ func sqDev(fs []float64, m, div float64) (v, k float64) {
 		}
 	}
 	return s / div, 1
+}
+
+// minSquares is the sum of squares below which a square may have been
+// subnormal and lost digits.
+const minSquares = 0x1p-960
+
+// unitScaled returns fs * 2^-e, the largest magnitude in [0.5, 1), and e: a
+// power of two changes no digit, and powers and products of the scaled values
+// stay in the float range.
+func unitScaled(fs []float64) ([]float64, int) {
+	_, e := math.Frexp(maxAbs(fs))
+	out := make([]float64, len(fs))
+	for i, f := range fs {
+		out[i] = math.Ldexp(f, -e)
+	}
+	return out, e
 }
 
 // popVariance is the population variance (sum of squared deviations / n).
@@ -738,7 +760,7 @@ func geometricMeanFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value,
 		if f <= 0 {
 			return runtime.Null(), fmt.Errorf("stats.geometricMean: every element must be > 0 (element %d is %s)", i, runtime.DisplayFloat(f))
 		}
-		sumLog += math.Log(f)
+		sumLog += mathlib.Ln(f)
 	}
 	return finiteResult("geometricMean", math.Exp(sumLog/float64(len(fs))))
 }
@@ -763,6 +785,16 @@ func harmonicMeanFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, 
 		}
 		sumRecip += 1 / f
 	}
+	if math.IsInf(sumRecip, 0) {
+		// Subnormal elements: their reciprocals overflow, not the mean.
+		// Taken relative to the smallest element, none does.
+		low := slices.Min(fs)
+		sumRecip = 0
+		for _, f := range fs {
+			sumRecip += low / f
+		}
+		return finiteResult("harmonicMean", low*(float64(len(fs))/sumRecip))
+	}
 	return finiteResult("harmonicMean", float64(len(fs))/sumRecip)
 }
 
@@ -779,6 +811,7 @@ func skewnessFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 	if len(fs) < 2 {
 		return runtime.Null(), fmt.Errorf("stats.skewness: need at least 2 elements, got %d", len(fs))
 	}
+	fs, _ = unitScaled(fs) // skewness has no unit
 	m := meanOf(fs)
 	m2 := centralMoment(fs, m, 2)
 	if m2 == 0 {
@@ -801,6 +834,7 @@ func kurtosisFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 	if len(fs) < 2 {
 		return runtime.Null(), fmt.Errorf("stats.kurtosis: need at least 2 elements, got %d", len(fs))
 	}
+	fs, _ = unitScaled(fs) // kurtosis has no unit
 	m := meanOf(fs)
 	m2 := centralMoment(fs, m, 2)
 	if m2 == 0 {
@@ -880,6 +914,8 @@ func weightedMeanFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, 
 	if len(xs) == 0 {
 		return runtime.Null(), fmt.Errorf("stats.weightedMean: lists are empty")
 	}
+	xs, ex := unitScaled(xs)
+	ws, _ = unitScaled(ws)
 	var num, den float64
 	for i := range xs {
 		num += xs[i] * ws[i]
@@ -888,7 +924,7 @@ func weightedMeanFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, 
 	if den == 0 {
 		return runtime.Null(), fmt.Errorf("stats.weightedMean: weights sum to zero")
 	}
-	return finiteResult("weightedMean", num/den)
+	return finiteResult("weightedMean", math.Ldexp(num/den, ex))
 }
 
 // modesFn returns every modal value (all elements tied for the highest frequency),

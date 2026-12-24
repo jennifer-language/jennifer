@@ -121,7 +121,7 @@ back when the value fits.
 | Kind | Cause |
 | ---- | ----- |
 | `"decimal"` | A malformed decimal string, division by zero, a scale-less division with no finite result, `toInt` of a fractional or too-large value, `toFloat` past the float range. |
-| `"limit"` | A value with more than 1,000,000 digits (100,000 on `jennifer-tiny`; coefficient or scale), from `pow`, `mul`, `add`, `div`, `round` or a parsed string such as `"1e1000000"`. |
+| `"limit"` | A value with more than 1,000,000 digits (100,000 on `jennifer-tiny`; coefficient or scale), from `pow`, `mul`, `add`, `div`, `round` or a parsed string; a parsed exponent that adds more than 10,000 zeros after the last digit or before the first (`"1e10001"`, `"1e-20000"`). |
 | `"runtime"` | An argument of the wrong kind: a `float` or `bool` operand, an unknown rounding mode, a negative scale (`decimal.mul: a float operand must go through decimal.from first`). |
 
 Parsing and arithmetic count digits the same way (leading zeros do not

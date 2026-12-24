@@ -81,7 +81,7 @@ func stdNormalInv(p float64) float64 {
 	var x float64
 	switch {
 	case p < plow:
-		q := math.Sqrt(-2 * math.Log(p))
+		q := math.Sqrt(-2 * mathlib.Ln(p))
 		x = (((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q + c[5]) / ((((d[0]*q+d[1])*q+d[2])*q+d[3])*q + 1)
 	case p <= phigh:
 		q := p - 0.5
@@ -94,16 +94,34 @@ func stdNormalInv(p float64) float64 {
 	// One Halley step against the true CDF for full precision.
 	e := stdNormalCdf(x) - p
 	u := e * math.Sqrt(2*math.Pi) * math.Exp(x*x/2)
+	if !isFinite(u) {
+		// exp(x^2/2) overflows past |x| = 37.7 (p below 1e-310).
+		h := math.Exp(x * x / 4)
+		u = e * h * math.Sqrt(2*math.Pi) * h
+	}
 	return x - u/(1+x*u/2)
 }
 
 // bisectCdf inverts a monotone-increasing CDF for the probability p, over the
-// bracket [lo, hi] on which cdf(lo) <= p <= cdf(hi). 200 halving steps take the
-// bracket well below double precision. The cdf callback returns a convergence
-// flag; a false aborts the inversion.
+// bracket [lo, hi], lo >= 0, on which cdf(lo) <= p <= cdf(hi). The bracket
+// shrinks to two adjacent floats. A quantile can lie at any magnitude (that of
+// chi-square with df 0.1 at p = 1e-10 is 1e-200), so while the bounds differ by
+// more than a factor of 4 the exponent is halved, not the interval. The cdf
+// callback returns a convergence flag; a false aborts the inversion.
 func bisectCdf(cdf func(float64) (float64, bool), p, lo, hi float64) (float64, bool) {
-	for i := 0; i < 200; i++ {
-		mid := (lo + hi) / 2
+	for {
+		var mid float64
+		switch {
+		case hi/4 <= lo || hi > 0.5 && lo == 0:
+			mid = lo + (hi-lo)/2
+		case lo == 0:
+			mid = math.Max(hi*hi, math.SmallestNonzeroFloat64)
+		default:
+			mid = math.Sqrt(lo) * math.Sqrt(hi)
+		}
+		if mid <= lo || mid >= hi {
+			return hi, true
+		}
 		v, ok := cdf(mid)
 		if !ok {
 			return 0, false
@@ -114,7 +132,6 @@ func bisectCdf(cdf func(float64) (float64, bool), p, lo, hi float64) (float64, b
 			hi = mid
 		}
 	}
-	return (lo + hi) / 2, true
 }
 
 // bracketPositive finds an upper bound hi >= 0 with cdf(hi) >= p for a CDF
@@ -215,7 +232,7 @@ func tIncBeta(t, df float64) (float64, bool) {
 		return ib, ok && isFinite(ib)
 	}
 	a := df / 2
-	lnx := math.Log(df) - 2*math.Log(math.Abs(t))
+	lnx := mathlib.Ln(df) - 2*math.Log(math.Abs(t))
 	return math.Exp(a*lnx - math.Log(a) - mathlib.LogBeta(a, 0.5)), true
 }
 
@@ -410,12 +427,24 @@ func chiSquareQuantileFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Va
 
 // --- F ---
 
+// fBetaArg returns z = d1*x / (d1*x + d2), the incomplete beta argument of the
+// F distribution, and its complement. Far in the upper tail z rounds to 1 and
+// only the complement still knows x.
+func fBetaArg(x, d1, d2 float64) (z, zc float64) {
+	d1x := d1 * x
+	if s := d1x + d2; !math.IsInf(s, 0) {
+		return d1x / s, d2 / s
+	}
+	return 1, d2 / d1 / x
+}
+
 // fCdfStd returns the F CDF at x with (d1, d2) degrees of freedom.
 func fCdfStd(x, d1, d2 float64) (float64, bool) {
 	if x <= 0 {
 		return 0, true
 	}
-	v, ok := mathlib.RegularizedIncBeta(d1*x/(d1*x+d2), d1/2, d2/2)
+	z, zc := fBetaArg(x, d1, d2)
+	v, ok := mathlib.RegularizedIncBetaC(z, zc, d1/2, d2/2)
 	return v, ok && isFinite(v)
 }
 
@@ -428,7 +457,8 @@ func fSfStd(x, d1, d2 float64) (float64, bool) {
 	if x <= 0 {
 		return 1, true
 	}
-	v, ok := mathlib.RegularizedIncBeta(d2/(d1*x+d2), d2/2, d1/2)
+	z, zc := fBetaArg(x, d1, d2)
+	v, ok := mathlib.RegularizedIncBetaC(zc, z, d2/2, d1/2)
 	return v, ok && isFinite(v)
 }
 
@@ -461,6 +491,15 @@ func fQuantileFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, err
 		return runtime.Null(), err
 	}
 	cdf := func(x float64) (float64, bool) { return fCdfStd(x, d1, d2) }
+	if p > 0.5 {
+		// Invert the upper tail, as tQuantile does: near 1 the CDF itself has
+		// no digits left to tell two x apart. 1 - p is exact here.
+		p = -(1 - p)
+		cdf = func(x float64) (float64, bool) {
+			v, ok := fSfStd(x, d1, d2)
+			return -v, ok
+		}
+	}
 	hi, ok := bracketPositive(cdf, p)
 	if !ok {
 		return runtime.Null(), fmt.Errorf("stats.fQuantile: did not converge for the given parameters")
@@ -503,8 +542,9 @@ func binomialCdfFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, e
 	if k >= n {
 		return runtime.FloatVal(1), nil
 	}
-	// P(X <= k) = I_{1-p}(n-k, k+1).
-	v, ok := mathlib.RegularizedIncBeta(1-p, float64(n-k), float64(k+1))
+	// P(X <= k) = I_{1-p}(n-k, k+1), with the complement p itself: 1 - p keeps
+	// few digits of a small p, or none.
+	v, ok := mathlib.RegularizedIncBetaC(1-p, p, float64(n-k), float64(k+1))
 	return cdfResult("binomialCdf", v, ok)
 }
 

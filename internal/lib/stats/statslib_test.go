@@ -146,7 +146,6 @@ func TestNonFiniteResultsRejected(t *testing.T) {
 	huge := math.Pow(2, 1023) // 8.988e307, finite but near the float64 ceiling
 	// Not constant: a constant list's mean is its value, exactly.
 	big3 := floatList(huge, huge, huge/2)
-	two := floatList(huge, -huge)
 	single := []struct {
 		name string
 		fn   runtime.Builtin
@@ -155,10 +154,10 @@ func TestNonFiniteResultsRejected(t *testing.T) {
 		// Sum-based reductions overflow their intermediates on huge magnitudes.
 		// (percentile / quartiles / median are convex combinations bounded by the
 		// input range, so they stay finite here - their guard is defensive.)
-		// (mean, stddev, zscore, describe and correlation scale instead:
-		// TestHugeMagnitudesRepresentable.)
+		// (mean, stddev, zscore, describe, correlation, skewness, kurtosis and
+		// weightedMean scale instead: TestHugeMagnitudesRepresentable,
+		// TestExtremeMagnitudes.)
 		{"variance", varianceFn, big3},
-		{"skewness", skewnessFn, two}, {"kurtosis", kurtosisFn, two},
 		{"sum", sumFn, big3},
 	}
 	for _, c := range single {
@@ -167,8 +166,8 @@ func TestNonFiniteResultsRejected(t *testing.T) {
 		}
 	}
 	// Two-list forms.
-	if _, err := weightedMeanFn(runtime.BuiltinCtx{}, []runtime.Value{floatList(8.9), floatList(huge)}); err == nil {
-		t.Error("weightedMean with an overflowing numerator should error")
+	if _, err := covarianceFn(runtime.BuiltinCtx{}, []runtime.Value{big3, big3}); err == nil {
+		t.Error("covariance over huge magnitudes should error")
 	}
 	// A normal input still succeeds (no false positives).
 	if _, err := meanFn(runtime.BuiltinCtx{}, []runtime.Value{intList(1, 2, 3)}); err != nil {

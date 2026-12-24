@@ -427,7 +427,7 @@ func intMat(m [][]int64) runtime.Value {
 
 // --- predict / transform dispatch ---
 
-func predictFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+func predictFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("ml.predict expects 2 arguments (model, X), got %d", len(args))
 	}
@@ -449,6 +449,9 @@ func predictFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error
 	if p.intLabels() {
 		out := make([]int64, len(x))
 		for i, row := range x {
+			if cancelled(ctx.Cancel) {
+				return runtime.Null(), runtime.ErrTaskCancelled()
+			}
 			v := p.predictOne(row)
 			if !isFinite(v) {
 				return runtime.Null(), fmt.Errorf("ml.predict: prediction is undefined or infinite")
@@ -463,6 +466,9 @@ func predictFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error
 	}
 	out := make([]float64, len(x))
 	for i, row := range x {
+		if cancelled(ctx.Cancel) {
+			return runtime.Null(), runtime.ErrTaskCancelled()
+		}
 		v := p.predictOne(row)
 		if !isFinite(v) {
 			return runtime.Null(), fmt.Errorf("ml.predict: prediction is undefined or infinite")
@@ -538,16 +544,44 @@ func predictProbaFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, 
 func isFinite(r float64) bool { return !math.IsNaN(r) && !math.IsInf(r, 0) }
 
 // cancelled reports whether the task running a fit was cancelled
-// (task.cancel); the long loops check it once per epoch, iteration or tree.
+// (task.cancel); the long loops check it once per epoch, row, column or node.
 func cancelled(ts *runtime.TaskState) bool {
 	return ts != nil && ts.Cancelled.Load()
 }
 
-// classLabels refuses a class label that is not an integer: labels are
+// fitError names the fit function in an error, but for a cancelled task, whose
+// error keeps the kind task.cancel raises.
+func fitError(ts *runtime.TaskState, name string, err error) error {
+	if cancelled(ts) {
+		return err
+	}
+	return fmt.Errorf("ml.%s: %v", name, err)
+}
+
+// exactInts refuses an int of the list v that a float64 cannot hold (only
+// beyond 2^53): labels are compared as floats, so two such labels, or one and
+// its neighbour, would be the same class.
+func exactInts(name string, v runtime.Value) error {
+	for i, e := range v.List() {
+		if e.Kind != runtime.KindInt {
+			continue
+		}
+		if f := float64(e.Int()); f >= 1<<63 || int64(f) != e.Int() {
+			return fmt.Errorf("ml.%s: class label %d (element %d) is beyond 2^53 and not exact as a float; map the labels to 0, 1, 2, ...", name, e.Int(), i)
+		}
+	}
+	return nil
+}
+
+// classLabels checks the class labels y, read from the list v: exactInts, and
+// it refuses a label that is not an integer: labels are
 // documented as integers, and a fit rounding 0.4 and 0.6 to 0 and 1 (and
 // confusionMatrix listing 0.6 and 1.2 both as 1) merged distinct values
 // without a word.
-func classLabels(name string, y []float64) error {
+func classLabels(name string, v runtime.Value, y []float64) error {
+	if err := exactInts(name, v); err != nil {
+		return err
+	}
 	for i, v := range y {
 		if v != math.Trunc(v) || math.IsInf(v, 0) {
 			return fmt.Errorf("ml.%s: class label %g (element %d) is not an integer", name, v, i)

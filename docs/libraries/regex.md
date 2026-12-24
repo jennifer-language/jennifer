@@ -210,9 +210,18 @@ cannot corrupt memory the way the 2026 Onigmo (Ruby) repeat-counter overflow
 did, and matching never backtracks, so `(x+x+)+y` stays fast. What a hostile
 pattern can still cost is time: matching runs in time proportional to the
 input length *times* the program size. A pattern near the 50,000-instruction
-limit takes seconds per 100 KB of input. When users supply patterns (a search
-box, a rule engine, a schema's `pattern`), bound the input length too, or run
-the match in a `spawn` that can be abandoned.
+limit takes seconds per 100 KB of input.
+
+That bound is per match. `findAll`, `replace` and `split` start a new match
+after each one, and a pattern that has to read to the end of the text to settle
+each match makes the whole call quadratic in the input length.
+
+When users supply patterns (a search box, a rule engine, a schema's `pattern`),
+bound the input length, and run the match in a `spawn` with
+[`task.waitTimeout`](task.md) and `task.cancel`. On an input over 4 KB,
+`findAll`, `replace` and `split` in a task check for cancellation after each
+match (kind `"cancelled"`). A single match is not interrupted, and neither are
+the other functions.
 
 ## What's left out
 

@@ -90,9 +90,6 @@ func matchBudget(re *regexp.Regexp) int64 {
 	return maxMatchCells / (matchCells + groupCells*int64(re.NumSubexp()) + namedGroupCells*int64(named))
 }
 
-// maxQuotedPattern is how much of a pattern an error message quotes.
-const maxQuotedPattern = 64
-
 type cacheEntry struct {
 	pattern string
 	re      *regexp.Regexp
@@ -133,7 +130,7 @@ func compilePattern(fnName, pattern string) (*regexp.Regexp, error) {
 	// included) would wait on it. Two callers missing on the same pattern both
 	// compile; the second insert finds the first and keeps it.
 	if len(pattern) > maxPatternBytes {
-		return nil, limits.Capf("%s: pattern %s is %d bytes, over the limit of %d", fnName, quoted(pattern), len(pattern), maxPatternBytes)
+		return nil, limits.Capf("%s: pattern %s is %d bytes, over the limit of %d", fnName, limits.Quote(pattern), len(pattern), maxPatternBytes)
 	}
 	// Bound the compiled program size before committing. regexp.Compile itself
 	// has no instruction cap (only a per-{n} repeat limit), so nested repeats can
@@ -154,7 +151,7 @@ func compilePattern(fnName, pattern string) (*regexp.Regexp, error) {
 	}
 	re, err := regexp.Compile(pattern)
 	if err != nil {
-		return nil, fmt.Errorf("%s: invalid pattern %s: %s", fnName, quoted(pattern), parseProblem(err, pattern))
+		return nil, fmt.Errorf("%s: invalid pattern %s: %s", fnName, limits.Quote(pattern), parseProblem(err, pattern))
 	}
 	cacheMu.Lock()
 	defer cacheMu.Unlock()
@@ -201,7 +198,7 @@ func checkProgramSize(fnName, pattern string) (int, error) {
 		return 0, nil
 	}
 	if len(prog.Inst) > maxProgramSize {
-		return 0, limits.Capf("%s: pattern %s compiles to %d instructions, over the limit of %d", fnName, quoted(pattern), len(prog.Inst), maxProgramSize)
+		return 0, limits.Capf("%s: pattern %s compiles to %d instructions, over the limit of %d", fnName, limits.Quote(pattern), len(prog.Inst), maxProgramSize)
 	}
 	return len(prog.Inst), nil
 }
@@ -219,17 +216,7 @@ func parseProblem(err error, pattern string) string {
 	if se.Expr == "" || se.Expr == pattern {
 		return string(se.Code)
 	}
-	return fmt.Sprintf("%s: %s", se.Code, quoted(se.Expr))
-}
-
-// quoted renders a pattern for an error message: Go-quoted (so control
-// characters cannot forge log lines) and cut after maxQuotedPattern runes, so
-// a long pattern does not fill the message.
-func quoted(pattern string) string {
-	if utf8.RuneCountInString(pattern) <= maxQuotedPattern {
-		return fmt.Sprintf("%q", pattern)
-	}
-	return fmt.Sprintf("%q...", string([]rune(pattern)[:maxQuotedPattern]))
+	return fmt.Sprintf("%s: %s", se.Code, limits.Quote(se.Expr))
 }
 
 // -------- Install --------
@@ -426,7 +413,7 @@ func submatchFromIndex(s string, idx []int) []string {
 	return out
 }
 
-func findAllFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
+func findAllFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("regex.findAll expects 2 arguments (pattern, s), got %d", len(args))
 	}
@@ -446,7 +433,10 @@ func findAllFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	// catchable error, not a fatal OOM. Asking for one match past the cap also
 	// bounds the index slices FindAll builds.
 	maxMatches := matchBudget(re)
-	allIdx := re.FindAllStringSubmatchIndex(s, int(maxMatches)+1)
+	allIdx, err := findAllIndex(ctx.Cancel, re, s, int(maxMatches)+1)
+	if err != nil {
+		return runtime.Null(), err
+	}
 	if int64(len(allIdx)) > maxMatches {
 		return runtime.Null(), limits.Capf("regex.findAll: more than %d matches (the limit for a pattern with %d groups)", maxMatches, re.NumSubexp())
 	}
@@ -463,7 +453,7 @@ func findAllFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	), nil
 }
 
-func replaceFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
+func replaceFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 3 {
 		return runtime.Null(), fmt.Errorf("regex.replace expects 3 arguments (pattern, s, replacement), got %d", len(args))
 	}
@@ -489,11 +479,20 @@ func replaceFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	// pass that replaces every match with "" counts matches and matched
 	// bytes; its output is at most len(s).
 	var count, matched int64
-	re.ReplaceAllStringFunc(s, func(m string) string {
+	next := matcher(ctx.Cancel, re, s, strings.Contains(replacement, "$"))
+	if next == nil {
+		re.ReplaceAllStringFunc(s, func(m string) string {
+			count++
+			matched += int64(len(m))
+			return ""
+		})
+	} else if err := eachMatch(ctx.Cancel, next, s, func(idx []int) bool {
 		count++
-		matched += int64(len(m))
-		return ""
-	})
+		matched += int64(idx[1] - idx[0])
+		return true
+	}); err != nil {
+		return runtime.Null(), err
+	}
 	dollars := int64(strings.Count(replacement, "$"))
 	bound, ok := limits.MulInt64(count, int64(len(replacement)))
 	if ok {
@@ -509,10 +508,23 @@ func replaceFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if !ok || bound > limits.MaxStringBytes {
 		return runtime.Null(), limits.Capf("regex.replace: result could exceed the %d-byte limit", int64(limits.MaxStringBytes))
 	}
-	return runtime.StringVal(re.ReplaceAllString(s, replacement)), nil
+	if next == nil {
+		return runtime.StringVal(re.ReplaceAllString(s, replacement)), nil
+	}
+	var out []byte
+	end := 0
+	if err := eachMatch(ctx.Cancel, next, s, func(idx []int) bool {
+		out = append(out, s[end:idx[0]]...)
+		out = re.ExpandString(out, replacement, s, idx)
+		end = idx[1]
+		return true
+	}); err != nil {
+		return runtime.Null(), err
+	}
+	return runtime.StringVal(string(append(out, s[end:]...))), nil
 }
 
-func splitFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
+func splitFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("regex.split expects 2 arguments (pattern, s), got %d", len(args))
 	}
@@ -530,7 +542,10 @@ func splitFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	}
 	// One Value per part: cap the count like strings.split. Split(n) stops
 	// after n parts, so the index slice is bounded too.
-	parts := re.Split(s, limits.MaxSplitParts+1)
+	parts, err := splitParts(ctx.Cancel, re, s, limits.MaxSplitParts+1)
+	if err != nil {
+		return runtime.Null(), err
+	}
 	if len(parts) > limits.MaxSplitParts {
 		return runtime.Null(), limits.Capf("regex.split: more than %d parts", limits.MaxSplitParts)
 	}
@@ -541,6 +556,31 @@ func splitFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	return runtime.ListVal(
 		types.PrimitiveType(types.TypeString), out,
 	), nil
+}
+
+// splitParts is re.Split(s, n) (n > 0) that ends with the calling task.
+func splitParts(ts *runtime.TaskState, re *regexp.Regexp, s string, n int) ([]string, error) {
+	next := matcher(ts, re, s, false)
+	if next == nil {
+		return re.Split(s, n), nil
+	}
+	var parts []string
+	beg, end := 0, 0
+	err := eachMatch(ts, next, s, func(idx []int) bool {
+		if len(parts) == n-1 {
+			return false
+		}
+		// An empty match at the start splits nothing off.
+		if end = idx[0]; idx[1] != 0 {
+			parts = append(parts, s[beg:end])
+		}
+		beg = idx[1]
+		return true
+	})
+	if end != len(s) {
+		parts = append(parts, s[beg:])
+	}
+	return parts, err
 }
 
 func escapeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {

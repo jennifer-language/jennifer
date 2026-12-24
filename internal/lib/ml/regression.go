@@ -4,6 +4,7 @@
 package mllib
 
 import (
+	"errors"
 	"fmt"
 	"math"
 
@@ -29,10 +30,11 @@ func (m *linearModel) predictOne(x []float64) float64 {
 }
 
 // solveSPD solves the symmetric system a*x = b by Gauss-Jordan elimination with
-// partial pivoting, returning false if singular or singular up to rounding.
+// partial pivoting, returning false if singular or singular up to rounding, or
+// if the task is cancelled.
 // The normal-equations matrix is symmetric positive-(semi)definite, so its
 // diagonal is positive unless a column is all zeros.
-func solveSPD(a [][]float64, b []float64) ([]float64, bool) {
+func solveSPD(a [][]float64, b []float64, ts *runtime.TaskState) ([]float64, bool) {
 	n := len(b)
 	// Scale to unit diagonal (D*a*D y = D*b, x = D*y with D = diag(1/sqrt(a_ii))).
 	// A pivot of the scaled matrix is 1 - R^2 of that column on the others, so
@@ -55,6 +57,9 @@ func solveSPD(a [][]float64, b []float64) ([]float64, bool) {
 	}
 	tol := float64(n) * 64 * 0x1p-52
 	for col := 0; col < n; col++ {
+		if cancelled(ts) {
+			return nil, false
+		}
 		piv := col
 		for r := col + 1; r < n; r++ {
 			if math.Abs(m[r][col]) > math.Abs(m[piv][col]) {
@@ -82,55 +87,103 @@ func solveSPD(a [][]float64, b []float64) ([]float64, bool) {
 	return x, true
 }
 
-// fitLinear solves the (ridge-)regularized normal equations for a design matrix
-// with a leading intercept column. alpha == 0 is plain OLS; alpha > 0 adds
-// alpha to the diagonal of every coefficient except the intercept (standard
-// ridge, which does not penalize the bias).
-func fitLinear(x [][]float64, y []float64, alpha float64) (*linearModel, error) {
+// centred is a regression problem with the column means and the mean of y taken
+// out, which drops the intercept from it: intercept = ybar - sum(coef * xbar).
+// The normal equations of the raw columns lose what a feature with a large mean
+// and a small spread (a Unix timestamp) has to say, or are singular.
+type centred struct {
+	cols  [][]float64 // by feature, then by row
+	norm2 []float64   // squared length of each column, 0 for a constant one
+	xbar  []float64
+	y     []float64
+	ybar  float64
+}
+
+func centre(x [][]float64, y []float64) *centred {
+	n, k := len(x), len(x[0])
+	c := &centred{cols: make([][]float64, k), norm2: make([]float64, k), xbar: make([]float64, k), y: make([]float64, n), ybar: mean(y)}
+	for i, v := range y {
+		c.y[i] = v - c.ybar
+	}
+	for j := range c.cols {
+		col := make([]float64, n)
+		for i := range x {
+			col[i] = x[i][j]
+		}
+		m := mean(col)
+		for i := range col {
+			col[i] -= m
+		}
+		c.cols[j], c.xbar[j], c.norm2[j] = col, m, dot(col, col)
+		// A spread of a few rounding steps of the mean is a constant column.
+		if noise := 8 * 0x1p-52 * m; c.norm2[j] <= float64(n)*noise*noise {
+			clear(col)
+			c.norm2[j] = 0
+		}
+	}
+	return c
+}
+
+func dot(a, b []float64) float64 {
+	s := 0.0
+	for i, v := range a {
+		s += v * b[i]
+	}
+	return s
+}
+
+// model builds the fitted model from the coefficients of the centred problem.
+func (c *centred) model(coef []float64) (*linearModel, error) {
+	intercept := c.ybar
+	for j, b := range coef {
+		intercept -= b * c.xbar[j]
+		if !isFinite(b) {
+			return nil, errOverflow
+		}
+	}
+	if !isFinite(intercept) {
+		return nil, errOverflow
+	}
+	return &linearModel{coef: coef, intercept: intercept, nf: len(coef)}, nil
+}
+
+var errOverflow = errors.New("input magnitudes overflow the computation")
+
+// fitLinear solves the (ridge-)regularized normal equations of the centred
+// problem. alpha == 0 is plain OLS; alpha > 0 adds alpha to the diagonal
+// (standard ridge: the intercept is not penalized).
+func fitLinear(x [][]float64, y []float64, alpha float64, ts *runtime.TaskState) (*linearModel, error) {
 	nrow := len(x)
 	k := len(x[0]) // features
-	p := k + 1     // + intercept
-	if nrow <= p {
+	if nrow <= k+1 {
 		return nil, fmt.Errorf("need more rows than coefficients (%d rows, %d features + intercept)", nrow, k)
 	}
-	dtd := make([][]float64, p)
-	dty := make([]float64, p)
-	for i := range dtd {
-		dtd[i] = make([]float64, p)
-	}
-	design := func(i, j int) float64 {
-		if j == 0 {
-			return 1
+	c := centre(x, y)
+	xtx := make([][]float64, k)
+	xty := make([]float64, k)
+	for a := range xtx {
+		if cancelled(ts) {
+			return nil, runtime.ErrTaskCancelled()
 		}
-		return x[i][j-1]
-	}
-	for r := 0; r < nrow; r++ {
-		for a := 0; a < p; a++ {
-			da := design(r, a)
-			dty[a] += da * y[r]
-			for b := 0; b < p; b++ {
-				dtd[a][b] += da * design(r, b)
-			}
+		xtx[a] = make([]float64, k)
+		for b := 0; b < a; b++ {
+			xtx[a][b] = dot(c.cols[a], c.cols[b])
+			xtx[b][a] = xtx[a][b]
 		}
+		xtx[a][a] = c.norm2[a] + alpha
+		xty[a] = dot(c.cols[a], c.y)
 	}
-	if alpha > 0 {
-		for j := 1; j < p; j++ { // skip the intercept term
-			dtd[j][j] += alpha
-		}
+	coef, ok := solveSPD(xtx, xty, ts)
+	if cancelled(ts) {
+		return nil, runtime.ErrTaskCancelled()
 	}
-	beta, ok := solveSPD(dtd, dty)
 	if !ok {
 		return nil, fmt.Errorf("the design is singular (collinear features?)")
 	}
-	for _, b := range beta {
-		if !isFinite(b) {
-			return nil, fmt.Errorf("input magnitudes overflow the computation")
-		}
-	}
-	return &linearModel{coef: beta[1:], intercept: beta[0], nf: k}, nil
+	return c.model(coef)
 }
 
-func linearRegressionFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+func linearRegressionFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("ml.linearRegression expects 2 arguments (X, y), got %d", len(args))
 	}
@@ -138,9 +191,9 @@ func linearRegressionFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Val
 	if err != nil {
 		return runtime.Null(), err
 	}
-	m, err := fitLinear(x, y, 0)
+	m, err := fitLinear(x, y, 0, ctx.Cancel)
 	if err != nil {
-		return runtime.Null(), fmt.Errorf("ml.linearRegression: %v", err)
+		return runtime.Null(), fitError(ctx.Cancel, "linearRegression", err)
 	}
 	return storeModel(m), nil
 }
@@ -157,79 +210,122 @@ func softThreshold(x, lambda float64) float64 {
 	}
 }
 
+// Coordinate descent stops once a sweep moves no fitted value by more than
+// lassoTol of their scale. Strongly correlated features (the powers of
+// ml.polynomialFeatures) need many sweeps, so after 100, 1000, ... of them the
+// problem is solved exactly for the coefficients found so far to be non-zero
+// (exactLasso), which nearly always ends it.
+const (
+	lassoTol       = 1e-12
+	maxLassoSweeps = 100000
+)
+
 // fitLasso solves L1-regularized regression by cyclic coordinate descent on the
-// centered data (so the intercept is handled by centering, unpenalized).
+// centred data (so the intercept is handled by centring, unpenalized).
 // The objective is (1/2)||y - Xb||^2 + alpha*||b||_1.
-func fitLasso(x [][]float64, y []float64, alpha float64) (*linearModel, error) {
-	n, d := len(x), len(x[0])
-	xbar := make([]float64, d)
-	ybar := 0.0
-	for i := range x {
-		ybar += y[i]
-		for j := 0; j < d; j++ {
-			xbar[j] += x[i][j]
+func fitLasso(x [][]float64, y []float64, alpha float64, ts *runtime.TaskState) (*linearModel, error) {
+	c := centre(x, y)
+	ylen := math.Sqrt(dot(c.y, c.y))
+	xlen := make([]float64, len(c.cols))
+	for j, q := range c.norm2 {
+		xlen[j] = math.Sqrt(q)
+		if !isFinite(q) || !isFinite(ylen) {
+			return nil, errOverflow
 		}
 	}
-	ybar /= float64(n)
-	for j := range xbar {
-		xbar[j] /= float64(n)
-	}
-	xc := make([][]float64, n)
-	r := make([]float64, n) // residual = yc - Xc*beta (beta starts at 0)
-	for i := range x {
-		xc[i] = make([]float64, d)
-		for j := 0; j < d; j++ {
-			xc[i][j] = x[i][j] - xbar[j]
-		}
-		r[i] = y[i] - ybar
-	}
-	xnorm := make([]float64, d)
-	for j := 0; j < d; j++ {
-		for i := 0; i < n; i++ {
-			xnorm[j] += xc[i][j] * xc[i][j]
-		}
-	}
-	beta := make([]float64, d)
-	for iter := 0; iter < 1000; iter++ {
-		maxChange := 0.0
-		for j := 0; j < d; j++ {
-			if xnorm[j] == 0 {
+	beta := make([]float64, len(c.cols))
+	r := append([]float64(nil), c.y...) // residual = y - X*beta, beta = 0
+	exactAt := 100
+	for sweep := 1; sweep <= maxLassoSweeps; sweep++ {
+		// Both in units of the fitted values, whatever the units of a feature.
+		change, scale := 0.0, ylen
+		for j, col := range c.cols {
+			if c.norm2[j] == 0 {
 				continue
 			}
-			rho := 0.0
-			for i := 0; i < n; i++ {
-				rho += xc[i][j] * (r[i] + beta[j]*xc[i][j])
+			if cancelled(ts) {
+				return nil, runtime.ErrTaskCancelled()
 			}
-			nb := softThreshold(rho, alpha) / xnorm[j]
-			if nb != beta[j] {
-				diff := beta[j] - nb
-				for i := 0; i < n; i++ {
-					r[i] += diff * xc[i][j]
+			nb := softThreshold(dot(col, r)+beta[j]*c.norm2[j], alpha) / c.norm2[j]
+			if diff := beta[j] - nb; diff != 0 {
+				for i, v := range col {
+					r[i] += diff * v
 				}
-				if a := math.Abs(diff); a > maxChange {
-					maxChange = a
-				}
+				change = math.Max(change, math.Abs(diff)*xlen[j])
 				beta[j] = nb
 			}
+			scale = math.Max(scale, math.Abs(nb)*xlen[j])
 		}
-		if maxChange < 1e-9 {
-			break
+		if !isFinite(change) || !isFinite(scale) {
+			return nil, errOverflow
+		}
+		if change <= lassoTol*scale {
+			return c.model(beta)
+		}
+		if sweep == exactAt {
+			exactAt *= 10
+			if exact, ok := exactLasso(c, beta, alpha, ts); ok {
+				return c.model(exact)
+			}
 		}
 	}
-	intercept := ybar
-	for j := 0; j < d; j++ {
-		intercept -= beta[j] * xbar[j]
-		if !isFinite(beta[j]) {
-			return nil, fmt.Errorf("input magnitudes overflow the computation")
-		}
-	}
-	if !isFinite(intercept) {
-		return nil, fmt.Errorf("input magnitudes overflow the computation")
-	}
-	return &linearModel{coef: beta, intercept: intercept, nf: d}, nil
+	return nil, fmt.Errorf("no convergence in %d sweeps (nearly collinear features: raise alpha, scale the features, or use ml.ridge)", maxLassoSweeps)
 }
 
-func lassoFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+// exactLasso solves the lasso for the features with a non-zero coefficient in
+// beta, whose signs make the penalty linear, and reports whether that is the
+// solution for all features: the signs hold, and no other feature correlates
+// with the residual by more than alpha.
+func exactLasso(c *centred, beta []float64, alpha float64, ts *runtime.TaskState) ([]float64, bool) {
+	var active []int
+	for j, b := range beta {
+		if b != 0 {
+			active = append(active, j)
+		}
+	}
+	k := len(active)
+	if k == 0 || k >= len(c.y) {
+		return nil, false
+	}
+	xtx := make([][]float64, k)
+	xty := make([]float64, k)
+	for p, j := range active {
+		if cancelled(ts) {
+			return nil, false
+		}
+		xtx[p] = make([]float64, k)
+		for q := 0; q < p; q++ {
+			xtx[p][q] = dot(c.cols[j], c.cols[active[q]])
+			xtx[q][p] = xtx[p][q]
+		}
+		xtx[p][p] = c.norm2[j]
+		xty[p] = dot(c.cols[j], c.y) - math.Copysign(alpha, beta[j])
+	}
+	b, ok := solveSPD(xtx, xty, ts)
+	if !ok {
+		return nil, false
+	}
+	exact := make([]float64, len(beta))
+	r := append([]float64(nil), c.y...)
+	for p, j := range active {
+		if !isFinite(b[p]) || alpha > 0 && b[p]*beta[j] <= 0 {
+			return nil, false
+		}
+		exact[j] = b[p]
+		for i, v := range c.cols[j] {
+			r[i] -= b[p] * v
+		}
+	}
+	ylen := math.Sqrt(dot(c.y, c.y))
+	for j, col := range c.cols {
+		if beta[j] == 0 && math.Abs(dot(col, r)) > alpha+lassoTol*math.Sqrt(c.norm2[j])*ylen {
+			return nil, false
+		}
+	}
+	return exact, true
+}
+
+func lassoFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
 		return runtime.Null(), fmt.Errorf("ml.lasso expects 3 arguments (X, y, alpha), got %d", len(args))
 	}
@@ -241,14 +337,14 @@ func lassoFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 	if !ok || alpha < 0 {
 		return runtime.Null(), fmt.Errorf("ml.lasso: alpha must be a non-negative number")
 	}
-	m, err := fitLasso(x, y, alpha)
+	m, err := fitLasso(x, y, alpha, ctx.Cancel)
 	if err != nil {
-		return runtime.Null(), fmt.Errorf("ml.lasso: %v", err)
+		return runtime.Null(), fitError(ctx.Cancel, "lasso", err)
 	}
 	return storeModel(m), nil
 }
 
-func ridgeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+func ridgeFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
 		return runtime.Null(), fmt.Errorf("ml.ridge expects 3 arguments (X, y, alpha), got %d", len(args))
 	}
@@ -263,9 +359,9 @@ func ridgeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 	if alpha < 0 {
 		return runtime.Null(), fmt.Errorf("ml.ridge: alpha must be non-negative, got %s", runtime.DisplayFloat(alpha))
 	}
-	m, err := fitLinear(x, y, alpha)
+	m, err := fitLinear(x, y, alpha, ctx.Cancel)
 	if err != nil {
-		return runtime.Null(), fmt.Errorf("ml.ridge: %v", err)
+		return runtime.Null(), fitError(ctx.Cancel, "ridge", err)
 	}
 	return storeModel(m), nil
 }

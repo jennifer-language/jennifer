@@ -30,7 +30,7 @@ linalg.dot([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]);         # 32.0
 | ---- | ------- | ----- |
 | `linalg.transpose(m)`     | `list of list of float`| Rows become columns.                          |
 | `linalg.trace(m)`         | `float`                | Sum of the main-diagonal entries. Square only. |
-| `linalg.determinant(m)`   | `float`                | Determinant via Gaussian elimination. Square only; a singular matrix is `0`. |
+| `linalg.determinant(m)`   | `float`                | Determinant via Gaussian elimination. Square only; a singular matrix is `0`. Only the result has to fit a `float`, not the partial products. |
 | `linalg.inverse(m)`       | `list of list of float`| Inverse via Gauss-Jordan. Square, non-singular; a singular matrix errors. |
 | `linalg.solve(a, b)`      | `list of float`        | Solve `a x = b` for `x`. `a` square `n x n`, `b` length `n`; singular errors. |
 | `linalg.identity(n)`      | `list of list of float`| The `n x n` identity matrix (`n >= 1`).       |

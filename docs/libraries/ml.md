@@ -27,8 +27,11 @@ io.printf("%v\n", ml.predict($model, [[5.0, 5.0]]));  # ~[26.0]
 A **feature matrix** `X` is a `list of list of float/int` (one inner list per
 sample, one entry per feature); **labels / targets** `y` are a `list of
 float/int`. Class labels are integers (`0`, `1`, `2`, ...; a fractional label
-is an error in a classifier fit and in `confusionMatrix`); regression targets
-are any number. `ml.predict` returns a `list of int` for a classifier / cluster
+is an error in a classifier fit and in `confusionMatrix`). Labels are compared
+as floats, so an `int` label that a `float` cannot hold exactly (some beyond
+2^53, such as database ids) is an error in every classifier fit and
+classification metric; map such labels to `0`, `1`, `2`, ... first. Regression
+targets are any number. `ml.predict` returns a `list of int` for a classifier / cluster
 model and a `list of float` for a regressor.
 
 ## Fitting models
@@ -41,14 +44,14 @@ no model, and every call refuses it.
 
 | Fit call | Kind | Notes |
 | -------- | ---- | ----- |
-| `ml.linearRegression(X, y)` | regression | Ordinary least squares (normal equations). |
+| `ml.linearRegression(X, y)` | regression | Ordinary least squares (normal equations of the centred data, so a feature with a large mean and a small spread, such as a Unix timestamp, keeps its precision). |
 | `ml.ridge(X, y, alpha)` | regression | L2-regularized OLS; `alpha >= 0` shrinks the coefficients (not the intercept). |
-| `ml.lasso(X, y, alpha)` | regression | L1-regularized (coordinate descent); drives small coefficients to exactly `0`. |
+| `ml.lasso(X, y, alpha)` | regression | L1-regularized (coordinate descent); drives small coefficients to exactly `0`. A descent that does not converge in 100,000 sweeps is an error. |
 | `ml.kNN(X, y, k)` | classifier | k-nearest-neighbours majority vote (Euclidean). |
 | `ml.kNNRegressor(X, y, k)` | regression | k-NN averaging the `k` nearest targets. |
 | `ml.naiveBayes(X, y)` | classifier | Gaussian naive Bayes (multiclass). |
 | `ml.logisticRegression(X, y, opts?)` | classifier | Binary or **multiclass** (one-vs-rest); gradient descent. Only the binary case has `predictProba`. |
-| `ml.decisionTree(X, y, opts?)` | classifier | CART with Gini impurity. |
+| `ml.decisionTree(X, y, opts?)` | classifier | CART with Gini impurity. An impure node is split also where no split lowers the impurity (XOR), down to `maxDepth`. |
 | `ml.decisionTreeRegressor(X, y, opts?)` | regression | CART with variance-reduction splits, leaf = mean target. |
 | `ml.randomForest(X, y, opts?)` | classifier | Bagged trees; each split considers a fresh random `sqrt(features)` subset. |
 | `ml.randomForestRegressor(X, y, opts?)` | regression | Bagged regression trees with the same per-split feature subsets (mean of tree predictions). |
@@ -140,8 +143,9 @@ non-finite value.
 | `polynomialFeatures` output width | 100000 | `"limit"` |
 | `polynomialFeatures` cells (rows x columns) | 8388608 (524288 on `jennifer-tiny`) | `"limit"` |
 
-`ml.pca` checks for cancellation once per eigen solver sweep, so
-`task.cancel` stops it in a spawned task.
+The fits and `ml.predict` check for cancellation (per row, column, epoch or
+tree node, by function), so `task.cancel` stops them in a spawned task, kind
+`"cancelled"`.
 
 `ml.lasso`, unlike ordinary least squares, accepts more features than rows
 (p > n), its feature-selection use case. A very wide `polynomialFeatures` design
@@ -208,9 +212,11 @@ io.printf("accuracy %v, F1 %v\n", ml.accuracy($yt, $yp), ml.f1($yt, $yp, 1));
 
 Like the rest of the numeric stack, a degenerate input is a catchable error, not
 a silent NaN: an empty / ragged matrix, mismatched `X` / `y` lengths, a singular
-regression design (features collinear, also up to rounding), a diverged
-logistic fit, or magnitudes that overflow the computation all raise a
-positioned error.
+regression design (features collinear or constant, also up to rounding), a
+diverged logistic fit, or magnitudes that overflow the computation (the variance
+of a `naiveBayes` or `pca` feature, the range of a `minMaxScaler` one) all raise
+a positioned error. `ridge` and `lasso` give a constant feature the coefficient
+`0`.
 
 `ml` targets modest tabular data: thousands of rows, not millions. Large-scale
 training stays a native-tool job. Support-vector machines, gradient-boosted

@@ -103,3 +103,45 @@ func TestParseInRefusesAnOffset(t *testing.T) {
 		t.Errorf("impossible date: kind %q (%v)", k, err)
 	}
 }
+
+// TestZoneNameSpellings: a name has one accepted spelling, so the cache holds
+// one entry a zone however many ways a client writes it, and the files some
+// systems keep beside the zones are no zone names.
+func TestZoneNameSpellings(t *testing.T) {
+	for _, name := range []string{
+		"Europe//Vienna", "Europe/./Vienna", "./Europe/Vienna", "Europe/Vienna/", "Europe/Vienna/.",
+		"right/Europe/Vienna", "posix/Europe/Vienna", "posixrules", "localtime",
+	} {
+		if _, err := loadZone("time.inZone", name); dataerr.KindOf(err) != "time" {
+			t.Errorf("%q: got %v, want kind time", name, err)
+		}
+		if _, ok := zones.Load(name); ok {
+			t.Errorf("%q is cached", name)
+		}
+	}
+}
+
+// TestOffsetWithSeconds: a zone's offset before its standard time may have
+// seconds; the time.Time gets the nearest whole minute, so every reader takes
+// it, and text read in the zone shows its own wall clock again.
+func TestOffsetWithSeconds(t *testing.T) {
+	got := runProg(t, `use io; use time;
+def epoch as time.Time init time.fromUnix(0);
+def liberia as time.Time init time.inZone($epoch, "Africa/Monrovia");
+io.printf("%s %d %t\n", time.iso($liberia), time.year($liberia), time.equal($epoch, $liberia));
+def vienna as time.Time init time.parseIn("1890-01-01", "%Y-%m-%d", "Europe/Vienna");
+io.printf("%s %s\n", time.iso($vienna), time.format(time.inZone($vienna, "Europe/Vienna"), "%Y-%m-%d %H:%M:%S %z"));
+io.printf("%t\n", time.equal(time.fromIso(time.iso($vienna)), $vienna));`)
+	// tzdata: Monrovia -0:44:30 until 1972, Vienna +1:05:21 until April 1893.
+	want := "1969-12-31T23:15:00-00:45 1969 true\n" +
+		"1890-01-01T00:00:00+01:05 1890-01-01 00:00:00 +0105\n" +
+		"true\n"
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+	for in, want := range map[int]int{0: 0, 3600: 3600, 3921: 3900, 3930: 3960, -2670: -2700, -2669: -2640, 1172: 1200} {
+		if got := wholeMinutes(in); got != want {
+			t.Errorf("wholeMinutes(%d) = %d, want %d", in, got, want)
+		}
+	}
+}

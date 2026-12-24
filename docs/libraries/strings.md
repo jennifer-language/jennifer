@@ -211,7 +211,15 @@ io.printf("%t\n", $key == "caf\u00e9"); # true
 follow Unicode 17.0.0, the version of `graphemes` and of `regex`'s `\p{...}`.
 The canonical forms (`nfc`, `nfd`) only change how a string is encoded, never
 what it says; the compatibility forms (`nfkc`, `nfkd`) do change it, so keep
-the original beside a compatibility key. `fold` (below) is a third, lossy
+the original beside a compatibility key.
+
+All forms use the Stream-Safe Text Format of UAX #15: after 30 combining marks
+in a row `normalize` inserts U+034F (combining grapheme joiner, invisible), and
+`isNormalized` is `false` for a longer run without it. The limit bounds the work
+on hostile text; written language does not reach it. Such a string normalizes
+differently in a tool without the limit (Python's `unicodedata`).
+
+`fold` (below) is a third, lossy
 operation for sorting and search, not a normalization.
 
 ## Accent-folding for sorting and search

@@ -95,10 +95,7 @@ func kMeansFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 func trainKMeans(name string, x [][]float64, k, maxIter int, ts *runtime.TaskState) (runtime.Value, error) {
 	cen, err := kMeansFit(x, k, maxIter, ts)
 	if err != nil {
-		if cancelled(ts) {
-			return runtime.Null(), err
-		}
-		return runtime.Null(), fmt.Errorf("ml.%s: %v", name, err)
+		return runtime.Null(), fitError(ts, name, err)
 	}
 	return storeModel(&kMeansModel{centroids: cen, nf: len(x[0])}), nil
 }
@@ -107,7 +104,7 @@ func trainKMeans(name string, x [][]float64, k, maxIter int, ts *runtime.TaskSta
 // shared random source (so `math.randSeed` makes it reproducible).
 func kMeansFit(x [][]float64, k, maxIter int, ts *runtime.TaskState) ([][]float64, error) {
 	n, d := len(x), len(x[0])
-	centroids := kmeansppSeed(x, k)
+	centroids := kmeansppSeed(x, k, ts)
 	assign := make([]int, n)
 	for iter := 0; iter < maxIter; iter++ {
 		if cancelled(ts) {
@@ -115,6 +112,9 @@ func kMeansFit(x [][]float64, k, maxIter int, ts *runtime.TaskState) ([][]float6
 		}
 		changed := false
 		for i, row := range x {
+			if cancelled(ts) {
+				return nil, runtime.ErrTaskCancelled()
+			}
 			best, bestD := 0, math.Inf(1)
 			for c, cen := range centroids {
 				if dd := euclid2(row, cen); dd < bestD {
@@ -166,8 +166,9 @@ func kMeansFit(x [][]float64, k, maxIter int, ts *runtime.TaskState) ([][]float6
 
 // kmeansppSeed picks k initial centroids by the k-means++ rule: the first
 // uniformly at random, each next with probability proportional to its squared
-// distance from the nearest already-chosen centroid.
-func kmeansppSeed(x [][]float64, k int) [][]float64 {
+// distance from the nearest already-chosen centroid. A cancelled task ends it
+// early, with centroids the caller discards.
+func kmeansppSeed(x [][]float64, k int, ts *runtime.TaskState) [][]float64 {
 	n, d := len(x), len(x[0])
 	centroids := make([][]float64, k)
 	centroids[0] = append([]float64{}, x[randIntN(n)]...)
@@ -175,7 +176,7 @@ func kmeansppSeed(x [][]float64, k int) [][]float64 {
 	for i := range dist {
 		dist[i] = euclid2(x[i], centroids[0])
 	}
-	for c := 1; c < k; c++ {
+	for c := 1; c < k && !cancelled(ts); c++ {
 		sum := 0.0
 		for _, dd := range dist {
 			sum += dd

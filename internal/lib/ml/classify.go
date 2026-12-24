@@ -122,7 +122,7 @@ func fitKNN(name string, args []runtime.Value, regress bool) (runtime.Value, err
 		return runtime.Null(), err
 	}
 	if !regress {
-		if err := classLabels(name, y); err != nil {
+		if err := classLabels(name, args[1], y); err != nil {
 			return runtime.Null(), err
 		}
 	}
@@ -165,7 +165,7 @@ func (m *naiveBayesModel) predictOne(x []float64) float64 {
 	return best
 }
 
-func naiveBayesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+func naiveBayesFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("ml.naiveBayes expects 2 arguments (X, y), got %d", len(args))
 	}
@@ -173,7 +173,7 @@ func naiveBayesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, er
 	if err != nil {
 		return runtime.Null(), err
 	}
-	if err := classLabels("naiveBayes", y); err != nil {
+	if err := classLabels("naiveBayes", args[1], y); err != nil {
 		return runtime.Null(), err
 	}
 	classes := uniqueSorted(y)
@@ -197,6 +197,9 @@ func naiveBayesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, er
 		eps = 1e-9
 	}
 	for ci, c := range classes {
+		if cancelled(ctx.Cancel) {
+			return runtime.Null(), runtime.ErrTaskCancelled()
+		}
 		var rows [][]float64
 		for i := range x {
 			if y[i] == c {
@@ -213,6 +216,9 @@ func naiveBayesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, er
 			}
 			m.means[ci][j] = mean(col)
 			m.vars[ci][j] = popVar(col) + eps
+			if !isFinite(m.means[ci][j]) || !isFinite(m.vars[ci][j]) {
+				return runtime.Null(), fmt.Errorf("ml.naiveBayes: %v (the variance of feature %d)", errOverflow, j)
+			}
 		}
 	}
 	return storeModel(m), nil
@@ -335,7 +341,7 @@ func logisticRegressionFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime
 	if err != nil {
 		return runtime.Null(), err
 	}
-	if err := classLabels("logisticRegression", y); err != nil {
+	if err := classLabels("logisticRegression", args[1], y); err != nil {
 		return runtime.Null(), err
 	}
 	return fitLogistic("logisticRegression", x, y, defaultLearningRate, defaultEpochs, ctx.Cancel)
@@ -369,7 +375,7 @@ func logisticRegressionOpts(ctx runtime.BuiltinCtx, name string, args []runtime.
 	if err != nil {
 		return runtime.Null(), err
 	}
-	if err := classLabels(name, y); err != nil {
+	if err := classLabels(name, args[1], y); err != nil {
 		return runtime.Null(), err
 	}
 	return fitLogistic(name, x, y, lr, epochs, ctx.Cancel)
@@ -397,10 +403,7 @@ func fitLogistic(name string, x [][]float64, y []float64, lr float64, epochs int
 		}
 		w, b, err := fitBinaryLogistic(x, t, lr, epochs, ts)
 		if err != nil {
-			if cancelled(ts) {
-				return runtime.Null(), err // kind "cancelled", as task.cancel raises it
-			}
-			return runtime.Null(), fmt.Errorf("ml.%s: %v", name, err)
+			return runtime.Null(), fitError(ts, name, err)
 		}
 		return storeModel(&logisticModel{classes: [2]float64{classes[0], classes[1]}, w: w, b: b, nf: nf}), nil
 	}
@@ -416,10 +419,7 @@ func fitLogistic(name string, x [][]float64, y []float64, lr float64, epochs int
 		}
 		w, b, err := fitBinaryLogistic(x, t, lr, epochs, ts)
 		if err != nil {
-			if cancelled(ts) {
-				return runtime.Null(), err // kind "cancelled", as task.cancel raises it
-			}
-			return runtime.Null(), fmt.Errorf("ml.%s: %v", name, err)
+			return runtime.Null(), fitError(ts, name, err)
 		}
 		ws[c], bs[c] = w, b
 	}
@@ -478,9 +478,27 @@ func maxAbs(fs []float64) float64 {
 	return k
 }
 
-// popVar is the population variance. Squares past the float range are
-// summed scaled by the largest magnitude (stats' sqDev).
+// popVar is the population variance.
 func popVar(fs []float64) float64 {
+	v, k := meanSqDev(fs)
+	return v * k * k
+}
+
+// popStddev is the population standard deviation, representable also where the
+// variance is not.
+func popStddev(fs []float64) float64 {
+	v, k := meanSqDev(fs)
+	return math.Sqrt(v) * k
+}
+
+// minSquares is the sum of squares below which a square may have been
+// subnormal and lost digits.
+const minSquares = 0x1p-960
+
+// meanSqDev is the population variance as v*k*k: k is 1 unless the squares
+// leave the float range at either end, when they are summed scaled by the
+// largest magnitude (stats' sqDev).
+func meanSqDev(fs []float64) (v, k float64) {
 	m := mean(fs)
 	n := float64(len(fs))
 	s := 0.0
@@ -488,17 +506,17 @@ func popVar(fs []float64) float64 {
 		d := f - m
 		s += d * d
 	}
-	if math.IsInf(s, 0) {
+	if math.IsInf(s, 0) || s < minSquares {
 		if k := maxAbs(fs); k > 0 && !math.IsInf(k, 0) && !math.IsNaN(k) {
 			t := 0.0
 			for _, f := range fs {
 				d := f/k - m/k
 				t += d * d
 			}
-			return t / n * k * k
+			return t / n, k
 		}
 	}
-	return s / n
+	return s / n, 1
 }
 
 // uniqueSorted returns the distinct values of y in ascending order.

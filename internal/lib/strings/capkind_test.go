@@ -5,6 +5,8 @@ package stringslib
 
 import (
 	"errors"
+	"math"
+	"strings"
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
@@ -16,6 +18,10 @@ import (
 func TestCapsAreKindLimit(t *testing.T) {
 	var ce *limits.CapError
 	if _, err := replicate("replicate", []runtime.Value{runtime.StringVal("ab"), runtime.IntVal(1 << 40)}); !errors.As(err, &ce) {
+		t.Errorf("replicate: %T %v", err, err)
+	}
+	// A product past int64 is not printed as the size of the result.
+	if _, err := replicate("replicate", []runtime.Value{runtime.StringVal("ab"), runtime.IntVal(math.MaxInt64)}); !errors.As(err, &ce) || strings.Contains(err.Error(), " -") {
 		t.Errorf("replicate: %T %v", err, err)
 	}
 	big := runtime.StringVal(string(make([]byte, 1<<20)))

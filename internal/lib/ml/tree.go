@@ -5,6 +5,7 @@ package mllib
 
 import (
 	"fmt"
+	"math"
 	"sort"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
@@ -91,12 +92,13 @@ func majority(y []float64) float64 {
 
 // buildTree grows a CART node recursively for either criterion (impurity) and
 // leaf rule (leaf). mtry > 0 makes each split consider a fresh random subset of
-// mtry features (random forest); 0 considers every feature.
+// mtry features (random forest); 0 considers every feature. A cancelled task
+// (ts) ends the growth; the caller discards the tree.
 func buildTree(x [][]float64, y []float64, depth, maxDepth, mtry int,
-	impurity func([]float64) float64, leaf func([]float64) float64, regress bool) *treeNode {
+	impurity func([]float64) float64, leaf func([]float64) float64, regress bool, ts *runtime.TaskState) *treeNode {
 	node := &treeNode{n: len(y)}
 	parentImp := impurity(y)
-	if depth >= maxDepth || parentImp == 0 || len(y) < 2 {
+	if depth >= maxDepth || parentImp == 0 || len(y) < 2 || cancelled(ts) {
 		node.value = leaf(y)
 		return node
 	}
@@ -109,7 +111,7 @@ func buildTree(x [][]float64, y []float64, depth, maxDepth, mtry int,
 			feats[i] = i
 		}
 	}
-	bestFeat, bestThr := bestSplit(x, y, feats, parentImp, regress)
+	bestFeat, bestThr := bestSplit(x, y, feats, regress, ts)
 	if bestFeat == -1 {
 		node.value = leaf(y)
 		return node
@@ -134,9 +136,10 @@ func buildTree(x [][]float64, y []float64, depth, maxDepth, mtry int,
 	node.threshold = bestThr
 	parentN := float64(len(y))
 	// Impurity decrease (weighted by samples), for feature importance.
-	node.decrease = parentN*parentImp - float64(len(ly))*impurity(ly) - float64(len(ry))*impurity(ry)
-	node.left = buildTree(lx, ly, depth+1, maxDepth, mtry, impurity, leaf, regress)
-	node.right = buildTree(rx, ry, depth+1, maxDepth, mtry, impurity, leaf, regress)
+	// Rounding can put that of a split without gain just below 0.
+	node.decrease = max(0, parentN*parentImp-float64(len(ly))*impurity(ly)-float64(len(ry))*impurity(ry))
+	node.left = buildTree(lx, ly, depth+1, maxDepth, mtry, impurity, leaf, regress, ts)
+	node.right = buildTree(rx, ry, depth+1, maxDepth, mtry, impurity, leaf, regress, ts)
 	return node
 }
 
@@ -152,7 +155,9 @@ func splitThreshold(a, b float64) float64 {
 }
 
 // bestSplit finds the (feature, threshold) with the lowest weighted child
-// impurity that also beats the parent impurity, or (-1, 0) if none does. Each
+// impurity, or (-1, 0) if every feature is constant. A split need not lower the
+// impurity: for y = x0 XOR x1 no first split does, and the ones below it
+// separate the classes. Each
 // feature is sorted once and swept in order with running impurity - running
 // per-class counts for Gini, running sum and sum-of-squares of the targets minus
 // the node mean for variance (centred, so a large target offset does not cancel
@@ -162,10 +167,10 @@ func splitThreshold(a, b float64) float64 {
 // per-threshold search had). Thresholds are midpoints of adjacent distinct
 // feature values and the first lowest-scoring split wins, matching the search it
 // replaces.
-func bestSplit(x [][]float64, y []float64, feats []int, parentImp float64, regress bool) (int, float64) {
+func bestSplit(x [][]float64, y []float64, feats []int, regress bool, ts *runtime.TaskState) (int, float64) {
 	n := len(y)
 	parentN := float64(n)
-	bestScore, bestFeat, bestThr := parentImp, -1, 0.0
+	bestScore, bestFeat, bestThr := math.Inf(1), -1, 0.0
 
 	// Classification sweeps per-class counts; index the labels seen at this node.
 	var classOf map[float64]int
@@ -187,6 +192,9 @@ func bestSplit(x [][]float64, y []float64, feats []int, parentImp float64, regre
 	cntL := make([]int, nClasses)
 	cntR := make([]int, nClasses)
 	for _, f := range feats {
+		if cancelled(ts) {
+			return -1, 0
+		}
 		ff := f
 		for i := range order {
 			order[i] = i
@@ -280,18 +288,18 @@ func accumulateImportance(root *treeNode, imp []float64) {
 	accumulateImportance(root.right, imp)
 }
 
-func decisionTreeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return fitTree("decisionTree", args, false)
+func decisionTreeFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	return fitTree("decisionTree", args, false, ctx.Cancel)
 }
-func decisionTreeRegressorFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return fitTree("decisionTreeRegressor", args, true)
+func decisionTreeRegressorFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	return fitTree("decisionTreeRegressor", args, true, ctx.Cancel)
 }
 
-func decisionTreeWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return fitTreeWith("decisionTreeWith", args, false)
+func decisionTreeWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	return fitTreeWith("decisionTreeWith", args, false, ctx.Cancel)
 }
-func decisionTreeRegressorWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return fitTreeWith("decisionTreeRegressorWith", args, true)
+func decisionTreeRegressorWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	return fitTreeWith("decisionTreeRegressorWith", args, true, ctx.Cancel)
 }
 
 // Defaults of ml.TreeOptions' and ml.ForestOptions' zero fields.
@@ -302,9 +310,9 @@ const (
 
 // fitTree fits with the default depth, or with an ml.TreeOptions as the
 // optional third argument (fitTreeWith).
-func fitTree(name string, args []runtime.Value, regress bool) (runtime.Value, error) {
+func fitTree(name string, args []runtime.Value, regress bool, ts *runtime.TaskState) (runtime.Value, error) {
 	if len(args) == 3 {
-		return fitTreeWith(name, args, regress)
+		return fitTreeWith(name, args, regress, ts)
 	}
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("ml.%s expects 2 or 3 arguments (X, y, ml.TreeOptions?), got %d", name, len(args))
@@ -314,17 +322,17 @@ func fitTree(name string, args []runtime.Value, regress bool) (runtime.Value, er
 		return runtime.Null(), err
 	}
 	if !regress {
-		if err := classLabels(name, y); err != nil {
+		if err := classLabels(name, args[1], y); err != nil {
 			return runtime.Null(), err
 		}
 	}
-	return trainTree(x, y, defaultMaxDepth, regress), nil
+	return trainTree(x, y, defaultMaxDepth, regress, ts)
 }
 
 // fitTreeWith implements `ml.decisionTree[Regressor](X, y, ml.TreeOptions)`
 // and the deprecated alias `ml.decisionTree[Regressor]With`; name names the
 // call.
-func fitTreeWith(name string, args []runtime.Value, regress bool) (runtime.Value, error) {
+func fitTreeWith(name string, args []runtime.Value, regress bool, ts *runtime.TaskState) (runtime.Value, error) {
 	if len(args) != 3 {
 		return runtime.Null(), fmt.Errorf("ml.%s expects 3 arguments (X, y, ml.TreeOptions), got %d", name, len(args))
 	}
@@ -341,16 +349,20 @@ func fitTreeWith(name string, args []runtime.Value, regress bool) (runtime.Value
 		return runtime.Null(), err
 	}
 	if !regress {
-		if err := classLabels(name, y); err != nil {
+		if err := classLabels(name, args[1], y); err != nil {
 			return runtime.Null(), err
 		}
 	}
-	return trainTree(x, y, maxDepth, regress), nil
+	return trainTree(x, y, maxDepth, regress, ts)
 }
 
-func trainTree(x [][]float64, y []float64, maxDepth int, regress bool) runtime.Value {
+func trainTree(x [][]float64, y []float64, maxDepth int, regress bool, ts *runtime.TaskState) (runtime.Value, error) {
 	imp, leaf := treeCriteria(regress)
-	return storeModel(&treeModel{root: buildTree(x, y, 0, maxDepth, 0, imp, leaf, regress), nf: len(x[0]), regress: regress})
+	root := buildTree(x, y, 0, maxDepth, 0, imp, leaf, regress, ts)
+	if cancelled(ts) {
+		return runtime.Null(), runtime.ErrTaskCancelled()
+	}
+	return storeModel(&treeModel{root: root, nf: len(x[0]), regress: regress}), nil
 }
 
 // --- random forest ---
@@ -395,7 +407,7 @@ func fitForest(name string, args []runtime.Value, regress bool, ts *runtime.Task
 		return runtime.Null(), err
 	}
 	if !regress {
-		if err := classLabels(name, y); err != nil {
+		if err := classLabels(name, args[1], y); err != nil {
 			return runtime.Null(), err
 		}
 	}
@@ -433,7 +445,7 @@ func fitForestWith(name string, args []runtime.Value, regress bool, ts *runtime.
 		return runtime.Null(), err
 	}
 	if !regress {
-		if err := classLabels(name, y); err != nil {
+		if err := classLabels(name, args[1], y); err != nil {
 			return runtime.Null(), err
 		}
 	}
@@ -458,7 +470,10 @@ func trainForest(x [][]float64, y []float64, nTrees, maxDepth int, regress bool,
 			s := randIntN(n)
 			bx[i], by[i] = x[s], y[s]
 		}
-		trees[t] = buildTree(bx, by, 0, maxDepth, mtry, imp, leaf, regress)
+		trees[t] = buildTree(bx, by, 0, maxDepth, mtry, imp, leaf, regress, ts)
+	}
+	if cancelled(ts) {
+		return runtime.Null(), runtime.ErrTaskCancelled()
 	}
 	return storeModel(&forestModel{trees: trees, nf: d, regress: regress}), nil
 }

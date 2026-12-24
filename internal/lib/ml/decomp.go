@@ -67,19 +67,21 @@ func pcaFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 	}
 	// Center, build the covariance matrix, eigendecompose (Jacobi), take the top.
 	mu := make([]float64, d)
-	for _, row := range x {
-		for j := 0; j < d; j++ {
-			mu[j] += row[j]
+	col := make([]float64, len(x))
+	for j := range mu {
+		for i, row := range x {
+			col[i] = row[j]
 		}
-	}
-	for j := 0; j < d; j++ {
-		mu[j] /= float64(len(x))
+		mu[j] = mean(col)
 	}
 	cov := make([][]float64, d)
 	for i := range cov {
 		cov[i] = make([]float64, d)
 	}
 	for _, row := range x {
+		if cancelled(ctx.Cancel) {
+			return runtime.Null(), runtime.ErrTaskCancelled()
+		}
 		for i := 0; i < d; i++ {
 			for j := 0; j < d; j++ {
 				cov[i][j] += (row[i] - mu[i]) * (row[j] - mu[j])
@@ -96,7 +98,7 @@ func pcaFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 		}
 	}
 	vals, vecs, err := jacobiEigen(cov, func() error {
-		if ctx.Cancel != nil && ctx.Cancel.Cancelled.Load() {
+		if cancelled(ctx.Cancel) {
 			return runtime.ErrTaskCancelled()
 		}
 		return nil

@@ -33,6 +33,10 @@ func (v *decValue) EqualNative(other runtime.NativeObject) bool {
 	return ok && cmp(v.d, o.d) == 0
 }
 
+// AllocBytes implements runtime.AllocSizer: the coefficient's words, which
+// every operation but a few builds anew.
+func (v *decValue) AllocBytes() int64 { return int64(v.d.coef.BitLen()+7) / 8 }
+
 func (v *decValue) DisplayNative() string { return v.d.String() }
 
 func wrap(d dec) Value {
@@ -79,6 +83,8 @@ func Install(in runtime.Registry) {
 func raise(ctx runtime.BuiltinCtx, fn string, err error) error {
 	kind, msg := "decimal", err.Error()
 	switch {
+	case errors.Is(err, errExponent):
+		kind, msg = "limit", fmt.Sprintf("the exponent adds more than %d zeros", maxExpZeros)
 	case errors.Is(err, errLimit):
 		kind, msg = "limit", fmt.Sprintf("the result would have more than %d digits", maxDigits)
 	case errors.Is(err, errInexact):

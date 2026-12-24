@@ -721,7 +721,9 @@ func copyMatrix(m [][]float64) [][]float64 {
 func determinant(a [][]float64, stop func() error) (float64, error) {
 	m := copyMatrix(a)
 	n := len(m)
-	det := 1.0
+	// The product of the pivots, as det * 2^exp: it can leave the float range on
+	// the way to a determinant that does not (diag(1e200, 1e200, 1e-300)).
+	det, exp := 1.0, 0
 	for i := 0; i < n; i++ {
 		if err := stop(); err != nil {
 			return 0, err
@@ -739,7 +741,10 @@ func determinant(a [][]float64, stop func() error) (float64, error) {
 			m[i], m[p] = m[p], m[i]
 			det = -det
 		}
-		det *= m[i][i]
+		f, e := math.Frexp(m[i][i])
+		det, exp = det*f, exp+e
+		f, e = math.Frexp(det)
+		det, exp = f, exp+e
 		for r := i + 1; r < n; r++ {
 			f := m[r][i] / m[i][i]
 			for c := i; c < n; c++ {
@@ -747,7 +752,7 @@ func determinant(a [][]float64, stop func() error) (float64, error) {
 			}
 		}
 	}
-	return det, nil
+	return math.Ldexp(det, exp), nil
 }
 
 // errSingular is the sentinel a caller turns into a positioned error.

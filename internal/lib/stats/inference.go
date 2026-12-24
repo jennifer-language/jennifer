@@ -125,6 +125,10 @@ func linearRegressionFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Val
 	if n < 3 {
 		return runtime.Null(), fmt.Errorf("stats.linearRegression: need at least 3 points, got %d", n)
 	}
+	// Scaled by powers of two, which changes no digit, so no square leaves the
+	// float range; the slope, the intercept and stdErr are scaled back.
+	xs, ex := unitScaled(xs)
+	ys, ey := unitScaled(ys)
 	xbar, ybar := meanOf(xs), meanOf(ys)
 	var sxx, sxy, syy float64
 	for i := range xs {
@@ -132,9 +136,6 @@ func linearRegressionFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Val
 		sxx += dx * dx
 		sxy += dx * dy
 		syy += dy * dy
-	}
-	if !isFinite(sxx) || !isFinite(sxy) || !isFinite(syy) {
-		return runtime.Null(), fmt.Errorf("stats.linearRegression: input magnitudes overflow the computation")
 	}
 	if sxx == 0 {
 		return runtime.Null(), fmt.Errorf("stats.linearRegression: xs has zero variance (a vertical fit has no slope)")
@@ -144,12 +145,17 @@ func linearRegressionFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Val
 	}
 	slope := sxy / sxx
 	intercept := ybar - slope*xbar
-	// sqrt(sxx*syy) would overflow for data near 1e150.
 	r := sxy / (math.Sqrt(sxx) * math.Sqrt(syy))
-	sse := syy - slope*sxy // residual sum of squares
-	if sse < 0 {
-		sse = 0 // guard tiny negative from cancellation
+	// The residual sum of squares from the residuals: syy - slope*sxy cancels
+	// for a near-perfect fit. Their sum, 0 but for the rounding of the two
+	// means, is taken out.
+	var sse, sres float64
+	for i := range xs {
+		e := (ys[i] - ybar) - slope*(xs[i]-xbar)
+		sse += e * e
+		sres += e
 	}
+	sse = math.Max(0, sse-sres*sres/float64(n))
 	stdErr := math.Sqrt((sse / float64(n-2)) / sxx)
 	tstat := slope / stdErr
 	p, ok := twoSidedT(tstat, float64(n-2))
@@ -158,11 +164,11 @@ func linearRegressionFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Val
 	}
 	fields := []runtime.StructField{
 		{Name: "n", Value: runtime.IntVal(int64(n))},
-		{Name: "slope", Value: runtime.FloatVal(slope)},
-		{Name: "intercept", Value: runtime.FloatVal(intercept)},
+		{Name: "slope", Value: runtime.FloatVal(math.Ldexp(slope, ey-ex))},
+		{Name: "intercept", Value: runtime.FloatVal(math.Ldexp(intercept, ey))},
 		{Name: "r", Value: runtime.FloatVal(r)},
 		{Name: "r2", Value: runtime.FloatVal(r * r)},
-		{Name: "stdErr", Value: runtime.FloatVal(stdErr)},
+		{Name: "stdErr", Value: runtime.FloatVal(math.Ldexp(stdErr, ey-ex))},
 		{Name: "pValue", Value: runtime.FloatVal(clamp01(p))},
 	}
 	for _, f := range fields {
@@ -195,7 +201,9 @@ func confidenceIntervalFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.V
 		return runtime.Null(), fmt.Errorf("stats.confidenceInterval: need at least 2 observations, got %d", n)
 	}
 	mean := meanOf(fs)
-	se := math.Sqrt(sampleVarOf(fs) / float64(n))
+	// sqrt(v/n)*k, representable also where the sample variance is not.
+	v, k := sqDev(fs, mean, float64(n-1))
+	se := math.Sqrt(v/float64(n)) * k
 	tcrit, ok := tQuantile((1+level)/2, float64(n-1))
 	if !ok {
 		return runtime.Null(), fmt.Errorf("stats.confidenceInterval: critical value did not converge")

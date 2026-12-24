@@ -172,6 +172,16 @@ func grayPlane(m *image.NRGBA) *image.Gray {
 	return out
 }
 
+// premultipliedGray is grayPlane over black: premultiplied for an image whose
+// r, g and b are equal.
+func premultipliedGray(m *image.NRGBA) *image.Gray {
+	out := image.NewGray(m.Rect)
+	for i, j := 0, 0; i < len(m.Pix); i, j = i+4, j+1 {
+		out.Pix[j] = uint8((uint32(m.Pix[i])*uint32(m.Pix[i+3]) + 127) / 255)
+	}
+	return out
+}
+
 // premultiplied converts to RGBA, which is what the JPEG encoder reads fast;
 // premultiplying composites a translucent pixel over black.
 func premultiplied(m *image.NRGBA) *image.RGBA {

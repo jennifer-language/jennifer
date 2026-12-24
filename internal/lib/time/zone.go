@@ -131,6 +131,7 @@ func localFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 		return runtime.Null(), fmt.Errorf("time.local expects 0 arguments, got %d", len(args))
 	}
 	name, off := nowFunc().Zone()
+	off = wholeMinutes(off)
 	if name == "" {
 		name = formatOffsetStrftime(int64(off))
 	}

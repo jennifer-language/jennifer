@@ -4,9 +4,12 @@
 package timelib
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	stdtime "time"
+
+	"jennifer-lang.dev/jennifer/internal/dataerr"
 )
 
 // TestFormatBasicVerbs covers the v1 strftime code set against a
@@ -493,5 +496,50 @@ func TestProgramStartAnchorsElapsed(t *testing.T) {
 	`)
 	if got != "1500" {
 		t.Errorf("elapsed ms = %q, want 1500", got)
+	}
+}
+
+// TestParseMixedClocks: %H beside %p or %I must name the same hour; a
+// contradiction is an error, not the silent loss of one of them.
+func TestParseMixedClocks(t *testing.T) {
+	for _, c := range []struct {
+		layout, in string
+		hour       int // -1: refused
+	}{
+		{"%H:%M %p", "15:00 PM", 15},
+		{"%H:%M %p", "03:00 AM", 3},
+		{"%p %H:%M", "PM 12:00", 12},
+		{"%H:%M %p", "00:00 AM", 0},
+		{"%H:%M %p", "03:00 PM", -1},
+		{"%p %H:%M", "AM 12:00", -1},
+		{"%H (%I %p)", "15 (03 PM)", 15},
+		{"%H (%I)", "15 (03)", 15},
+		{"%H (%I)", "00 (12)", 0},
+		{"%H (%I %p)", "15 (04 PM)", -1},
+		{"%I:%M %p", "12:00 AM", 0},
+		{"%I:%M", "03:00", 3},
+	} {
+		got, err := strftimeParse(c.layout, c.in)
+		switch {
+		case c.hour < 0:
+			if dataerr.KindOf(err) != "time" {
+				t.Errorf("%q as %q: got %v, %v, want kind time", c.in, c.layout, got, err)
+			}
+		case err != nil || got.Hour() != c.hour:
+			t.Errorf("%q as %q: got hour %d (%v), want %d", c.in, c.layout, got.Hour(), err, c.hour)
+		}
+	}
+}
+
+// TestParseErrorIsCut: a message quotes the start of a long input.
+func TestParseErrorIsCut(t *testing.T) {
+	long := strings.Repeat("x", 100000)
+	for _, layout := range []string{"", "%B", "%A"} {
+		if _, err := strftimeParse(layout, long); err == nil || len(err.Error()) > 200 {
+			t.Errorf("layout %q: message of %d bytes", layout, len(fmt.Sprint(err)))
+		}
+	}
+	if _, err := loadZone("time.inZone", long); err == nil || len(err.Error()) > 200 {
+		t.Errorf("zone name: message of %d bytes", len(fmt.Sprint(err)))
 	}
 }

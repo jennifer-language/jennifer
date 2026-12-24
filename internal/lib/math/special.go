@@ -69,6 +69,9 @@ func RegularizedIncBetaC(x, xc, a, b float64) (float64, bool) {
 // large (see lbetaVal).
 func LogBeta(a, b float64) float64 { return lbetaVal(a, b) }
 
+// Ln is the natural logarithm, correct for subnormal x too.
+func Ln(x float64) float64 { return ln(x) }
+
 // LgammaVal exposes ln|gamma(x)| (Go's sign dropped) for sibling libraries that
 // build log-densities (Poisson / binomial pmf) without overflowing gamma.
 func LgammaVal(x float64) float64 { return lgammaVal(x) }
@@ -196,7 +199,7 @@ func gammaFront(a, x float64) float64 {
 	if a >= 10 {
 		return a * DpoisRaw(a, x)
 	}
-	return math.Exp(-x + a*math.Log(x) - lgammaVal(a))
+	return math.Exp(-x + a*ln(x) - lgammaVal(a))
 }
 
 // betaFront returns x^a (1-x)^b / B(a, b), the factor in front of the incomplete
@@ -209,9 +212,9 @@ func betaFront(x, xc, a, b float64) float64 {
 	}
 	// Take each log from the smaller of x and xc, the one known to full
 	// relative precision.
-	lx, lxc := math.Log(x), math.Log1p(-x)
+	lx, lxc := ln(x), math.Log1p(-x)
 	if x > 0.5 {
-		lx, lxc = math.Log1p(-xc), math.Log(xc)
+		lx, lxc = math.Log1p(-xc), ln(xc)
 	}
 	return math.Exp(a*lx + b*lxc - lbetaVal(a, b))
 }

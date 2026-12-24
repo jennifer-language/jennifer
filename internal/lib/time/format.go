@@ -77,14 +77,6 @@ func isoFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 // isoShape is the RFC 3339 shape time.fromIso accepts.
 var isoShape = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$`)
 
-// limitText shortens text quoted in an error message.
-func limitText(s string) string {
-	if len(s) > 64 {
-		return s[:64] + "..."
-	}
-	return s
-}
-
 // fromIsoFn implements `time.fromIso(s)`. Accepts RFC 3339 (`T`
 // separator, `Z` or `+HH:MM` zone, optional fractional seconds).
 func fromIsoFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
@@ -97,7 +89,7 @@ func fromIsoFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error
 	// The documented shape only: time.Parse also takes a one-digit hour, a
 	// comma before the fraction, and more than 9 fraction digits (dropped).
 	if !isoShape.MatchString(args[0].Str()) {
-		return runtime.Null(), dataerr.New("time", "time.fromIso: %q is not YYYY-MM-DDTHH:MM:SS[.fraction of 1 to 9 digits](Z|+HH:MM|-HH:MM)", limitText(args[0].Str()))
+		return runtime.Null(), dataerr.New("time", "time.fromIso: %s is not YYYY-MM-DDTHH:MM:SS[.fraction of 1 to 9 digits](Z|+HH:MM|-HH:MM)", limits.Quote(args[0].Str()))
 	}
 	// time.Parse takes an offset hour of 24 and a minute of 60 (+00:60 reads
 	// as +01:00); RFC 3339 allows hours 00-23 and minutes 00-59.
@@ -352,7 +344,7 @@ func parseWall(layout, input string) (stdtime.Time, bool, error) {
 		year   = 1970
 		month  = 1
 		day    = 1
-		hour   = 0
+		hour   = -1 // until %H is seen
 		minute = 0
 		second = 0
 		nano   = 0
@@ -507,7 +499,7 @@ func parseWall(layout, input string) (stdtime.Time, bool, error) {
 				}
 			}
 			if !matched {
-				return stdtime.Time{}, false, badInput("%%%c: %q is not an English weekday name", verb, name)
+				return stdtime.Time{}, false, badInput("%%%c: %s is not an English weekday name", verb, limits.Quote(name))
 			}
 			si += consumed
 		case 'b', 'B':
@@ -524,26 +516,35 @@ func parseWall(layout, input string) (stdtime.Time, bool, error) {
 				}
 			}
 			if matchedIdx < 0 {
-				return stdtime.Time{}, false, badInput("%%%c: %q is not an English month name", verb, name)
+				return stdtime.Time{}, false, badInput("%%%c: %s is not an English month name", verb, limits.Quote(name))
 			}
 			month = matchedIdx + 1
 			si += consumed
 		}
 	}
 	if si != len(input) {
-		return stdtime.Time{}, false, badInput("trailing input %q after layout consumed", input[si:])
+		return stdtime.Time{}, false, badInput("trailing input %s after layout consumed", limits.Quote(input[si:]))
 	}
 
 	// Fold the 12-hour clock into `hour`: %I gives 1..12 (12 is midnight/noon,
 	// i.e. 0 within its half), and %p selects the half (no %p means AM). Applied
-	// after the walk so %I and %p compose in either order; it overrides a %H in
-	// the same layout (mixing the two is a caller error).
-	if hour12 >= 0 {
-		h := hour12 % 12
-		if pmMark == 1 {
-			h += 12
+	// after the walk so %I and %p compose in either order. Beside a %H the two
+	// must name the same hour ("03:00 PM" under "%H:%M %p" does not).
+	if hour >= 0 {
+		if pmMark >= 0 && hour/12 != pmMark {
+			return stdtime.Time{}, false, badInput("%%H and %%p contradict each other: hour %02d is not %s", hour, []string{"AM", "PM"}[pmMark])
 		}
-		hour = h
+		if hour12 >= 0 && hour%12 != hour12%12 {
+			return stdtime.Time{}, false, badInput("%%H and %%I contradict each other: hour %02d is not %02d on a 12-hour clock", hour, hour12)
+		}
+	} else {
+		hour = 0
+		if hour12 >= 0 {
+			hour = hour12 % 12
+			if pmMark == 1 {
+				hour += 12
+			}
+		}
 	}
 
 	loc := stdtime.FixedZone("", offset)

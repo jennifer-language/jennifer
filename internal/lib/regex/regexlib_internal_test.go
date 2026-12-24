@@ -48,8 +48,7 @@ func TestPatternLengthCap(t *testing.T) {
 	}
 }
 
-// TestErrorQuotesShortPattern: an error quotes at most maxQuotedPattern runes
-// of the pattern, Go-escaped.
+// TestErrorQuotesShortPattern: an error quotes the start of the pattern, Go-escaped.
 func TestErrorQuotesShortPattern(t *testing.T) {
 	resetCacheForTest()
 	_, err := compilePattern("regex.test", "("+strings.Repeat("x", 500)+"\n")
@@ -61,9 +60,6 @@ func TestErrorQuotesShortPattern(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "\n") {
 		t.Errorf("message holds a raw newline: %q", err.Error())
-	}
-	if got := quoted("a\nb"); got != `"a\nb"` {
-		t.Errorf("quoted = %s", got)
 	}
 }
 

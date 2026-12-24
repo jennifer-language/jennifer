@@ -93,8 +93,10 @@ func DbinomRaw(x, n, p, q float64) float64 {
 		return 0
 	}
 	lc := Stirlerr(n) - Stirlerr(x) - Stirlerr(n-x) - Bd0(x, n*p) - Bd0(n-x, n*q)
-	// 1 / sqrt(2 pi x (n-x) / n), in logs.
-	lf := 2*lnSqrt2Pi + math.Log(x) + math.Log1p(-x/n)
+	// 1 / sqrt(2 pi x (n-x) / n), in logs, from the smaller of x and n-x:
+	// 1 - x/n has few digits when x is close to n.
+	m := math.Min(x, n-x)
+	lf := 2*lnSqrt2Pi + math.Log(m) + math.Log1p(-m/n)
 	return math.Exp(lc - 0.5*lf)
 }
 

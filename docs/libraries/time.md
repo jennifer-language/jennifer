@@ -239,7 +239,15 @@ io.printf("%s\n", time.iso($meeting)); # 2026-01-15T09:00:00-05:00
   must not depend on the host sets `ZONEINFO`.
 - **Names** are IANA names as `"Europe/Vienna"` or `"UTC"`. An unknown name,
   `""` and `"Local"` are kind `"time"`; the host's zone is `time.local()`,
-  kept apart so a named zone never depends on the host.
+  kept apart so a named zone never depends on the host. A name has one
+  spelling (`"Europe//Vienna"` is unknown). Files of the system's zone
+  directory that are not IANA names are unknown too: `posixrules`,
+  `localtime`, and everything under `posix/` and `right/` (whose clocks count
+  leap seconds).
+- **Offsets with seconds:** a `time.Time` holds whole minutes, so an offset
+  from before standard time (Vienna was at +01:05:21 until 1893) is rounded to
+  the nearest minute. `parseIn` keeps the wall clock it read, so its instant is
+  up to 30 seconds from the exact one.
 
 ## Formatting and parsing
 
@@ -262,7 +270,7 @@ def back as time.Time init time.parse($s, "%Y-%m-%dT%H:%M:%S%z");
 | `%d` | Day of month 01-31                       | `15`             | exactly 2 digits, 1..31 |
 | `%H` | Hour 00-23                               | `12`             | exactly 2 digits, 0..23 |
 | `%I` | Hour 01-12 (12-hour clock)               | `01`             | exactly 2 digits, 1..12; combine with `%p` |
-| `%p` | Meridiem `AM` / `PM`                     | `PM`             | `AM`/`PM`, case-insensitive; selects the half for `%I` |
+| `%p` | Meridiem `AM` / `PM`                     | `PM`             | `AM`/`PM`, case-insensitive; selects the half for `%I`. Beside `%H` it must agree with the hour |
 | `%M` | Minute 00-59                             | `34`             | exactly 2 digits, 0..59 |
 | `%S` | Second 00-59                             | `56`             | exactly 2 digits, 0..59 |
 | `%z` | UTC offset                               | `+0000`, `+0100` | `+HHMM`, `-HHMM`, or `Z` |
@@ -331,7 +339,7 @@ def parsed as time.Time init time.fromIso("2024-06-15T13:34:56+01:00");
 
 | Kind | Raised for |
 |---|---|
-| `"time"` | an input string in `parse` / `parseIn` / `fromIso` that does not match the layout or RFC 3339, names an impossible date or a UTC offset past 23:59, or lies outside the representable range; an unknown zone name, `""` or `"Local"` in `inZone` / `parseIn` |
+| `"time"` | an input string in `parse` / `parseIn` / `fromIso` that does not match the layout or RFC 3339, names an impossible date or a UTC offset past 23:59, has a `%H` that contradicts its `%I` or `%p` (`"03:00 PM"` with `%H:%M %p`), or lies outside the representable range; an unknown zone name, `""` or `"Local"` in `inZone` / `parseIn` |
 | `"limit"` | a `pad` above 4096 |
 | `"runtime"` | misuse: a wrong argument count or type, a malformed layout (unknown code, bad modifier), an offset past +/- 23:59 or not in whole minutes, arithmetic or `fromUnix*` past the representable range, a negative `sleep` |
 
