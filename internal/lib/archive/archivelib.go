@@ -69,18 +69,27 @@ type capError struct{ msg string }
 
 func (e *capError) Error() string { return e.msg }
 
-// readCapped reads r fully, bounded by both the per-entry cap (caps.entryBytes)
-// and the shared cross-entry budget (*budget); a zero in either dimension is
-// unlimited. On success it deducts the bytes read from *budget so the total spans
+// totalBudget is the byte budget the members of one unpack share: the total cap,
+// or -1 for no cap. It is counted down, so 0 means used up, not unlimited.
+func (c unpackCaps) totalBudget() int64 {
+	if c.total <= 0 {
+		return -1
+	}
+	return c.total
+}
+
+// readCapped reads r fully, bounded by both the per-entry cap (caps.entryBytes,
+// 0 = unlimited) and the shared cross-entry budget (*budget, see totalBudget:
+// negative = unlimited, 0 = used up). On success it deducts the bytes read from *budget so the total spans
 // the whole call. A cap breach is a *capError. size is the member's declared
 // size (-1 unknown): the buffer is allocated at that size up to the read ceiling,
 // so a large member is read without the doubling copies of io.ReadAll. The
 // declared size only sizes the buffer; the bytes actually read are what count.
 func readCapped(r io.Reader, budget *int64, caps unpackCaps, size int64) ([]byte, error) {
 	// Read ceiling: the tighter of the remaining total budget and the per-entry
-	// cap (-1 = unlimited, so a 0 in either dimension drops out).
+	// cap (-1 = unlimited).
 	limit := int64(-1)
-	if *budget > 0 {
+	if *budget >= 0 {
 		limit = *budget
 	}
 	if caps.entryBytes > 0 && (limit < 0 || caps.entryBytes < limit) {
@@ -129,10 +138,10 @@ func readCapped(r io.Reader, budget *int64, caps unpackCaps, size int64) ([]byte
 	if caps.entryBytes > 0 && int64(len(data)) > caps.entryBytes {
 		return nil, &capError{fmt.Sprintf("an archive entry exceeds the %d-byte per-entry limit", caps.entryBytes)}
 	}
-	if *budget > 0 && int64(len(data)) > *budget {
+	if *budget >= 0 && int64(len(data)) > *budget {
 		return nil, &capError{fmt.Sprintf("total decompressed size exceeds the %d-byte limit", caps.total)}
 	}
-	if *budget > 0 {
+	if *budget >= 0 {
 		*budget -= int64(len(data))
 	}
 	return data, nil
@@ -646,7 +655,7 @@ func unpackTarMembers(src io.Reader, caps unpackCaps, ceiling int64) ([]entry, e
 	// member's content rather than vanishing.
 	byName := map[string]int{}
 	skipped := map[string]bool{} // members dropped by skipSpecial
-	budget := caps.total
+	budget := caps.totalBudget()
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -689,7 +698,7 @@ func unpackTarMembers(src io.Reader, caps unpackCaps, ceiling int64) ([]entry, e
 			if caps.entryBytes > 0 && int64(len(src)) > caps.entryBytes {
 				return nil, &capError{fmt.Sprintf("an archive entry exceeds the %d-byte per-entry limit", caps.entryBytes)}
 			}
-			if budget > 0 {
+			if budget >= 0 {
 				if int64(len(src)) > budget {
 					return nil, &capError{fmt.Sprintf("total decompressed size exceeds the %d-byte limit", caps.total)}
 				}
@@ -884,7 +893,7 @@ func unpackZip(b []byte, caps unpackCaps) ([]entry, error) {
 		}
 	}
 	var entries []entry
-	budget := caps.total
+	budget := caps.totalBudget()
 	seen := map[string]bool{}
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
