@@ -287,14 +287,13 @@ func readLineFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if h.sticky {
 		return runtime.Null(), fmt.Errorf("fs.readLine: %s: end of input", h.path)
 	}
-	raw, rerr := limits.ReadDelim(h.reader, '\n', maxLineBytes)
+	line, rerr := limits.ReadDelimString(h.reader, '\n', maxLineBytes)
 	if errors.Is(rerr, limits.ErrTooLarge) {
 		return runtime.Null(), limits.Capf("fs.readLine: %s: line exceeds the %d-byte limit", h.path, maxLineBytes)
 	}
 	if rerr != nil && !errors.Is(rerr, io.EOF) {
 		return runtime.Null(), handleErr("fs.readLine", h, rerr)
 	}
-	line := string(raw)
 	if errors.Is(rerr, io.EOF) {
 		h.sticky = true
 		if line == "" {
@@ -507,9 +506,13 @@ func eofFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	// stream has nothing left; the canonical `while (not fs.eof($f))`
 	// loop needs this to be visible so it terminates.
 	if h.reader != nil {
-		if _, peekErr := h.reader.Peek(1); errors.Is(peekErr, io.EOF) {
+		_, peekErr := h.reader.Peek(1)
+		if errors.Is(peekErr, io.EOF) {
 			h.sticky = true
 			return runtime.BoolVal(true), nil
+		}
+		if peekErr != nil {
+			return runtime.Null(), handleErr("fs.eof", h, peekErr)
 		}
 	}
 	return runtime.BoolVal(false), nil

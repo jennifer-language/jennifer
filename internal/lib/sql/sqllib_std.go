@@ -13,12 +13,14 @@ package sqllib
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"math"
 	"regexp"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -156,6 +158,28 @@ type txState struct {
 	tx    *sql.Tx
 	conn  *sql.Conn
 	owner *connState
+	// abort breaks the driver connection under a call in progress.
+	abort func()
+}
+
+// bounded runs a transaction statement, which database/sql gives no context to
+// end by, within limit (0 = none): when it passes, abort breaks the connection,
+// which ends the call and keeps the connection out of the pool.
+func bounded(limit time.Duration, abort func(), run func() error) error {
+	if limit <= 0 || abort == nil {
+		return run()
+	}
+	var passed atomic.Bool
+	timer := time.AfterFunc(limit, func() {
+		passed.Store(true)
+		abort()
+	})
+	defer timer.Stop()
+	err := run()
+	if err != nil && passed.Load() {
+		return context.DeadlineExceeded
+	}
+	return err
 }
 
 // stmtState is a prepared statement and the connection it was prepared on.
@@ -166,12 +190,11 @@ type stmtState struct {
 
 // end commits or rolls back, then releases the connection.
 func (t *txState) end(commit bool) error {
-	var err error
+	run := t.tx.Rollback
 	if commit {
-		err = t.tx.Commit()
-	} else {
-		err = t.tx.Rollback()
+		run = t.tx.Commit
 	}
+	err := bounded(t.owner.limit(), t.abort, run)
 	if t.conn != nil {
 		_ = t.conn.Close()
 	}
@@ -207,72 +230,73 @@ func registerRows(rs *sql.Rows, cols []string, cancel context.CancelFunc, owner 
 	return id, nil
 }
 
-// CloseAll closes every live sql handle and clears the registries. The CLI runs
-// it at exit (next to termlib.RestoreAll) so a program that leaks a connection /
-// cursor / statement / transaction does not leave the driver's pool connection
-// or the server-side transaction dangling past process teardown.
+// exitWait bounds CloseAll: a server that no longer answers a rollback must not
+// keep a finished program from exiting. A variable so a test can lower it.
+var exitWait = 3 * time.Second
+
+// CloseAll closes every live sql handle and clears the registries, waiting at
+// most exitWait for the servers. The CLI runs it at exit (next to
+// termlib.RestoreAll) so a program that leaks a connection / cursor / statement /
+// transaction does not leave the driver's pool connection or the server-side
+// transaction dangling past process teardown.
 func CloseAll() {
 	mu.Lock()
-	defer mu.Unlock()
-	for _, r := range rows {
-		if r != nil {
-			if r.rows != nil {
-				_ = r.rows.Close()
-			}
-			if r.cancel != nil {
-				r.cancel()
-			}
-		}
+	closeHandles := takeHandles()
+	mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		closeHandles()
+	}()
+	timer := time.NewTimer(exitWait)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
 	}
-	for _, s := range stmts {
-		if s != nil {
-			_ = s.st.Close()
-		}
-	}
-	for _, t := range txs {
-		if t != nil {
-			_ = t.end(false)
-		}
-	}
-	for _, d := range conns {
-		if d != nil {
-			_ = d.db.Close()
-		}
-	}
-	conns, rows, txs, stmts = map[int64]*connState{}, map[int64]*rowState{}, map[int64]*txState{}, map[int64]*stmtState{}
 }
 
 // ResetForTest closes everything and clears the registries between tests.
 func ResetForTest() {
 	mu.Lock()
 	defer mu.Unlock()
-	for _, r := range rows {
-		if r != nil {
+	takeHandles()()
+	nid = 0
+}
+
+// takeHandles empties the registries and returns the function that closes what
+// they held. Called with mu held; the function needs no lock.
+func takeHandles() func() {
+	oldConns, oldRows, oldTxs, oldStmts := conns, rows, txs, stmts
+	conns, rows, txs, stmts = map[int64]*connState{}, map[int64]*rowState{}, map[int64]*txState{}, map[int64]*stmtState{}
+	return func() {
+		for _, r := range oldRows {
+			if r == nil {
+				continue
+			}
+			if r.cancel != nil {
+				r.cancel() // first: a close reads the rest of the result
+			}
 			if r.rows != nil {
 				_ = r.rows.Close()
 			}
-			if r.cancel != nil {
-				r.cancel()
+		}
+		for _, s := range oldStmts {
+			if s != nil {
+				_ = s.st.Close()
+			}
+		}
+		for _, t := range oldTxs {
+			if t != nil {
+				_ = t.end(false)
+			}
+		}
+		for _, d := range oldConns {
+			if d != nil {
+				_ = d.db.Close()
 			}
 		}
 	}
-	for _, s := range stmts {
-		if s != nil {
-			_ = s.st.Close()
-		}
-	}
-	for _, t := range txs {
-		if t != nil {
-			_ = t.end(false)
-		}
-	}
-	for _, d := range conns {
-		if d != nil {
-			_ = d.db.Close()
-		}
-	}
-	conns, rows, txs, stmts = map[int64]*connState{}, map[int64]*rowState{}, map[int64]*txState{}, map[int64]*stmtState{}
-	nid = 0
 }
 
 // Handle plumbing (build a `sql.Name{id}` value, pull the id back out, extract
@@ -733,7 +757,9 @@ func nextFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 }
 
 // sql.columns(rows) -> list of string.
-func columnsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
+// A name that is not valid UTF-8 throws as sql.asString does for such text; the
+// column is still read by its index.
+func columnsFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
 		return runtime.Null(), fmt.Errorf("sql.columns expects 1 argument (sql.Rows), got %d", len(args))
 	}
@@ -743,6 +769,9 @@ func columnsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	}
 	out := make([]Value, len(r.cols))
 	for i, c := range r.cols {
+		if at := invalidUTF8At(c); at >= 0 {
+			return runtime.Null(), dataError(ctx, "sql.columns: the name of column %d (%q) is not valid UTF-8 (byte offset %d); read the column by its index", i, c, at)
+		}
 		out[i] = runtime.StringVal(c)
 	}
 	return runtime.ListVal(types.PrimitiveType(types.TypeString), out), nil
@@ -1059,19 +1088,31 @@ func beginFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	}
 	// Acquire the pool connection under the query timeout, so a cursor that pins
 	// the last connection cannot hang begin. The transaction itself runs on a
-	// background context: a deadline on BeginTx's context would roll it back.
+	// background context: a deadline on BeginTx's context would roll it back,
+	// so its BEGIN is bounded like its COMMIT.
 	actx, acancel := c.queryContext()
 	conn, cerr := c.db.Conn(actx)
 	acancel()
 	if cerr != nil {
 		return runtime.Null(), dbFailure(ctx, "sql.begin", "connect", cerr, c.limit())
 	}
-	tx, berr := conn.BeginTx(context.Background(), nil)
+	var abort func()
+	_ = conn.Raw(func(dc any) error {
+		if g, ok := dc.(*guardConn); ok {
+			abort = g.abort
+		}
+		return nil
+	})
+	var tx *sql.Tx
+	berr := bounded(c.limit(), abort, func() (err error) {
+		tx, err = conn.BeginTx(context.Background(), nil)
+		return err
+	})
 	if berr != nil {
 		_ = conn.Close()
 		return runtime.Null(), dbFailure(ctx, "sql.begin", "read", berr, c.limit())
 	}
-	ts := &txState{tx: tx, conn: conn, owner: c}
+	ts := &txState{tx: tx, conn: conn, owner: c, abort: abort}
 	mu.Lock()
 	if len(txs) >= maxHandles {
 		mu.Unlock()
@@ -1108,7 +1149,11 @@ func endTx(ctx runtime.BuiltinCtx, fn string, args []Value, commit bool) (Value,
 	delete(txs, id)
 	mu.Unlock()
 	if terr := tx.end(commit); terr != nil {
-		return runtime.Null(), dbFailure(ctx, fn, "read", terr, 0)
+		if commit && errors.Is(terr, context.DeadlineExceeded) {
+			// Not dbFailure's text: running it again is not safe here.
+			return runtime.Null(), runtime.RaiseError("timeout", fmt.Sprintf("%s: the server did not confirm the commit within the client query timeout (%s); whether the transaction was committed is unknown", fn, tx.owner.limit()), ctx.File, ctx.Line, ctx.Col)
+		}
+		return runtime.Null(), dbFailure(ctx, fn, "read", terr, tx.owner.limit())
 	}
 	return runtime.Null(), nil
 }

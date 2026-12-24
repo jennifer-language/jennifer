@@ -238,7 +238,9 @@ func (f *fakeDNS) answer(query []byte, tcp bool) []byte {
 		return r
 	case q.name == "big.test":
 		return reply(query, q, rcodeOK, typeA, [][]byte{ip("192.0.2.8")})
-	case q.name == "fail.test":
+	case q.name == "half.test" && q.qtype == typeAAAA:
+		return reply(query, q, rcodeOK, typeAAAA, nil)
+	case q.name == "fail.test", q.name == "half.test":
 		return reply(query, q, rcodeServFail, 0, nil)
 	}
 	return reply(query, q, rcodeNXDomain, 0, nil)
@@ -260,6 +262,10 @@ func TestQueryLoopbackFake(t *testing.T) {
 	}
 	if _, err := Query(ctx, []string{f.addr}, "fail.test"); !errors.As(err, &dnsErr) || dnsErr.IsNotFound || !strings.Contains(err.Error(), "server misbehaving") {
 		t.Errorf("fail.test: %v", err)
+	}
+	// No IPv6 address does not make a failed IPv4 query "no such host".
+	if _, err := Query(ctx, []string{f.addr}, "half.test"); !errors.As(err, &dnsErr) || dnsErr.IsNotFound || !strings.Contains(err.Error(), "server misbehaving") {
+		t.Errorf("half.test: %v", err)
 	}
 	if got, err := Query(ctx, nil, "192.0.2.1"); err != nil || !reflect.DeepEqual(got, []string{"192.0.2.1"}) {
 		t.Errorf("an IP literal: %v, %v", got, err)

@@ -439,14 +439,17 @@ func Query(ctx context.Context, servers []string, host string) ([]string, error)
 	}
 	var out []string
 	notFound := 0
-	var lastErr *net.DNSError
+	var failed *net.DNSError
 	for _, qtype := range []uint16{typeA, typeAAAA} {
 		addrs, err := queryType(ctx, servers, name, qtype, randomID())
 		if err != nil {
+			// An empty answer for one type says nothing about the other, whose
+			// server did not answer: that failure is the one to report.
 			if err.IsNotFound {
 				notFound++
+			} else if failed == nil {
+				failed = err
 			}
-			lastErr = err
 			continue
 		}
 		for _, a := range addrs {
@@ -456,11 +459,11 @@ func Query(ctx context.Context, servers []string, host string) ([]string, error)
 	if len(out) > 0 {
 		return out, nil
 	}
-	if notFound == 2 || lastErr == nil {
+	if notFound == 2 || failed == nil {
 		return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
 	}
-	lastErr.Name = host
-	return nil, lastErr
+	failed.Name = host
+	return nil, failed
 }
 
 // randomID is a query ID an off-path spoofer cannot predict.

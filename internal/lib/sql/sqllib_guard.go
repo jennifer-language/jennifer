@@ -20,6 +20,9 @@ import (
 	"io"
 	"reflect"
 	"sync/atomic"
+	"time"
+
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 // malformedReply is a server reply the driver could not read.
@@ -62,6 +65,20 @@ func (g *guardConn) check(err *error) {
 	if *err != nil && g.wire != nil && g.wire.err != nil {
 		g.broken.Store(true)
 		*err = g.wire.err
+	}
+}
+
+// abort ends a driver call in progress from another goroutine, by breaking the
+// network connection under it; the driver connection is not used again.
+func (g *guardConn) abort() {
+	g.broken.Store(true)
+	if g.wire != nil {
+		_ = g.wire.Close()
+		return
+	}
+	if c, ok := g.c.(*stdlib.Conn); ok {
+		// A deadline, not a close: over TLS a close first tries to say so.
+		_ = c.Conn().PgConn().Conn().SetDeadline(time.Unix(1, 0))
 	}
 }
 

@@ -6,6 +6,7 @@ package kv
 import (
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
+	"jennifer-lang.dev/jennifer/internal/limits"
 )
 
 // fileVersion identifies the content of a store file: whether it exists and the
@@ -23,23 +25,27 @@ type fileVersion struct {
 	sum    [sha256.Size]byte
 }
 
-func versionOf(exists bool, data []byte) fileVersion {
-	if !exists {
-		return fileVersion{}
-	}
+func versionOf(data []byte) fileVersion {
 	return fileVersion{exists: true, sum: sha256.Sum256(data)}
 }
 
 // currentVersion reads the version of the file at path now.
 func currentVersion(path string) (fileVersion, error) {
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return fileVersion{}, nil
 		}
 		return fileVersion{}, err
 	}
-	return versionOf(true, data), nil
+	defer f.Close()
+	// A store file is at most maxFileBytes, so whatever is longer is another
+	// file already by the bytes hashed here.
+	h := sha256.New()
+	if _, err := io.Copy(h, io.LimitReader(f, limits.LimitPlusOne(maxFileBytes))); err != nil {
+		return fileVersion{}, err
+	}
+	return fileVersion{exists: true, sum: [sha256.Size]byte(h.Sum(nil))}, nil
 }
 
 // Write-lock timing: the lock is held only for a read, a hash and a rename, so a
@@ -158,8 +164,9 @@ func breakStale(lp string) {
 	_ = os.Remove(scratch)
 }
 
-// lockIsStale reports whether the holder's stamp is older than lockStale. A
-// holder without a readable stamp (a writer that crashed between creating the
+// lockIsStale reports whether the holder's stamp is more than lockStale away
+// from now: older, or ahead, which only a clock set back since (a board without
+// a battery clock after a restart) leaves behind. A holder without a readable stamp (a writer that crashed between creating the
 // lock and writing its id) ages by the file's mtime.
 func lockIsStale(lp, holder string) bool {
 	var stamp time.Time
@@ -175,5 +182,6 @@ func lockIsStale(lp, holder string) bool {
 		}
 		stamp = fi.ModTime()
 	}
-	return time.Since(stamp) > lockStale
+	age := time.Since(stamp)
+	return age > lockStale || age < -lockStale
 }

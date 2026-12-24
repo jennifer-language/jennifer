@@ -43,9 +43,9 @@ function; see [rejected.md > `os.exit(n)`](../technical/rejected.md#osexitn).
 | `os.signal(p, name)` | null       | Send signal `name` (`"term"`, `"kill"`, `"int"`, `"hup"`, `"quit"`, `"usr1"`, `"usr2"`) to `$p`, or to its whole process group when it was spawned with `group: true`. An exited child is not signalled (no error). See "Stopping a child and its children". |
 | `os.release(p)`    | bool         | Drop a **finished** handle from the registry (frees its captured output); errors if `$p` is still running. Returns whether the handle existed. |
 | `os.isTerminal(stream)` | bool    | Is `stream` (`"stdout"` / `"stderr"` / `"stdin"`) an interactive terminal? See "Terminal detection". |
-| `os.cwd()`         | string       | Absolute path of the current working directory. Errors only if it can't be determined. |
+| `os.cwd()`         | string       | Absolute path of the current working directory. Errors if it can't be determined; a path that is not valid UTF-8 throws kind `"os"`, as for `homeDir` and `tempDir`. |
 | `os.homeDir()`     | string       | The current user's home directory (`$HOME` on Unix, `%USERPROFILE%` on Windows). Errors if unresolved. |
-| `os.tempDir()`     | string       | Directory for temporary files (`$TMPDIR` or `/tmp` on Unix; the `%TMP%`/`%TEMP%` location on Windows). Never errors; the directory is not created. |
+| `os.tempDir()`     | string       | Directory for temporary files (`$TMPDIR` or `/tmp` on Unix; the `%TMP%`/`%TEMP%` location on Windows). The directory is not created. |
 | `os.catchSignal(name)` | null     | Start trapping a Unix signal so the program can react to it (see "Signals"). |
 | `os.gotSignal(name)` | bool      | Whether `name` has arrived since the last poll, clearing the flag. |
 
@@ -301,14 +301,14 @@ each stream independently:
 | `stdin` value               | Effect |
 | --------------------------- | ------ |
 | `"null"` (the default)      | The null device: a read sees end of file. |
-| `"inherit"`                 | The parent's own stdin. Refused (`"runtime"`) together with `group: true`, see "Directory, environment and process group". |
+| `"inherit"`                 | The parent's own stdin. Refused (`"runtime"`) together with `group: true`, see "Directory, environment and process group". Also refused (`"runtime"`) when stdin is a file or a pipe and this program has read ahead of what it took: the child would miss those bytes. Start the child before the first read, or read the rest and pass it as `input`. On a terminal, typed-ahead input this program has already read stays with it. |
 | a path containing `/`       | A **file**, opened for reading. A missing or unreadable file, or a directory, throws `"runtime"` before anything starts. |
 
 | `stdout` / `stderr` value     | Effect |
 | ----------------------------- | ------ |
 | `"capture"` (the default)     | Buffered and returned by `os.wait` (`os.Result`) or `os.waitBytes` (`os.BytesResult`). |
 | `"inherit"`                   | Connected to the parent's own stdout / stderr, so the child's output appears **live** (on the terminal, or wherever the parent's stream is redirected). `os.wait`'s field for that stream is then empty. |
-| `"discard"`                   | Dropped. |
+| `"discard"`                   | The null device: writes succeed and go nowhere, also after this program has ended. |
 | a path containing `/`         | A **file**; the stream is written to it (created, truncated). Write `./out.log` for a file in the working directory. If `"stdout"` and `"stderr"` name the same file, both streams share one descriptor and interleave in write order. |
 
 Any other value of `stdin`, `stdout` or `stderr`, `""` included, is an error

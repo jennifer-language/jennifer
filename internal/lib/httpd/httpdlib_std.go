@@ -33,9 +33,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -623,6 +625,13 @@ func (st *serverState) reserve(n int64) bool {
 	}
 }
 
+// clientGone answers a request whose client hung up while it waited: nobody
+// reads it, except a client that closed only its sending side.
+func clientGone(w http.ResponseWriter) {
+	w.Header().Set("Connection", "close")
+	http.Error(w, "the client closed the connection while the request waited", http.StatusServiceUnavailable)
+}
+
 // makeHandler builds the net/http handler for a server. Each request runs on
 // its own Go goroutine: it buffers the body, hands a reqState to the pull loop,
 // parks until the interpreter responds (or the server shuts down), then writes
@@ -692,14 +701,26 @@ func makeHandler(st *serverState) http.Handler {
 		}
 		// Admission control: bound how many requests are in flight at once.
 		// Wait for a slot or bail on shutdown; the slot is held until the
-		// response is written / the request times out.
+		// response is written / the request times out. A client that hangs up
+		// meanwhile gives up its place and its connection: the wait has no
+		// time limit, so its descriptor would stay open for as long as the
+		// slots are busy. The body has been read, which is when net/http
+		// starts to watch the connection. A free slot is taken first, so a
+		// client that only closed its sending side is served then.
 		select {
 		case st.sem <- struct{}{}:
-			defer func() { <-st.sem }()
-		case <-st.closing:
-			http.Error(w, "server shutting down", http.StatusServiceUnavailable)
-			return
+		default:
+			select {
+			case st.sem <- struct{}{}:
+			case <-r.Context().Done():
+				clientGone(w)
+				return
+			case <-st.closing:
+				http.Error(w, "server shutting down", http.StatusServiceUnavailable)
+				return
+			}
 		}
+		defer func() { <-st.sem }()
 		rs := &reqState{r: r, body: body, done: make(chan struct{}), status: 200, srv: st}
 		if query != nil {
 			rs.queryOnce.Do(func() { rs.query = query })
@@ -714,16 +735,23 @@ func makeHandler(st *serverState) http.Handler {
 		defer admitTimer.Stop()
 		select {
 		case st.reqs <- rs:
-		case <-st.closing:
-			http.Error(w, "server shutting down", http.StatusServiceUnavailable)
-			return
-		case <-admitTimer.C:
-			// The program isn't draining the accept queue (stuck between
-			// listen and accept, or accepting too slowly). Without this arm
-			// the handler goroutine, its admission slot, and the client
-			// connection would all park until server shutdown.
-			http.Error(w, "server not accepting requests", http.StatusServiceUnavailable)
-			return
+		default: // no httpd.accept is waiting
+			select {
+			case st.reqs <- rs:
+			case <-r.Context().Done():
+				clientGone(w)
+				return
+			case <-st.closing:
+				http.Error(w, "server shutting down", http.StatusServiceUnavailable)
+				return
+			case <-admitTimer.C:
+				// The program isn't draining the accept queue (stuck between
+				// listen and accept, or accepting too slowly). Without this arm
+				// the handler goroutine, its admission slot, and the client
+				// connection would all park until server shutdown.
+				http.Error(w, "server not accepting requests", http.StatusServiceUnavailable)
+				return
+			}
 		}
 		admitTimer.Stop()
 
@@ -1559,21 +1587,26 @@ func checkContentLength(rs *reqState, status int, body []byte) error {
 // weakened the tag. quoted is the `"tag"` form; tag is the bare form (a lenient
 // fallback for a client that sends the tag unquoted).
 func etagMatches(inm, quoted, tag string) bool {
-	trimmed := strings.TrimSpace(inm)
-	if trimmed == "" {
-		return false
-	}
-	if trimmed == "*" {
+	rest := strings.TrimSpace(inm)
+	if rest == "*" {
 		return true
 	}
-	for _, part := range strings.Split(trimmed, ",") {
-		cand := strings.TrimSpace(part)
-		if strings.HasPrefix(cand, "W/") {
-			cand = strings.TrimSpace(cand[2:])
+	for rest = strings.TrimLeft(rest, " \t,"); rest != ""; rest = strings.TrimLeft(rest, " \t,") {
+		rest = strings.TrimLeft(strings.TrimPrefix(rest, "W/"), " \t")
+		// A comma inside the quotes belongs to the tag.
+		end := strings.IndexByte(rest, ',')
+		if strings.HasPrefix(rest, `"`) {
+			if q := strings.IndexByte(rest[1:], '"'); q >= 0 {
+				end = q + 2
+			}
 		}
-		if cand == quoted || cand == tag {
+		if end < 0 {
+			end = len(rest)
+		}
+		if cand := strings.TrimSpace(rest[:end]); cand == quoted || cand == tag {
 			return true
 		}
+		rest = rest[end:]
 	}
 	return false
 }
@@ -1615,7 +1648,7 @@ func etagFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		return runtime.Null(), fmt.Errorf("httpd.etag: invalid tag %q (no quote, space or control character)", tag)
 	}
 	quoted := "\"" + tag + "\""
-	inm := rs.r.Header.Get("If-None-Match")
+	inm := strings.Join(rs.r.Header.Values("If-None-Match"), ",") // a list header may be split over lines
 	rs.mu.Lock()
 	if rs.responded {
 		err := answeredErr("httpd.etag", rs)
@@ -1734,12 +1767,44 @@ func resolveDirPath(rs *reqState, root string) (string, bool, Value, error) {
 type hideDotFS struct{ root string }
 
 func (h hideDotFS) Open(name string) (iofs.File, error) {
-	f, err := os.Open(filepath.Join(h.root, filepath.FromSlash(name)))
+	f, err := openServable(filepath.Join(h.root, filepath.FromSlash(name)))
 	if err != nil {
 		return nil, err
 	}
 	return hideDotFile{f}, nil
 }
+
+// openServable opens a file or directory to serve; anything else is not found.
+func openServable(name string) (*os.File, error) {
+	f, err := os.OpenFile(name, servableFlags, 0)
+	return servable(f, err, name)
+}
+
+// servable passes on the result of an open with servableFlags, but for a FIFO, a
+// socket or a device. Reading one has no end, and even a plain open of a FIFO
+// blocks until something writes to it, past every timeout of the server.
+func servable(f *os.File, err error, name string) (*os.File, error) {
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && !fi.IsDir() && !fi.Mode().IsRegular() {
+		err = &iofs.PathError{Op: "open", Path: name, Err: iofs.ErrNotExist}
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+// servableFlags opens for reading without waiting for a FIFO's writer.
+var servableFlags = func() int {
+	if goruntime.GOOS == "windows" {
+		return os.O_RDONLY
+	}
+	return os.O_RDONLY | syscall.O_NONBLOCK
+}()
 
 // hideDotFile is an open file of hideDotFS: ReadDir skips dot entries.
 type hideDotFile struct{ *os.File }
@@ -1768,7 +1833,11 @@ func (f hideDotFile) ReadDir(n int) ([]iofs.DirEntry, error) {
 // opened, keeps http.ServeFile's handling (its redirect and listing rules,
 // 404 / 403).
 func serveNamedFile(w http.ResponseWriter, r *http.Request, name string) {
-	f, err := os.Open(name)
+	f, err := openServable(name)
+	if errors.Is(err, iofs.ErrNotExist) {
+		http.NotFound(w, r)
+		return
+	}
 	if err != nil {
 		http.ServeFile(w, r, name)
 		return
@@ -1776,6 +1845,11 @@ func serveNamedFile(w http.ResponseWriter, r *http.Request, name string) {
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil || !fi.Mode().IsRegular() {
+		// http.ServeFile opens a directory's index.html itself.
+		if idx, ierr := os.Stat(filepath.Join(name, "index.html")); ierr == nil && !idx.IsDir() && !idx.Mode().IsRegular() {
+			http.NotFound(w, r)
+			return
+		}
 		http.ServeFile(w, r, name)
 		return
 	}
@@ -1836,7 +1910,7 @@ type etagFlight struct {
 // the file content, so it is stable across replicas serving identical bytes
 // (unlike an mtime, which is per-file-copy).
 func contentEtag(p string) string {
-	f, err := os.Open(p)
+	f, err := openServable(p)
 	if err != nil {
 		return ""
 	}

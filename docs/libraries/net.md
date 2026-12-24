@@ -168,7 +168,8 @@ on a handle that was closed (`net.Conn id 2 is not open ...`) and a call blocked
 closes (`net.accept: accept on a closed socket`) raise `Error{kind: "closed"}`.
 Closing is how a program stops a task parked in `net.accept`, which
 `task.cancel` cannot reach inside the system call (it does wake a blocked
-`readBytes` / `readN` / `readAll` / `recvFrom`): close the listener from another
+`readBytes` / `readN` / `readAll` / `recvFrom`; bytes a cancelled `readBytes`
+had taken stay readable, and a datagram that had arrived is returned): close the listener from another
 task, and the parked call throws, so the task ends.
 
 ```jennifer
@@ -425,7 +426,7 @@ an abstract name; an empty path, a NUL byte or a lone `@` is a runtime error.
 | `net.listen("unix:path")` | `net.Listener` | The socket file is created `0660` whatever the umask, never looser even briefly. A socket file already there is removed only when a probe connect is refused (stale); a live socket, or a file of another kind, is a `NetError` of op `"listen"`. `net.close` removes the file, unless something else has replaced it. |
 | `net.listenUDP("unixgram:path")` | `net.UDPSocket` | Bound as `listen` binds (off Linux tightened right after the bind), removed on close. |
 | `net.sendTo($s, "unixgram:path", b)` | `null` | From a `unixgram:` socket only; a UDP socket and a unix peer (or the reverse) are refused. |
-| `net.recvFrom($s, n)` | `net.Datagram` | `peer` is `"unixgram:<path>"`, which `sendTo` takes back, or `""` for an unbound sender. A datagram may exceed 64 KiB: `n` up to 256 MiB is the buffer size (one above 65,527 bytes is allocated per call), and `truncated` reports a datagram longer than `n`. |
+| `net.recvFrom($s, n)` | `net.Datagram` | `peer` is `"unixgram:<path>"`, which `sendTo` takes back, or `""` for an unbound sender. A byte of the path that is not valid UTF-8 shows as `\xNN` (as in `net.address`); `sendTo` does not take such a peer back. A datagram may exceed 64 KiB: `n` up to 256 MiB is the buffer size (one above 65,527 bytes is allocated per call), and `truncated` reports a datagram longer than `n`. |
 | `net.address($h)` | `string` | The socket path: the dialled one for a connected `net.Conn`, `""` for an accepted one (its peer is unnamed), `""` for an unbound `unixgram:` socket. |
 | `net.peerCred($conn)` | `net.Cred` | The peer process's `pid`, `uid`, `gid` (`SO_PEERCRED`), as of the connect. Linux only; elsewhere a runtime error. |
 
@@ -606,7 +607,9 @@ files in effect and the ones looked for.
 `net.close` accepts a `net.Conn`, a `net.Listener`, a `net.UDPSocket` or a
 `net.Fd` and dispatches on the struct tag; anything else is an error. A
 second close does nothing; any later use of a closed handle throws kind
-`"closed"`.
+`"closed"`. The handle is closed even when `net.close` throws, a `NetError`
+for a failure the system reports at the close. A TLS peer that is already gone
+is no error.
 
 ```jennifer
 net.close($conn);         # closes a TCP connection

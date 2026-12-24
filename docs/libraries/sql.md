@@ -95,9 +95,13 @@ Every `query` / `exec` (and the prepared-statement variants) runs under a
 acquisition it may block on, so a leaked cursor pinning a pool connection cannot
 make a later call block forever. The same deadline governs the cursor's
 `sql.next` reads, so a long streaming loop over a big table can hit it
-mid-iteration. `sql.open`'s ping, and the connection acquisition of `sql.begin`
-and `sql.prepare`, are bounded by the same timeout; a transaction itself has no
-deadline. The deadline is per connection, `sql.Options.queryTimeoutMs`; for a
+mid-iteration. `sql.open`'s ping, the connection acquisition of `sql.begin`
+and `sql.prepare`, and the `BEGIN`, `COMMIT` and `ROLLBACK` statements are
+bounded by the same timeout; a transaction itself has no deadline. One of the
+three that times out drops its connection. After a `sql.commit` that timed out
+the outcome is unknown: the server may have committed, so check before running
+the transaction again. The sweep of open handles at program exit waits at most
+3 s for the servers. The deadline is per connection, `sql.Options.queryTimeoutMs`; for a
 long batch read open the connection with a larger value or `math.MAX_INT`
 (none). When it passes the call throws `"timeout"`.
 
@@ -124,7 +128,7 @@ a column of the current row by **name (string) or 0-based index (int)**.
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
 | `sql.next(rows)` | `bool` | Advance to the next row; `false` at the end, which closes the cursor and releases the handle (a later `sql.next` on it throws `"closed"`). |
-| `sql.columns(rows)` | `list of string` | Column names. |
+| `sql.columns(rows)` | `list of string` | Column names. One that is not valid UTF-8 throws kind `"sql"`; read that column by its index. |
 | `sql.asInt(rows, col)` / `.asFloat` / `.asString` / `.asBool` / `.asBytes` | typed | The current row's column, coerced. A `NULL` column is an error (check `sql.isNull` first). `asInt` accepts MySQL `BIGINT UNSIGNED` up to the int range and a float only when it is a whole number in range. |
 | `sql.isNull(rows, col)` | `bool` | Whether the column is SQL `NULL`. |
 | `sql.closeRows(rows)` | `null` | Close a cursor early (before exhaustion). A no-op on an already-released cursor, so `defer sql.closeRows($rows);` is always safe. |
@@ -160,7 +164,7 @@ Close every statement, ideally with a `defer` right after `prepare`.
 | Kind | Raised for |
 |---|---|
 | `"sql"` | always a `sql.SqlError`: an error the server reports (a constraint, a syntax error, a deadlock, a refused login), column data an accessor cannot return (above), and a server reply the driver cannot read (`code` 0; the connection is dropped) |
-| `"timeout"` | the client query deadline passed (`queryTimeoutMs`): in a query, an exec, a `sql.next` read, the ping of `open`, or waiting for a pool connection |
+| `"timeout"` | the client query deadline passed (`queryTimeoutMs`): in a query, an exec, a `sql.next` read, the ping of `open`, `begin`, `commit`, `rollback`, or waiting for a pool connection |
 | `"net"` | the network failed (refused, reset, unreachable, DNS, a certificate that does not verify); always a [`net.NetError`](net.md#errors) |
 | `"limit"` | 4096 open connections, cursors, statements or transactions (each counted on its own); a server message over 256 MiB |
 | `"closed"` | a closed connection, statement or cursor (exhausted or `closeRows`), a statement whose connection is closed, a committed or rolled-back transaction (`sql.query: sql.Connection id 1 is closed`); `close`, `closeRows`, `closeStmt` and `rollback` on such a handle do nothing |

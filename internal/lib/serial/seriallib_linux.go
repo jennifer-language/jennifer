@@ -31,18 +31,24 @@ import (
 // SyscallConn, and close wakes a pending read.
 type portState struct {
 	f *os.File
-	// mu guards deadline, the read deadline last armed by
-	// serial.setReadDeadline (zero when cleared), which a read cancelled by
-	// task.cancel restores after moving the deadline into the past to wake.
+	// mu guards deadline, the read deadline last set by
+	// serial.setReadDeadline (zero when cleared), and waking, the number of
+	// reads task.cancel is waking: it moves the port's deadline into the past,
+	// and the last one to wake puts deadline back.
 	mu       sync.Mutex
 	deadline time.Time
+	waking   int
 	// exclusive: configure set TIOCEXCL, which close clears again.
 	exclusive bool
 	// marked: parity is on, so the line discipline marks a byte received
 	// with a parity or framing error (PARMRK) and read decodes the marks.
 	marked bool
-	// rmu serialises marked reads and guards the decode state below.
-	rmu sync.Mutex
+	// reading holds a token while a marked read runs, so chunks are decoded in
+	// the order they were read; a channel, for a cancelled task to stop waiting.
+	reading chan struct{}
+	// dmu guards dec; it is not held across a device read, which may block for
+	// as long as nothing arrives, while serial.flush needs it.
+	dmu sync.Mutex
 	dec parityDecoder
 }
 
@@ -72,37 +78,92 @@ func failure(ctx runtime.BuiltinCtx, fn, op string, err error) error {
 
 // watchCancel lets task.cancel wake a read blocked in the poller, as it wakes
 // time.sleep and a socket read: when the calling task is cancelled the read
-// deadline moves into the past. stop ends the watch and reports whether the
-// cancel fired; the caller then restores the user's deadline. A no-op outside
-// a task.
-func watchCancel(ctx runtime.BuiltinCtx, p *portState) func() bool {
+// deadline moves into the past. stop ends the watch, puts the user's deadline
+// back once no other cancelled read still has to wake, and reports whether the
+// task was cancelled. A no-op outside a task.
+func watchCancel(ctx runtime.BuiltinCtx, p *portState) (stop func() bool) {
 	if ctx.Cancel == nil {
 		return func() bool { return false }
 	}
-	var (
-		mu    sync.Mutex
-		fired bool
-	)
+	fired := false
 	done, ended := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(ended)
 		select {
 		case <-ctx.Cancel.CancelSignal():
-			mu.Lock()
 			fired = true
+			p.mu.Lock()
+			p.waking++
 			_ = p.f.SetReadDeadline(time.Unix(1, 0))
-			mu.Unlock()
+			p.mu.Unlock()
 		case <-done:
 		}
 	}()
-	var once sync.Once
 	return func() bool {
-		once.Do(func() { close(done) })
+		close(done)
 		<-ended
-		mu.Lock()
-		defer mu.Unlock()
-		return fired
+		if fired {
+			p.mu.Lock()
+			p.waking--
+			_ = p.applyReadDeadline()
+			p.mu.Unlock()
+		}
+		return fired || ctx.Cancel.Cancelled.Load()
 	}
+}
+
+// applyReadDeadline arms the user's read deadline unless a cancelled read is
+// still to be woken. Called with p.mu held.
+func (p *portState) applyReadDeadline() error {
+	if p.waking > 0 {
+		return nil
+	}
+	return p.f.SetReadDeadline(p.deadline)
+}
+
+// deadlinePassed reports whether the user's read deadline is over.
+func (p *portState) deadlinePassed() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.deadline.IsZero() && !time.Now().Before(p.deadline)
+}
+
+// readDevice is one read of the device for the calling task. The deadline that
+// wakes a cancelled read belongs to the whole port, so it can end the read of
+// another task too, which then goes back to waiting. Bytes that arrived win
+// over a cancel: dropped here, no later read would see them.
+func readDevice(ctx runtime.BuiltinCtx, p *portState, buf []byte) (int, error) {
+	if ctx.Cancel != nil && ctx.Cancel.Cancelled.Load() {
+		return 0, runtime.ErrTaskCancelled()
+	}
+	stop := watchCancel(ctx, p)
+	var got int
+	var rerr error
+	for {
+		got, rerr = p.f.Read(buf)
+		if got > 0 || !errors.Is(rerr, os.ErrDeadlineExceeded) || p.deadlinePassed() ||
+			(ctx.Cancel != nil && ctx.Cancel.Cancelled.Load()) {
+			break
+		}
+		time.Sleep(time.Millisecond) // until the cancelled read restored the deadline
+	}
+	cancelled := stop()
+	if got > 0 {
+		return got, nil
+	}
+	if cancelled {
+		return 0, runtime.ErrTaskCancelled()
+	}
+	// With VMIN=1 a read returns 0 bytes (io.EOF) only once the tty is hung
+	// up; a pty whose master closed fails with EIO instead. Either way no byte
+	// will come again, so returning empty bytes would make a read loop spin.
+	if rerr == io.EOF || (rerr != nil && hungUp(rerr)) {
+		return 0, runtime.RaiseError("closed", "serial.read: port hung up (device unplugged or the other end closed)", ctx.File, ctx.Line, ctx.Col)
+	}
+	if rerr != nil {
+		return 0, failure(ctx, "serial.read", "read", rerr)
+	}
+	return 0, nil
 }
 
 var (
@@ -322,7 +383,7 @@ func openPort(fn, path string, c lineConfig) (Value, error) {
 	}
 	nextID++
 	id := nextID
-	ports[id] = &portState{f: f, exclusive: !c.shared, marked: c.parity != "none"}
+	ports[id] = &portState{f: f, exclusive: !c.shared, marked: c.parity != "none", reading: make(chan struct{}, 1)}
 	portsMu.Unlock()
 	return devio.Handle(LibraryName, "Port", id), nil
 }
@@ -430,22 +491,9 @@ func readFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	}
 	// A tty read returns at most its line-discipline buffer (4 KiB).
 	buf := make([]byte, min(sz, 64<<10))
-	stop := watchCancel(ctx, p)
-	got, rerr := p.f.Read(buf)
-	if stop() {
-		p.mu.Lock()
-		_ = p.f.SetReadDeadline(p.deadline)
-		p.mu.Unlock()
-		return runtime.Null(), runtime.ErrTaskCancelled()
-	}
-	// With VMIN=1 a read returns 0 bytes (io.EOF) only once the tty is hung
-	// up; a pty whose master closed fails with EIO instead. Either way no byte
-	// will come again, so returning empty bytes would make a read loop spin.
-	if rerr == io.EOF || (rerr != nil && hungUp(rerr)) {
-		return runtime.Null(), runtime.RaiseError("closed", "serial.read: port hung up (device unplugged or the other end closed)", ctx.File, ctx.Line, ctx.Col)
-	}
-	if rerr != nil {
-		return runtime.Null(), failure(ctx, "serial.read", "read", rerr)
+	got, err := readDevice(ctx, p, buf)
+	if err != nil {
+		return runtime.Null(), err
 	}
 	return runtime.BytesVal(buf[:got]), nil
 }
@@ -503,7 +551,7 @@ func applyDeadline(fn string, args []Value, read bool) (Value, error) {
 	if read {
 		p.mu.Lock()
 		p.deadline = when
-		derr = p.f.SetReadDeadline(when)
+		derr = p.applyReadDeadline()
 		p.mu.Unlock()
 	} else {
 		derr = p.f.SetWriteDeadline(when)
@@ -537,6 +585,10 @@ func flushFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if ferr := control(p.f, func(fd int) error { return unix.IoctlSetInt(fd, unix.TCFLSH, unix.TCIOFLUSH) }); ferr != nil {
 		return runtime.Null(), fmt.Errorf("serial.flush: %v", ferr)
 	}
+	// With parity on, a read keeps what it decoded past its n bytes.
+	p.dmu.Lock()
+	p.dec = parityDecoder{}
+	p.dmu.Unlock()
 	return runtime.Null(), nil
 }
 

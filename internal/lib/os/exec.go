@@ -22,6 +22,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/stdinbuf"
 	"jennifer-lang.dev/jennifer/internal/types"
 )
 
@@ -343,7 +344,7 @@ func isSpawnPath(mode string) bool {
 // resolveSpawnStream wires one child stream per its mode: "capture" -> an
 // in-memory capture buffer (returned later by os.wait), "inherit" -> the parent's
 // own stream (live on the terminal / the parent's redirect), "discard" ->
-// dropped, a file path (checked by checkSpawnMode) -> that file (created,
+// the null device, a file path (checked by checkSpawnMode) -> that file (created,
 // truncated). Returns the writer to hand exec.Cmd
 // plus the capture buffer or the open file to record on the state (at most one
 // of the two is non-nil).
@@ -355,7 +356,10 @@ func resolveSpawnStream(fn, which, mode string, inherit *stdos.File) (io.Writer,
 	case "inherit":
 		return inherit, nil, nil, nil
 	case "discard":
-		return io.Discard, nil, nil, nil
+		// nil makes exec open the null device. Any other writer but a file
+		// gets a pipe, which breaks when this program ends or, for what the
+		// child left running, when the child does.
+		return nil, nil, nil, nil
 	}
 	f, err := stdos.OpenFile(mode, stdos.O_WRONLY|stdos.O_CREATE|stdos.O_TRUNC, 0644)
 	if err != nil {
@@ -435,6 +439,18 @@ func pathHint(mode string) string {
 		return ""
 	}
 	return " (./" + mode + ")"
+}
+
+// checkInheritStdin refuses stdin "inherit" while this program holds input it
+// read ahead from a pipe or a file: the child would silently start after it.
+// What was typed ahead on a terminal stays with this program instead, since
+// refusing would make starting an editor fail whenever a key came early.
+func checkInheritStdin(fn string) error {
+	n := stdinbuf.Buffered(stdos.Stdin)
+	if n == 0 || isTerminalFile(stdos.Stdin) {
+		return nil
+	}
+	return fmt.Errorf("%s: stdin \"inherit\": this program has read %d bytes of its stdin ahead, which the child would miss; start the child before the first read, or read the rest and pass it as os.SpawnOptions.input", fn, n)
 }
 
 // openSpawnStdin opens a stdin path (checked by checkStdinMode) for reading.
@@ -636,6 +652,9 @@ func spawnProcess(fn string, argv []string, cfg spawnConfig) (runtime.Value, err
 	case len(cfg.input) > 0:
 		cmd.Stdin = bytes.NewReader(cfg.input)
 	case cfg.inMode == "inherit":
+		if err := checkInheritStdin(fn); err != nil {
+			return runtime.Null(), err
+		}
 		cmd.Stdin = stdos.Stdin
 	case cfg.inMode != "null":
 		f, ferr := openSpawnStdin(fn, cfg.inMode)
@@ -722,6 +741,9 @@ func spawnProcess(fn string, argv []string, cfg spawnConfig) (runtime.Value, err
 			state.errRaw, state.errTrunc = state.stderr.buf.String(), state.stderr.truncated
 			state.stderr = nil
 		}
+		// The Cmd stays for os.kill; its streams would keep the input and a
+		// second copy of the output alive until os.release.
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
 		closeSpawnFiles(state.outFile, state.errFile)
 		state.outFile = nil
 		state.errFile = nil

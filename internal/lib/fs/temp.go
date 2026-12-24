@@ -28,6 +28,8 @@ import (
 	"os"
 	"strings"
 
+	"jennifer-lang.dev/jennifer/internal/dataerr"
+	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
@@ -91,7 +93,22 @@ func makeTempFileFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if clErr := f.Close(); clErr != nil {
 		return runtime.Null(), fmt.Errorf("fs.makeTempFile: %s: %s", name, osErr(clErr, name))
 	}
+	if err := refuseTempName("fs.makeTempFile", name); err != nil {
+		return runtime.Null(), err
+	}
 	return runtime.StringVal(name), nil
+}
+
+// refuseTempName fails for a name that is not valid UTF-8 (the temp directory
+// comes from the environment) and removes the new entry, which the caller
+// could not name.
+func refuseTempName(fn, name string) error {
+	off := limits.InvalidUTF8At(name)
+	if off < 0 {
+		return nil
+	}
+	_ = os.Remove(name)
+	return dataerr.New(dataKind, "%s: the path %q is not valid UTF-8 at byte %d", fn, name, off)
 }
 
 // makeTempDirFn implements fs.makeTempDir([dir[, prefix]]) -> path.
@@ -103,6 +120,9 @@ func makeTempDirFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	path, mkErr := os.MkdirTemp(dir, prefix+"*")
 	if mkErr != nil {
 		return runtime.Null(), fmt.Errorf("fs.makeTempDir: %v", mkErr)
+	}
+	if err := refuseTempName("fs.makeTempDir", path); err != nil {
+		return runtime.Null(), err
 	}
 	return runtime.StringVal(path), nil
 }

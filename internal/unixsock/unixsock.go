@@ -185,6 +185,11 @@ func ListenPacket(path string) (net.PacketConn, error) {
 // long for a socket address, a filesystem that cannot link a socket) it binds
 // at path directly and tightens after, leaving a short window.
 func bindFile(network, path string) (any, error) {
+	// Two instances starting on one stale socket would both find it stale: the
+	// second would remove the file the first has just bound (or the first's
+	// file while it is bound but not listening yet, which also refuses a
+	// probe), and the first would listen on a name nobody can reach.
+	defer lockDir(filepath.Dir(path))()
 	if _, err := os.Lstat(path); err == nil {
 		if !IsStale(network, path) {
 			return nil, inUse(network, path)

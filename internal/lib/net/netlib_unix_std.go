@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/runtime"
@@ -53,7 +54,9 @@ func checkUnixPath(fnName, addr, path string) error {
 
 // addrString is a socket address as net.address and Datagram.peer show it:
 // a unix socket's path (an unnamed one, which Go shows as "@", is ""), any
-// other address as Go formats it.
+// other address as Go formats it. A peer may be bound to a path of any bytes; one
+// that is not valid UTF-8 has them escaped (\xNN), so it stays readable in a log
+// and names no other socket, and the peer cannot make the receiver's call fail.
 func addrString(a stdnet.Addr) string {
 	if a == nil {
 		return ""
@@ -62,9 +65,27 @@ func addrString(a stdnet.Addr) string {
 		if ua == nil || ua.Name == "@" {
 			return ""
 		}
-		return ua.Name
+		return escapeInvalid(ua.Name)
 	}
 	return a.String()
+}
+
+// escapeInvalid replaces each byte of s that is not part of valid UTF-8 by \xNN.
+func escapeInvalid(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && n == 1 {
+			fmt.Fprintf(&b, "\\x%02x", s[i])
+		} else {
+			b.WriteString(s[i : i+n])
+		}
+		i += n
+	}
+	return b.String()
 }
 
 // dialUnix is dial for a unix: address: a stream connection within
@@ -175,7 +196,9 @@ func recvFromUnix(ctx runtime.BuiltinCtx, s *udpState, w *cancelWatch, buf []byt
 		s.mu.Lock()
 		_ = s.c.SetReadDeadline(s.deadline)
 		s.mu.Unlock()
-		return runtime.Null(), runtime.ErrTaskCancelled()
+		if rerr != nil { // a datagram that arrived is handed on, not dropped
+			return runtime.Null(), runtime.ErrTaskCancelled()
+		}
 	}
 	if rerr != nil {
 		return runtime.Null(), failure(ctx, "net.recvFrom", "read", rerr)

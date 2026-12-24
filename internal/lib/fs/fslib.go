@@ -219,15 +219,26 @@ func readWhole(fn, path string) ([]byte, error) {
 		return nil, fmt.Errorf("%s: %s: %s", fn, path, osErr(err, path))
 	}
 	defer f.Close()
-	var buf bytes.Buffer
-	if st, serr := f.Stat(); serr == nil && st.Mode().IsRegular() {
-		if st.Size() > limits.MaxAllocBytes {
+	st, serr := f.Stat()
+	if serr != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+		// No size to go by (a FIFO, a device, a /proc file): collect in blocks,
+		// so running into the cap costs the cap and not a multiple of it.
+		data, err := limits.ReadAll(f, limits.MaxAllocBytes)
+		if errors.Is(err, limits.ErrTooLarge) {
 			return nil, wholeTooLarge(fn, path)
 		}
-		// Size from the stat, with MinRead spare so ReadFrom sees EOF without
-		// doubling the buffer; the cap still applies if the file grew since.
-		buf.Grow(int(st.Size()) + bytes.MinRead)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %s: %s", fn, path, osErr(err, path))
+		}
+		return data, nil
 	}
+	if st.Size() > limits.MaxAllocBytes {
+		return nil, wholeTooLarge(fn, path)
+	}
+	// Size from the stat, with MinRead spare so ReadFrom sees EOF without
+	// doubling the buffer; the cap still applies if the file grew since.
+	var buf bytes.Buffer
+	buf.Grow(int(st.Size()) + bytes.MinRead)
 	if _, err := buf.ReadFrom(io.LimitReader(f, limits.LimitPlusOne(limits.MaxAllocBytes))); err != nil {
 		return nil, fmt.Errorf("%s: %s: %s", fn, path, osErr(err, path))
 	}
@@ -841,10 +852,25 @@ func listBytesFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 // walkReported maps a path under the resolved walk root back under the
 // caller's original path.
 func walkReported(path, walkRoot, p string) string {
-	if walkRoot == path {
+	if walkRoot == path || p == walkRoot {
+		return path + p[len(walkRoot):]
+	}
+	// Not by cutting walkRoot off p: below a root of "." or "/", p does not
+	// start with the root and a separator.
+	rel, err := filepath.Rel(walkRoot, p)
+	if err != nil {
 		return p
 	}
-	return path + strings.TrimPrefix(p, walkRoot)
+	return strings.TrimSuffix(path, string(filepath.Separator)) + string(filepath.Separator) + rel
+}
+
+// resolveRoot returns the directory or file a symlinked root points to, and
+// path itself for any other root.
+func resolveRoot(path string) (string, error) {
+	if fi, err := os.Lstat(path); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		return path, nil
+	}
+	return filepath.EvalSymlinks(path)
 }
 
 // walkEntry is one entry fs.walk / fs.walkBytes reports.
@@ -863,13 +889,9 @@ func walkTree(fn, path string) ([]walkEntry, error) {
 	// Resolve the root (only the root) and walk the target, then report each
 	// entry back under the caller's original path so a symlinked current-release
 	// directory still walks and the paths read as the caller gave them.
-	walkRoot := path
-	if fi, lerr := os.Lstat(path); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
-		resolved, rerr := filepath.EvalSymlinks(path)
-		if rerr != nil {
-			return nil, fmt.Errorf("%s: %s: %s", fn, path, osErr(rerr, path))
-		}
-		walkRoot = resolved
+	walkRoot, rerr := resolveRoot(path)
+	if rerr != nil {
+		return nil, fmt.Errorf("%s: %s: %s", fn, path, osErr(rerr, path))
 	}
 	var results []walkEntry
 	walkErr := filepath.Walk(walkRoot, func(p string, info os.FileInfo, werr error) error {

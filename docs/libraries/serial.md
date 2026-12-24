@@ -19,11 +19,11 @@ serial.close($port);
 | ---- | ------- | ----- |
 | `serial.open(path, serial.Options?)` | `serial.Port` | Opens the port in raw mode with the line configuration of the options; without them 9600 8N1, no flow control, exclusive. See [`serial.Options`](#serialoptions). |
 | `serial.open(path, baud)`, `serial.openWith(path, serial.Options)` | `serial.Port` | Deprecated in 0.31.0, removed in 0.32.0: the rate goes into `serial.Options{baud: ...}`, and `openWith` is `open`. Lint reports them (L301) and `jennifer fix` rewrites them. |
-| `serial.read(port, n)` | `bytes` | Blocks until at least one byte arrives, then returns up to `n` bytes. Past a read deadline it throws `Error{kind: "timeout"}`; when another task closes the port, or the port hangs up (USB adapter unplugged, far end of a pty closed), `Error{kind: "closed"}`; `task.cancel` of the calling task wakes it with "task cancelled". With parity on, a byte received with a parity error throws `Error{kind: "serial"}` ([Parity](#parity)). An `n` over 256 MiB is `Error{kind: "limit"}`. |
+| `serial.read(port, n)` | `bytes` | Blocks until at least one byte arrives, then returns up to `n` bytes. Past a read deadline it throws `Error{kind: "timeout"}`; when another task closes the port, or the port hangs up (USB adapter unplugged, far end of a pty closed), `Error{kind: "closed"}`; `task.cancel` of the calling task wakes it with "task cancelled" (bytes that arrived first are returned instead). With parity on, a byte received with a parity error throws `Error{kind: "serial"}` ([Parity](#parity)). An `n` over 256 MiB is `Error{kind: "limit"}`. |
 | `serial.write(port, data)` | `null` | Writes all of `data`. Past a write deadline it throws `Error{kind: "timeout"}`; on a hung-up port, `Error{kind: "closed"}`. |
 | `serial.setReadDeadline(port, ms)` | `null` | Arm a read deadline `ms` milliseconds from now; `0` clears it. A read past it fails with `Error{kind: "timeout"}` (`serial.read: read timed out`); the deadline stays until reset. The write side is untouched. |
 | `serial.setWriteDeadline(port, ms)` | `null` | Arm a write deadline (a send held up by flow control); `0` clears it. Reads are untouched. |
-| `serial.flush(port)` | `null` | Discards buffered input and output. |
+| `serial.flush(port)` | `null` | Discards buffered input and output, input this library has already read from the device included. |
 | `serial.close(port)` | `null` | Closes the port; a `read` pending in another task and any later call on the handle throw `Error{kind: "closed"}`. A second `close` does nothing. |
 
 ## `serial.Options`

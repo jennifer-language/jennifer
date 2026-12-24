@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	stdnet "net"
+	"strings"
 	"syscall"
 	"time"
 
@@ -151,9 +152,10 @@ func isTLSError(err error) bool {
 // limit is the client query timeout in force (0 = none), named in a timeout's
 // message; defaultOp the transport step for an error that names none.
 func dbFailure(ctx runtime.BuiltinCtx, fn, defaultOp string, err error, limit time.Duration) error {
-	msg := fmt.Sprintf("%s: %s", fn, redactDSN(err.Error()))
+	// The server's own text, which it may send in any encoding.
+	msg := fmt.Sprintf("%s: %s", fn, strings.ToValidUTF8(redactDSN(err.Error()), "\uFFFD"))
 	if code, state, ok := serverError(err); ok {
-		return newSqlError(ctx, msg, code, state)
+		return newSqlError(ctx, msg, code, strings.ToValidUTF8(state, "\uFFFD"))
 	}
 	var tooBig *limits.CapError
 	var pgTooBig *pgproto3.ExceededMaxBodyLenErr

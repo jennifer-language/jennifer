@@ -21,7 +21,9 @@
 package kv
 
 import (
+	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -169,6 +171,9 @@ func (s *store) flushLocked() error {
 	// path; the check under the lock turns a concurrent writer's update into a
 	// refused flush rather than a silently lost write.
 	content := b.String()
+	if int64(len(content)) > maxFileBytes {
+		return limits.Capf("%s: the store exceeds the %d-byte limit of a store file; not written", s.path, maxFileBytes)
+	}
 	tmp, err := os.CreateTemp(filepath.Dir(s.path), filepath.Base(s.path)+".tmp.*")
 	if err != nil {
 		return err
@@ -208,7 +213,7 @@ func (s *store) flushLocked() error {
 		_ = os.Remove(tmpName)
 		return err
 	}
-	s.onDisk = versionOf(true, []byte(content))
+	s.onDisk = versionOf([]byte(content))
 	// fsync the directory so the rename entry itself survives a crash. Best-effort:
 	// some filesystems do not support directory sync, which is not a flush failure.
 	if dir, derr := os.Open(filepath.Dir(s.path)); derr == nil {
@@ -218,23 +223,41 @@ func (s *store) flushLocked() error {
 	return nil
 }
 
+// maxFileBytes caps a store file, on read (a wrong path such as /dev/zero must
+// not exhaust memory) and on write (a store never writes what it cannot read
+// back). A variable so a test can lower it.
+var maxFileBytes int64 = limits.MaxAllocBytes
+
+// maxWrappedExpiry: older versions wrote a deadline past the year 2262 as its
+// int64 nanoseconds wrapped around, a number below this one for every write
+// before 2116. It is read as no expiry, what such a ttl means now.
+const maxWrappedExpiry = math.MinInt64 / 2
+
 // loadFile reads a store file written by flushLocked, dropping entries that have
 // already expired, and returns the version it read. A missing file is an empty
 // store; a damaged one is a data error of kind "kv", an unreadable one a plain
 // error.
 func loadFile(path string) (map[string]entry, fileVersion, error) {
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return map[string]entry{}, fileVersion{}, nil
 		}
 		return nil, fileVersion{}, err
 	}
+	defer f.Close()
+	data, err := limits.ReadAll(f, maxFileBytes)
+	if errors.Is(err, limits.ErrTooLarge) {
+		return nil, fileVersion{}, limits.Capf("%s exceeds the %d-byte limit of a store file", path, maxFileBytes)
+	}
+	if err != nil {
+		return nil, fileVersion{}, err
+	}
 	m, err := parseFile(path, data)
 	if err != nil {
 		return nil, fileVersion{}, err
 	}
-	return m, versionOf(true, data), nil
+	return m, versionOf(data), nil
 }
 
 // parseFile decodes the content of a store file.
@@ -245,15 +268,13 @@ func parseFile(path string, data []byte) (map[string]entry, error) {
 	// A malformed line is an error, not a skipped entry: a file that is not a
 	// kv store (or a damaged one) must not open as an empty or partial store,
 	// which the next mutation would then write back over it.
-	text := string(data)
-	if text != "" && !strings.HasSuffix(text, "\n") {
+	if len(data) > 0 && data[len(data)-1] != '\n' {
 		return nil, dataerr.New("kv", "%s: the last line is not terminated (a truncated write?)", path)
 	}
-	for i, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
-		if text == "" {
-			break
-		}
-		parts := strings.Split(line, " ")
+	for i := 0; len(data) > 0; i++ {
+		line, rest, _ := bytes.Cut(data, []byte("\n"))
+		data = rest
+		parts := strings.SplitN(string(line), " ", 4)
 		if len(parts) != 3 {
 			return nil, dataerr.New("kv", "%s:%d: malformed entry (want \"key value expiry\")", path, i+1)
 		}
@@ -263,6 +284,9 @@ func parseFile(path string, data []byte) (map[string]entry, error) {
 		kb, e1 := base64.StdEncoding.DecodeString(parts[0])
 		vb, e2 := base64.StdEncoding.DecodeString(parts[1])
 		exp, e3 := strconv.ParseInt(parts[2], 10, 64)
+		if e3 == nil && exp < maxWrappedExpiry {
+			exp, parts[2] = 0, "0"
+		}
 		if e1 != nil || e2 != nil || e3 != nil || exp < 0 ||
 			base64.StdEncoding.EncodeToString(kb) != parts[0] ||
 			base64.StdEncoding.EncodeToString(vb) != parts[1] ||
@@ -301,17 +325,31 @@ type registry struct {
 
 // canonicalPath resolves path to an absolute, symlink-free form, so two
 // spellings of one file share a store. A file that does not exist yet resolves
-// through its directory.
+// through its directory, and through links to the name it will be created
+// under.
 func canonicalPath(path string) string {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return path
 	}
-	if real, err := filepath.EvalSymlinks(abs); err == nil {
-		return real
-	}
-	if dir, err := filepath.EvalSymlinks(filepath.Dir(abs)); err == nil {
-		return filepath.Join(dir, filepath.Base(abs))
+	at := abs
+	for hops := 0; hops < 40; hops++ { // the kernel's own bound on a link chain
+		if real, err := filepath.EvalSymlinks(at); err == nil {
+			return real
+		}
+		dir, err := filepath.EvalSymlinks(filepath.Dir(at))
+		if err != nil {
+			return abs
+		}
+		at = filepath.Join(dir, filepath.Base(at))
+		target, err := os.Readlink(at)
+		if err != nil {
+			return at
+		}
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(dir, target)
+		}
+		at = target
 	}
 	return abs
 }
@@ -435,7 +473,13 @@ func expiryFor(ttl int64, now time.Time) time.Time {
 	if !limits.DurationFitsUnits(ttl, time.Second) {
 		return time.Time{}
 	}
-	return now.Add(time.Duration(ttl) * time.Second)
+	// The same for a deadline past the year 2262, which a store file (unix
+	// nanoseconds in an int64) cannot hold.
+	at := now.Add(time.Duration(ttl) * time.Second)
+	if at.After(time.Unix(0, math.MaxInt64)) {
+		return time.Time{}
+	}
+	return at
 }
 
 func stringArg(fnName, what string, v runtime.Value) (string, error) {
@@ -499,7 +543,10 @@ func (r *registry) openFileFn(_ runtime.BuiltinCtx, args []runtime.Value) (runti
 		r.stores[r.nextID] = s
 		return makeStore(r.nextID), nil
 	}
-	data, version, lerr := loadFile(path)
+	// Everything below uses the canonical path: a write renames a new file over
+	// it, which on a symlink would replace the link and leave its target stale,
+	// and the lock beside it must be the same one under every spelling.
+	data, version, lerr := loadFile(key)
 	if lerr != nil {
 		return runtime.Null(), fmt.Errorf("kv.openFile: %w", lerr)
 	}
@@ -508,7 +555,7 @@ func (r *registry) openFileFn(_ runtime.BuiltinCtx, args []runtime.Value) (runti
 	}
 	r.nextID++
 	id := r.nextID
-	s := &store{data: data, path: path, key: key, refs: 1, onDisk: version}
+	s := &store{data: data, path: key, key: key, refs: 1, onDisk: version}
 	r.stores[id] = s
 	r.paths[key] = s
 	return makeStore(id), nil

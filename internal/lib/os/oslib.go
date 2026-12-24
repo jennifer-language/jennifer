@@ -292,6 +292,15 @@ func isTerminalFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, er
 	return runtime.BoolVal(isTerminalFile(f)), nil
 }
 
+// pathString returns a path the host gave as a string; one that is not valid
+// UTF-8 is a data error, as for os.getEnv.
+func pathString(fn, path string) (runtime.Value, error) {
+	if off := limits.InvalidUTF8At(path); off >= 0 {
+		return runtime.Null(), dataerr.New(dataKind, "%s: the path %q is not valid UTF-8 at byte %d", fn, path, off)
+	}
+	return runtime.StringVal(path), nil
+}
+
 // cwdFn implements os.cwd() -> string: the process's current working
 // directory, as an absolute path. Errors only if the directory can't be
 // determined (e.g. it was removed out from under the process).
@@ -303,7 +312,7 @@ func cwdFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if err != nil {
 		return runtime.Null(), fmt.Errorf("os.cwd: %v", err)
 	}
-	return runtime.StringVal(dir), nil
+	return pathString("os.cwd", dir)
 }
 
 // homeDirFn implements os.homeDir() -> string: the current user's home
@@ -317,19 +326,19 @@ func homeDirFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error
 	if err != nil {
 		return runtime.Null(), fmt.Errorf("os.homeDir: %v", err)
 	}
-	return runtime.StringVal(dir), nil
+	return pathString("os.homeDir", dir)
 }
 
 // tempDirFn implements os.tempDir() -> string: the directory for temporary
 // files (`$TMPDIR` or `/tmp` on Unix, the `%TMP%` / `%TEMP%` location on
-// Windows). Never errors - the host returns a platform default when the
-// environment variables are unset. The directory is not created or
+// Windows). The host returns a platform default when the environment variables
+// are unset. The directory is not created or
 // checked for existence.
 func tempDirFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 0 {
 		return runtime.Null(), fmt.Errorf("os.tempDir expects 0 arguments, got %d", len(args))
 	}
-	return runtime.StringVal(stdos.TempDir()), nil
+	return pathString("os.tempDir", stdos.TempDir())
 }
 
 // argvSource returns the arguments os.ARGS reads: the user-args set by

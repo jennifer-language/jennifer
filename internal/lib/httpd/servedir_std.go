@@ -88,8 +88,8 @@ func (c *containedFS) Open(name string) (iofs.File, error) {
 }
 
 func (c *containedFS) open(name string) (*os.File, error) {
-	f, err := c.root.Open(name)
-	if err == nil || errors.Is(err, iofs.ErrNotExist) || errors.Is(err, iofs.ErrPermission) {
+	f, err := c.root.OpenFile(name, servableFlags, 0)
+	if f, err = servable(f, err, name); err == nil || errors.Is(err, iofs.ErrNotExist) || errors.Is(err, iofs.ErrPermission) {
 		return f, err
 	}
 	real, rerr := filepath.EvalSymlinks(filepath.Join(c.real, filepath.FromSlash(name)))
@@ -100,7 +100,8 @@ func (c *containedFS) open(name string) (*os.File, error) {
 	if rerr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return nil, &iofs.PathError{Op: "open", Path: name, Err: iofs.ErrNotExist}
 	}
-	return c.root.Open(rel)
+	f, err = c.root.OpenFile(rel, servableFlags, 0)
+	return servable(f, err, name)
 }
 
 // etag is contentEtag for the contained file name.

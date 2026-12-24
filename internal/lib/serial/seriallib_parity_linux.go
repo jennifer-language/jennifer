@@ -7,7 +7,6 @@ package seriallib
 
 import (
 	"fmt"
-	"io"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
 )
@@ -97,31 +96,29 @@ func readMarked(ctx runtime.BuiltinCtx, p *portState, n int) (Value, error) {
 	if n == 0 {
 		return runtime.BytesVal([]byte{}), nil
 	}
-	p.rmu.Lock()
-	defer p.rmu.Unlock()
+	select {
+	case p.reading <- struct{}{}:
+	case <-ctx.Cancel.CancelSignal():
+		return runtime.Null(), runtime.ErrTaskCancelled()
+	}
+	defer func() { <-p.reading }()
 	buf := make([]byte, 4096)
 	for {
+		p.dmu.Lock()
 		out, errAt, ok := p.dec.take(n)
+		p.dmu.Unlock()
 		if errAt >= 0 {
 			return runtime.Null(), runtime.RaiseError("serial", fmt.Sprintf("serial.read: parity error at byte offset %d (the bytes before it come back from the next read)", errAt), ctx.File, ctx.Line, ctx.Col)
 		}
 		if ok {
 			return runtime.BytesVal(out), nil
 		}
-		stop := watchCancel(ctx, p)
-		got, rerr := p.f.Read(buf)
-		if stop() {
-			p.mu.Lock()
-			_ = p.f.SetReadDeadline(p.deadline)
-			p.mu.Unlock()
-			return runtime.Null(), runtime.ErrTaskCancelled()
+		got, err := readDevice(ctx, p, buf)
+		if err != nil {
+			return runtime.Null(), err
 		}
-		if rerr == io.EOF || (rerr != nil && hungUp(rerr)) {
-			return runtime.Null(), runtime.RaiseError("closed", "serial.read: port hung up (device unplugged or the other end closed)", ctx.File, ctx.Line, ctx.Col)
-		}
-		if rerr != nil {
-			return runtime.Null(), failure(ctx, "serial.read", "read", rerr)
-		}
+		p.dmu.Lock()
 		p.dec.feed(buf[:got])
+		p.dmu.Unlock()
 	}
 }

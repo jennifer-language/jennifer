@@ -125,7 +125,7 @@ func reverseLookupFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 
 // Close paths (called from the polymorphic net.close dispatcher).
 
-func closeConn(_ int64) error {
+func closeConn(_ runtime.BuiltinCtx, _ int64) error {
 	return fmt.Errorf("net.close: `jennifer-tiny` (TinyGo build) does not include a network stack; use the default `jennifer` binary for network I/O")
 }
 func closeListener(_ int64) error {

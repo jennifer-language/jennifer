@@ -303,7 +303,7 @@ func stringSlice(ss []string) Value {
 // closeFn dispatches on the argument's struct tag. Every handle kind (Conn,
 // Listener, UDPSocket, Fd) shares this verb, so the caller has one closer to
 // remember. A second close does nothing; any later use throws "closed".
-func closeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
+func closeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const want = "net.Conn, net.Listener, net.UDPSocket or net.Fd"
 	if len(args) != 1 {
 		return runtime.Null(), fmt.Errorf("net.close expects 1 argument (%s), got %d", want, len(args))
@@ -318,7 +318,7 @@ func closeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		if err != nil {
 			return runtime.Null(), err
 		}
-		return runtime.Null(), closeConn(id)
+		return runtime.Null(), closeConn(ctx, id)
 	case "Listener":
 		id, err := extractID("net.close", "Listener", v)
 		if err != nil {

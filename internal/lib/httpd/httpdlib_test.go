@@ -1140,11 +1140,29 @@ func TestEtagMatches(t *testing.T) {
 		{`"v2"`, false, "different tag"},
 		{``, false, "empty header"},
 		{`"v10"`, false, "no substring false-positive"},
+		{`"x,v1,y"`, false, "part of another tag"},
+		{`v0, v1`, true, "bare list"},
+		{`"v0`, false, "unterminated"},
+		{`, ,"v0",W/ "v1"`, true, "empty list elements"},
 	}
 	for _, c := range cases {
 		if got := etagMatches(c.inm, `"v1"`, "v1"); got != c.want {
 			t.Errorf("etagMatches(%q) = %v, want %v (%s)", c.inm, got, c.want, c.reason)
 		}
+	}
+	for _, inm := range []string{`"a,b"`, `"x", "a,b"`, `W/"a,b", "x"`} {
+		if !etagMatches(inm, `"a,b"`, "a,b") {
+			t.Errorf("etagMatches(%q) = false for the tag a,b", inm)
+		}
+	}
+}
+
+// TestEtagHeaderLines: If-None-Match is a list header, so its tags may come in
+// several lines.
+func TestEtagHeaderLines(t *testing.T) {
+	rs, req := bareReq(t, http.MethodGet, "/x", http.Header{"If-None-Match": {`"v0"`, `"v1"`}})
+	if v, err := etagFn(noCtx, []Value{req, runtime.StringVal("v1")}); err != nil || !v.Bool() || rs.status != http.StatusNotModified {
+		t.Errorf("etag = %v, %v, status %d; want a 304", v, err, rs.status)
 	}
 }
 

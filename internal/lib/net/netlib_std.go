@@ -1102,6 +1102,7 @@ func upgradeTLS(ctx runtime.BuiltinCtx, fnName string, id int64, o dialOptions) 
 	s.mu.Lock()
 	s.c = tlsConn
 	s.r = bufio.NewReader(tlsConn)
+	s.pending = nil // what is left of it is ciphertext the TLS layer reads
 	s.sticky = false
 	s.mu.Unlock()
 	return makeConn(id), nil
@@ -1226,6 +1227,7 @@ func readBytesFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	}
 	read, rerr := r.Read(buf)
 	if w.stop() {
+		s.pushBack(r, buf[:read]) // the connection may still be read by another task
 		s.restoreReadDeadline(c)
 		s.readMu.Unlock()
 		return runtime.Null(), runtime.ErrTaskCancelled()
@@ -1374,14 +1376,19 @@ func (s *connState) restoreReadDeadline(c stdnet.Conn) {
 // pushBack puts the bytes a read took before it timed out or was cancelled
 // back in front of the stream, so the next read sees them again (a
 // poll-with-timeout loop must not lose the start of a frame). The caller holds readMu and r is s.r; the
-// replacement reader holds those bytes, then what r had buffered, then the
-// connection.
+// replacement reader holds those bytes, then what r had buffered, then what is
+// left of an earlier pushBack, then the connection.
 func (s *connState) pushBack(r *bufio.Reader, taken []byte) {
 	if len(taken) == 0 {
 		return
 	}
 	buffered, _ := r.Peek(r.Buffered())
 	data := append(append([]byte(nil), taken...), buffered...)
+	if s.pending != nil && s.pending.Len() > 0 {
+		// What an earlier pushBack left that r has not come to yet.
+		rest, _ := io.ReadAll(s.pending)
+		data = append(data, rest...)
+	}
 	s.pending = bytes.NewReader(data)
 	s.mu.Lock()
 	s.r = bufio.NewReader(io.MultiReader(s.pending, s.c))
@@ -1516,7 +1523,7 @@ func addressFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	}
 }
 
-func closeConn(id int64) error {
+func closeConn(ctx runtime.BuiltinCtx, id int64) error {
 	connsMu.Lock()
 	s, ok := conns[id]
 	if !ok {
@@ -1525,12 +1532,28 @@ func closeConn(id int64) error {
 	}
 	delete(conns, id)
 	connsMu.Unlock()
-	if s.c != nil {
-		if err := s.c.Close(); err != nil {
-			return fmt.Errorf("net.close: %v", err)
-		}
+	s.mu.Lock() // a startTLS in another task may be swapping s.c
+	c := s.c
+	s.mu.Unlock()
+	if c == nil {
+		return nil
+	}
+	if err := c.Close(); err != nil && !onlyCloseNotify(c, err) {
+		return failure(ctx, "net.close", "close", err)
 	}
 	return nil
+}
+
+// onlyCloseNotify reports whether closing c failed only in the close_notify a
+// TLS connection sends first, because the peer had already reset it or does not
+// read. The socket is closed all the same, and the peer must not be able to
+// turn a finished exchange into an error.
+func onlyCloseNotify(c stdnet.Conn, err error) bool {
+	if _, ok := c.(*tls.Conn); !ok {
+		return false
+	}
+	var op *stdnet.OpError
+	return !errors.As(err, &op) || op.Op != "close"
 }
 
 // abortFn implements `net.abort(conn)`: close a TCP connection with a reset
@@ -1726,7 +1749,9 @@ func recvFromFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 		s.mu.Lock()
 		_ = s.c.SetReadDeadline(s.deadline)
 		s.mu.Unlock()
-		return runtime.Null(), runtime.ErrTaskCancelled()
+		if rerr != nil { // a datagram that arrived is handed on, not dropped
+			return runtime.Null(), runtime.ErrTaskCancelled()
+		}
 	}
 	if rerr != nil {
 		return runtime.Null(), failure(ctx, "net.recvFrom", "read", rerr)

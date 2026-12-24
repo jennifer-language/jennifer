@@ -47,8 +47,8 @@ io.printf("%s\n", kv.get($store, "greeting"));
   mutations. Without the sweep, a flood of distinct short-lived keys that are
   never accessed again (a rate limiter keyed by an untrusted IP) would
   pile up expired entries forever; the sweep bounds memory to the *unexpired*
-  working set. A TTL so large it would overflow an internal duration is treated
-  as no expiry (like `0`), never as an immediate expiry. A negative TTL is an
+  working set. A TTL that ends after the year 2262, the largest deadline a store
+  holds, is no expiry (like `0`), never an immediate expiry. A negative TTL is an
   error in every call that takes one.
 - **No hard size cap on live data.** There is no ceiling on *unexpired* entries:
   storing unbounded live data runs the process out of memory, as an unbounded
@@ -79,7 +79,11 @@ io.printf("%s\n", kv.get($store, "greeting"));
   store, or a damaged one (a malformed or unterminated line, a key given twice,
   base64 that is not what the writer writes, a signed expiry), fails to open
   with the file and line, instead of opening as an empty or partial store that
-  the next write would save over. Opening a path that is already open in this
+  the next write would save over. A store file is at most 256 MiB (32 MiB on
+  `jennifer-tiny`): `openFile` of a larger one, and a write that would make it
+  larger, throw kind `"limit"`. A symlink to the file is followed, also one whose
+  target does not exist yet: the target is written, the link stays, and errors
+  name the target. Opening a path that is already open in this
   run returns a handle to the same store (each `openFile` needs its own
   `close`), so the entry program and a module that open one file do not
   overwrite each other's writes. Both are safe for `spawn`ed tasks within one
@@ -139,7 +143,7 @@ the store's memory is unchanged.
 | Check | under the write lock `<path>.lock`, held only for the check and the rename, so no writer can replace the file in between |
 | Refused | the file changed, was deleted, or was created by another writer since this store's last read or write |
 | Recover | close every handle to the path and `openFile` again, which loads the other writer's content |
-| Lock | a holder older than 10 s (a crashed writer) is broken; one held for 15 s throws `"timeout"`. A holder whose lock was broken writes nothing and throws `"kv"` |
+| Lock | a holder older than 10 s (a crashed writer), or stamped more than 10 s in the future (the clock was set back), is broken; one held for 15 s throws `"timeout"`. A holder whose lock was broken writes nothing and throws `"kv"` |
 
 ## Values: shared parsed data
 
@@ -183,6 +187,7 @@ kv.setValue($cache, "registry", json.set($doc, "/updated", json.decode("true")),
 |---|---|
 | `"kv"` | a `kv.openFile` file that is not a kv store or is damaged (`kv.openFile: /dir/x.kv:3: malformed entry (want "key value expiry")`, `kv.openFile: /dir/x.kv: the last line is not terminated (a truncated write?)`); the file is left as it is |
 | `"kv"` | a mutation of a `kv.openFile` store whose file another writer changed, deleted or created since this store last read or wrote it (`kv.set: /dir/x.kv changed since this store last read or wrote it (another writer); ...`), or whose write lock another writer broke as stale while this one held it; nothing is written |
+| `"limit"` | a `kv.openFile` store file over 256 MiB (32 MiB on `jennifer-tiny`), on open and on write |
 | `"timeout"` | a flush waited 15 s for another writer's lock (`<path>.lock`) |
 | `"closed"` | any call but `close` on a closed handle (`kv.get: kv.Store is closed or invalid`) |
 | `"runtime"` | everything else: misuse (below) and a file that cannot be read or written |

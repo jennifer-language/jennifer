@@ -327,12 +327,17 @@ func (w *watcher) run(interval time.Duration, snap map[string]snapEntry) {
 }
 
 // scanTree returns a path->state snapshot of `root`: a single file, or every
-// entry under a directory (recursive; symlinks are not followed). A missing /
-// unreadable path yields an empty map, so its later appearance reads as
-// "created" and its removal as "deleted".
+// entry under a directory (recursive; of the symlinks only the root is
+// followed, as in fs.walk, and anew in each scan, so a re-pointed one shows
+// up). A missing / unreadable path yields an empty map, so its later appearance
+// reads as "created" and its removal as "deleted".
 func scanTree(root string) map[string]snapEntry {
 	out := map[string]snapEntry{}
-	info, err := os.Lstat(root)
+	walkRoot, err := resolveRoot(root)
+	if err != nil {
+		return out
+	}
+	info, err := os.Lstat(walkRoot)
 	if err != nil {
 		return out
 	}
@@ -340,11 +345,11 @@ func scanTree(root string) map[string]snapEntry {
 		out[root] = snapEntry{mtime: info.ModTime().UnixNano(), isDir: false}
 		return out
 	}
-	_ = filepath.Walk(root, func(p string, fi os.FileInfo, werr error) error {
+	_ = filepath.Walk(walkRoot, func(p string, fi os.FileInfo, werr error) error {
 		if werr != nil || fi == nil {
 			return nil // skip an unreadable entry, keep walking
 		}
-		out[p] = snapEntry{mtime: fi.ModTime().UnixNano(), isDir: fi.IsDir()}
+		out[walkReported(root, walkRoot, p)] = snapEntry{mtime: fi.ModTime().UnixNano(), isDir: fi.IsDir()}
 		return nil
 	})
 	return out

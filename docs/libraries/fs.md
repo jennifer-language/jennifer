@@ -178,7 +178,7 @@ parameter would hide the recursion at the call site).
 | `fs.syncDir(path)`      | `null`            | Flush the directory's entries to the storage device (open read-only, `fsync`), so a file created, renamed or removed in it survives a crash. A path that is not a directory errors. A no-op on Windows (no directory flush). See [Durable replace](#durable-replace). |
 | `fs.list(path)`         | `list of string`  | Sorted entry names. Non-recursive. A name that is not valid UTF-8 throws kind `"fs"`. More than 4,194,304 entries (262,144 on `jennifer-tiny`) throws kind `"limit"`, as for `fs.walk`. |
 | `fs.listBytes(path)`    | `list of bytes`   | `fs.list` with each name as `bytes`, whatever the filesystem holds. |
-| `fs.walk(path)`         | `list of fs.Stat` | Depth-first, sorted, includes `path` itself as the first entry. Skips symlinks below the root (a symlinked root is followed). An unreadable directory below the root is listed but not descended into; an unreadable root is an error. A path that is not valid UTF-8 throws kind `"fs"`. More than 4,194,304 entries (262,144 on `jennifer-tiny`) throws kind `"limit"`. |
+| `fs.walk(path)`         | `list of fs.Stat` | Depth-first, sorted, includes `path` itself as the first entry. Skips symlinks below the root (a symlinked root is followed; its entries keep `path` as their prefix). An unreadable directory below the root is listed but not descended into; an unreadable root is an error. A path that is not valid UTF-8 throws kind `"fs"`. More than 4,194,304 entries (262,144 on `jennifer-tiny`) throws kind `"limit"`. |
 | `fs.walkBytes(path)`    | `list of fs.StatBytes` | `fs.walk` with each path as `bytes`: `fs.StatBytes` is `fs.Stat` with `path as bytes`. |
 
 Linux filesystems store any byte but `/` and NUL in a name. `list`, `walk`,
@@ -276,7 +276,7 @@ Unknown mode strings error with the known set listed.
 | `fs.writeString($f, s)`    | `null`     | Read-mode handle errors.                                                  |
 | `fs.writeBytes($f, b)`     | `null`     | Read-mode handle errors.                                                  |
 | `fs.sync($f)`              | `null`     | Flush written data to the storage device (fsync); handle stays open. Read-mode handle errors. |
-| `fs.eof($f)`               | `bool`     | Looks ahead: true iff the next read would error / return partial.        |
+| `fs.eof($f)`               | `bool`     | Looks ahead: true iff the next read would find the end of input. An error of the read ahead is thrown, not reported as an end. |
 | `fs.seek($f, offset)`      | `null`     | Move to `offset` bytes from the start. Negative `offset` errors. Read handle: the read buffer and EOF flag are dropped; past the end the next read is end of input. Write handle: the next write goes at `offset` (a gap past the end reads as zero bytes). Append handle errors (writes always go to the end). A handle that cannot seek (FIFO, terminal) errors. |
 | `fs.tell($f)`              | `int`      | Current position in bytes from the start: after a `readLine` the start of the next line, not the OS offset of the read buffer. Append handle: the end of the file. A handle that cannot seek errors. |
 
@@ -394,7 +394,7 @@ other work (a dev server rebuilding on save, a live reloader).
 
 | Call                     | Returns      | Notes                                                                        |
 | ------------------------ | ------------ | ---------------------------------------------------------------------------- |
-| `fs.watch(path, opts?)`  | `fs.Watcher` | Watch a file, or a directory recursively, polling every `fs.WatchOptions.intervalMs` (default 300, also without options): at least 20 and small enough to fit a duration (a smaller value, `0` and negative included, or a larger one is a catchable error). `watchWith(path, opts)` is a deprecated alias (removed in 0.32.0). |
+| `fs.watch(path, opts?)`  | `fs.Watcher` | Watch a file, or a directory recursively (a symlinked `path` is followed, symlinks below it are not), polling every `fs.WatchOptions.intervalMs` (default 300, also without options): at least 20 and small enough to fit a duration (a smaller value, `0` and negative included, or a larger one is a catchable error). `watchWith(path, opts)` is a deprecated alias (removed in 0.32.0). |
 | `fs.next($w)`            | `fs.Event`   | Block until the next change; throws kind `"closed"` if the watcher is closed (which is how a blocked loop is released). A changed path that is not valid UTF-8 throws kind `"fs"` (the event is consumed). The baseline the changes are measured against is taken before `fs.watch` returns. |
 | `fs.hasEvent($w)`        | `bool`       | Whether an event is queued (non-blocking peek).                              |
 | `fs.close($w)`           | `null`       | Stop the watcher. `fs.close` is polymorphic over `fs.File` and `fs.Watcher`. |
@@ -480,7 +480,7 @@ is correct but sequential. See
 
 | Kind | Raised for |
 |---|---|
-| `"fs"` | text that is not valid UTF-8 in `readString`, `readLine`, `readChars` and `readSecretString`, and a name that is not in `list`, `walk`, `readlink` and `realpath`; a secret file refused by `readSecretBytes` / `readSecretString` ([Reading a secret](#reading-a-secret)) |
+| `"fs"` | text that is not valid UTF-8 in `readString`, `readLine`, `readChars` and `readSecretString`, and a name that is not in `list`, `walk`, `readlink`, `realpath`, `makeTempFile` and `makeTempDir` (a temporary directory with such a name; nothing is left behind); a secret file refused by `readSecretBytes` / `readSecretString` ([Reading a secret](#reading-a-secret)) |
 | `"limit"` | a size cap, the open-handle or watcher count |
 | `"closed"` | any call but `close` on a closed `fs.File` or `fs.Watcher`, and an `fs.next` the watcher's close wakes |
 | `"runtime"` | an operating-system failure (a missing file, a permission denied, ...) and misuse: a wrong argument, an unknown mode, a handle used in the wrong mode |

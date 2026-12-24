@@ -176,6 +176,7 @@ one specific file regardless of the request path.
 | ------- | ------ |
 | A dotfile: any path segment starting with `.` (`.env`, `.git/`, `.htpasswd`) | `404`; treated as configuration, not content. The one exception is `.well-known/` (RFC 8615), where ACME challenges and other discovery files live. |
 | A directory | Served through its `index.html`; one without is `404`. A server that wants Go's file listing opts in with `httpd.Options{dirListing: true}` (dotfiles stay hidden). |
+| A FIFO, a socket or a device, also as the `index.html` | `404`, never read; `serveFile` answers the same. |
 | A symlink whose target resolves outside `root` | `404`, as a missing file; a directory whose `index.html` is such a link counts as one without an `index.html`. A link to a target inside `root` (relative or absolute) is served. `httpd.Options{followSymlinks: true}` serves every target. |
 
 `serveDir` opens the file through an `os.Root` on `root`, which resolves each
@@ -203,7 +204,7 @@ leave it off otherwise.
 
 `httpd.etag($req, tag)` sets an `ETag` validator and handles a conditional GET in
 one call, so a bare-engine app does not re-parse `If-None-Match` itself (the
-comma-list, `*`, and the weak-validator `W/` prefix a cache or a gzip proxy may
+list, also over several header lines, `*`, and the weak-validator `W/` prefix a cache or a gzip proxy may
 add are all handled). It sets the `ETag` response header to `tag` (quoted) and:
 
 | Returns | Meaning |
@@ -474,7 +475,13 @@ arrived and finds every slot busy waits for one without a deadline, so
 `maxInFlight` and the respond timeout work together: the slots bound the
 requests in flight, the timeout bounds how long one admitted request can keep a
 slot. Set the timeout above your slowest legitimate
-handler:
+handler.
+
+A request whose client closes the connection while it waits, for a slot or for
+`httpd.accept`, is dropped and never reaches the program. A client that only
+shuts down its sending side counts as gone too.
+
+A longer timeout for slow handlers:
 
 ```jennifer
 use httpd;
