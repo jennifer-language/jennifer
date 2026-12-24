@@ -73,11 +73,12 @@ func decodeTomlCaps(verb, src string, caps doctree.DecodeCaps) (node, error) {
 		maxDepth: caps.Depth,
 		maxNodes: caps.Nodes,
 		src:      src,
-		defined:  map[string]bool{},
-		arrays:   map[string]bool{},
-		inline:   map[string]bool{},
-		dotted:   map[string]bool{},
-		arrayIdx: map[string]int{},
+		paths:    map[pathStep]pathID{},
+		defined:  map[pathID]bool{},
+		arrays:   map[pathID]bool{},
+		inline:   map[pathID]bool{},
+		dotted:   map[pathID]bool{},
+		arrayIdx: map[pathID]int{},
 	}
 	return d.run()
 }
@@ -108,7 +109,7 @@ type decoder struct {
 	depth int // current container nesting, gated in parseValue
 	nodes int // nodes materialised so far, gated by countNode
 
-	// Table-definition state (keyed by encoded dotted path) enforces TOML 1.0's
+	// Table-definition state (keyed by path, see pathID) enforces TOML 1.0's
 	// MUST-error redefinition rules that a plain tree build would silently merge:
 	//   defined  - explicitly created by a [header] (a second [header] errors)
 	//   arrays   - created by a [[array-of-tables]] header (a plain [header] on
@@ -117,23 +118,17 @@ type decoder struct {
 	//              key or header may extend it)
 	//   dotted   - created or extended by a dotted key (a later [header] for
 	//              it errors; TOML 1.0 counts it as defined)
-	defined map[string]bool
-	arrays  map[string]bool
-	inline  map[string]bool
-	dotted  map[string]bool
-	// arrayIdx tracks, per array of tables (keyed by its own stateKey), the
-	// index of its current (newest) element. stateKey embeds these indices so
-	// redefinition state is scoped per element.
-	arrayIdx map[string]int
+	paths   map[pathStep]pathID
+	defined map[pathID]bool
+	arrays  map[pathID]bool
+	inline  map[pathID]bool
+	dotted  map[pathID]bool
+	// arrayIdx tracks, per array of tables, the index of its current (newest)
+	// element. A pathStep holds it, so redefinition state is scoped per element.
+	arrayIdx map[pathID]int
 	curPath  []string // dotted path of the current [header] context (for key paths)
-	// curKeys are the state keys of curPath's prefixes and curTail the key a
-	// key/value line's own segments extend (curPath's key, with its element
-	// index when it names an array of tables). Computed on the first line
-	// under a header (curReady), so a line costs map lookups for its own
-	// segments only, not for every segment of a deep header again.
-	curKeys  []string
-	curTail  string
-	curReady bool
+	// curID is curPath's id, which a key/value line's own segments extend.
+	curID pathID
 	// err is the first lexical error found by a scanner with no error
 	// return (a control character in a comment, a bare CR); run reports it.
 	err error
@@ -141,54 +136,46 @@ type decoder struct {
 	b doctree.Builder // grows tables in place; sealed when the parse ends
 }
 
-// stateKeys encodes every prefix of a dotted path for the
-// redefinition-state maps: keys[i] is the key of segs[:i+1]. Each *proper*
-// prefix that names an array of tables is tagged with the index of that
-// array's current element, because every [[header]] opens a fresh element
-// namespace: `[fruit.physical]` under the second [[fruit]] is a different
-// table than under the first, and must not trip the defined-more-than-once
-// check. The final segment carries no index - the key identifies the path
-// itself, not a child of its newest element. One pass for all prefixes, so a
-// k-segment key costs O(k) map lookups, not O(k^2).
-func (d *decoder) stateKeys(segs []string) []string {
-	return d.extendKeys("", segs, make([]string, 0, len(segs)))
+// pathID identifies a dotted path in the redefinition-state maps; 0 is the
+// root. A path is interned step by step, so its id costs one map entry however
+// long the segments before it are: a key made of the full path text would copy
+// a long header into the state of every line under it.
+type pathID int
+
+// pathStep is one segment under a parent path. When the parent is an array of
+// tables, elem is 1 + the index of its current element, because every
+// [[header]] opens a fresh element namespace: `[fruit.physical]` under the
+// second [[fruit]] is a different table than under the first, and must not trip
+// the defined-more-than-once check.
+type pathStep struct {
+	parent pathID
+	elem   int
+	seg    string
 }
 
-// extendKeys appends to keys the state keys of segs under the path whose key
-// is prefix (stateKeys with a head already encoded).
-func (d *decoder) extendKeys(prefix string, segs []string, keys []string) []string {
-	var b strings.Builder
-	b.WriteString(prefix)
-	for i, seg := range segs {
-		writeSeg(&b, seg)
-		// A Builder never rewrites bytes it has handed out, so each String()
-		// stays valid as the builder grows.
-		k := b.String()
-		keys = append(keys, k)
-		if i < len(segs)-1 {
-			if idx, ok := d.arrayIdx[k]; ok {
-				writeIdx(&b, idx)
-			}
-		}
+// child returns the id of seg under parent, interning it on first sight.
+func (d *decoder) child(parent pathID, seg string) pathID {
+	st := pathStep{parent: parent, seg: seg}
+	if idx, ok := d.arrayIdx[parent]; ok {
+		st.elem = idx + 1
 	}
-	return keys
+	id, ok := d.paths[st]
+	if !ok {
+		id = pathID(len(d.paths) + 1)
+		d.paths[st] = id
+	}
+	return id
 }
 
-// writeSeg appends one path segment to a state key, prefixed with its length:
-// a quoted key may hold any character, so no separator byte could keep
-// `a."b.c"` and `"a.b".c` (or a key holding the separator) apart.
-func writeSeg(b *strings.Builder, seg string) {
-	fmt.Fprintf(b, "%d:", len(seg))
-	b.WriteString(seg)
-}
-
-// writeIdx appends the index tag of an array of tables' current element. The
-// `;` ends the index: without it the index digits would run into the length
-// digits of the next segment, and `x[3]."c8:abcdefgh"` would share a key with
-// `x[31].c.abcdefgh`. A segment starts with a digit, so neither `#` nor `;`
-// can be read as part of a path.
-func writeIdx(b *strings.Builder, idx int) {
-	fmt.Fprintf(b, "#%d;", idx)
+// pathIDs returns the id of every prefix of segs: ids[i] is that of segs[:i+1].
+func (d *decoder) pathIDs(segs []string) []pathID {
+	ids := make([]pathID, len(segs))
+	var cur pathID
+	for i, seg := range segs {
+		cur = d.child(cur, seg)
+		ids[i] = cur
+	}
+	return ids
 }
 
 func (d *decoder) errf(format string, a ...interface{}) error {
@@ -379,7 +366,7 @@ func (d *decoder) parseTableHeader(root node) (node, error) {
 		return node{}, d.expectf("expected ']' to close table header")
 	}
 	d.advance()
-	keys := d.stateKeys(segs)
+	keys := d.pathIDs(segs)
 	key := keys[len(keys)-1]
 	dotted := strings.Join(segs, ".")
 	// A second [header] for the same path, a [header] for a table dotted keys
@@ -409,7 +396,7 @@ func (d *decoder) parseTableHeader(root node) (node, error) {
 	}
 	d.defined[key] = true
 	d.curPath = segs
-	d.curReady = false
+	d.curID = key
 	return cur, nil
 }
 
@@ -427,7 +414,7 @@ func (d *decoder) parseArrayTableHeader(root node) (node, error) {
 	}
 	d.advance()
 	d.advance()
-	keys := d.stateKeys(segs)
+	keys := d.pathIDs(segs)
 	key := keys[len(keys)-1]
 	dotted := strings.Join(segs, ".")
 	// A [[header]] whose path names a plain table ([header]) or a closed inline
@@ -463,7 +450,7 @@ func (d *decoder) parseArrayTableHeader(root node) (node, error) {
 		d.b.Push(v, elem)
 		d.arrayIdx[key]++
 		d.curPath = segs
-		d.curReady = false
+		d.curID = key
 		return elem, nil
 	}
 	if err := d.countNode(); err != nil {
@@ -475,7 +462,7 @@ func (d *decoder) parseArrayTableHeader(root node) (node, error) {
 	d.arrays[key] = true
 	d.arrayIdx[key] = 0
 	d.curPath = segs
-	d.curReady = false
+	d.curID = key
 	return elem, nil
 }
 
@@ -484,10 +471,10 @@ func (d *decoder) parseArrayTableHeader(root node) (node, error) {
 // last element (so `[a.b]` after `[[a]]` targets the newest `a`). Lookups go
 // through the Builder's index so building a wide table stays O(N), not O(N^2).
 //
-// stateKey is the dotted path's redefinition-state key: a list is descended
+// path is the dotted path's id: a list is descended
 // only when it is an array of tables made by [[header]]s - a static array
 // (`a = [{x = 1}]`) is closed, so `[a.y]` may not extend it (TOML 1.0).
-func (d *decoder) descendTable(cur node, key, stateKey string) (node, error) {
+func (d *decoder) descendTable(cur node, key string, path pathID) (node, error) {
 	pos := d.b.Lookup(cur, key)
 	if pos < 0 {
 		if err := d.countNode(); err != nil {
@@ -502,7 +489,7 @@ func (d *decoder) descendTable(cur node, key, stateKey string) (node, error) {
 	case doctree.KindMap:
 		return v, nil
 	case doctree.KindList:
-		if !d.arrays[stateKey] || v.Len() == 0 || v.Elem(v.Len()-1).Kind() != doctree.KindMap {
+		if !d.arrays[path] || v.Len() == 0 || v.Elem(v.Len()-1).Kind() != doctree.KindMap {
 			return node{}, d.errf("key %q is not a table", key)
 		}
 		return v.Elem(v.Len() - 1), nil
@@ -528,29 +515,13 @@ func (d *decoder) parseKeyValue(current node) error {
 	if err != nil {
 		return err
 	}
-	// State keys of the full path (the current [header] context, then the
-	// line's own segments) for redefinition state.
-	if !d.curReady {
-		d.curKeys = d.stateKeys(d.curPath)
-		d.curTail = ""
-		if n := len(d.curKeys); n > 0 {
-			d.curTail = d.curKeys[n-1]
-			if idx, ok := d.arrayIdx[d.curTail]; ok {
-				var b strings.Builder
-				b.WriteString(d.curTail)
-				writeIdx(&b, idx)
-				d.curTail = b.String()
-			}
-		}
-		d.curReady = true
-	}
-	keys := d.extendKeys(d.curTail, segs, make([]string, 0, len(segs)))
 	dotted := func(i int) string { // the full path through segs[i], for errors
 		return strings.Join(append(append([]string{}, d.curPath...), segs[:i+1]...), ".")
 	}
 	cur := current
+	k := d.curID // the path through segs[i], for redefinition state
 	for i := 0; i < len(segs)-1; i++ {
-		k := keys[i]
+		k = d.child(k, segs[i])
 		// A dotted key may not reach through a closed inline table, into a
 		// table a [header] defined, or into an array of tables.
 		switch {
@@ -575,7 +546,7 @@ func (d *decoder) parseKeyValue(current node) error {
 	// A value that is itself an inline table is closed: no later dotted key or
 	// header may extend it.
 	if val.Kind() == doctree.KindMap {
-		d.inline[keys[len(keys)-1]] = true
+		d.inline[d.child(k, last)] = true
 	}
 	return nil
 }
@@ -982,7 +953,7 @@ func (d *decoder) parseInlineTable() (node, error) {
 	}
 	// implicit holds the paths of tables dotted keys created in this table;
 	// only those may be extended by a later dotted key.
-	var implicit map[string]bool
+	var implicit map[pathStep]pathID
 	for {
 		d.skipInlineWS()
 		segs, err := d.parseKey()
@@ -995,14 +966,19 @@ func (d *decoder) parseInlineTable() (node, error) {
 		}
 		d.advance()
 		d.skipInlineWS()
+		// The tables a dotted key makes are levels above its value: counted
+		// here, nested tables under long keys stop at the cap instead of
+		// building maxDepth levels per level.
+		d.depth += len(segs) - 1
 		val, err := d.parseValue()
+		d.depth -= len(segs) - 1
 		if err != nil {
 			return node{}, err
 		}
 		if len(segs) > 1 && implicit == nil {
-			implicit = map[string]bool{}
+			implicit = map[pathStep]pathID{}
 		}
-		if err := inlineAssign(tbl, segs, val, d, "", implicit); err != nil {
+		if err := inlineAssign(tbl, segs, val, d, 0, implicit); err != nil {
 			return node{}, err
 		}
 		d.skipInlineWS()
@@ -1020,10 +996,10 @@ func (d *decoder) parseInlineTable() (node, error) {
 
 // inlineAssign sets a (possibly dotted) key inside an inline table, creating
 // intermediate tables as needed. A dotted key extends only a table an earlier
-// dotted key created (prefix is the path to tbl, implicit the set of those);
+// dotted key created (parent is the path of tbl within the table, implicit the ids of those);
 // a value that is itself an inline table is closed. Duplicate detection goes
 // through the Builder's index so a wide inline table builds in O(N).
-func inlineAssign(tbl node, segs []string, val node, d *decoder, prefix string, implicit map[string]bool) error {
+func inlineAssign(tbl node, segs []string, val node, d *decoder, parent pathID, implicit map[pathStep]pathID) error {
 	if len(segs) == 1 {
 		if d.b.Lookup(tbl, segs[0]) >= 0 {
 			return d.errf("duplicate key %q", segs[0])
@@ -1032,23 +1008,21 @@ func inlineAssign(tbl node, segs []string, val node, d *decoder, prefix string, 
 		return nil
 	}
 	// Dotted: descend/create a sub-table.
-	var pb strings.Builder
-	pb.WriteString(prefix)
-	writeSeg(&pb, segs[0])
-	path := pb.String()
+	step := pathStep{parent: parent, seg: segs[0]}
 	pos := d.b.Lookup(tbl, segs[0])
 	if pos < 0 {
 		if err := d.countNode(); err != nil {
 			return err
 		}
 		pos = d.b.Add(tbl, segs[0], d.b.NewMap())
-		implicit[path] = true
+		implicit[step] = pathID(len(implicit) + 1)
 	}
 	sub := tbl.Elem(pos)
 	if sub.Kind() != doctree.KindMap {
 		return d.errf("key %q is not a table", segs[0])
 	}
-	if !implicit[path] {
+	path, ok := implicit[step]
+	if !ok {
 		return d.errf("cannot extend inline table %q", segs[0])
 	}
 	return inlineAssign(sub, segs[1:], val, d, path, implicit)

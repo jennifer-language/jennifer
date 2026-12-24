@@ -23,6 +23,7 @@ import (
 	stdtime "time"
 
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
+	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/types"
 )
@@ -276,6 +277,19 @@ func encodeToml(v runtime.Value, pretty bool) (string, error) {
 	return sb.String(), nil
 }
 
+// maxEncodeBytes caps the text one encode may build: every [header] repeats its
+// whole path, so a small document with a long key can ask for gigabytes. A
+// variable so a test can lower it.
+var maxEncodeBytes = limits.MaxStringBytes
+
+// checkSize refuses text over maxEncodeBytes; asked per element written.
+func checkSize(sb *strings.Builder) error {
+	if sb.Len() > maxEncodeBytes {
+		return limits.Capf("encoded text exceeds the %d-byte limit", maxEncodeBytes)
+	}
+	return nil
+}
+
 // isArrayOfTables reports whether n is a non-empty list whose every element is
 // a table (so it renders as [[header]] sections rather than an inline array).
 func isArrayOfTables(n node) bool {
@@ -294,6 +308,9 @@ func isArrayOfTables(n node) bool {
 // table, not a following header), then sub-tables as [header] sections, then
 // arrays of tables as [[header]] sections.
 func emitTable(sb *strings.Builder, t node, path []string, pretty bool) error {
+	if err := checkSize(sb); err != nil {
+		return err
+	}
 	for i, v := range t.Elems() {
 		if v.Kind() == doctree.KindMap || isArrayOfTables(v) {
 			continue // passes 2 and 3
@@ -343,6 +360,9 @@ func emitTable(sb *strings.Builder, t node, path []string, pretty bool) error {
 // encodeInline renders a node in inline form: a scalar literal, a datetime
 // bare, an inline array, or an inline table.
 func encodeInline(sb *strings.Builder, n node) error {
+	if err := checkSize(sb); err != nil {
+		return err
+	}
 	switch n.Kind() {
 	case doctree.KindNull:
 		return fmt.Errorf("TOML has no null type")

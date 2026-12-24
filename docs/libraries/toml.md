@@ -57,7 +57,8 @@ returns a fresh handle: `$v = toml.set($v, ...)`, as with lists and maps.
 
 A reached cap is kind `"limit"`. `toml.decode`'s options lower the caps per
 call, as `json.decode`'s do: 0 keeps the default; a value above it, or a
-negative one, is a `"runtime"` error naming the allowed range.
+negative one, is a `"runtime"` error naming the allowed range. `toml.encode`
+refuses text over 256 MiB (32 MiB on `jennifer-tiny`) the same way.
 
 ```jennifer
 def doc as toml.Value init toml.decode($text, toml.DecodeOptions{maxDepth: 16, maxNodes: 10000});
