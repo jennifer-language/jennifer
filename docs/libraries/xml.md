@@ -263,6 +263,8 @@ def docs as list of xml.Value init xml.findAll($root, "g:Document/g:Placemark", 
   `jennifer-tiny`) raises a catchable error. `xml.append` applies the same cap
   to the expanded tree, a sub-tree appended several times counted at each
   place.
+- **Encoded text is capped** at 256 MiB (32 MiB on `jennifer-tiny`), kind
+  `"limit"`.
 - **Lower caps per call.** The options' `maxDepth` (element nesting) and
   `maxNodes` of `xml.decode` and `xml.reader` lower the two decode caps, as
   `json.decode`'s do: 0

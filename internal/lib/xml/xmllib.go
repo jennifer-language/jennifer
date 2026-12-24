@@ -259,6 +259,11 @@ func (s *outScope) declarations(e *element) ([]nsBinding, error) {
 	return extra, nil
 }
 
+// maxEncodeBytes caps the text one encode may build: indentation, and the
+// namespace declarations a sub-tree's siblings each need, repeat per element.
+// A variable so a test can lower it.
+var maxEncodeBytes = limits.MaxStringBytes
+
 // encodeNode writes n's XML image. Pretty-printing indents element-only
 // content; an element containing any text child is emitted inline so its
 // character data stays byte-exact. sc carries the namespace declarations in
@@ -270,6 +275,9 @@ func encodeNode(sb *strings.Builder, n node, pretty bool, depth int, sc *outScop
 	// cannot come from decode anyway.
 	if depth >= maxDepth {
 		return limits.Capf("element nesting exceeds %d levels", maxDepth)
+	}
+	if sb.Len() > maxEncodeBytes {
+		return limits.Capf("encoded text exceeds the %d-byte limit", maxEncodeBytes)
 	}
 	e := n.el
 	if e == nil {
