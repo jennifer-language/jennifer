@@ -170,6 +170,7 @@ const (
 	maxArgonThreads  = 64
 	maxScryptP       = 4
 	maxScryptVerifyP = 16
+	maxScryptBlock   = maxScryptMemory / 16 // 128 * r * p, bytes
 	maxBcryptCost    = 18
 	minSaltLen       = 8
 	maxSaltLen       = 1024
@@ -388,7 +389,10 @@ func verifyScrypt(pw []byte, stored string) (bool, error) {
 }
 
 // scryptBounds refuses scrypt parameters that are not valid (kind "runtime")
-// or over the memory cap or the parallelism cap maxP (kind "limit").
+// or over a memory cap or the parallelism cap maxP (kind "limit"). scrypt
+// holds 128*r*N bytes and, apart from that, a block of 128*r*p bytes, which
+// dominates when N is small: each has its own cap, so that N=2^20, r=8 (exactly
+// maxScryptMemory) still passes.
 func scryptBounds(ln, r, p, maxP int64) error {
 	if ln < 1 || r < 1 || p < 1 {
 		return fmt.Errorf("scrypt ln=%d,r=%d,p=%d: ln, r and p must be at least 1", ln, r, p)
@@ -396,6 +400,10 @@ func scryptBounds(ln, r, p, maxP int64) error {
 	if ln > 30 || p > maxP || r > maxScryptMemory/(128<<ln) {
 		return limits.Capf("scrypt ln=%d,r=%d,p=%d is over the limits (128 * r * 2^ln up to %d bytes, p to %d)",
 			ln, r, p, maxScryptMemory, maxP)
+	}
+	if r > maxScryptBlock/(128*p) {
+		return limits.Capf("scrypt ln=%d,r=%d,p=%d is over the limits (128 * r * p up to %d bytes)",
+			ln, r, p, maxScryptBlock)
 	}
 	return nil
 }

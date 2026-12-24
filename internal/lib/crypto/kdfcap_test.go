@@ -63,3 +63,22 @@ func TestScryptVerifyAcceptsOlderParallelism(t *testing.T) {
 		t.Fatalf("p=17: %T %v, want a limits.CapError", err, err)
 	}
 }
+
+// TestScryptBlockCap: a small N with a large r must not let p multiply the
+// memory (a stored hash of ln=1, r=4194304, p=16 asked for 8 GiB); usual
+// parameters keep passing with every p.
+func TestScryptBlockCap(t *testing.T) {
+	var ce *limits.CapError
+	r := int64(maxScryptMemory / 256)
+	for _, p := range []int64{1, 4, 16} {
+		if err := scryptBounds(1, r, p, maxScryptVerifyP); !errors.As(err, &ce) {
+			t.Errorf("ln=1,r=%d,p=%d: %v, want a limits.CapError", r, p, err)
+		}
+		if err := scryptBounds(15, 8, p, maxScryptVerifyP); err != nil {
+			t.Errorf("ln=15,r=8,p=%d: %v", p, err)
+		}
+	}
+	if err := scryptBounds(1, maxScryptBlock/128, 1, maxScryptP); err != nil {
+		t.Errorf("at the block cap: %v", err)
+	}
+}
