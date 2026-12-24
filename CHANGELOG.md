@@ -427,6 +427,33 @@ Milestone M32.
 
 ### Fixed
 
+- `sql`: a server reply the driver cannot read is a `sql.SqlError` (it ended
+  the process), and a server message over 256 MiB is kind `"limit"`; both also
+  before the login. MySQL under TLS or `compress=true` checks the first only.
+- `sql.open`: a Postgres DSN ending in an empty value (`... password=`)
+  dropped the added `sslmode=verify-full` and could connect in plaintext.
+- `httpd`: `writeTimeoutMs` also ends an HTTP/2 response whose client stopped
+  reading.
+- `archive`: `maxTotal` holds when an entry uses it up exactly; the entries
+  after it were unpacked without a cap.
+- `crypto`: scrypt parameters with 128 x r x p over 64 MiB (8 MiB on
+  `jennifer-tiny`) are kind `"limit"`; they could exhaust memory at a small n.
+- `images.decode`: a JPEG of over 100 scans, or a progressive one needing over
+  12 bytes a pixel of the cap to decode, is kind `"limit"`; a decode stops
+  when its task is cancelled.
+- `yaml.decode`: aliases count the text they repeat (256 MiB, 32 MiB on
+  `jennifer-tiny`), and a document may have 100 directives; both kind
+  `"limit"`.
+- `toml.decode`: memory no longer grows with key length times line count; a
+  nested inline table past the depth cap is refused before it is built.
+- `json`, `toml`, `yaml` and `xml` encoders refuse text over 256 MiB (32 MiB on
+  `jennifer-tiny`), kind `"limit"`.
+- `$g = Node{kids: [$g], n: f()}` on a global kept a change `f` made to `$g`
+  afterwards in the stored element.
+- `lists.map`, `filter`, `reduce`, `find`, `any`, `all`, `sortBy` and
+  `sortWith` work on the list as it was at the call: a callback that wrote the
+  same global list in place changed the elements still to come.
+
 - `rst.write` under `onLoss: "drop"`: a loss in a tight list item, definition,
   field or classifier names that content (the pointer was one level too
   deep, so the write was refused); a heading level rst cannot write (the
