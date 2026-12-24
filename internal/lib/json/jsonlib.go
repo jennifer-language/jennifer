@@ -101,6 +101,11 @@ type encoder struct {
 // multiplies the output.
 const maxIndent = 16
 
+// maxEncodeBytes caps the text one encode may build: indentation repeats per
+// element, so a deep document of a megabyte can ask for gigabytes. A variable
+// so a test can lower it.
+var maxEncodeBytes = limits.MaxStringBytes
+
 // prettyIndent is encodePretty's indent.
 const prettyIndent = "  "
 
@@ -391,6 +396,9 @@ func (e *encoder) seq(n, depth int, open, close byte, key func(int) string, item
 		}
 		if err := item(at); err != nil {
 			return err
+		}
+		if sb.Len() > maxEncodeBytes {
+			return limits.Capf("encoded text exceeds the %d-byte limit", maxEncodeBytes)
 		}
 	}
 	e.newline(depth)

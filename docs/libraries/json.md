@@ -47,6 +47,10 @@ A reached cap (the nesting depth, the node count, a write's result past
 either) is an error of kind `"limit"`, so a caller tells "too big" from "malformed" by kind. The `toml`, `yaml`, `xml`
 and `asn1` decoders and their writes do the same.
 
+`json.encode` and `encodePretty` refuse text over 256 MiB (32 MiB on
+`jennifer-tiny`) the same way: indentation can make it far larger than the
+value.
+
 The node cap bounds memory only loosely: a few MB of text of small values can
 build some 300 MB of nodes before reaching it. A service that decodes
 untrusted input can lower the caps per call:
