@@ -81,7 +81,8 @@ plus:
 
 Inline `$...$` follows the dollarmath rules, so prices stay text: an opening
 `$` may not be followed by a space, nor a closing one preceded by a space or
-followed by a digit (`$5 and $10` is not math).
+followed by a digit (`$5 and $10` is not math). It is read by
+[`markdown`](markdown.md#maths): code, raw HTML and URLs keep their `$`.
 
 ## Directives
 
@@ -91,7 +92,7 @@ followed by a digit (`$5 and $10` is not math).
 | `admonition` `Title` | an admonition with that title (class `admonition-<slug>`) |
 | `code`, `code-block`, `sourcecode`, `code-cell` `[lang]` | a `code` block; Sphinx's options (`linenos`, `emphasize-lines`, `caption`, ...) are accepted and ignored |
 | `math` | each blank-line-separated block a [`math`](doctree.md#more-kinds) node; `:label:` makes it a target for `{eq}` |
-| `image` `uri` | a paragraph holding the image (`alt`, `width`, `height`, `scale`, `align`, `target`); `width`, `height`, `scale` and `align` are checked as in [rst](rst.md#supported-restructuredtext) (`align`: left, center or right), and an invalid value keeps the directive as code and is reported |
+| `image` `uri` | a paragraph holding the image (`alt`, `width`, `height`, `scale`, `align`, `target`); `width`, `height`, `scale` and `align` are checked (`scale` is not applied and is reported) as in [rst](rst.md#supported-restructuredtext) (`align`: left, center or right), and an invalid value keeps the directive as code and is reported |
 | `figure` `uri` | a `figure`: the image, the first paragraph as `caption`, the rest as `legend` (the image options, `figclass`, `figwidth`) |
 | `topic` / `sidebar` `Title` | a `topic` |
 | `rubric` `text` | a `rubric` |
@@ -101,11 +102,12 @@ followed by a digit (`$5 and $10` is not math).
 | `list-table` `[Caption]` | a table from a two-level bullet list (`header-rows`) |
 | `csv-table` `[Caption]` | a table from inline CSV (`header`, `header-rows`, `delim`) |
 | `raw` `html` | an `html_block`, escaped unless `allowRawHtml`; other formats are dropped |
-| `contents` / `toc` `[Title]` | a [`toc`](doctree.md#more-kinds) of the whole document, titled "Contents" by default, `depth` counted from the first heading's level; with `local`, a `topic` of links to the current section's subsections. Top level only |
+| `contents` / `toc` `[Title]` | a [`toc`](doctree.md#more-kinds) of the whole document, titled "Contents" by default, `depth` (a whole number) counted from the first heading's level; with `local`, a `topic` of links to the current section's subsections. Top level only |
 | `eval-rst` | its content read as reStructuredText by [`rst`](rst.md); rST's problems are reported at their lines |
 
 Every directive takes `:class:` and `:name:` (a target, as `(label)=`). An
-unknown option is reported and ignored; a directive missing its argument or
+unknown option, or a line of a `---` option block that is not `key: value`, is
+reported and ignored; a directive missing its argument or
 content, an unknown directive, `include` and `literalinclude` are kept as a
 literal block of their source and reported.
 
@@ -157,7 +159,7 @@ the reader would rewrite.
 - A directive's content does not see the document's link reference definitions
   or footnote definitions outside it; footnotes inside a directive are numbered
   on their own.
-- Inline math spanning lines; `amsmath` environments outside `{math}`.
+- `amsmath` environments outside `{math}`.
 
 ## Limits
 
@@ -166,7 +168,8 @@ the reader would rewrite.
 | source size | 4,194,304 characters |
 | directive nesting depth | 50 levels |
 | cells in one `csv-table` (short rows count as padded to the widest) | 20,000 |
-| Markdown nodes, block and inline nesting ([markdown](markdown.md#limits)) | 200,000 nodes, 100 and 32 levels |
+| nodes of the whole document, directive content included; a contents entry counts 3, each 64 characters of a URL or a title copied from a target 1 | 200,000 |
+| block and inline nesting ([markdown](markdown.md#limits)) | 100 and 32 levels |
 | `eval-rst` content ([rst](rst.md#limits)) | the rst limits |
 
 Past any of them is a catchable kind `"limit"` error. The limits are fixed

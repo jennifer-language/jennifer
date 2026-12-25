@@ -558,3 +558,79 @@ func testParseDecodesCharacterReferences() {
         render(parse("<p title=\"&quot;&amp;\">&lt;&amp;</p>")),
         "<p title=\"&quot;&amp;\">&lt;&amp;</p>");
 }
+
+# A `/` between attributes is white space; only one right before the `>`
+# closes the tag. A form feed separates like any other space.
+func testParseSlashAndFormFeed() {
+    testing.assertEqual(
+        render(parse('<a href="x"/class=y>in</a>')),
+        '<a href="x" class="y">in</a>');
+    testing.assertEqual(render(parse("<div / class='>'>in</div>")), '<div class="&gt;">in</div>');
+    testing.assertEqual(render(parse("<div class='>'/>in")), '<div class="&gt;"></div>in');
+    testing.assertEqual(
+        render(parse("<P\u000Cclass=a\u000Cid=b>t</P>")),
+        '<p class="a" id="b">t</p>');
+}
+
+# An XML prologue or processing instruction is a comment, not text.
+func testParseSkipsProcessingInstruction() {
+    testing.assertEqual(render(parse('<?xml version="1.0"?><p>a</p><?x')), "<p>a</p>");
+}
+
+# The first attribute of a name wins, on both tag readers.
+func testParseKeepsFirstDuplicateAttribute() {
+    testing.assertEqual(render(parse("<a x=1 X=2 y>q</a>")), '<a x="1" y>q</a>');
+    testing.assertEqual(render(parse("<a x='>' x=2>q</a>")), '<a x="&gt;">q</a>');
+}
+
+# Either comment terminator may come first, or never come.
+func testParseManyComments() {
+    testing.assertEqual(render(parse("<!--a--!>b<!--c-->d<!--e--!>f<!--g")), "bdf");
+    def d as Node init parse(strings.replicate("<!--a-->", 20000) + "x");
+    testing.assertEqual(render($d), "x");
+}
+
+func testXhtmlIsXml() {
+    testing.assertEqual(
+        renderXhtml(parse('<script>a<b && c</script>')),
+        "<script>a&lt;b &amp;&amp; c</script>");
+    testing.assertEqual(render(parse('<script>a<b && c</script>')), "<script>a<b && c</script>");
+    def cdata as string init "<style>/*<![CDATA[*/ a>b /*]]>*/</style>";
+    testing.assertEqual(renderXhtml(parse($cdata)), $cdata);
+    testing.assertEqual(
+        renderXhtml(parse('<p title="&#2;">a&#1;&#12;b</p>')),
+        "<p title=\"\uFFFD\">a\uFFFD\uFFFDb</p>");
+}
+
+func rendersDuplicate() {
+    renderXhtml(element("p", [attr("a", "1"), boolAttr("a")], []));
+}
+
+func rendersBadXmlName() {
+    renderXhtml(parse('<p @click="x">'));
+}
+
+func testXhtmlRefusesWhatXmlHasNot() {
+    testing.assertThrows("rendersDuplicate", "html");
+    testing.assertThrows("rendersBadXmlName", "html");
+    testing.assertEqual(
+        renderXhtml(parse('<p v-bind:x="1" :y="2">a</p>')),
+        '<p v-bind:x="1" :y="2">a</p>');
+}
+
+func selectsAnyDepth() {
+    findAll(parse("<ul><li>a</li></ul>"), "//li");
+}
+
+func selectsEmptyStep() {
+    findAll(parse("<ul><li>a</li></ul>"), "ul//li");
+}
+
+func testSelectorSteps() {
+    testing.assertThrows("selectsAnyDepth", "html");
+    testing.assertThrows("selectsEmptyStep", "html");
+    def d as Node init parse("<ul><li>a</li></ul>");
+    testing.assertEqual(len(findAll($d, "/ul/li")), 1);
+    testing.assertTrue(has(element("x", [], [element("DIV", [], [])]), "div"));
+    testing.assertTrue(has(element("x", [], [element("DIV", [], [])]), "DIV"));
+}

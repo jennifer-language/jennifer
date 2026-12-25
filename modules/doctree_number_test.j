@@ -613,3 +613,19 @@ func testLinkChecksRefuse() {
     testing.assertThrows("externalTooDeep", "limit");
     testing.assertThrows("linksBadRef", "doctree");
 }
+
+# With firstLevel left out, a lastLevel above every heading numbers none.
+func testLastLevelAboveEveryHeading() {
+    def tree as doctree.Node init doc([h(2, "A", "a"), h(3, "B", "b")]);
+    def o as doctree.NumberOptions;
+    $o.lastLevel = 1;
+    testing.assertEqual(doctree.number($tree, $o), $tree);
+    $o.firstLevel = 2;
+    def kind as string init "";
+    try {
+        doctree.number($tree, $o);
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "doctree");
+}

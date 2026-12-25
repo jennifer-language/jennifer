@@ -490,7 +490,7 @@ func textCell(cell as Node) as string {
         if ($b.kind == "paragraph") {
             $parts[] = textInline($b.children);
         } else {
-            $parts[] = text($b);
+            $parts[] = plainText($b);
         }
     }
     return strings.replace(strings.join($parts, " "), "\n", " ");

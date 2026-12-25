@@ -61,7 +61,7 @@ attribute).
 | `html.boolAttr(name)`               | `Attr`   | A boolean (valueless) attribute; renders as the bare name (`disabled`). |
 | `html.render(node)`                 | `string` | Serialize a node and its subtree to HTML5.                        |
 | `html.renderAll(nodes)`             | `string` | Serialize a `list of Node` fragment in order.                     |
-| `html.renderXhtml(node)`            | `string` | Like `render`, but well-formed XHTML: void elements self-close (`<hr />`) and boolean attributes expand (`disabled="disabled"`) - an XHTML / EPUB content document. |
+| `html.renderXhtml(node)`            | `string` | Like `render`, but well-formed XHTML: void elements self-close (`<hr />`) and boolean attributes expand (`disabled="disabled"`) - an XHTML / EPUB content document. See [XHTML](#xhtml). |
 | `html.renderAllXhtml(nodes)`        | `string` | `renderAll` in XHTML mode (see `renderXhtml`).                     |
 | `html.escape(s)`                    | `string` | HTML-escape a bare string: `&` `<` `>` `"` `'`. Safe in text and inside a quoted attribute value; not a URL check (use `safeUrl`). |
 | `html.unescape(s)`                  | `string` | The inverse of `escape`: decode `&lt;` `&gt;` `&quot;` `&#39;` `&apos;` `&amp;` (`&amp;` last, so `&amp;lt;` stays `&lt;`). Only the metacharacter entities, not `&nbsp;` / numeric references. |
@@ -146,6 +146,18 @@ element whose tag is `b`, U+FFFD, `y`, closed by `</b"y>`). Both errors repeat t
 characters as `\xNN` bytes, cut after 64 characters), so a name from a
 document or a request cannot forge lines in a log.
 
+## XHTML
+
+`renderXhtml` and `renderAllXhtml` write what an XML parser reads:
+
+| In the tree | Written |
+| ----------- | ------- |
+| a void element, a boolean attribute | `<hr />`, `disabled="disabled"` |
+| the raw text of a `script` or `style` | escaped, unless it holds a `<![CDATA[` section |
+| a character XML forbids (U+0001, a form feed, ...) in text or a value | U+FFFD |
+| two attributes of one name, or a tag or attribute name XML does not allow (`@click`) | an `"html"` error |
+| any other `raw` node | as written; it must be XML already |
+
 ## Safe URLs in links
 
 `html.safeUrl(url)` returns the URL when its scheme is `http`, `https`, or
@@ -227,14 +239,17 @@ directly; the query helpers add attribute lookup and tree search:
 A selector is an XPath-ish `/`-path; each step is a tag name, `*` (any element), or
 `name[k]` (the k-th such child, 1-based). Steps match **direct element children**
 (text nodes are skipped), so `"article/ul/li[2]"` is the second `li` under the `ul`
-under the `article`. Spaces around a step are ignored; `k` is a decimal integer of
+under the `article`. Tag names match in any case. Spaces around a step are ignored; `k` is a decimal integer of
 1 or more with nothing else between the brackets, and any other bracket in a step
-(`li[0]`, `li[x]`, `li[ 2 ]`, `li[2`) throws an `"html"` error.
+(`li[0]`, `li[x]`, `li[ 2 ]`, `li[2`) throws an `"html"` error, as does an empty step
+(`//li`, `ul//li`): there is no search at any depth.
 
 The parser is **tolerant** of real-world HTML: void elements (`<br>` / `<img>`),
 self-closing tags, unquoted (`id=x`) and boolean (`disabled`) attributes, mismatched
 nesting (`<b>x</i>` closes the `<b>`), comments, `<!DOCTYPE>`, and `script` / `style`
-raw text are handled, not rejected. The tokenizer follows HTML on comments
+raw text are handled, not rejected. Of two attributes with one name the first
+counts, a `/` closes a tag only right before its `>`, and `<?...>` (an XML
+prologue) is skipped like a comment. The tokenizer follows HTML on comments
 (`<!-->` and `<!--->` are empty, `--!>` also ends one), end tags (`</>` and `</`
 followed by a non-letter close nothing) and raw text (only `</script` or `</style`
 followed by a space, `/` or `>` ends it, so `</scripts>` is script text).

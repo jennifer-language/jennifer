@@ -107,7 +107,7 @@ func numberOptions(opts as NumberOptions, tree as Node) as NumberOptions {
             $o.firstLevel = 1;
         }
     }
-    if ($o.lastLevel < $o.firstLevel) {
+    if ($opts.firstLevel > 0 and $o.lastLevel < $o.firstLevel) {
         numberFail("lastLevel {$o.lastLevel} is above firstLevel {$o.firstLevel}");
     }
     return $o;

@@ -25,19 +25,21 @@
 # (markup inside a tag is not parsed); the renderer escapes it unless raw HTML
 # is allowed.
 
-# One inline token. `kind` is "text", "node" (a finished `node`), "delim" (a
-# delimiter run of `ch`, `len0` long, `remain` of it unused), "open" (a
-# bracket that became a link / image: `node` is its template) or "close".
+# One inline token. `kind` is "text", "node" (a finished node, `node` its index
+# in IS.nodes), "delim" (a delimiter run of `ch`, `len0` long, `remain` of it
+# unused), "open" (a bracket that became a link / image: `node` is its
+# template's index) or "close". `opens` holds the length of each delimiter
+# pair a run opens, innermost first, and `closes` how many it closes.
 def struct Tok {
     kind as string,
     text as string,
-    node as doctree.Node,
+    node as int,
     ch as string,
     len0 as int,
     remain as int,
     canOpen as bool,
     canClose as bool,
-    opens as list of doctree.Node,
+    opens as list of int,
     closes as int
 };
 
@@ -56,9 +58,12 @@ def struct Bracket {
 # so `flush` reads it from the scanner it updates in place rather than taking
 # it as a parameter, which is copied on every call wherever read-only
 # parameters are not borrowed (a module called from a re-entering task).
+# `pend` is text read since the last token, which `flush` joins into one.
 def struct IS {
     cs as list of string,
+    pend as list of string,
     toks as list of Tok,
+    nodes as list of doctree.Node,
     ds as list of int,
     nxt as list of int,
     prv as list of int,
@@ -86,6 +91,22 @@ def struct TitleScan {
     end as int
 };
 
+# A paragraph's inline nodes, and what they cost of the node budget: the nodes
+# and the text its reference links copied.
+def struct Inlines {
+    nodes as list of doctree.Node,
+    cost as int
+};
+
+# What the scan for raw HTML has learned of a text: the attribute positions a
+# tag cannot be completed from, and the terminators that do not come again. It
+# keeps a text of many `<` linear.
+def struct TagScan {
+    dead as map of int to bool,
+    gone as map of string to bool,
+    end as int
+};
+
 # An inline link's `(destination "title")` after its label.
 def struct LinkTail {
     ok as bool,
@@ -98,6 +119,13 @@ def const ASCII_PUNCT as string init '!"#$%&' + "'" + '()*+,-./:;<=>?@[\]^_`{|}~
 # Inline nesting deeper than this is a kind "limit" error, a cap far past any
 # real document.
 def const INLINE_MAX_DEPTH as int init 32;
+# The most tokens one paragraph may hold, checked as it is scanned.
+def const MAX_INLINE_TOKENS as int init 200000;
+# A reference link copies its definition's URL and title: one node of the
+# budget for each this many characters.
+def const REF_COPY_CHARS as int init 64;
+# The longest link or footnote label (CommonMark).
+def const MAX_LABEL as int init 999;
 def const URI_AUTOLINK_RE as string init '^<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*)>$';
 def const EMAIL_AUTOLINK_RE as string init "^<([a-zA-Z0-9.!#$%&'*+/=?^_`\{|\}~-]+@[a-zA-Z0-9]" +
     '(?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*)>$';
@@ -124,28 +152,7 @@ func isPunctChar(c as string) {
 # is not inline-parsed further: a link destination or title, a code fence's
 # info string.
 func unescapeText(s as string) {
-    if (not strings.contains($s, "\\")) {
-        return decodeEntities($s);
-    }
-    def cs as list of string init strings.chars($s);
-    def out as list of string init [];
-    def k as int init 0;
-    while ($k < len($cs)) {
-        if ($cs[$k] == "\\" and $k + 1 < len($cs) and isAsciiPunct($cs[$k + 1])) {
-            # An escaped `&` must not start an entity, so it is held as a
-            # marker until entities are decoded.
-            if ($cs[$k + 1] == "&") {
-                $out[] = "";
-            } else {
-                $out[] = $cs[$k + 1];
-            }
-            $k = $k + 2;
-            continue;
-        }
-        $out[] = $cs[$k];
-        $k = $k + 1;
-    }
-    return strings.replace(decodeEntities(strings.join($out, "")), "", "&");
+    return decodeText($s, strings.contains($s, "\\"));
 }
 
 # scanLabel reads a link label `[...]` at j: no unescaped brackets inside, at
@@ -305,17 +312,30 @@ func textTok(s as string) {
     return $t;
 }
 
-func nodeTok(n as doctree.Node) {
+# putNode adds a finished node as a token.
+func putNode(sc as IS, n as doctree.Node) { # lint-disable: L205
     def t as Tok;
     $t.kind = "node";
-    $t.node = $n;
-    return $t;
+    $t.node = len($sc.nodes);
+    $sc.nodes[] = $n;
+    $sc.toks[] = $t;
+    return $sc;
 }
 
-# flush moves the pending text cs[from..to] into a text token.
-func flush(sc as IS, from as int, upto as int) { # lint-disable: L205
+# hold adds the text cs[from..to] to the pending text.
+func hold(sc as IS, from as int, upto as int) { # lint-disable: L205
     if ($upto > $from) {
-        $sc.toks[] = textTok(strings.join($sc.cs[$from..$upto], ""));
+        $sc.pend[] = strings.join($sc.cs[$from..$upto], "");
+    }
+    return $sc;
+}
+
+# flush moves the pending text and cs[from..to] into one text token.
+func flush(sc as IS, from as int, upto as int) { # lint-disable: L205
+    $sc = hold($sc, $from, $upto);
+    if (len($sc.pend) > 0) {
+        $sc.toks[] = textTok(strings.join($sc.pend, ""));
+        $sc.pend = [];
     }
     return $sc;
 }
@@ -520,10 +540,9 @@ func processEmphasis(sc as IS, bottom as int) { # lint-disable: L205
         } elseif ($ch == "~" or $ch == "=") {
             $count = $sc.toks[$ot2].len0;
         }
-        def tag as doctree.Node init emphasisNode($ch, $count);
         # Appended, innermost first; buildInline pushes them in reverse. Putting
         # each in front would copy the list per match, quadratic in a long run.
-        $sc.toks[$ot2].opens[] = $tag;
+        $sc.toks[$ot2].opens[] = $count;
         $sc.toks[$ct].closes = $sc.toks[$ct].closes + 1;
         # Retire the alive delimiters between the pair (each dies once).
         $sc = nextAliveIn($sc, $found + 1);
@@ -643,17 +662,24 @@ func dollarRunEnd(cs as list of string, i as int) as int {
 }
 
 # parseInline turns a block's raw text into inline nodes. `refs` holds the
-# document's link reference definitions; `math` reads `$` maths.
-func parseInline(s as string, refs as map of string to list of string, line as int, math as bool) {
+# document's link reference definitions, and its footnote labels under
+# noteKey; `math` reads `$` maths. More than `room` nodes is a "limit" error,
+# raised while the text is scanned.
+func parseInline(
+    s as string,
+    refs as map of string to list of string,
+    line as int,
+    math as bool,
+    room as int) {
     def special as string init INLINE_SPECIAL;
     if ($math) {
         $special = INLINE_SPECIAL_MATH;
     }
     if (not regex.matches($special, $s)) {
         if ($s == "") {
-            return [];
+            return Inlines{nodes: [], cost: 0};
         }
-        return [textNode($s)];
+        return Inlines{nodes: [textNode($s)], cost: 1};
     }
     def cs as list of string init strings.chars($s);
     def n as int init len($cs);
@@ -670,8 +696,17 @@ func parseInline(s as string, refs as map of string to list of string, line as i
         $byLen[$lk][] = $r;
     }
     def cursor as map of string to int init {};
-    def gts as list of int init positionsOf($s, '>');
+    def gts as list of int init [];
+    def lts as list of int init [];
+    if (strings.contains($s, "<")) {
+        $gts = positionsOf($s, '>');
+        $lts = positionsOf($s, '<');
+    }
     def cg as int init 0;
+    def cl as int init 0;
+    def tags as TagScan;
+    # What reference links copied, in nodes of the budget.
+    def copied as int init 0;
     def sc as IS;
     $sc.cs = $cs;
     $sc.line = $line;
@@ -685,6 +720,12 @@ func parseInline(s as string, refs as map of string to list of string, line as i
     def ai as int init 0;
     $ps[] = $n;
     while ($i < $n) {
+        if (len($sc.toks) > MAX_INLINE_TOKENS) {
+            mdLimit("a paragraph has over {MAX_INLINE_TOKENS} inline tokens");
+        }
+        if (len($sc.nodes) + $copied > $room) {
+            nodesSpent();
+        }
         while ($ps[$ai] < $i) {
             $ai = $ai + 1;
         }
@@ -698,7 +739,7 @@ func parseInline(s as string, refs as map of string to list of string, line as i
         if ($c == "\\") {
             if ($i + 1 < $n and $cs[$i + 1] == "\n") {
                 $sc = flush($sc, $buf, $i);
-                $sc.toks[] = nodeTok(nodeOf("line_break"));
+                $sc = putNode($sc, nodeOf("line_break"));
                 $i = $i + 2;
                 while ($i < $n and ($cs[$i] == " " or $cs[$i] == "\t")) {
                     $i = $i + 1;
@@ -707,10 +748,10 @@ func parseInline(s as string, refs as map of string to list of string, line as i
                 continue;
             }
             if ($i + 1 < $n and isAsciiPunct($cs[$i + 1])) {
-                $sc = flush($sc, $buf, $i);
-                $sc.toks[] = textTok($cs[$i + 1]);
+                # The backslash goes; the character after it is text.
+                $sc = hold($sc, $buf, $i);
+                $buf = $i + 1;
                 $i = $i + 2;
-                $buf = $i;
                 continue;
             }
             $i = $i + 1;
@@ -745,7 +786,7 @@ func parseInline(s as string, refs as map of string to list of string, line as i
             $sc = flush($sc, $buf, $i);
             def cn as doctree.Node init nodeOf("codespan");
             $cn.text = codeSpanText(strings.join($cs[$e..$close], ""));
-            $sc.toks[] = nodeTok($cn);
+            $sc = putNode($sc, $cn);
             $i = $close + $l;
             $buf = $i;
             continue;
@@ -765,7 +806,7 @@ func parseInline(s as string, refs as map of string to list of string, line as i
             $sc = flush($sc, $buf, $i);
             def mn as doctree.Node init nodeOf("math_inline");
             $mn.text = strings.join($cs[$i + $w..$me - $w], "");
-            $sc.toks[] = nodeTok($mn);
+            $sc = putNode($sc, $mn);
             $i = $me;
             $buf = $i;
             continue;
@@ -779,7 +820,6 @@ func parseInline(s as string, refs as map of string to list of string, line as i
                 $i = $e;
                 continue;
             }
-            $sc = flush($sc, $buf, $i);
             def before as string init "\n";
             if ($i > 0) {
                 $before = $cs[$i - 1];
@@ -789,16 +829,15 @@ func parseInline(s as string, refs as map of string to list of string, line as i
                 $after = $cs[$e];
             }
             def dt as Tok init delimTok($c, $e - $i, $before, $after);
-            $sc.toks[] = $dt;
             if ($dt.canOpen or $dt.canClose) {
+                $sc = flush($sc, $buf, $i);
                 $sc.nxt[] = len($sc.ds);
                 $sc.prv[] = len($sc.ds);
-                $sc.ds[] = len($sc.toks) - 1;
-            } else {
-                $sc.toks[len($sc.toks) - 1] = textTok(strings.join($cs[$i..$e], ""));
+                $sc.ds[] = len($sc.toks);
+                $sc.toks[] = $dt;
+                $buf = $e;
             }
             $i = $e;
-            $buf = $i;
             continue;
         }
         if ($c == "!" or $c == "[") {
@@ -844,23 +883,19 @@ func parseInline(s as string, refs as map of string to list of string, line as i
                 $i = $i + 1;
                 continue;
             }
-            # A footnote reference `[^label]` to a defined footnote (refs holds
-            # the defined labels under a `^` key) is one node.
-            if (not $br.image and $br.pos < $i and $cs[$br.pos] == "^") {
-                def fkey as string init "^" + normLabel(strings.join($cs[$br.pos + 1..$i], ""));
-                if (maps.has($refs, $fkey)) {
-                    def fr as doctree.Node init nodeOf("footnote_ref");
-                    $fr.attrs = {"md-label": $refs[$fkey][0]};
-                    $sc = flush($sc, $buf, $i);
-                    $sc.toks[$br.tok] = nodeTok($fr);
-                    for (def q in $br.tok + 1..len($sc.toks)) {
-                        $sc.toks[$q] = textTok("");
-                    }
-                    $sc = retireFrom($sc, $br.dsLen);
-                    $i = $i + 1;
-                    $buf = $i;
-                    continue;
+            # A footnote reference `[^label]` to a defined footnote is one node.
+            def fkey as string init "";
+            if ($br.pos < $i and $cs[$br.pos] == "^" and $i - $br.pos <= MAX_LABEL) {
+                $fkey = noteKey(normLabel(strings.join($cs[$br.pos + 1..$i], "")));
+                if (not maps.has($refs, $fkey)) {
+                    $fkey = "";
                 }
+            }
+            if ($fkey != "" and not $br.image) {
+                $sc = putNoteRef($sc, $br, $refs[$fkey][0]);
+                $i = $i + 1;
+                $buf = $i;
+                continue;
             }
             def url as string init "";
             def title as string init "";
@@ -873,7 +908,7 @@ func parseInline(s as string, refs as map of string to list of string, line as i
                     $end = $lt.end;
                 }
             }
-            if ($end < 0 and $i - $br.pos <= 999) {
+            if ($end < 0 and $i - $br.pos <= MAX_LABEL) {
                 def key as string init normLabel(strings.join($cs[$br.pos..$i], ""));
                 def after as int init $i + 1;
                 if ($i + 1 < $n and $cs[$i + 1] == "[") {
@@ -889,7 +924,15 @@ func parseInline(s as string, refs as map of string to list of string, line as i
                     $url = $refs[$key][0];
                     $title = $refs[$key][1];
                     $end = $after;
+                    $copied = $copied + (len($url) + len($title)) // REF_COPY_CHARS;
                 }
+            }
+            if ($end < 0 and $fkey != "") {
+                # `![^label]` that is no image: a `!`, then the reference.
+                $sc = putNoteRef($sc, $br, $refs[$fkey][0]);
+                $i = $i + 1;
+                $buf = $i;
+                continue;
             }
             if ($end < 0) {
                 $i = $i + 1;
@@ -910,7 +953,8 @@ func parseInline(s as string, refs as map of string to list of string, line as i
                 $end = $ae + 1;
             }
             $sc.toks[$br.tok].kind = "open";
-            $sc.toks[$br.tok].node = $tmpl;
+            $sc.toks[$br.tok].node = len($sc.nodes);
+            $sc.nodes[] = $tmpl;
             def closeT as Tok;
             $closeT.kind = "close";
             $sc.toks[] = $closeT;
@@ -936,31 +980,37 @@ func parseInline(s as string, refs as map of string to list of string, line as i
                 continue;
             }
             def gt as int init $gts[$cg];
-            def win as string init strings.join($cs[$i..$gt + 1], "");
-            def um as regex.Match init regex.find(URI_AUTOLINK_RE, $win);
-            def em as regex.Match init regex.find(EMAIL_AUTOLINK_RE, $win);
-            if ($um.start == 0 or $em.start == 0) {
-                $sc = flush($sc, $buf, $i);
-                def ln as doctree.Node init nodeOf("link");
-                if ($um.start == 0) {
-                    $ln.url = $um.groups[0];
-                    $ln.children = [textNode($um.groups[0])];
-                } else {
-                    $ln.url = "mailto:" + $em.groups[0];
-                    $ln.children = [textNode($em.groups[0])];
-                }
-                $sc.toks[] = nodeTok($ln);
-                $i = $gt + 1;
-                $buf = $i;
-                continue;
+            while ($cl < len($lts) and $lts[$cl] <= $i) {
+                $cl = $cl + 1;
             }
-            def hend as int init rawHtmlEnd($s, $win, $i);
-            # A quoted attribute value may hold a `>`: try the next few `>` too.
-            def more as int init $cg + 1;
-            while ($hend == $i and $more < len($gts) and $more <= $cg + 8 and
-                strings.startsWith($win, "<") and not strings.startsWith($win, "<!")) {
-                $hend = rawHtmlEnd($s, strings.join($cs[$i..$gts[$more] + 1], ""), $i);
-                $more = $more + 1;
+            def hend as int init $i;
+            if ($cl >= len($lts) or $lts[$cl] > $gt) {
+                # No `<` before the next `>`: an autolink, or a plain tag.
+                def win as string init strings.join($cs[$i..$gt + 1], "");
+                def um as regex.Match init regex.find(URI_AUTOLINK_RE, $win);
+                def em as regex.Match init regex.find(EMAIL_AUTOLINK_RE, $win);
+                if ($um.start == 0 or $em.start == 0) {
+                    $sc = flush($sc, $buf, $i);
+                    def ln as doctree.Node init nodeOf("link");
+                    if ($um.start == 0) {
+                        $ln.url = $um.groups[0];
+                        $ln.children = [textNode($um.groups[0])];
+                    } else {
+                        $ln.url = "mailto:" + $em.groups[0];
+                        $ln.children = [textNode($em.groups[0])];
+                    }
+                    $sc = putNode($sc, $ln);
+                    $i = $gt + 1;
+                    $buf = $i;
+                    continue;
+                }
+                if (regex.matches(INLINE_TAG_RE, $win)) {
+                    $hend = $gt + 1;
+                }
+            }
+            if ($hend == $i) {
+                $tags = rawHtmlEnd($s, $cs, $i, $gt, $tags);
+                $hend = $tags.end;
             }
             if ($hend > $i) {
                 # Raw HTML: one html_inline node, its markup not parsed (the
@@ -968,7 +1018,7 @@ func parseInline(s as string, refs as map of string to list of string, line as i
                 $sc = flush($sc, $buf, $i);
                 def hn as doctree.Node init nodeOf("html_inline");
                 $hn.text = strings.join($cs[$i..$hend], "");
-                $sc.toks[] = nodeTok($hn);
+                $sc = putNode($sc, $hn);
                 $i = $hend;
                 $buf = $i;
                 continue;
@@ -997,8 +1047,8 @@ func parseInline(s as string, refs as map of string to list of string, line as i
                     }
                 }
                 if ($ch2 != "") {
-                    $sc = flush($sc, $buf, $i);
-                    $sc.toks[] = textTok($ch2);
+                    $sc = hold($sc, $buf, $i);
+                    $sc.pend[] = $ch2;
                     $i = $semi + 1;
                     $buf = $i;
                     continue;
@@ -1014,11 +1064,12 @@ func parseInline(s as string, refs as map of string to list of string, line as i
                 $tail = $tail - 1;
             }
             def hard as bool init $i - $tail >= 2;
-            $sc = flush($sc, $buf, $tail);
             if ($hard) {
-                $sc.toks[] = nodeTok(nodeOf("line_break"));
+                $sc = flush($sc, $buf, $tail);
+                $sc = putNode($sc, nodeOf("line_break"));
             } else {
-                $sc.toks[] = textTok(" ");
+                $sc = hold($sc, $buf, $tail);
+                $sc.pend[] = " ";
             }
             $i = $i + 1;
             while ($i < $n and ($cs[$i] == " " or $cs[$i] == "\t")) {
@@ -1031,41 +1082,173 @@ func parseInline(s as string, refs as map of string to list of string, line as i
     }
     $sc = flush($sc, $buf, $n);
     $sc = processEmphasis($sc, 0);
-    return buildInline($sc.toks);
+    def built as list of doctree.Node init buildInline($sc.toks, $sc.nodes);
+    def cost as int init $copied;
+    for (def x in $built) {
+        $cost = $cost + countNodes($x);
+    }
+    if ($cost > $room) {
+        nodesSpent();
+    }
+    return Inlines{nodes: $built, cost: $cost};
 }
 
-# rawHtmlEnd is the end of the raw inline HTML (a tag, comment, processing
-# instruction, declaration or CDATA section) starting at i, or i when there is
-# none. `win` is the text from i to the next `>`.
-func rawHtmlEnd(s as string, win as string, i as int) {
-    if (strings.startsWith($win, "<!--")) {
-        if (strings.startsWith($win, "<!-->") or strings.startsWith($win, "<!--->")) {
-            return $i + len($win);
-        }
-        def e as int init strings.indexOf($s, "-->", $i + 4);
-        if ($e < 0) {
-            return $i;
-        }
-        return $e + 3;
+# noteKey is a footnote label's key among the link references: no link label
+# has a line end once normalised.
+func noteKey(label as string) {
+    return "\n" + $label;
+}
+
+# putNoteRef makes the text since bracket `br` a reference to the footnote
+# `label`; an image's bracket leaves its `!` as text.
+func putNoteRef(sc as IS, br as Bracket, label as string) { # lint-disable: L205
+    def fr as doctree.Node init nodeOf("footnote_ref");
+    $fr.attrs = {"md-label": $label};
+    $sc.pend = [];
+    for (def q in $br.tok..len($sc.toks)) {
+        $sc.toks[$q] = textTok("");
     }
-    if (strings.startsWith($win, "<?")) {
-        def e as int init strings.indexOf($s, "?>", $i + 2);
-        if ($e < 0) {
-            return $i;
+    if ($br.image) {
+        $sc.toks[$br.tok].text = "!";
+    }
+    $sc = retireFrom($sc, $br.dsLen);
+    $sc = putNode($sc, $fr);
+    return $sc;
+}
+
+# rawHtmlEnd finds the end of the raw inline HTML (a tag, comment, processing
+# instruction, declaration or CDATA section) starting at i, left in `ts.end`:
+# i when there is none. `gt` is the next `>`. Call it as `$ts = rawHtmlEnd(...)`.
+func rawHtmlEnd(s as string, cs as list of string, i as int, gt as int, ts as TagScan) {
+    $ts.end = $i;
+    def c1 as string init $cs[$i + 1];
+    if ($c1 != "!" and $c1 != "?") {
+        # Assigned, not returned: `ts` is then updated in place.
+        $ts = tagEnd($s, $cs, $i, $ts);
+        return $ts;
+    }
+    def head as string init strings.join($cs[$i..math.min($i + 9, len($cs))], "");
+    def close as string init "?>";
+    def from as int init $i + 2;
+    if (strings.startsWith($head, "<!--")) {
+        if ($cs[$i + 4..math.min($i + 5, len($cs))] == [">"]) {
+            $ts.end = $i + 5;
+            return $ts;
         }
-        return $e + 2;
-    }
-    if (strings.startsWith($win, "<![CDATA[")) {
-        def e as int init strings.indexOf($s, "]]>", $i + 9);
-        if ($e < 0) {
-            return $i;
+        if ($cs[$i + 4..math.min($i + 6, len($cs))] == ["-", ">"]) {
+            $ts.end = $i + 6;
+            return $ts;
         }
-        return $e + 3;
+        $close = "-->";
+        $from = $i + 4;
+    } elseif ($head == "<![CDATA[") {
+        $close = "]]>";
+        $from = $i + 9;
+    } elseif ($c1 == "!") {
+        if (regex.matches('^<![A-Za-z]', $head)) {
+            $ts.end = $gt + 1;
+        }
+        return $ts;
     }
-    if (regex.matches(INLINE_TAG_RE, $win)) {
-        return $i + len($win);
+    if (maps.has($ts.gone, $close)) {
+        return $ts;
     }
-    return $i;
+    def e as int init strings.indexOf($s, $close, $from);
+    if ($e < 0) {
+        $ts.gone[$close] = true;
+        return $ts;
+    }
+    $ts.end = $e + len($close);
+    return $ts;
+}
+
+# isTagSpace is the white space inside a tag.
+func isTagSpace(c as string) {
+    return $c == " " or $c == "\n" or $c == "\t" or $c == "\r" or $c == "\u000C";
+}
+
+# nameEnd is the index past the characters of cs from i that match `re`.
+func nameEnd(cs as list of string, i as int, re as string) {
+    def j as int init $i;
+    while ($j < len($cs) and regex.matches($re, $cs[$j])) {
+        $j = $j + 1;
+    }
+    return $j;
+}
+
+# tagEnd is rawHtmlEnd of an open or closing tag, as INLINE_TAG_RE reads one,
+# whatever its quoted values hold. Whether a tag can be completed from the end
+# of a name or value depends on that position alone, so each position that
+# fails is read once.
+func tagEnd(s as string, cs as list of string, i as int, ts as TagScan) { # lint-disable: L205
+    def n as int init len($cs);
+    def j as int init $i + 1;
+    def closing as bool init $cs[$j] == "/";
+    if ($closing) {
+        $j = $j + 1;
+    }
+    if ($j >= $n or not regex.matches('^[A-Za-z]$', $cs[$j])) {
+        return $ts;
+    }
+    $j = nameEnd($cs, $j, '^[A-Za-z0-9-]$');
+    def seen as list of int init [];
+    while ($j < $n and not maps.has($ts.dead, $j)) {
+        $seen[] = $j;
+        def k as int init $j;
+        while ($k < $n and isTagSpace($cs[$k])) {
+            $k = $k + 1;
+        }
+        if ($k < $n and $cs[$k] == ">") {
+            $ts.end = $k + 1;
+            return $ts;
+        }
+        if ($closing) {
+            return $ts;
+        }
+        if ($k + 1 < $n and $cs[$k] == "/" and $cs[$k + 1] == ">") {
+            $ts.end = $k + 2;
+            return $ts;
+        }
+        if ($k == $j or $k >= $n or not regex.matches('^[A-Za-z_:]$', $cs[$k])) {
+            break;
+        }
+        $j = nameEnd($cs, $k, '^[A-Za-z0-9_.:-]$');
+        $k = $j;
+        while ($k < $n and isTagSpace($cs[$k])) {
+            $k = $k + 1;
+        }
+        if ($k >= $n or $cs[$k] != "=") {
+            continue;
+        }
+        $k = $k + 1;
+        while ($k < $n and isTagSpace($cs[$k])) {
+            $k = $k + 1;
+        }
+        if ($k >= $n) {
+            break;
+        }
+        def q as string init $cs[$k];
+        if ($q == "\"" or $q == "'") {
+            def e as int init -1;
+            if (not maps.has($ts.gone, $q)) {
+                $e = strings.indexOf($s, $q, $k + 1);
+            }
+            if ($e < 0) {
+                $ts.gone[$q] = true;
+                break;
+            }
+            $j = $e + 1;
+        } else {
+            $j = nameEnd($cs, $k, '^[^\s"' + "'" + '=<>`]$');
+            if ($j == $k) {
+                break;
+            }
+        }
+    }
+    for (def p in $seen) {
+        $ts.dead[$p] = true;
+    }
+    return $ts;
 }
 
 # --- building the nodes -----------------------------------------------
@@ -1073,7 +1256,7 @@ func rawHtmlEnd(s as string, win as string, i as int) {
 # buildInline nests the tokens' nodes: an "open" or a delimiter's opens push
 # a node, a "close" or a delimiter's closes pop one into its parent. An image
 # pops to its alt text.
-func buildInline(toks as list of Tok) {
+func buildInline(toks as list of Tok, nodes as list of doctree.Node) {
     def stk as list of doctree.Node init [nodeOf("root")];
     def d as int init 1;
     # Adjacent text for the stack top collects in `pend` and becomes one text
@@ -1091,7 +1274,7 @@ func buildInline(toks as list of Tok) {
                 $stk = flushText($stk, $d, $pend);
                 $pend = [];
             }
-            $stk[$d - 1].children[] = $t.node;
+            $stk[$d - 1].children[] = $nodes[$t.node];
             continue;
         }
         def pops as int init $t.closes;
@@ -1121,16 +1304,21 @@ func buildInline(toks as list of Tok) {
             $pend[] = strings.replicate($t.ch, $t.remain);
         }
         # A delimiter's opens are innermost first, so the outermost is pushed first.
-        def pushes as list of doctree.Node init $t.opens;
+        def pushes as int init len($t.opens);
         if ($t.kind == "open") {
-            $pushes = [$t.node];
+            $pushes = 1;
         }
-        if (len($pushes) > 0 and len($pend) > 0) {
+        if ($pushes > 0 and len($pend) > 0) {
             $stk = flushText($stk, $d, $pend);
             $pend = [];
         }
-        for (def pq in 0..len($pushes)) {
-            def o as doctree.Node init $pushes[len($pushes) - 1 - $pq];
+        for (def pq in 0..$pushes) {
+            def o as doctree.Node;
+            if ($t.kind == "open") {
+                $o = $nodes[$t.node];
+            } else {
+                $o = emphasisNode($t.ch, $t.opens[$pushes - 1 - $pq]);
+            }
             if ($d > INLINE_MAX_DEPTH) {
                 mdLimit("inline nesting too deep (over {INLINE_MAX_DEPTH} levels)");
             }

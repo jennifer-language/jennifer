@@ -22,9 +22,12 @@ def const GRID_HEAD_SEP_RE as string init '^\+(?:=+\+)+$';
 def const SIMPLE_TOP_RE as string init '^=+(?: +=+)+$';
 def const SIMPLE_BORDER_RE as string init '^=+(?: +=+)*$';
 def const SIMPLE_SPAN_RE as string init '^-+(?: +-+)*$';
-# Tables bigger than this many cells are refused (an "rst" error), so a hostile
-# document cannot make the cell scan run without bound.
+# Tables bigger than this many cells are refused (kind "limit"), so a hostile
+# document cannot make the cell scan run without bound; so is a simple table
+# whose text lines times its columns come to more than MAX_TABLE_LINES, as each
+# cell is cut out of every line of its row.
 def const MAX_TABLE_CELLS as int init 20000;
+def const MAX_TABLE_LINES as int init 1000000;
 
 # One grid-table cell: the corners of its box, in table coordinates.
 def struct GridCell {
@@ -225,21 +228,76 @@ func gridTable(lines as list of string, i as int, base as int, col as int, depth
     return oneStep(gridStructure($g, $cells, $headSep, $base + $i, $col, $depth), $j);
 }
 
-# scanGrid finds every cell of a grid (docutils' GridTableParser.parse_table):
-# corners are taken in (top, left) order, `done[c]` is the last grid row column
 # Grid holds a grid table's characters, one row per source line.
 def struct Grid {
     rows as list of list of string
 };
 
+# The `+` signs of a grid and how its lines join them. A `+` is named by
+# row * width + column. `right` and `down` are the next `+` on the same run of
+# border characters, `reach` the column its run to the right ends at (its last
+# `+`), `bottom` the row its run down ends at.
+def struct GridLines {
+    right as map of int to int,
+    down as map of int to int,
+    reach as map of int to int,
+    bottom as map of int to int
+};
+
+# gridLines reads the lines of a grid, from the bottom right corner to the top
+# left one.
+func gridLines(g as Grid) as GridLines {
+    def out as GridLines;
+    def width as int init len($g.rows[0]);
+    # Per column: the row last seen on a run down, that run's end and its
+    # topmost `+` so far (-1 for none).
+    def seen as list of int init lists.replicate([-1], $width);
+    def ends as list of int init lists.replicate([-1], $width);
+    def plus as list of int init lists.replicate([-1], $width);
+    def r as int init len($g.rows) - 1;
+    while ($r >= 0) {
+        def line as string init strings.join($g.rows[$r], "");
+        def ms as list of regex.Match init regex.findAll('[+|]', $line);
+        # The `+` right of the current one (-1 for none).
+        def after as int init -1;
+        def k as int init len($ms) - 1;
+        while ($k >= 0) {
+            def c as int init $ms[$k].start;
+            if ($seen[$c] != $r + 1) {
+                $ends[$c] = $r;
+                $plus[$c] = -1;
+            }
+            $seen[$c] = $r;
+            if ($ms[$k].text == "+") {
+                def key as int init $r * $width + $c;
+                $out.reach[$key] = $c;
+                if ($after >= 0 and
+                    $line[$c + 1..$after] == strings.replicate("-", $after - $c - 1)) {
+                    $out.right[$key] = $after;
+                    $out.reach[$key] = $out.reach[$r * $width + $after];
+                }
+                $after = $c;
+                $out.bottom[$key] = $ends[$c];
+                if ($plus[$c] >= 0) {
+                    $out.down[$key] = $plus[$c];
+                }
+                $plus[$c] = $r;
+            }
+            $k = $k - 1;
+        }
+        $r = $r - 1;
+    }
+    return $out;
+}
+
+# scanGrid finds every cell of a grid, as docutils' GridTableParser does:
+# corners are taken in (top, left) order, `done[c]` is the last grid row column
 # c is filled to. An empty result means the grid is malformed.
 func scanGrid(g as Grid) {
     def bottom as int init len($g.rows) - 1;
     def right as int init len($g.rows[0]) - 1;
-    def done as list of int init [];
-    for (def c in 0..$right + 1) {
-        $done[] = -1;
-    }
+    def done as list of int init lists.replicate([-1], $right + 1);
+    def gl as GridLines init gridLines($g);
     # Pending corners, smallest (top, left) first, in a binary min-heap of
     # top * stride + left. A corner on the bottom border or the right edge
     # starts no cell and is never queued, so a wide one-row table keeps one
@@ -255,9 +313,10 @@ func scanGrid(g as Grid) {
         if ($top <= $done[$left]) {
             continue;
         }
-        def cs as CellScan init scanRight($g, $top, $left, $bottom, $right);
+        def cs as CellScan init scanCell($gl, $top, $left, $stride);
         if (not $cs.ok) {
-            continue;
+            # Corners come in order, so no later cell can fill this place.
+            return [];
         }
         for (def c in $left..$cs.right) {
             if ($done[$c] != $top - 1) {
@@ -340,67 +399,24 @@ func popCorner(h as CornerHeap) { # lint-disable: L205
     return $h;
 }
 
-func noCell() {
-    return CellScan{ok: false, bottom: 0, right: 0};
-}
-
-# scanRight follows a cell's top edge from its top-left corner; at each `+` it
-# tries the edge down from there, so a cell spanning columns skips the inner `+`
-# whose edge does not reach a bottom corner.
-func scanRight(g as Grid, top as int, left as int, bottom as int, right as int) {
-    for (def c in $left + 1..$right + 1) {
-        def ch as string init $g.rows[$top][$c];
-        if ($ch == "+") {
-            def b as int init scanDown($g, $top, $left, $c, $bottom);
-            if ($b >= 0) {
-                return CellScan{ok: true, bottom: $b, right: $c};
-            }
-        } elseif ($ch != "-") {
-            return noCell();
+# scanCell finds the cell whose top-left corner is at (top, left): the leftmost
+# `+` on the edge to the right from which an edge runs down to a row whose
+# edge runs back to the left one, and the first such row. A row that ends left
+# of one `+` ends left of the later ones too, so each is looked at once.
+func scanCell(gl as GridLines, top as int, left as int, width as int) as CellScan {
+    def none as CellScan init CellScan{ok: false, bottom: 0, right: 0};
+    def c as int init maps.get($gl.right, $top * $width + $left, -1);
+    def r as int init maps.get($gl.down, $top * $width + $left, -1);
+    while ($c >= 0 and $r >= 0) {
+        if ($gl.reach[$r * $width + $left] < $c) {
+            $r = maps.get($gl.down, $r * $width + $left, -1);
+        } elseif ($r <= $gl.bottom[$top * $width + $c]) {
+            return CellScan{ok: true, bottom: $r, right: $c};
+        } else {
+            $c = maps.get($gl.right, $top * $width + $c, -1);
         }
     }
-    return noCell();
-}
-
-# scanDown follows a cell's right edge; it returns the row of the bottom-right
-# corner whose bottom and left edges close the box, or -1.
-func scanDown(g as Grid, top as int, left as int, right as int, bottom as int) {
-    for (def r in $top + 1..$bottom + 1) {
-        def ch as string init $g.rows[$r][$right];
-        if ($ch == "+") {
-            if (scanLeft($g, $top, $left, $r, $right)) {
-                return $r;
-            }
-        } elseif ($ch != "|") {
-            return -1;
-        }
-    }
-    return -1;
-}
-
-# scanLeft checks a cell's bottom edge back to its bottom-left corner, then its
-# left edge up to the top.
-func scanLeft(g as Grid, top as int, left as int, bottom as int, right as int) {
-    def c as int init $right - 1;
-    while ($c > $left) {
-        def ch as string init $g.rows[$bottom][$c];
-        if ($ch != "+" and $ch != "-") {
-            return false;
-        }
-        $c = $c - 1;
-    }
-    if ($g.rows[$bottom][$left] != "+") {
-        return false;
-    }
-    def r as int init $bottom - 1;
-    while ($r > $top) {
-        def ch as string init $g.rows[$r][$left];
-        if ($ch != "+" and $ch != "|") {
-            return false;
-        }
-        $r = $r - 1;
-    }
-    return true;
+    return $none;
 }
 
 # gridStructure turns the found cells into rows: the distinct top / bottom rows
@@ -481,53 +497,70 @@ func boundaryIndex(flags as list of bool) {
 
 # --- simple tables -----------------------------------------------------
 
-# simpleTable reads the simple table whose top border is line i. It ends at a
-# border line followed by a blank line (or the end); a border before that ends
-# the header rows. Columns come from the top border's runs of `=`; text in the
-# last column may run past its border. A line whose first column is blank
-# continues the row above, and a `-` line under a row groups its columns into
-# spanning cells.
+# Where a simple table ends: `end` its last border (-1 for none), `head` the
+# border under its header rows (-1 for none); without an end, `problem` and the
+# line `stop` after what is kept as a literal block.
+def struct SimpleEnd {
+    end as int,
+    head as int,
+    problem as string,
+    stop as int
+};
+
+# simpleEnd finds the end of the simple table whose top border is line i: its
+# second border below the top, or a border followed by a blank line (or the
+# end); a border before that ends the header rows. Every border is as long as
+# the top one.
+func simpleEnd(lines as list of string, i as int) {
+    def n as int init len($lines);
+    def out as SimpleEnd init SimpleEnd{
+        end: -1,
+        head: -1,
+        problem: "no bottom table border found.",
+        stop: $i + 1
+    };
+    for (def j in $i + 1..$n) {
+        if (len($lines[$j]) == 0 or not regex.matches(SIMPLE_BORDER_RE, $lines[$j])) {
+            continue;
+        }
+        if (len($lines[$j]) != len($lines[$i])) {
+            $out.problem = "a border does not match the top border.";
+            break;
+        }
+        if ($out.head >= 0 or $j + 1 == $n or len($lines[$j + 1]) == 0) {
+            $out.end = $j;
+            return $out;
+        }
+        $out.head = $j;
+    }
+    # What is kept ends at the border found, or at the first blank line.
+    if ($out.head >= 0) {
+        $out.stop = $out.head + 1;
+        $out.problem = "no bottom table border found or no blank line after it.";
+        return $out;
+    }
+    while ($out.stop < $n and len($lines[$out.stop]) > 0) {
+        $out.stop = $out.stop + 1;
+    }
+    return $out;
+}
+
+# simpleTable reads the simple table whose top border is line i (simpleEnd).
+# Columns come from the top border's runs of `=`; text in the last column may
+# run past its border. A line whose first column is blank continues the row
+# above, and a `-` line under a row groups its columns into spanning cells.
 func simpleTable(lines as list of string, i as int, base as int, col as int, depth as int) {
     def n as int init len($lines);
-    def end as int init -1;
-    def seps as list of int init [];
-    def j as int init $i + 1;
-    while ($j < $n) {
-        if (len($lines[$j]) > 0 and regex.matches(SIMPLE_BORDER_RE, $lines[$j])) {
-            if ($j + 1 >= $n or len($lines[$j + 1]) == 0) {
-                $end = $j;
-                break;
-            }
-            $seps[] = $j;
-        }
-        $j = $j + 1;
-    }
+    def found as SimpleEnd init simpleEnd($lines, $i);
+    def end as int init $found.end;
     if ($end < 0) {
-        def stop as int init $i + 1;
-        while ($stop < $n and len($lines[$stop]) > 0) {
-            $stop = $stop + 1;
-        }
-        return tableFallback(
-            $lines,
-            $i,
-            $stop,
-            $base,
-            "Malformed table: no bottom table border found.");
+        return tableFallback($lines, $i, $found.stop, $base, "Malformed table: " + $found.problem);
     }
-    if (len($seps) > 1) {
-        return tableFallback(
-            $lines,
-            $i,
-            $end + 1,
-            $base,
-            "Malformed table: multiple head/body row separators.");
-    }
-    def headSep as int init -1;
-    if (len($seps) == 1) {
-        $headSep = $seps[0];
-    }
+    def headSep as int init $found.head;
     def cols as list of Span init columnsOf($lines[$i]);
+    def single as list of Span init oneColumnEach($cols);
     def rows as list of SimpleRow init [];
+    def work as int init 0;
     def pendingBlank as bool init false;
     for (def k in $i + 1..$end) {
         def l as string init $lines[$k];
@@ -540,6 +573,10 @@ func simpleTable(lines as list of string, i as int, base as int, col as int, dep
             continue;
         }
         def nr as int init len($rows);
+        $work = $work + len($cols);
+        if ($work > MAX_TABLE_LINES) {
+            rstLimit("table too large (over {MAX_TABLE_LINES} lines times columns)");
+        }
         if (regex.matches(SIMPLE_SPAN_RE, $l) and $nr > 0) {
             def groups as list of Span init spanGroups($l, $cols);
             if (len($groups) == 0) {
@@ -565,7 +602,10 @@ func simpleTable(lines as list of string, i as int, base as int, col as int, dep
             }
             $rows[$nr - 1].lines[] = $l;
         } else {
-            $rows[] = SimpleRow{lines: [$l], first: $k, groups: oneColumnEach($cols)};
+            if (($nr + 1) * len($cols) > MAX_TABLE_CELLS) {
+                rstLimit("table too large (over {MAX_TABLE_CELLS} cells)");
+            }
+            $rows[] = SimpleRow{lines: [$l], first: $k, groups: $single};
         }
         $pendingBlank = false;
     }
@@ -585,8 +625,14 @@ func simpleTable(lines as list of string, i as int, base as int, col as int, dep
             $headerRows = $headerRows + 1;
         }
     }
-    if (len($out) * len($cols) > MAX_TABLE_CELLS) {
-        rstLimit("table too large (over {MAX_TABLE_CELLS} cells)");
+    if ($end + 1 < $n and len($lines[$end + 1]) > 0) {
+        return Step{
+            nodes: [
+                tableOf($out, $headerRows),
+                diagNode("warning", $base + $end + 1, "Blank line required after table.")
+            ],
+            next: $end + 1
+        };
     }
     return oneStep(tableOf($out, $headerRows), $end + 1);
 }
@@ -631,21 +677,24 @@ func oneColumnEach(cols as list of Span) {
 func spanGroups(line as string, cols as list of Span) {
     def out as list of Span init [];
     def last as int init len($cols) - 1;
+    # Runs and columns both go left to right, so one walk over the columns
+    # finds them all.
+    def k as int init 0;
     for (def run in columnsOf(strings.replace($line, "-", "="))) {
-        def a as int init -1;
-        def b as int init -1;
-        for (def k in 0..len($cols)) {
-            if ($cols[$k].start == $run.start) {
-                $a = $k;
-            }
-            if ($cols[$k].stop == $run.stop or ($k == $last and $run.stop >= $cols[$k].stop)) {
-                $b = $k;
-            }
+        while ($k < $last and $cols[$k].start < $run.start) {
+            $k = $k + 1;
         }
-        if ($a < 0 or $b < $a) {
+        if ($cols[$k].start != $run.start) {
             return [];
         }
-        $out[] = Span{start: $a, stop: $b + 1};
+        def a as int init $k;
+        while ($k < $last and $cols[$k].stop < $run.stop) {
+            $k = $k + 1;
+        }
+        if ($cols[$k].stop != $run.stop and not ($k == $last and $run.stop >= $cols[$k].stop)) {
+            return [];
+        }
+        $out[] = Span{start: $a, stop: $k + 1};
     }
     def next as int init 0;
     for (def gr in $out) {
@@ -680,6 +729,9 @@ func marginText(r as SimpleRow, cols as list of Span) {
     for (def l in $r.lines) {
         for (def k in 0..len($r.groups) - 1) {
             def from as int init $cols[$r.groups[$k].stop - 1].stop;
+            if ($from >= len($l)) {
+                break;
+            }
             def upto as int init minInt(len($l), $cols[$r.groups[$k + 1].start].start);
             if ($from < $upto and strings.trim($l[$from..$upto]) != "") {
                 return true;

@@ -286,8 +286,15 @@ export def const ANSI_CAPS as Caps init Caps{
     }
 };
 
-# The kinds a PDF inline run keeps inside it: its text and the links in it.
-def const PDF_LINKED as list of string init ["text", "ref", "footnote_ref", "citation_ref"];
+# The kinds a PDF inline run keeps inside it: its text, its line breaks and the
+# links in it.
+def const PDF_LINKED as list of string init [
+    "text",
+    "line_break",
+    "ref",
+    "footnote_ref",
+    "citation_ref"
+];
 
 # pdfUnwrapped is a kind the PDF layout writes as its content, with the
 # attributes `attrs`, its descendants keeping only the kinds `inner`.
@@ -299,8 +306,8 @@ func pdfUnwrapped(attrs as list of string, inner as list of string) as KindCaps 
  * What `layoutPdf`, `renderPdfDoc` and `renderPdf` express. Inline runs are
  * set in one font each (`strong` bold, `emphasis` and `cite` italic,
  * `codespan` and `math_inline` mono) and keep only the text of what they
- * hold, but for the links in them (a `link`, a `ref`, a note reference); a
- * heading, a table cell and a link keep only text, a caption, a rubric and a
+ * hold, but for line breaks and the links in them (a `link`, a `ref`, a note
+ * reference); a heading, a table cell and a link keep only text, a caption, a rubric and a
  * definition term text, links, line breaks (a term), images and note
  * references. A `link` with a safe URL or a `#id` that lands, a `ref` and a
  * note reference are links. `strikethrough`, `highlight`, `subscript`,
@@ -762,8 +769,9 @@ func membersFit(n as Node, kcs as KindCaps) as bool {
 
 # fitsWhole reports whether a target writes all of `n`, so fitTo has nothing
 # to take out: the cheap pass before reducedAt, which rebuilds every node. A
-# kind the target unwraps or limits the descendants of (`inner`) counts as not
-# fitting, and the full fit handles it.
+# kind the target unwraps counts as not fitting, and so does one it limits the
+# descendants of (`inner`) unless it holds leaves of those kinds only; the full
+# fit handles them.
 func fitsWhole(n as Node, caps as Caps) as bool {
     if ($caps.extensions != "kind" and extensionName($n) != "") {
         return $caps.extensions == "whole";
@@ -772,10 +780,14 @@ func fitsWhole(n as Node, caps as Caps) as bool {
         return false;
     }
     def kcs as KindCaps init $caps.kinds[$n.kind];
-    if ($kcs.unwrapped or len($kcs.inner) > 0 or not membersFit($n, $kcs)) {
+    if ($kcs.unwrapped or not membersFit($n, $kcs)) {
         return false;
     }
     for (def c in $n.children) {
+        if (len($kcs.inner) > 0 and
+            (len($c.children) > 0 or not lists.contains($kcs.inner, $c.kind))) {
+            return false;
+        }
         if (not fitsWhole($c, $caps)) {
             return false;
         }

@@ -174,7 +174,7 @@ func splitTrailingAttrs(s as string) {
     def none as AttrSplit init AttrSplit{text: $s, attrs: {}};
     def cs as list of string init strings.chars(strings.trimRight($s));
     def n as int init len($cs);
-    if ($n == 0 or $cs[$n - 1] != '}') {
+    if ($n == 0 or $cs[$n - 1] != '}' or isEscapedAt($cs, $n - 1)) {
         return $none;
     }
     def open as int init -1;
@@ -183,7 +183,7 @@ func splitTrailingAttrs(s as string) {
             $open = $k;
         }
     }
-    if ($open < 0) {
+    if ($open < 0 or isEscapedAt($cs, $open)) {
         return $none;
     }
     def attrs as map of string to string init parseAttrList(strings.join(
@@ -196,12 +196,21 @@ func splitTrailingAttrs(s as string) {
     return AttrSplit{text: $before, attrs: $attrs};
 }
 
+# isEscapedAt is true when a backslash escapes cs[k].
+func isEscapedAt(cs as list of string, k as int) {
+    def j as int init $k;
+    while ($j > 0 and $cs[$j - 1] == "\\") {
+        $j = $j - 1;
+    }
+    return ($k - $j) % 2 == 1;
+}
+
 # splitCells splits one table row into trimmed cell strings, dropping an
 # optional leading / trailing `|` and treating `\|` as a literal pipe.
 func splitCells(row as string) {
     # Without a backslash no pipe is escaped: a plain split does it natively.
     if (not strings.contains($row, "\\")) {
-        def t as string init strings.trim($row);
+        def t as string init strings.trimSet($row, " \t");
         if (strings.startsWith($t, "|")) {
             $t = $t[1..];
         }
@@ -210,19 +219,19 @@ func splitCells(row as string) {
         }
         def fast as list of string init [];
         for (def part in strings.split($t, "|")) {
-            $fast[] = strings.trim($part);
+            $fast[] = strings.trimSet($part, " \t");
         }
         return $fast;
     }
     def cells as list of string init [];
-    def cs as list of string init strings.chars(strings.trim($row));
+    def cs as list of string init strings.chars(strings.trimSet($row, " \t"));
     def n as int init len($cs);
     def start as int init 0;
     def end as int init $n;
     if ($n > 0 and $cs[0] == "|") {
         $start = 1;
     }
-    if ($end > $start and $cs[$end - 1] == "|") {
+    if ($end > $start and $cs[$end - 1] == "|" and not ($end > 1 and $cs[$end - 2] == "\\")) {
         $end = $end - 1;
     }
     def buf as list of string init [];
@@ -235,7 +244,7 @@ func splitCells(row as string) {
             continue;
         }
         if ($c == "|") {
-            $cells[] = strings.trim(strings.join($buf, ""));
+            $cells[] = strings.trimSet(strings.join($buf, ""), " \t");
             $buf = [];
             $i = $i + 1;
             continue;
@@ -243,7 +252,7 @@ func splitCells(row as string) {
         $buf[] = $c;
         $i = $i + 1;
     }
-    $cells[] = strings.trim(strings.join($buf, ""));
+    $cells[] = strings.trimSet(strings.join($buf, ""), " \t");
     return $cells;
 }
 
@@ -287,22 +296,6 @@ func isDelimiterRow(s as string) {
         }
     }
     return true;
-}
-
-# looksLikeTable reports whether `row` opens a table: a pipe-bearing header row
-# over a delimiter row of the same column count. Takes the two lines rather than
-# the whole list plus an index - a caller does this once per plain line, so
-# binding the entire line list by value here (Jennifer's value semantics) made
-# the parse quadratic in document length. `next` is "" at end of document, which
-# is not a delimiter row, so a trailing pipe row correctly does not open a table.
-func looksLikeTable(row as string, next as string) {
-    if (not strings.contains($row, "|")) {
-        return false;
-    }
-    if (not isDelimiterRow($next)) {
-        return false;
-    }
-    return len(splitCells($row)) == len(parseAligns($next));
 }
 
 # The five admonition kinds, spelled as they are written. GitHub calls these
@@ -371,13 +364,18 @@ func mdLimit(msg as string) {
     throw Error{kind: "limit", message: "markdown: " + $msg};
 }
 
-# addNodes adds `k` nodes to a running node count and checks the budget.
+# addNodes adds `k` nodes to a running node count and checks the budget. The
+# count starts at what ParseOptions.maxNodes leaves out of the budget.
 func addNodes(count as int, k as int) {
     def total as int init $count + $k;
     if ($total > MAX_DOC_NODES) {
-        mdLimit("document too large (over {MAX_DOC_NODES} nodes)");
+        nodesSpent();
     }
     return $total;
+}
+
+func nodesSpent() {
+    mdLimit("document too large (over {MAX_DOC_NODES} nodes, or over maxNodes)");
 }
 
 # nodeOf returns a zero-valued doctree.Node with only its kind set; callers fill the fields
@@ -665,6 +663,9 @@ func entityChar(name as string) {
     }
     if (strings.startsWith($name, "#")) {
         def rest as string init $name[1..];
+        if (not regex.matches('^(?:[0-9]{1,7}|[xX][0-9A-Fa-f]{1,6})$', $rest)) {
+            return "";
+        }
         def cp as int init -1;
         try {
             if (strings.startsWith($rest, "x") or strings.startsWith($rest, "X")) {
@@ -704,7 +705,13 @@ func entityChar(name as string) {
 # by literal text) distinct from `&copy;` (an entity). An unrecognised reference
 # is left verbatim (its `&` escapes normally).
 func decodeEntities(s as string) {
-    if (not strings.contains($s, "&")) {
+    return decodeText($s, false);
+}
+
+# decodeText is decodeEntities, with `escapes` also dropping the backslash of
+# an escaped punctuation character (so an escaped `&` starts no entity).
+func decodeText(s as string, escapes as bool) {
+    if (not $escapes and not strings.contains($s, "&")) {
         return $s;
     }
     def cs as list of string init strings.chars($s);
@@ -712,7 +719,10 @@ func decodeEntities(s as string) {
     def out as list of string init [];
     def i as int init 0;
     while ($i < $n) {
-        if ($cs[$i] == "&") {
+        if ($escapes and $cs[$i] == "\\" and $i + 1 < $n and isAsciiPunct($cs[$i + 1])) {
+            $out[] = $cs[$i + 1];
+            $i = $i + 2;
+        } elseif ($cs[$i] == "&") {
             # entity names are short: look for the terminating `;` in a bounded window.
             def semi as int init -1;
             def limit as int init $i + 32;
@@ -773,12 +783,16 @@ func resolveInline(
     def kids as list of doctree.Node init [];
     for (def c in $n.children) {
         if ($c.kind == "md_inline") {
-            def added as int init -1;
-            for (def x in parseInline($c.text, $refs, $c.level, $math)) {
-                $added = $added + countNodes($x);
+            def got as Inlines init parseInline(
+                $c.text,
+                $refs,
+                $c.level,
+                $math,
+                MAX_DOC_NODES - $total + 1);
+            for (def x in $got.nodes) {
                 $kids[] = $x;
             }
-            $total = addNodes($total, $added);
+            $total = addNodes($total, $got.cost - 1);
         } else {
             def sub as Resolved init resolveInline($c, $refs, $depth + 1, $total, $math);
             $total = $sub.count;
@@ -967,10 +981,16 @@ func countNodes(n as doctree.Node) {
  *   `meta` (see `frontMatterMeta`) instead of as a thematic break and text.
  *   Off by default, since `---` is a thematic break in CommonMark. A `---`
  *   first line without a closing line is Markdown as usual.
+ * @field inlineMath {bool} with `math`, read the inline maths only: a line
+ *   starting with `$$` opens no block. Without `math` it does nothing.
+ * @field maxNodes {int} the most nodes the document may hold, 1 to 200000;
+ *   0 is 200000
  */
 export def struct ParseOptions {
     math as bool,
-    frontMatter as bool
+    frontMatter as bool,
+    inlineMath as bool init false,
+    maxNodes as int init 0
 };
 
 /**
@@ -981,43 +1001,54 @@ export def struct ParseOptions {
  * is the document root (its `typeOf` is `"document"`); its children are the top-level
  * blocks. A source over 4194304 characters, a document whose blocks or inline
  * markup nest too deep, or one that holds over 200000 nodes (counted while it
- * is parsed) is a catchable `"limit"` error. `ParseOptions` turns on TeX maths
- * and YAML front matter.
+ * is parsed; each 64 characters a reference link copies from its definition
+ * count as one) is a catchable `"limit"` error. `ParseOptions` turns on TeX
+ * maths and YAML front matter and lowers the node budget. A byte order mark at
+ * the start is skipped.
  * @param md {string} the Markdown source
  * @param opts? {ParseOptions} the parse options; left out, no maths and no front matter
  * @return {doctree.Node} the document root node
  * @throws {Error} kind "markdown" for an attribute list whose `align` is not
- *   left, right, center or justify (the message names the line)
+ *   left, right, center or justify (the message names the line), or a
+ *   `maxNodes` outside 0 to 200000
  */
 export func parse(md as string, opts? as ParseOptions) as doctree.Node {
     if (len($md) > MAX_SOURCE) {
         mdLimit("document too large (over {MAX_SOURCE} characters)");
     }
+    if ($opts.maxNodes < 0 or $opts.maxNodes > MAX_DOC_NODES) {
+        mdFail("maxNodes must be 0 to {MAX_DOC_NODES}, got {$opts.maxNodes}");
+    }
+    def spent as int init 0;
+    if ($opts.maxNodes > 0) {
+        $spent = MAX_DOC_NODES - $opts.maxNodes;
+    }
     def fmMeta as doctree.Meta;
     def src as string init $md;
+    if (strings.startsWith($src, "\uFEFF")) {
+        $src = $src[1..];
+    }
     if ($opts.frontMatter) {
-        def fm as FrontMatter init splitFrontMatter($md);
+        def fm as FrontMatter init splitFrontMatter($src);
         if ($fm.found) {
             $fmMeta = frontMatterMeta($fm.text);
             $src = $fm.rest;
         }
     }
-    def st as BP init blockParse($src, $opts.math);
+    def st as BP init blockParse($src, $opts.math and not $opts.inlineMath, $spent);
     def doc as doctree.Node init nodeOf("document");
     $doc.meta = $fmMeta;
     $doc.children = $st.open[0].kids;
     def refs as map of string to list of string init $st.refs;
     for (def key in maps.keys($st.notes)) {
-        $refs["^" + $key] = [$st.notes[$key].attrs["md-label"], ""];
+        $refs[noteKey($key)] = [$st.notes[$key].attrs["md-label"], ""];
     }
     def res as Resolved init resolveInline($doc, $refs, 0, $st.nodes, $opts.math);
     $doc = $res.node;
     if (len($st.notes) > 0) {
         $doc = placeFootnotes($doc, $st.notes, $refs, $res.count, $opts.math);
     }
-    if (countNodes($doc) > MAX_DOC_NODES) {
-        mdLimit("document too large (over {MAX_DOC_NODES} nodes)");
-    }
+    addNodes($spent, countNodes($doc));
     return $doc;
 }
 
@@ -1346,7 +1377,10 @@ func fail(msg as string) {
  * @throws {Error} when level is not "h1".."h6"
  */
 export func header(level as string, text as string) as string {
-    return strings.replicate("#", headerLevel($level)) + " " + $text;
+    def t as string init regex.replace('\r\n|\r|\n', $text, " ");
+    # A run of `#` after a space would close the heading: escaped, it is text.
+    $t = regex.replace('(^|[ \t])(#+[ \t]*)$', $t, '${1}\${2}');
+    return strings.replicate("#", headerLevel($level)) + " " + $t;
 }
 
 /**
@@ -1399,8 +1433,9 @@ func codeSpan(text as string) {
 /**
  * Render an inline link `[text](<url>)`. The text's `\`, `[` and `]` are
  * backslash-escaped and a line break in it becomes a space, so the text cannot
- * end the link early; the URL goes in `<...>` with `\`, `<` and `>` escaped, so
- * spaces and parentheses in it are kept as written.
+ * end the link early; the URL goes in `<...>` with `\`, `<`, `>` and an `&` that
+ * would start an entity escaped, so spaces, parentheses and `&copy;` in it are
+ * kept as written.
  * @param text {string} the link text
  * @param url {string} the link target
  * @return {string} the Markdown link
@@ -1412,7 +1447,7 @@ export func link(text as string, url as string) as string {
     }
     def t as string init regex.replace('([\\\[\]])', $text, "\\$1");
     $t = regex.replace('\r\n|\r|\n', $t, " ");
-    def u as string init regex.replace('([\\<>])', $url, "\\$1");
+    def u as string init regex.replace('([\\<>]|&#?[A-Za-z0-9]+;)', $url, "\\$1");
     return "[" + $t + "](<" + $u + ">)";
 }
 
@@ -1480,10 +1515,9 @@ export func codeBlock(text as string) as string {
 }
 
 # cellText makes a string safe inside a table cell: a pipe is escaped and a
-# newline (which would break the row) becomes a space.
+# line break (which would end the row) becomes a space.
 func cellText(s as string) {
-    def out as string init strings.replace($s, "|", "\\|");
-    return strings.replace($out, "\n", " ");
+    return regex.replace('\r\n|\r|\n', strings.replace($s, "|", "\\|"), " ");
 }
 
 # tableRow renders one `| a | b |` row, padded / truncated to `cols` columns.
@@ -1556,10 +1590,11 @@ export func table(
     return strings.join($lines, "\n");
 }
 
-# A table's source reformatted, and the line after it.
-def struct TablePretty {
-    lines as list of string,
-    next as int
+# Where a table sits in the source: its header's line (1-based), then the
+# column each row's text starts at (the header's first; the delimiter has none).
+def struct TableAt {
+    line as int,
+    cols as list of int
 };
 
 # --- prettify: align table source columns (exported) ---------------
@@ -1622,21 +1657,23 @@ func delimCell(width as int, align as string) {
     return strings.replicate("-", $width);
 }
 
-# prettyRow renders one padded `| a | b |` source row to the column widths.
+# prettyRow renders one padded `| a | b |` source row to the column widths;
+# cells past the last column, which a reader ignores, follow as they are.
 func prettyRow(
     cells as list of string,
     widths as list of int,
     aligns as list of string,
     cols as int) {
     def parts as list of string init ["|"];
-    def i as int init 0;
-    while ($i < $cols) {
+    for (def i in 0..math.max($cols, len($cells))) {
         def text as string init "";
         if ($i < len($cells)) {
             $text = cellText($cells[$i]);
         }
-        $parts[] = " " + padCell($text, len($text), $widths[$i], alignOf($aligns, $i)) + " |";
-        $i = $i + 1;
+        if ($i < $cols) {
+            $text = padCell($text, len($text), $widths[$i], alignOf($aligns, $i));
+        }
+        $parts[] = " " + $text + " |";
     }
     return strings.join($parts, "");
 }
@@ -1652,57 +1689,128 @@ func prettyDelim(widths as list of int, aligns as list of string, cols as int) {
     return strings.join($parts, "");
 }
 
-# prettyTableAt reformats the table at line `i` into aligned source lines.
-func prettyTableAt(lines as list of string, i as int) {
-    def headings as list of string init splitCells($lines[$i]);
-    def aligns as list of string init parseAligns($lines[$i + 1]);
+# tablesUnder adds the tables under a block to `out`.
+func tablesUnder( # lint-disable: L205
+    n as doctree.Node,
+    out as list of TableAt) as list of TableAt {
+    for (def c in $n.children) {
+        if ($c.kind == "table") {
+            def cols as list of int init [];
+            for (def row in $c.children) {
+                $cols[] = $row.col;
+            }
+            $out[] = TableAt{line: $c.line, cols: $cols};
+        } else {
+            $out = tablesUnder($c, $out);
+        }
+    }
+    return $out;
+}
+
+# linePrefix is what stands before column `col` of a source line: the
+# indentation and the markers of the blocks around it (tabs at 4 columns).
+func linePrefix(line as string, col as int) {
+    def c as int init 1;
+    for (def k in 0..len($line)) {
+        if ($c >= $col) {
+            return $line[..$k];
+        }
+        if ($line[$k..$k + 1] == "\t") {
+            $c = $c + 4 - ($c - 1) % 4;
+        } else {
+            $c = $c + 1;
+        }
+    }
+    return $line;
+}
+
+# prettyTable aligns the table at `t` in the source lines, in place: each line
+# keeps its prefix, and a row without a pipe stays as written.
+func prettyTable(lines as list of string, t as TableAt) as list of string { # lint-disable: L205
+    def h as int init $t.line - 1;
+    def pre as list of string init [linePrefix($lines[$h], $t.cols[0])];
+    def headings as list of string init splitCells($lines[$h][len($pre[0])..]);
+    def aligns as list of string init parseAligns(regex.replace('^[ \t>]*', $lines[$h + 1], ""));
     def rows as list of list of string init [];
-    def j as int init $i + 2;
-    while ($j < len($lines) and len(strings.trim($lines[$j])) > 0 and
-        strings.contains($lines[$j], "|")) {
-        $rows[] = splitCells($lines[$j]);
-        $j = $j + 1;
+    for (def r in 1..len($t.cols)) {
+        def line as string init $lines[$h + 1 + $r];
+        $pre[] = linePrefix($line, $t.cols[$r]);
+        if (strings.contains($line, "|")) {
+            $rows[] = splitCells($line[len($pre[$r])..]);
+        } else {
+            $rows[] = [];
+        }
     }
     def cols as int init len($headings);
     def widths as list of int init sourceWidths($headings, $rows, $cols);
-    def out as list of string init [];
-    $out[] = prettyRow($headings, $widths, $aligns, $cols);
-    $out[] = prettyDelim($widths, $aligns, $cols);
-    for (def row in $rows) {
-        $out[] = prettyRow($row, $widths, $aligns, $cols);
+    $lines[$h] = $pre[0] + prettyRow($headings, $widths, $aligns, $cols);
+    $lines[$h + 1] = regex.find('^[ \t>]*', $lines[$h + 1]).text +
+        prettyDelim($widths, $aligns, $cols);
+    for (def r in 0..len($rows)) {
+        if (len($rows[$r]) > 0) {
+            $lines[$h + 2 + $r] = $pre[$r + 1] + prettyRow($rows[$r], $widths, $aligns, $cols);
+        }
     }
-    return TablePretty{lines: $out, next: $j};
+    return $lines;
 }
 
 /**
  * Reformat every GFM table in Markdown text so its source columns line up
  * (padded cells, aligned delimiters), leaving all other lines exactly as
- * written. The handcraft-then-prettify workflow, in one call.
+ * written. A table is what `parse` reads as one, so text in a code block is
+ * left alone; a table's lines keep their indentation, quote markers, line
+ * endings and cells past the last column. The handcraft-then-prettify
+ * workflow, in one call.
  * @param md {string} the Markdown source
  * @return {string} the source with its tables aligned
+ * @throws {Error} kind "limit" for a document over the depth or node budget of
+ *   `parse`
+ * @throws {Error} kind "markdown" for a heading `parse` refuses
  */
 export func tablePretty(md as string) as string {
-    def lines as list of string init strings.split($md, "\n");
-    def out as list of string init [];
-    def n as int init len($lines);
-    def i as int init 0;
-    while ($i < $n) {
-        def next as string init "";
-        if ($i + 1 < $n) {
-            $next = $lines[$i + 1];
-        }
-        if (looksLikeTable($lines[$i], $next)) {
-            def tp as TablePretty init prettyTableAt($lines, $i);
-            for (def line in $tp.lines) {
-                $out[] = $line;
-            }
-            $i = $tp.next;
-            continue;
-        }
-        $out[] = $lines[$i];
-        $i = $i + 1;
+    if (not strings.contains($md, "|")) {
+        return $md;
     }
-    return strings.join($out, "\n");
+    def bom as string init "";
+    def src as string init $md;
+    if (strings.startsWith($src, "\uFEFF")) {
+        $bom = "\uFEFF";
+        $src = $src[1..];
+    }
+    def lines as list of string init [];
+    def ends as list of string init [];
+    def pieces as list of string init strings.split($src, "\n");
+    for (def k in 0..len($pieces)) {
+        def subs as list of string init strings.split($pieces[$k], "\r");
+        def end as string init "\n";
+        if ($k == len($pieces) - 1) {
+            $end = "";
+        } elseif (len($subs) > 1 and $subs[len($subs) - 1] == "") {
+            $end = "\r\n";
+            $subs = $subs[..len($subs) - 1];
+        }
+        for (def j in 0..len($subs)) {
+            $lines[] = $subs[$j];
+            $ends[] = "\r";
+        }
+        $ends[len($ends) - 1] = $end;
+    }
+    def st as BP init blockParse($src, false, 0);
+    def tables as list of TableAt init tablesUnder(
+        withKidsOf(nodeOf("document"), $st.open[0].kids),
+        []);
+    for (def key in maps.keys($st.notes)) {
+        $tables = tablesUnder($st.notes[$key], $tables);
+    }
+    for (def t in $tables) {
+        $lines = prettyTable($lines, $t);
+    }
+    def out as list of string init [$bom];
+    for (def k in 0..len($lines)) {
+        $out[] = $lines[$k];
+        $out[] = $ends[$k];
+    }
+    return strings.join($out, "");
 }
 
 # --- writing a tree as Markdown (M31.5) -------------------------------

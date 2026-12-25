@@ -372,7 +372,7 @@ def book as doctree.Node init doctree.number(rst.parse($src), $o);
 | Option | Default | Meaning |
 | ------ | ------- | ------- |
 | `firstLevel` | 0: the shallowest heading level but a document title | the level whose numbers have one part (1-6); headings above it are not numbered and do not restart the numbers under them |
-| `lastLevel` | 6 | the deepest level numbered (1-6; 0 is refused); deeper headings are counted, not numbered |
+| `lastLevel` | 6 | the deepest level numbered (1-6; 0 is refused); deeper headings are counted, not numbered. Above every heading, with `firstLevel` 0, it numbers none; above a `firstLevel` given it is refused |
 | `perChapter` | false: 1, 2, ... through the document | figures and tables restart at each heading of `firstLevel`, numbered `chapter.n` (`0.n` before the first chapter) |
 
 | Node | Numbered when | Number |
@@ -462,6 +462,7 @@ paragraph).
 | `div`, `section`, `article`, `main`, `header`, `footer`, `address`, `aside`, `nav`; `span` | `container`; `span` (class kept, so an [extension](#extensions) survives) |
 | `script`, `style`, `template`, `iframe`, `object`, `embed`, `svg`, `video`, `audio`, `canvas`, form controls, `head` | left out with their content |
 | `html`, `body`, `form`, any other element | unwrapped (content kept); any other element is refused under `strict` |
+| a block in inline content (`<b><p>`) | unwrapped, a space between it and its neighbours |
 
 Each node keeps the attributes the HTML renderer writes (`id`, `class`,
 `lang`, `title`, `data-*`, `aria-*`, ...). A standalone page's `<html lang>`,
@@ -486,6 +487,7 @@ stack or memory:
 | more than 200 nodes deep (the root is depth 1) or more than 500,000 nodes, the caps of the JSON form | `render`, `renderHtml`, `layoutPdf` / `renderPdfDoc` / `renderPdf` | `"limit"` |
 | a `heading` whose `level` is not 1-6 | the same | `"doctree"` |
 | a `toc` whose `depth` is not 1-6, a `ref` whose `url` is not `#` and an id | the same | `"doctree"` |
+| `toc` nodes listing more than 50,000 headings together; these and `ref` nodes without children repeating more than 16,777,216 characters | the same, `renderText` | `"limit"` |
 | a table whose fixed-column grid needs more than 50,000 empty cells (the slots spans cover plus the padding of rows shorter than the widest) | `render("ansi")`, the PDF entry points | `"limit"` |
 | a table with more columns than the text column fits at 12 pt each (plus `tablePad`), checked before any cell is measured | the PDF entry points | `"limit"` |
 | a table row taller than a page (a row is never split across pages) | the PDF entry points | `"limit"` |
@@ -649,10 +651,11 @@ def out as bytes init markdown.toPdf($md, $o);
 ```
 
 **Block panels + un-encodable text.** `codeFill` / `codeBorder` (each a `Fill`,
-off by default) draw a background and / or border behind every code block, and
-`quoteFill` / `quoteRule` do the same behind a blockquote (`quoteRule` is the
-vertical bar down its left edge), the way `tableHeaderFill` shades a table
-header. A long code line or an unbreakable table token is folded to the column
+off by default) draw a background and / or border behind every code block (one
+taller than a page starts on a new page, and its panel ends with that page), and
+`quoteFill` / `quoteRule` do the same behind a blockquote on one page
+(`quoteRule` is the vertical bar down its left edge), the way `tableHeaderFill`
+shades a table header. A long code line or an unbreakable table token is folded to the column
 instead of running off the page. A character the role's font cannot draw (outside
 WinAnsi for a standard-14 font, missing from every embedded face of the role) is
 replaced by `unencodable` (default `"?"`, `""` drops it) so one stray glyph
@@ -943,7 +946,7 @@ a `WriteOptions` (line width, bullet, the delimiters or heading characters,
 | Step | What happens |
 | ---- | ------------ |
 | fit | `fitTo` with the writer's table: under `onLoss` `"refuse"` (the default) a loss is a `"doctree"` error naming the first, under `"drop"` it is left out |
-| write | text is escaped wherever markup could take it; a shape the table cannot say (an emphasis no delimiter opens where it stands, inline reST markup holding markup, a section title below the top level) is refused naming the node, or left out under `"drop"` |
+| write | text is escaped wherever markup could take it; a shape the table cannot say (an emphasis no delimiter opens where it stands, inline reST markup with a space at an end, a section title below the top level) is refused naming the node, or left out under `"drop"` |
 | check | the output is read back and compared with `difference`: a member that does not come back is refused (`rst.write: /root/children/1/attrs/backref: does not read back as written`). Under `"drop"` too, after leaving out what they report (`dropAt`; a field already at its zero takes its node with it) |
 
 Pointers name nodes of the tree's normal form. A reader may add what it
@@ -974,7 +977,7 @@ for (def l in doctree.losses($doc, doctree.PDF_CAPS)) {
 | `HTML_CAPS` | `renderHtml`, `render("html")`, `render("xhtml")` | `page_break`; an attribute off the allow-list (`id`, `class`, `title`, `width`, `height`, `align`, `dir`, `lang`, `role`, `target`, `rel`, `colspan`, `rowspan`, `scope`, `headers`, `data-*`, `aria-*`, any case); every attribute of `document`, `text`, `line_break`, `html_inline`, `html_block`, `strong` to `superscript` and `underline`; a document's `meta/extra`, and all of its `meta` in a fragment (written only by `standalone`) |
 | `ANSI_CAPS` | `render("ansi")` | `html_block` and `page_break` with their content; the node, not its content, of `figure`, `legend`, `topic`, `container`, `subscript`, `superscript`, `span`, `abbr`, `html_inline`, `ref`; a heading's level, a code block's language, a link's or image's title, a note reference's URL, a note's `backref`, a document's `meta`; every attribute but those below |
 | `TEXT_CAPS` | `renderText` | `html_block`, `page_break` and extensions with their content; the node, not its content, of the styled runs, `codespan`, `math_inline`, `html_inline`, `link`, `abbr`, `ref`, `caption`, `rubric`, `topic`, `figure`, `legend`, `container`; a heading's level with `headingStyle` `"plain"`, a code block's language, a link's or image's title, a document's `meta`; every attribute but those below |
-| `PDF_CAPS` | `layoutPdf`, `renderPdfDoc`, `renderPdf` | `html_block` with its content; the node of `figure`, `container`, `link` (its URL is written as a link annotation), `strikethrough`, `highlight`, `subscript`, `superscript`, `span`, `abbr`, `html_inline`, `underline`; any inline node inside a heading, a table cell or a link, and inside an inline run, a caption or a rubric any but a `ref` or a note reference (a definition term also keeps line breaks and images); a code block's language, an image's title, a document's `meta/date`, `meta/lang` and `meta/extra`; every attribute but those below and `id` (a named destination) |
+| `PDF_CAPS` | `layoutPdf`, `renderPdfDoc`, `renderPdf` | `html_block` with its content; the node of `figure`, `container`, `link` (its URL is written as a link annotation), `strikethrough`, `highlight`, `subscript`, `superscript`, `span`, `abbr`, `html_inline`, `underline`; any inline node inside a heading, a table cell or a link, and inside an inline run, a caption or a rubric any but a line break, a `ref` or a note reference (a definition term also keeps images); a code block's language, an image's title, a document's `meta/date`, `meta/lang` and `meta/extra`; every attribute but those below and `id` (a named destination) |
 
 The ANSI, PDF and text renderers write only these attributes: a list's `start` and
 `enumtype`, a task item's `task` and `checked`, a table's `headerRows`, a

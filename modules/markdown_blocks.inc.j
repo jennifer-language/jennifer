@@ -175,8 +175,10 @@ func isLeafKind(kind as string) {
         $kind == "table";
 }
 
+# isBlankLine is true for a line of spaces and tabs only (CommonMark: other
+# white space, such as U+00A0, is text).
 func isBlankLine(s as string) {
-    return len(strings.trim($s)) == 0;
+    return strings.trimSet($s, " \t") == "";
 }
 
 # indentOf counts leading spaces (tabs in the indentation are expanded first).
@@ -278,11 +280,11 @@ func scanAtx(t as string) {
     if ($m.start != 0) {
         return $none;
     }
-    def body as string init strings.trim($t[$m.end..]);
+    def body as string init strings.trimSet($t[$m.end..], " \t");
     # A closing run of `#` goes when a space precedes it (or it is all there is).
     def closing as regex.Match init regex.find('(?:^|[ \t]+)#+$', $body);
     if ($closing.start >= 0) {
-        $body = strings.trimRight($body[..$closing.start]);
+        $body = strings.trimRightSet($body[..$closing.start], " \t");
     }
     return AtxScan{ok: true, level: len($m.groups[0]), text: $body};
 }
@@ -305,7 +307,7 @@ func isFenceClose(rest as string, ch as string, n as int) {
     if ($ind > 3) {
         return false;
     }
-    def t as string init strings.trimRight($rest[$ind..]);
+    def t as string init strings.trimRightSet($rest[$ind..], " \t");
     return len($t) >= $n and $t == strings.replicate($ch, len($t));
 }
 
@@ -635,7 +637,7 @@ func headingNode(level as int, text as string, line as int) {
 # each of its lines at the column in `cols`.
 func paragraphNodes(raw as string, line as int, cols as list of int) {
     def rest as string init restAfterRefs($raw);
-    def text as string init strings.trim($rest);
+    def text as string init strings.trimSet($rest, " \t\n");
     if ($text == "") {
         return [];
     }
@@ -671,12 +673,8 @@ func finishBlock(ob as OB) {
             }
             def n as doctree.Node init nodeOf("code");
             $n.text = strings.join($ob.lines, "\n");
-            def info as string init unescapeText(strings.trim($ob.info));
-            def sp as int init strings.indexOf($info, " ");
-            $n.lang = $info;
-            if ($sp >= 0) {
-                $n.lang = $info[..$sp];
-            }
+            def info as string init unescapeText(strings.trimSet($ob.info, " \t"));
+            $n.lang = regex.split('[ \t]', $info)[0];
             if ($info != "") {
                 $n.attrs["info"] = $info;
             }
@@ -757,7 +755,7 @@ func quoteNode(ob as OB) {
     def body as string init "";
     if ($nl >= 0) {
         $first = $raw[..$nl];
-        $body = strings.trim($raw[$nl + 1..]);
+        $body = strings.trimSet($raw[$nl + 1..], " \t\n");
     }
     def al as Alert init alertMarker($first);
     if ($al.kind == "") {
@@ -990,9 +988,11 @@ func lineEnd(cs as list of string, e as int) {
 # --- the line loop ---------------------------------------------------
 
 # blockParse builds the block tree of a whole document.
-func blockParse(src as string, math as bool) {
+# `spent` is where the node count starts (see addNodes).
+func blockParse(src as string, math as bool, spent as int) {
     def st as BP;
     $st.math = $math;
+    $st.nodes = $spent;
     $st.refs = {};
     $st.notes = {};
     $st.open = [newOB("document")];
@@ -1226,7 +1226,7 @@ func blockLine(st as BP, line as string, source as string) { # lint-disable: L20
         if ($paraMatched and regex.matches('^(?:=+|-+)[ \t]*$', $t)) {
             def raw as string init strings.join($st.open[$leaf].lines, "\n");
             def after as string init restAfterRefs($raw);
-            def text as string init strings.trim($after);
+            def text as string init strings.trimSet($after, " \t\n");
             if ($text != "") {
                 $st = takeRefs($st, $raw);
                 $st.depth = $leaf;
@@ -1265,6 +1265,9 @@ func blockLine(st as BP, line as string, source as string) { # lint-disable: L20
                     $tob.col = $hcol;
                     $tob.cols = [$hcol];
                     $tob.lines = [$header];
+                    # Every row gets a cell for each column, so a row is
+                    # counted before it is taken.
+                    addNodes($st.nodes, len($aligns) + 1);
                     $st = pushBlock($st, $tob);
                     return $st;
                 }
@@ -1342,7 +1345,7 @@ func blockLine(st as BP, line as string, source as string) { # lint-disable: L20
                 # The paragraph's last line is the term; any lines before it stay
                 # a paragraph of their own.
                 def pls as list of string init $st.open[$leaf].lines;
-                def term as string init strings.trim($pls[len($pls) - 1]);
+                def term as string init strings.trimSet($pls[len($pls) - 1], " \t");
                 def tcol as int init colAt($st.open[$leaf].cols, len($pls) - 1);
                 $st.open[$leaf].lines = $pls[..len($pls) - 1];
                 if (len($st.open[$leaf].lines) > 0) {
@@ -1398,20 +1401,21 @@ func blockLine(st as BP, line as string, source as string) { # lint-disable: L20
     }
     if (not $started and $paraOpen) {
         if ($allMatched or lazyAllowed($st, $last, $contTop)) {
-            def lead as string init strings.trimLeft($rest);
+            def lead as string init strings.trimLeftSet($rest, " \t");
             $st.open[$leaf].lines[] = $lead;
             $st.open[$leaf].cols[] = $col + len($rest) - len($lead) + 1;
             return $st;
         }
     }
     if (not $started and $leaf >= 0 and $allMatched and $st.open[$leaf].kind == "table") {
+        addNodes($st.nodes, (len($st.open[$leaf].lines) + 1) * (len($st.open[$leaf].aligns) + 1));
         $st.open[$leaf].lines[] = $rest;
         $st.open[$leaf].cols[] = $col + indentOf($rest) + 1;
         return $st;
     }
     $st = prepare($st, $container, "paragraph");
     def po as OB init newOB("paragraph");
-    def first as string init strings.trimLeft($rest);
+    def first as string init strings.trimLeftSet($rest, " \t");
     $po.lines = [$first];
     $po.col = $col + len($rest) - len($first) + 1;
     $po.cols = [$po.col];

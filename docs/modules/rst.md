@@ -67,8 +67,10 @@ Blocks:
 - **Section titles**, underlined or over- and underlined. Levels come from the
   order the adornment styles first appear, as in docutils. A lone top-level title
   is promoted to the document title (`class="title"`), and a lone subtitle under
-  it; `noTitlePromotion` turns that off. Each section gets an `id` slug
-  (duplicates are numbered). Nesting past six levels renders at level 6, with a
+  it; `noTitlePromotion` turns that off. Each section gets an `id` slug, and
+  so does every named target; a slug taken already is numbered (`-2`). A line
+  that opens another element (`- a`, `.. _x:`) is never a title. The classes of
+  a `.. class::` before a title are the heading's. Nesting past six levels renders at level 6, with a
   warning. A title or transition in a nested body (a list item, a quote, a
   definition) is an error and leaves nothing, as in docutils.
 - **Transitions** (`----`), **paragraphs**, **block quotes** (nesting) with
@@ -97,9 +99,11 @@ Blocks:
   line ending the header rows; simple tables, with multi-line rows (a line whose
   first column is blank continues the row), a `-` underline grouping a row's
   columns into spanning cells, and a border line ending the header rows. A
+  simple table ends at its second border below the top, or at a border before a
+  blank line; text right under it is reported. A
   cell holds any body elements (lists, code, nested tables); a cell that is one
   paragraph renders without the `<p>`. A table that cannot be read (ragged
-  lines, no bottom border, text in a column margin) is kept as a literal block
+  lines, no bottom border, a border unlike the top one, text in a column margin) is kept as a literal block
   and reported.
 - **Comments** (`.. text`) are dropped, and so are a paragraph or block quote
   left with nothing (a lone `\`, an indented `----`).
@@ -127,9 +131,10 @@ Directives:
 
 Every directive takes `:class:` (added to the node's classes) and `:name:`
 (an internal target: the node gets that `id` and `name_` links to it). An
-unknown option is reported and ignored. A directive missing its required
-argument or content, or with an invalid option value, is kept as a literal
-block and reported.
+unknown option is reported and ignored. A directive is kept as a literal block
+and reported when it misses its required argument or content, has an invalid
+option value or an option twice, or has content it does not take (`image`,
+`rubric`, `contents`). An option value goes on over further indented lines.
 
 An image's or figure's options are checked as docutils checks them:
 
@@ -137,7 +142,7 @@ An image's or figure's options are checked as docutils checks them:
 | --- | --- |
 | `width` | a decimal number with an optional unit `em` `ex` `px` `in` `cm` `mm` `pt` `pc` or `%` (`50%`, `2.5em`, `100`) |
 | `height` | the same without `%` |
-| `scale` | a non-negative whole number, optionally followed by `%` |
+| `scale` | a non-negative whole number, optionally followed by `%`; checked, without effect on the output |
 | `align` | `left`, `center` or `right` (any case); `top`, `middle` or `bottom` for an image in a substitution definition |
 
 Inline: `*emphasis*`, `**strong**`, ` ``literal`` `, interpreted text with
@@ -154,9 +159,11 @@ References and targets:
 
 - Named (`name_`, `` `a phrase`_ ``; case- and space-insensitive) and anonymous
   (`name__`, paired with `__ uri` targets in order) references.
-- An embedded URI (`` `text <https://...>`_ ``) or alias (`` `text <name_>`_ ``).
+- An embedded URI (`` `text <https://...>`_ ``) or alias (`` `text <name_>`_ ``);
+  both define the text as a name.
 - External (`.. _name: uri`), internal (`.. _name:` - gives the next element an
   `id`) and indirect (`.. _a: b_`) targets; section titles are implicit targets.
+  Targets on consecutive lines share the last one's URI or element.
 - Standalone URLs and email addresses.
 - Footnotes - manual `[1]_`, auto-numbered `[#]_` / `[#label]_`, symbol `[*]_` -
   and citations (`[CIT2002]_`), with links back from each note.
@@ -164,7 +171,7 @@ References and targets:
   `image` directives.
 
 A reference to an unknown target stays as its source text and is reported by
-`check`; so are duplicate targets, mismatched anonymous references and
+`check`; so are duplicate targets and note labels (the first one counts), mismatched anonymous references and
 undefined or circular substitutions. A `javascript:` (or other unsafe) target
 is filtered: the link renders with `href="#"`.
 
@@ -199,7 +206,9 @@ a table's `headerRows`) is allowed (see
 | contents list | `.. contents:: Title` with its `:depth:` |
 
 `WRITE_CAPS` lists what `write` expresses. Refused besides what it lacks:
-inline markup holding markup or starting or ending with a space, text holding
+inline markup holding markup (`"drop"` writes its text) or starting or ending
+with a space (`"drop"` puts the space outside), a list `start` of more than 9
+digits, text holding
 a tab or line end (a URL or email address in text is escaped, `\:` and `\@`,
 so the reader does not link it), document metadata the reader would not take
 from the blocks written (a `meta.title` without a lone level-1 title opening
@@ -224,6 +233,8 @@ table's [`number`](doctree.md#numbering) is a loss: the reader has no
   reports it as an error.
 - **File access of any kind**, by design: `include` and the `:file:` / `:url:`
   options of `raw` and `csv-table` are refused with an error.
+- The `:escape:` option of `csv-table`, refused with an error: a quote in a
+  quoted field is doubled.
 - Custom roles (`.. role::`) and `default-role`.
 - `contents` inside a nested body (a quote, a list item), section numbering and
   backlinks from the table of contents.
@@ -239,7 +250,9 @@ table's [`number`](doctree.md#numbering) is a loss: the reader has no
 | ----- | ----- |
 | source size | 4,194,304 characters |
 | nesting depth | 100 levels |
-| nodes (counted while blocks are parsed, and what substitutions expand to, checked before they are expanded) | 100,000 |
+| nodes (counted while blocks are parsed; what substitutions expand to and the entries of `local` contents lists, before they are built) | 100,000 |
+| characters substitutions and the URLs of references expand to | 16,777,216 |
+| lines times columns of one simple table | 1,000,000 |
 | cells in one table (grid, simple or `csv-table`) | 20,000 |
 
 Past any of them is a catchable kind `"limit"` error. The limits are fixed

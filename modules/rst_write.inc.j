@@ -19,7 +19,8 @@
 # that, and reads its output back to check it, under either onLoss.
 # lint-disable-file: L201
 
-# The state of a write, passed down by value.
+# The state of a write, passed down by value. `lost` collects the losses under
+# onLoss "drop"; a channel, as its copies share what is sent.
 def struct RwCtx {
     refuse as bool,
     where as string,
@@ -27,6 +28,7 @@ def struct RwCtx {
     bullet as string,
     chars as string,
     subtitle as bool,
+    lost as channel of RwLoss,
     hook as func(doctree.Node) as string
 };
 
@@ -36,9 +38,9 @@ def const RW_CHARS as string init "=-~^\"'+";
 # The marker of a place where a paragraph may wrap (see markdown's writer).
 def const RW_BREAK as string init "";
 
-# A loss under onLoss "drop": `at` is the pointer of what is left out. It is
-# thrown to `write`, which takes that part out of the tree and writes again,
-# so what is written is always read back (as markdown's writer does).
+# A loss under onLoss "drop": `at` is the pointer of what is left out (a heading
+# level's instead takes `level`). `write` takes all the losses of one pass out
+# of the tree and writes again, so what is written is always read back.
 def struct RwLoss {
     kind as string,
     message as string,
@@ -47,15 +49,13 @@ def struct RwLoss {
 };
 
 def const RW_LOSS as string init "rst-write-loss";
+# How many losses one pass collects before it stops.
+def const RW_LOSS_BATCH as int init 4096;
 
-# rwLose refuses a construct: kind "doctree" under onLoss "refuse", an RwLoss
-# naming it under "drop".
+# rwLose refuses a construct: kind "doctree" under onLoss "refuse"; under "drop"
+# it records the loss and returns, and the output is not used.
 func rwLose(ctx as RwCtx, at as string, msg as string) {
-    def m as string init $ctx.where + ": " + $at + ": " + $msg;
-    if ($ctx.refuse) {
-        throw Error{kind: "doctree", message: $m + " (onLoss \"refuse\")"};
-    }
-    throw RwLoss{kind: RW_LOSS, message: $m + " (onLoss \"drop\")", at: $at, level: 0};
+    rwLoseLevel($ctx, $at, $msg, 0);
 }
 
 # rwLoseLevel refuses a heading's level (`at` ends in `/level`): under "drop"
@@ -65,7 +65,17 @@ func rwLoseLevel(ctx as RwCtx, at as string, msg as string, level as int) {
     if ($ctx.refuse) {
         throw Error{kind: "doctree", message: $m + " (onLoss \"refuse\")"};
     }
-    throw RwLoss{kind: RW_LOSS, message: $m + " (onLoss \"drop\")", at: $at, level: $level};
+    def l as RwLoss init RwLoss{
+        kind: RW_LOSS,
+        message: $m + " (onLoss \"drop\")",
+        at: $at,
+        level: $level
+    };
+    if (channel.size($ctx.lost) >= RW_LOSS_BATCH) {
+        # Enough for one pass: `write` catches this one.
+        throw $l;
+    }
+    channel.send($ctx.lost, $l);
 }
 
 # rwHeadings checks the levels of the top-level headings: the reader numbers
@@ -86,6 +96,14 @@ func rwHeadings(kids as list of doctree.Node, ctx as RwCtx) {
                 $msg = "rst reads the first section title as level 1";
             }
             rwLoseLevel($ctx, "/root/children/{$k}/level", $msg, $prev + 1);
+            $lvl = $prev + 1;
+        }
+        if (firstClass($kids[$k]) == "title" and
+            not ($k == 0 and $lvl == 1 and countDepth($kids, 1) == 1)) {
+            rwLose(
+                $ctx,
+                "/root/children/{$k}/attrs/class",
+                "rst gives the class title to a lone level-1 title opening the document only");
         }
         $prev = $lvl;
     }
@@ -136,25 +154,154 @@ func rwMeta(t as doctree.Node, ctx as RwCtx) {
     }
 }
 
-# rwDropAt is the tree without the member a loss names (doctree.dropAt).
-# What the reader derives from the part dropped follows it: a classifier left
-# empty goes with its delimiter, and a document's metadata read from its title
-# and docinfo is read again.
-func rwDropAt(t as doctree.Node, l as RwLoss) as doctree.Node {
-    def out as doctree.Node init doctree.dropAt($t, $l.at);
-    if ($out == $t) {
-        # A field already at its zero that still cannot be written: its node
-        # goes.
-        $out = doctree.dropAt($t, rwHolder($l.at));
+# A tree less its losses; `empty` when the root itself is one.
+def struct RwDropped {
+    tree as doctree.Node,
+    empty as bool
+};
+
+# rwDropAll is the tree without what the losses of one pass name. A loss above
+# another one waits for the next pass: what is left once the lower one is gone
+# may be writable. What the reader derives from the parts dropped follows them:
+# a classifier left empty goes with its delimiter, and a document's metadata
+# read from its title and docinfo is read again.
+func rwDropAll(t as doctree.Node, losses as list of RwLoss) as RwDropped {
+    # The pointers above a loss, and per node the members lost ("" the node).
+    def above as map of string to bool init {};
+    for (def l in $losses) {
+        def cut as int init strings.lastIndexOf($l.at, "/");
+        while ($cut > 0 and not maps.has($above, $l.at[..$cut])) {
+            $above[$l.at[..$cut]] = true;
+            $cut = strings.lastIndexOf($l.at[..$cut], "/");
+        }
     }
+    def lost as map of string to list of string init {};
+    def derive as bool init $t.kind == "document" and $t.meta == docMeta($t);
+    def out as doctree.Node init $t;
+    for (def l in $losses) {
+        if (maps.has($above, $l.at)) {
+            continue;
+        }
+        if ($l.at == "/root") {
+            return RwDropped{tree: $t, empty: true};
+        }
+        if (strings.startsWith($l.at, "/root/meta")) {
+            $derive = false;
+        }
+        if ($l.at == "/root/level") {
+            $out.level = $l.level;
+            continue;
+        }
+        if ($l.level > 0) {
+            $out.children[convert.toInt(strings.split($l.at, "/")[3])].level = $l.level;
+            continue;
+        }
+        def holder as string init rwHolder($l.at);
+        if (not maps.has($lost, $holder)) {
+            $lost[$holder] = [];
+        }
+        $lost[$holder][] = $l.at[len($holder)..];
+    }
+    if (maps.has($lost, "/root")) {
+        $out = rwDropMembers($out, $lost["/root"]);
+    }
+    $out = rwDropBelow($out, "/root", $lost, $above);
     if ($out == $t) {
-        throw Error{kind: "doctree", message: $l.message + ": nothing to leave out"};
+        throw Error{kind: "doctree", message: $losses[0].message + ": nothing to leave out"};
     }
     $out = rwPruneClassifiers(doctree.normalize($out));
-    if ($t.kind == "document" and $t.meta == docMeta($t)) {
+    if ($derive) {
         $out.meta = docMeta($out);
     }
-    return $out;
+    return RwDropped{tree: $out, empty: false};
+}
+
+# rwDropMembers is a node without the members `parts` name, pointers relative to
+# it.
+func rwDropMembers(n as doctree.Node, parts as list of string) as doctree.Node {
+    for (def p in $parts) {
+        $n = doctree.dropAt($n, "/root" + $p);
+    }
+    return $n;
+}
+
+# rwDropBelow is the node at `at` with the losses below it taken out: a child
+# lost goes, one with a member lost stays without it, or goes too when that
+# member already was at its zero.
+func rwDropBelow(
+    n as doctree.Node,
+    at as string,
+    lost as map of string to list of string,
+    above as map of string to bool) as doctree.Node {
+    if (not maps.has($above, $at + "/children")) {
+        return $n;
+    }
+    def kids as list of doctree.Node init [];
+    for (def k in 0..len($n.children)) {
+        def here as string init $at + "/children/{$k}";
+        def parts as list of string init maps.get($lost, $here, []);
+        if (lists.contains($parts, "")) {
+            continue;
+        }
+        def c as doctree.Node init $n.children[$k];
+        if (len($parts) > 0) {
+            $c = rwDropMembers($c, $parts);
+            if ($c == $n.children[$k]) {
+                continue;
+            }
+        }
+        $kids[] = rwDropBelow($c, $here, $lost, $above);
+    }
+    $n.children = $kids;
+    return $n;
+}
+
+# rwEase rewrites what rst has no form for but whose text it can write: a span
+# but a classifier becomes its content, and the spaces at the ends of inline
+# markup move out of it.
+func rwEase(n as doctree.Node) as doctree.Node {
+    def kids as list of doctree.Node init [];
+    for (def c in $n.children) {
+        if ($c.kind == "span" and doctree.extensionName($c) == "" and
+            not ($n.kind == "def_term" and strings.startsWith(attrOf($c, "class"), "classifier"))) {
+            for (def k in rwEase($c).children) {
+                $kids[] = $k;
+            }
+            continue;
+        }
+        def p as RwPlain init rwPlain($c);
+        if (not $p.ok or $p.text == "" or
+            not lists.contains(
+            [
+                "strong",
+                "emphasis",
+                "cite",
+                "subscript",
+                "superscript",
+                "abbr",
+                "link"
+            ],
+            $c.kind)) {
+            $kids[] = rwEase($c);
+            continue;
+        }
+        def bare as string init strings.trim($p.text);
+        def from as int init strings.indexOf($p.text, $bare);
+        if ($bare == "") {
+            $kids[] = textOf($p.text);
+            continue;
+        }
+        if ($from > 0) {
+            $kids[] = textOf($p.text[..$from]);
+        }
+        $c.children = [textOf($bare)];
+        $kids[] = $c;
+        if ($from + len($bare) < len($p.text)) {
+            $kids[] = textOf($p.text[$from + len($bare)..]);
+        }
+    }
+    $n.children = $kids;
+    return $n;
 }
 
 # rwHolder is the pointer of the node holding the member `at` names: `at` up
@@ -770,6 +917,10 @@ func rwOwnClass(n as doctree.Node) as string {
     def cls as string init doctree.attr($n, "class");
     def first as string init strings.split($cls, " ")[0];
     match ($n.kind) {
+        when "heading" { if ($first == "title") {
+            return $first;
+        }
+        return ""; }
         when "definition_list" {
             if (lists.contains(["field-list", "docinfo", "option-list"], $first)) {
                 return $first;
@@ -801,12 +952,13 @@ func rwOwnClass(n as doctree.Node) as string {
 # markup does not write.
 func rwPrefix(n as doctree.Node, ctx as RwCtx, at as string, top as bool) as RwPrefix {
     def out as RwPrefix init RwPrefix{lines: [], node: $n};
-    if (len($n.attrs) == 0 or
-        ($n.kind == "paragraph" and $top and $ctx.subtitle and
-        doctree.attr($n, "class") == "subtitle")) {
+    if (len($n.attrs) == 0) {
         return $out;
     }
-    if (maps.has($n.attrs, "id") and not lists.contains(RW_OWN_ID, $n.kind)) {
+    # The reader gives a subtitle its class and its id.
+    def subtitle as bool init $n.kind == "paragraph" and $top and $ctx.subtitle and
+        firstClass($n) == "subtitle";
+    if (maps.has($n.attrs, "id") and not $subtitle and not lists.contains(RW_OWN_ID, $n.kind)) {
         def id as string init $n.attrs["id"];
         if (targetId($id) != $id) {
             rwLose(
@@ -818,8 +970,11 @@ func rwPrefix(n as doctree.Node, ctx as RwCtx, at as string, top as bool) as RwP
         $out.lines[] = ".. _" + $id + ":";
         $out.node.attrs = maps.delete($out.node.attrs, "id");
     }
-    if (maps.has($n.attrs, "class") and $n.kind != "heading" and $n.kind != "thematic_break") {
+    if (maps.has($n.attrs, "class") and $n.kind != "thematic_break") {
         def own as string init rwOwnClass($n);
+        if ($subtitle) {
+            $own = "subtitle";
+        }
         def cls as string init $n.attrs["class"];
         if ($own != $cls) {
             def extra as string init strings.trim($cls[len($own)..]);
@@ -1141,6 +1296,10 @@ func rwList(n as doctree.Node, ctx as RwCtx, at as string, width as int) as stri
     }
     def ord as int init 1;
     if (maps.has($n.attrs, "start")) {
+        if (not regex.matches('^[0-9]{1,9}$', $n.attrs["start"])) {
+            rwLose($ctx, $at + "/attrs/start", "a list starts at a whole number of up to 9 digits");
+            return "";
+        }
         $ord = convert.toInt($n.attrs["start"]);
     }
     def bullet as string init $ctx.bullet;
@@ -1150,9 +1309,10 @@ func rwList(n as doctree.Node, ctx as RwCtx, at as string, width as int) as stri
         def marker as string init $bullet;
         if ($n.ordered) {
             $marker = enumText($ord + $k, $seq, "period");
-            if ($marker == "." or $marker == "") {
+            if ($marker == "." or $marker == "" or $ord + $k > 999999999) {
                 rwLose($ctx, $at + "/children/{$k}", "this enumerator has no reST form");
-                return "";
+                $k = $k + 1;
+                continue;
             }
         }
         def body as string init rwItem(
@@ -1187,9 +1347,6 @@ func rwDefList(n as doctree.Node, ctx as RwCtx, at as string, width as int) as s
         $k = $k + 1;
         if ($c.kind == "def_term") {
             $term = rwTerm($c, $ctx, $here, $field);
-            if ($term == "") {
-                return "";
-            }
             continue;
         }
         def body as string init rwBody($c.children, $ctx, $here, 0);
@@ -1340,8 +1497,12 @@ func rwLineBlock(n as doctree.Node, ctx as RwCtx, at as string) as string {
         def here as string init $at + "/children/{$k}";
         $k = $k + 1;
         if ($c.kind == "line_block") {
+            if (len($c.children) == 0) {
+                rwLose($ctx, $here, "rst has no empty line_block");
+                continue;
+            }
             for (def l in strings.split(rwLineBlock($c, $ctx, $here), "\n")) {
-                $lines[] = "|    " + $l[2..];
+                $lines[] = "|    " + $l[minInt(2, len($l))..];
             }
             continue;
         }
@@ -1358,7 +1519,7 @@ func rwLineBlock(n as doctree.Node, ctx as RwCtx, at as string) as string {
                 $ctx,
                 $here,
                 "a line of a line block cannot start or end with white space but a space");
-            return "";
+            continue;
         }
         if ($lead) {
             $text = "\\ " + $text;
@@ -1392,6 +1553,10 @@ func rwTable(n as doctree.Node, ctx as RwCtx, at as string) as string {
     def cols as int init len($n.children[0].children);
     def heads as int init 1;
     if (maps.has($n.attrs, "headerRows")) {
+        if (not regex.matches('^[0-9]{1,9}$', $n.attrs["headerRows"])) {
+            rwLose($ctx, $at + "/attrs/headerRows", "a table's header rows are a whole number");
+            return "";
+        }
         $heads = convert.toInt($n.attrs["headerRows"]);
     }
     if ($heads >= len($n.children) and $heads > 0) {
@@ -1408,7 +1573,8 @@ func rwTable(n as doctree.Node, ctx as RwCtx, at as string) as string {
         def rowAt as string init $at + "/children/{$r}";
         if (len($row.children) != $cols) {
             rwLose($ctx, $rowAt, "every row of a grid table has the first row's cells");
-            return "";
+            $r = $r + 1;
+            continue;
         }
         def cells as list of list of string init [];
         def c as int init 0;

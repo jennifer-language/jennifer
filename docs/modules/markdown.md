@@ -26,7 +26,7 @@ Reading and rendering (Markdown text in):
 
 | Call                  | Returns  | Notes                                                            |
 | --------------------- | -------- | --------------------------------------------------------------- |
-| `markdown.parse(md, opts?)` | `doctree.Node` | Parse to the document root (`typeOf` `"document"`); walk, transform and render it with [`doctree`](doctree.md). `ParseOptions`: `math: true` reads TeX maths (see [Maths](#maths)), `frontMatter: true` a YAML front-matter block into the root's `meta` (see [Front matter](#front-matter)). |
+| `markdown.parse(md, opts?)` | `doctree.Node` | Parse to the document root (`typeOf` `"document"`); walk, transform and render it with [`doctree`](doctree.md). `ParseOptions`: `math: true` reads TeX maths (see [Maths](#maths)), `inlineMath: true` with it only the inline form, `maxNodes` lowers the node cap, `frontMatter: true` a YAML front-matter block into the root's `meta` (see [Front matter](#front-matter)). |
 | `markdown.frontMatterMeta(yaml)` | `doctree.Meta` | The metadata a front-matter block's YAML gives; kind `"markdown"` for one of the wrong shape. |
 | `markdown.toHtml(md, opts?)` | `string` | Render to HTML: block elements concatenated, no indentation. Safe by default: raw HTML in the source is escaped; `HtmlOptions{allowRawHtml: true}` passes it through (trusted input only). |
 | `markdown.toXhtml(md)` | `string` | Render to well-formed XHTML (void elements self-close, boolean attributes expand, a table cell's alignment is `style="text-align: ..."` instead of `align`) - an XHTML / EPUB content document. Raw HTML is escaped, as `toHtml`. |
@@ -48,14 +48,14 @@ Authoring (build Markdown text - the inverse):
 
 | Call                         | Returns  | Notes                                                     |
 | ---------------------------- | -------- | --------------------------------------------------------- |
-| `markdown.header(level, s)`  | `string` | ATX heading; `level` is `"h1"`..`"h6"` (throws otherwise). |
+| `markdown.header(level, s)`  | `string` | ATX heading; `level` is `"h1"`..`"h6"` (throws otherwise). A line break becomes a space, a closing run of `#` is escaped. |
 | `markdown.style(kind, s)`    | `string` | Inline emphasis; `kind` is `"bold"` / `"italic"` / `"code"`. A code span's backtick run is longer than any in `s` (padded with a space where needed), a line break in it becomes a space, and an empty one throws. |
-| `markdown.link(text, url)`   | `string` | `[text](<url>)`: `\`, `[` and `]` in the text are escaped and a line break becomes a space; `\`, `<` and `>` in the URL are escaped, and a line break in it throws. |
+| `markdown.link(text, url)`   | `string` | `[text](<url>)`: `\`, `[` and `]` in the text are escaped and a line break becomes a space; `\`, `<`, `>` and an `&` that would start an entity in the URL are escaped, and a line break in it throws. |
 | `markdown.bullets(items)`    | `string` | Unordered list, one `- item` per item; an item's later lines are indented under it. |
 | `markdown.numbered(items)`   | `string` | Ordered list, `1. item` upward; an item's later lines are indented under it. |
 | `markdown.codeBlock(text)`   | `string` | Fenced code block around verbatim text; the fence is a backtick run longer than any in the text (at least three). |
 | `markdown.table(headings, aligns, rows)` | `string` | GFM table from column headings, per-column alignment, and rows. |
-| `markdown.tablePretty(md)`   | `string` | Reformat every table's source columns to line up; other lines untouched. |
+| `markdown.tablePretty(md)`   | `string` | Reformat every table's source columns to line up; other lines untouched. Throws `"limit"` or `"markdown"` where `parse` would. |
 
 ## Supported Markdown
 
@@ -431,7 +431,8 @@ def out as bytes init markdown.toPdf($md, $o);
 | source size (checked first) | 4,194,304 characters |
 | block nesting depth (quotes, lists) | 100 levels |
 | inline nesting depth (such as `***` runs nested inside each other) | 32 levels |
-| nodes (counted while the tree is built) | 200,000 |
+| nodes (counted while the tree is built; each 64 characters of URL and title a reference link copies count as one) | 200,000, less with `ParseOptions.maxNodes` |
+| inline tokens in one paragraph | 200,000 |
 
 Past any of them is a catchable kind `"limit"` error. The limits are fixed
 safety bounds of the parser, not options.

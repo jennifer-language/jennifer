@@ -1294,15 +1294,48 @@ func mwMath(n as doctree.Node, ctx as MwCtx, at as string) as string {
     return "$$\n" + $n.text + "\n$$";
 }
 
-# mwHasPara reports whether a list item holds a paragraph (a loose list).
-func mwHasPara(n as doctree.Node) as bool {
+# mwHasKid reports whether a list item holds a paragraph (a loose list), or
+# with `inline` inline content (a tight one).
+func mwHasKid(n as doctree.Node, inline as bool) as bool {
     for (def c in $n.children) {
-        if ($c.kind == "paragraph") {
+        if (($inline and mwIsInline($c)) or (not $inline and $c.kind == "paragraph")) {
             return true;
         }
     }
     return false;
 }
+
+# mwRunsInto reports whether block `b`, written on the line after `a`, would be
+# read as a part of `a`.
+func mwRunsInto(a as doctree.Node, b as doctree.Node) as bool {
+    if ($a.kind == "html_block") {
+        return not regex.matches(MW_SHUT_HTML, $a.text);
+    }
+    def quotes as list of string init ["quote", "admonition"];
+    if ($a.kind != "table" and $a.kind != "list" and not lists.contains($quotes, $a.kind)) {
+        return false;
+    }
+    if (mwEndsShut($a)) {
+        return false;
+    }
+    if (lists.contains($quotes, $a.kind) and not lists.contains($quotes, $b.kind) and
+        len($a.children) > 0 and mwEndsShut($a.children[len($a.children) - 1])) {
+        return false;
+    }
+    if ($b.kind == "html_block" and regex.matches(MW_SHUT_HTML, $b.text)) {
+        return false;
+    }
+    return $b.kind == "table" or $b.kind == "definition_list" or $b.kind == "html_block" or
+        (lists.contains($quotes, $a.kind) and lists.contains($quotes, $b.kind));
+}
+
+# MW_SHUT_HTML is an HTML block that ends at a closer of its own (CommonMark's
+# kinds 1 to 5), not at a blank line.
+def const MW_SHUT_HTML as string init '^\s*<(?:[!?]|(?i:script|pre|style|textarea)(?:[\s>]|$))';
+
+# MW_START is an ordered list's first number as Markdown writes one.
+def const MW_START as string init '^(?:0|[1-9][0-9]{0,8})$';
+def const MW_MAX_NUMBER as int init 999999999;
 
 # mwMarker is the marker of item `k` of a list.
 func mwMarker(n as doctree.Node, ctx as MwCtx, k as int, alt as bool) as string {
@@ -1337,6 +1370,7 @@ func mwItem(
     at as string,
     width as int,
     loose as bool,
+    canLoosen as bool,
     firstAlt as bool) as string {
     def taskMark as string init "";
     if (doctree.attr($item, "task") == "true") {
@@ -1392,6 +1426,20 @@ func mwItem(
         $prevList = $kindNow;
         def s as string init mwBlock($c, $ctx, $here, $width, $alt);
         if ($s != "") {
+            if (not $loose and $k > 1 and len($parts) > 0 and
+                mwRunsInto($item.children[$k - 2], $c)) {
+                # A blank line parts them. It makes the list loose, which only
+                # shows in an item with inline content.
+                # Whether an HTML block interrupts is left to the check that
+                # reads the output back.
+                if (not $canLoosen and $c.kind != "html_block") {
+                    mwLose($ctx, $here, "this block would run into the one before it");
+                    return "";
+                }
+                if ($canLoosen) {
+                    $s = "\n" + $s;
+                }
+            }
             $parts[] = $s;
         }
     }
@@ -1416,10 +1464,11 @@ func mwItem(
 
 # mwEndsShut reports whether a block in a tight item takes no lazy line after
 # it, so that inline content can follow it on the next line: a heading, a
-# break, a code block, or a list whose last item is empty or ends so.
+# break, a code block, a definition list, or a list whose last item is empty
+# or ends so.
 func mwEndsShut(b as doctree.Node) as bool {
     match ($b.kind) {
-        when "heading", "thematic_break", "code" { return true; }
+        when "heading", "thematic_break", "code", "definition_list" { return true; }
         when "list" {
             if (len($b.children) == 0) {
                 return false;
@@ -1439,10 +1488,25 @@ func mwEndsShut(b as doctree.Node) as bool {
 def const MW_BREAK_LINE_RE as string init '^ {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})$';
 
 func mwList(n as doctree.Node, ctx as MwCtx, at as string, width as int, alt as bool) as string {
+    if ($n.ordered and maps.has($n.attrs, "start")) {
+        def first as string init $n.attrs["start"];
+        if (not regex.matches(MW_START, $first) or
+            convert.toInt($first) + len($n.children) - 1 > MW_MAX_NUMBER) {
+            mwLose(
+                $ctx,
+                $at + "/attrs/start",
+                "a list number is 0 to {MW_MAX_NUMBER}, without leading zeros");
+            return "";
+        }
+    }
     def loose as bool init false;
+    def canLoosen as bool init true;
     for (def item in $n.children) {
-        if (mwHasPara($item)) {
+        if (mwHasKid($item, false)) {
             $loose = true;
+        }
+        if (mwHasKid($item, true)) {
+            $canLoosen = false;
         }
     }
     def items as list of string init [];
@@ -1456,6 +1520,7 @@ func mwList(n as doctree.Node, ctx as MwCtx, at as string, width as int, alt as 
             $at + "/children/{$k}",
             mwInnerWidth($width, len($pad)),
             $loose,
+            $canLoosen,
             false);
         def written as string init mwIndent($body, $marker + " ", $pad);
         if (regex.matches(MW_BREAK_LINE_RE, strings.split($written, "\n")[0])) {
@@ -1467,6 +1532,7 @@ func mwList(n as doctree.Node, ctx as MwCtx, at as string, width as int, alt as 
                 $at + "/children/{$k}",
                 mwInnerWidth($width, len($pad)),
                 $loose,
+                $canLoosen,
                 true);
             $written = mwIndent($body, $marker + " ", $pad);
         }
@@ -1643,13 +1709,8 @@ func mwClassOk(cls as string) as bool {
 
 # mwArgOk reports whether text is a directive argument that reads back as it is.
 func mwArgOk(s as string) as bool {
-    return $s != "" and strings.trim($s) == $s and not regex.matches('[\n\r`]', $s) and
-        not strings.contains($s, LINE_MARK_MW);
+    return $s != "" and strings.trim($s) == $s and not regex.matches('[\n\r`]', $s);
 }
-
-# The line mark myst.j stamps directive openers with: an argument holding it
-# would be cut.
-def const LINE_MARK_MW as string init "\uE001";
 
 # mwDirective writes a MyST directive for a block markdown lacks.
 func mwDirective(n as doctree.Node, ctx as MwCtx, at as string, width as int) as string {
@@ -1970,9 +2031,11 @@ func mwCheckOptions(o as MwOpts, where as string) {
 }
 
 # mwWrite is the whole write: fit the tree to `caps`, write it, read it back.
-# Under "drop" a loss the writing finds takes its part out of the tree
-# (mwDropAt) and the write starts again, so the output is read back under
-# either `onLoss` and never holds a shape the tree does not.
+# Under "drop" a loss the writing finds takes its part out of the tree and the
+# write starts again, so the output is read back under either `onLoss` and
+# never holds a shape the tree does not. The first loss has mwPrune take out
+# those of every block, each written alone; what is left goes one at a time
+# (mwDropAt).
 func mwWrite(
     tree as doctree.Node,
     caps as doctree.Caps,
@@ -1985,6 +2048,7 @@ func mwWrite(
         $c.extensions = "whole";
     }
     def t as doctree.Node init doctree.fitTo($tree, $c, $o.onLoss, $where);
+    def pruned as bool init false;
     while (true) {
         def l as MwLoss;
         try {
@@ -1998,9 +2062,80 @@ func mwWrite(
         if ($l.at == "/root") {
             return "";
         }
+        if (not $pruned and $t.kind == "document") {
+            $pruned = true;
+            $t = doctree.normalize(mwPrune($t, mwContext($t, $o, $myst, $where)));
+            continue;
+        }
         $t = mwDropAt($t, $l);
     }
     return "";
+}
+
+def const MW_PARTS as list of string init ["item", "row", "cell", "def_term", "def_desc"]; # lint-disable: L203
+
+# mwPrune is a container without what the blocks under it lose when each is
+# written alone, innermost first. A paragraph, heading or table is one block.
+func mwPrune(n as doctree.Node, ctx as MwCtx) as doctree.Node {
+    def kids as list of doctree.Node init [];
+    for (def c in $n.children) {
+        if (mwIsInline($c)) {
+            $kids[] = $c;
+            continue;
+        }
+        def b as doctree.Node init $c;
+        if (not lists.contains(["paragraph", "heading", "table"], $c.kind)) {
+            $b = mwPrune($c, $ctx);
+        }
+        if (lists.contains(MW_PARTS, $c.kind)) {
+            $kids[] = $b;
+            continue;
+        }
+        for (def left in mwPruneBlock($b, $ctx)) {
+            $kids[] = $left;
+        }
+    }
+    def out as doctree.Node init $n;
+    $out.children = $kids;
+    return $out;
+}
+
+func mwPruneBlock(b as doctree.Node, ctx as MwCtx) as list of doctree.Node {
+    def doc as doctree.Node;
+    $doc.kind = "document";
+    $doc.children = [$b];
+    while (len($doc.children) > 0) {
+        def l as MwLoss;
+        try {
+            mwBlocks($doc.children, $ctx, "/root", $ctx.o.width);
+            break;
+        } catch (e) {
+            if ($e.kind != MW_LOSS) {
+                throw $e;
+            }
+            $l = $e;
+        }
+        try {
+            $doc = mwDropAt($doc, $l);
+        } catch (e) {
+            if ($e.kind != "doctree") {
+                throw $e;
+            }
+            # Nothing to leave out here: the whole write reports it.
+            break;
+        }
+    }
+    return $doc.children;
+}
+
+func mwContext(t as doctree.Node, o as MwOpts, myst as bool, where as string) as MwCtx {
+    def ctx as MwCtx;
+    $ctx.myst = $myst;
+    $ctx.math = mwHas($t, ["math", "math_inline"]);
+    $ctx.refuse = $o.onLoss != "drop";
+    $ctx.where = $where;
+    $ctx.o = $o;
+    return $ctx;
 }
 
 # mwDropAt is the tree without the member a loss names (doctree.dropAt).
@@ -2022,12 +2157,7 @@ func mwDropAt(t as doctree.Node, l as MwLoss) as doctree.Node {
 
 # mwWriteFitted writes a fitted tree and reads the output back.
 func mwWriteFitted(t as doctree.Node, o as MwOpts, myst as bool, where as string) as string {
-    def ctx as MwCtx;
-    $ctx.myst = $myst;
-    $ctx.math = mwHas($t, ["math", "math_inline"]);
-    $ctx.refuse = $o.onLoss != "drop";
-    $ctx.where = $where;
-    $ctx.o = $o;
+    def ctx as MwCtx init mwContext($t, $o, $myst, $where);
     def blocks as list of doctree.Node init [$t];
     if ($t.kind == "document") {
         $blocks = $t.children;
@@ -2050,6 +2180,10 @@ func mwWriteFitted(t as doctree.Node, o as MwOpts, myst as bool, where as string
     def out as string init strings.join($parts, "\n\n");
     if ($out != "") {
         $out = $out + "\n";
+    }
+    if (strings.startsWith($out, "\uFEFF")) {
+        # At the start of a document it would be a byte order mark.
+        $out = mwEntity("\uFEFF") + $out[1..];
     }
     if ($o.hook != null and mwHasExtension($t)) {
         return $out;

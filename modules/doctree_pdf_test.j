@@ -15,8 +15,10 @@ use encoding;
 use binary;
 use regex;
 use maps;
+use convert;
 use lists;
 import "./doctree.j" as doctree;
+import "./html.j" as html;
 import "./pdf.j" as pdf;
 import "./markdown.j" as markdown;
 
@@ -989,4 +991,99 @@ func testPdfaRefusesCmyk() {
     $img.colorSpace = "/DeviceCMYK";
     def d as pdf.Document init pdf.addImage(pdf.addPage(pdf.document(), pdf.page(10, 10)), $img);
     testing.assertThrowsArgs("renderDoc", [pdf.conformance($d, false, "2b")], "pdf");
+}
+
+# --- text and layout -------------------------------------------------
+
+# drawn is the text each page draws, one entry per `Tj`, in order.
+func drawn(t as doctree.Node, o as doctree.PdfOptions) as list of string {
+    def out as list of string init [];
+    for (def p in doctree.layoutPdf($t, $o).doc.pages) {
+        for (def m in regex.findAll('\(([^)]*)\) Tj', $p.content)) {
+            $out[] = $m.groups[0];
+        }
+    }
+    return $out;
+}
+
+func fromHtml(src as string) as doctree.Node {
+    return doctree.fromHtml(html.parse($src));
+}
+
+# The line ends of HTML source are spaces, in every place text is set.
+func testHtmlSourceLinesAreSpaces() {
+    testing.assertEqual(
+        drawn(fromHtml("<p>one \n two</p><p>three\nfour\n    five</p>"), doctree.pdfDefaults()),
+        ["one", "two", "three", "four", "five"]);
+    testing.assertEqual(
+        drawn(fromHtml("<h1>Big\n  title</h1>"), doctree.pdfDefaults()),
+        ["Big title"]);
+    testing.assertEqual(
+        drawn(fromHtml("<table><tr><td>a\n   b</td></tr></table>"), doctree.pdfDefaults()),
+        ["a b"]);
+}
+
+# A break inside a styled run ends the line; in a heading it is a space.
+func testLineBreakInStyledRun() {
+    def y as list of string init [];
+    def t as doctree.Node init markdown.parse("**aaa\\\nbbb**\n");
+    testing.assertEqual(drawn($t, doctree.pdfDefaults()), ["aaa", "bbb"]);
+    def page as string init doctree.layoutPdf($t).doc.pages[0].content;
+    for (def m in regex.findAll('\n[0-9]+ ([0-9]+) Td', $page)) {
+        $y[] = $m.groups[0];
+    }
+    testing.assertNotEqual($y[0], $y[1]);
+    testing.assertEqual(drawn(fromHtml("<h1><b>a<br>b</b></h1>"), doctree.pdfDefaults()), ["a b"]);
+}
+
+func testListInCellKeepsItemsApart() {
+    testing.assertEqual(
+        drawn(
+            fromHtml("<table><tr><td><ul><li>i1</li><li>i2</li></ul></td></tr></table>"),
+            doctree.pdfDefaults()),
+        ["i1 i2"]);
+}
+
+func testTextAfterNestedListStaysAfterIt() {
+    testing.assertEqual(
+        drawn(fromHtml("<ul><li>aa<ul><li>bb</li></ul>tail</li></ul>"), doctree.pdfDefaults()),
+        ["-", "aa", "-", "bb", "tail"]);
+}
+
+# A code block taller than a page has one panel, which ends with the first page.
+func testCodePanelFitsThePage() {
+    def o as doctree.PdfOptions init doctree.pdfDefaults();
+    $o.codeFill = doctree.gray(240);
+    def code as doctree.Node init node("code", []);
+    $code.text = strings.replicate("x\n", 120);
+    def pages as list of pdf.Page init doctree.layoutPdf(node("document", [$code]), $o).doc.pages;
+    # From 4 pt above the text column (page 792, margin 54) to 4 pt below it.
+    testing.assertContains($pages[0].content, "51 50 510 692 re\n");
+    for (def p in $pages[1..]) {
+        testing.assertFalse(strings.contains($p.content, " re\n"));
+    }
+    $code.text = "x\ny";
+    testing.assertContains(
+        doctree.layoutPdf(node("document", [$code]), $o).doc.pages[0].content,
+        " re\n");
+}
+
+func testSmallImagesHaveASize() {
+    def img as doctree.Node init node("image", []);
+    $img.url = "u";
+    def t as doctree.Node init node("document", [node("paragraph", [$img])]);
+    def want as map of string to string init {
+        "1x1": "1 0 0 1 54 ",
+        "10000x1": "504 0 0 1 54 ",
+        "1x10000": "1 0 0 684 54 "
+    };
+    for (def size in $want) {
+        def wh as list of string init strings.split($size, "x");
+        def i as pdf.Image;
+        $i.width = convert.toInt($wh[0]);
+        $i.height = convert.toInt($wh[1]);
+        def o as doctree.PdfOptions init doctree.pdfDefaults();
+        $o.images = {"u": $i};
+        testing.assertContains(doctree.layoutPdf($t, $o).doc.pages[0].content, $want[$size]);
+    }
 }

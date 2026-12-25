@@ -1628,6 +1628,67 @@ func tocDepth(n as Node) as int {
     return 6;
 }
 
+# How many entries the contents lists of a rendered tree may hold together, and
+# how many characters their titles and the texts of its `ref` nodes: each `toc`
+# repeats every heading, each empty `ref` its target's text.
+def const MAX_TOC_ENTRIES as int init 50000;
+def const MAX_GENERATED_TEXT as int init 16777216;
+
+# How many headings have a level up to each depth (0-6, by index), and the
+# characters of their titles and numbers.
+def struct TocTotals {
+    entries as list of int,
+    chars as list of int
+};
+
+func tocTotals(gi as GenIndex) as TocTotals {
+    def t as TocTotals init TocTotals{entries: [0, 0, 0, 0, 0, 0, 0], chars: [0, 0, 0, 0, 0, 0, 0]};
+    for (def e in $gi.headings) {
+        $t.entries[$e.level] = $t.entries[$e.level] + 1;
+        $t.chars[$e.level] = $t.chars[$e.level] + len($e.title) + len($e.number);
+    }
+    for (def d in 1..7) {
+        $t.entries[$d] = $t.entries[$d] + $t.entries[$d - 1];
+        $t.chars[$d] = $t.chars[$d] + $t.chars[$d - 1];
+    }
+    return $t;
+}
+
+# What the `toc` and `ref` nodes of a tree come to when filled in.
+def struct GenCost {
+    entries as int,
+    chars as int
+};
+
+# generatedCost adds what `n` and its subtree generate to `cost` and throws
+# kind "limit" past the caps, before anything is built.
+func generatedCost(cost as GenCost, n as Node, gi as GenIndex, t as TocTotals) as GenCost {
+    if ($n.kind == "toc") {
+        def depth as int init tocDepth($n);
+        $cost.entries = $cost.entries + $t.entries[$depth];
+        $cost.chars = $cost.chars + $t.chars[$depth];
+    } elseif ($n.kind == "ref" and len($n.children) == 0) {
+        $cost.chars = $cost.chars + len(maps.get($gi.targets, fragmentId($n.url[1..]), ""));
+    }
+    if ($cost.entries > MAX_TOC_ENTRIES) {
+        throw Error{
+            kind: "limit",
+            message: "doctree: contents lists hold more than {MAX_TOC_ENTRIES} entries"
+        };
+    }
+    if ($cost.chars > MAX_GENERATED_TEXT) {
+        throw Error{
+            kind: "limit",
+            message: "doctree: contents lists and references hold more than " +
+                "{MAX_GENERATED_TEXT} characters"
+        };
+    }
+    for (def c in $n.children) {
+        $cost = generatedCost($cost, $c, $gi, $t);
+    }
+    return $cost;
+}
+
 # resolvedToc is a `toc` holding its contents list (none for a document
 # without headings down to its depth), which the renderers draw.
 func resolvedToc(n as Node, gi as GenIndex, links as bool) as Node {
@@ -1651,7 +1712,7 @@ func resolvedToc(n as Node, gi as GenIndex, links as bool) as Node {
 # not in the tree comes back with no `url` and its `#id` as text, which the
 # renderers write as plain text.
 func resolvedRef(n as Node, gi as GenIndex) as Node {
-    def id as string init $n.url[1..];
+    def id as string init fragmentId($n.url[1..]);
     if (not maps.has($gi.targets, $id)) {
         def missing as Node init nodeOf("ref");
         $missing.children = [textNode($n.url)];
@@ -1696,6 +1757,11 @@ func resolveGenerated(blocks as list of Node, links as bool) as list of Node {
     def gi as GenIndex init GenIndex{headings: [], targets: {}};
     for (def b in $blocks) {
         $gi = indexInto($gi, $b);
+    }
+    def totals as TocTotals init tocTotals($gi);
+    def cost as GenCost init GenCost{entries: 0, chars: 0};
+    for (def b in $blocks) {
+        $cost = generatedCost($cost, $b, $gi, $totals);
     }
     def out as list of Node init [];
     for (def b in $blocks) {
@@ -1881,19 +1947,42 @@ func blockify(ns as list of Node) {
     return $out;
 }
 
+# spaced is `s` with its line ends and tabs as spaces, as HTML reads them.
+func spaced(s as string) as string {
+    if (not regex.matches('[\t\n\f\r]', $s)) {
+        return $s;
+    }
+    return regex.replace('[ \t\n\f\r]+', $s, " ");
+}
+
 # plainText is a node's text for a renderer that can only draw a flat string
-# (a PDF table cell): block children are joined by a space, so two paragraphs in
-# a cell do not run together the way `text` (which joins with "") would.
+# (a PDF heading or table cell, a text cell): blocks, list items and the like
+# are joined by a space, so two paragraphs in a cell do not run together the
+# way `text` (which joins with "") would, and a line break is a space. Code
+# keeps its lines.
 func plainText(n as Node) {
-    if (not hasBlockChild($n)) {
-        return text($n);
+    if (len($n.children) == 0) {
+        if ($n.kind == "line_break") {
+            return " ";
+        }
+        if (maps.has(LINE_KINDS, $n.kind)) {
+            return $n.text;
+        }
+        return spaced($n.text);
     }
     def parts as list of string init [];
+    def between as string init "";
     for (def c in $n.children) {
+        if (not maps.has(KIND_CLASS, $c.kind) or KIND_CLASS[$c.kind] != "inline") {
+            $between = " ";
+        }
         $parts[] = plainText($c);
     }
-    return strings.join($parts, " ");
+    return strings.join($parts, $between);
 }
+
+# The leaves whose text is made of lines.
+def const LINE_KINDS as map of string to bool init {"code": true, "math": true, "html_block": true};
 
 # withNodeAttrs adds a node's own attributes (`id`, `class`, the allowlisted
 # rest - see mdAttrSafe) to the attributes a renderer built for its element. A
@@ -2829,11 +2918,11 @@ func inlineChildrenToAnsi(ns as list of Node) {
     return strings.join($out, "");
 }
 
-# cellAnsi is a table cell's terminal text. A cell holding blocks (a grid table
-# from `rst`) is flattened onto one line: the table draws one line per row.
+# cellAnsi is a table cell's terminal text. Line breaks and blocks (in a cell of
+# a grid table from `rst`) are flattened onto one line: the table draws one line per row.
 func cellAnsi(cell as Node) {
     if (not hasBlockChild($cell)) {
-        return inlineChildrenToAnsi($cell.children);
+        return strings.replace(inlineChildrenToAnsi($cell.children), "\n", " ");
     }
     def parts as list of string init [];
     for (def b in blockify($cell.children)) {
@@ -2930,20 +3019,19 @@ func gridToAnsi(t as Node, title as string) {
     return strings.join($rows, "\n");
 }
 
-# inlineItemToAnsi renders the text of a list item that holds only inline
-# content and nested lists: the inline parts on the marker's line, each nested
+# inlineItemToAnsi renders the text of a list item that holds inline content
+# and nested lists after it only: the inline parts on the marker's line, each nested
 # list on the lines under it, one level deeper.
 func inlineItemToAnsi(item as Node, depth as int) {
-    def inlineParts as list of string init [];
-    def nested as string init "";
+    def parts as list of string init [];
     for (def c in $item.children) {
         if ($c.kind == "list") {
-            $nested = "\n" + listNodeToAnsi($c, $depth + 1);
+            $parts[] = "\n" + listNodeToAnsi($c, $depth + 1);
         } else {
-            $inlineParts[] = inlineNodeToAnsi($c);
+            $parts[] = inlineNodeToAnsi($c);
         }
     }
-    return strings.join($inlineParts, "") + $nested;
+    return strings.join($parts, "");
 }
 
 # listNodeToAnsi renders a `list` node at nesting `depth` (2 spaces of indent per
@@ -2972,7 +3060,7 @@ func listNodeToAnsi(n as Node, depth as int) {
                 $marker = $marker + "[ ] ";
             }
         }
-        if (hasNonListBlock($item)) {
+        if (needsBlockLayout($item)) {
             $out[] = blockItemToAnsi($item, $pad, $marker, $depth);
         } else {
             $out[] = $pad + $marker + inlineItemToAnsi($item, $depth);
@@ -2982,12 +3070,17 @@ func listNodeToAnsi(n as Node, depth as int) {
     return strings.join($out, "");
 }
 
-# hasNonListBlock reports whether an item holds a block other than a nested
-# list (a loose item's paragraphs, a code block, a quote), which takes the block
-# layout below instead of the inline one.
-func hasNonListBlock(n as Node) {
+# needsBlockLayout reports whether an item holds a block other than a nested
+# list (a loose item's paragraphs, a code block, a quote) or inline content
+# after a nested list, which take the block layout below instead of the inline
+# one.
+func needsBlockLayout(n as Node) {
+    def nested as bool init false;
     for (def c in $n.children) {
-        if (isBlockKind($c.kind) and $c.kind != "list") {
+        if ($c.kind == "list") {
+            $nested = true;
+        } elseif (isBlockKind($c.kind) or
+            ($nested and ($c.kind != "text" or strings.trim($c.text) != ""))) {
             return true;
         }
     }
@@ -3374,7 +3467,9 @@ func checkRender(n as Node, depth as int, budget as int) as int {
  *   not 1-6, a `toc` whose `depth` is not 1-6, a `ref` whose `url` is not `#`
  *   and an id
  * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
- *   500,000; an ANSI table whose grid needs more than 50,000 empty cells
+ *   500,000; `toc` nodes listing more than 50,000 headings together, or these
+ *   and `ref` nodes repeating more than 16,777,216 characters; an ANSI
+ *   table whose grid needs more than 50,000 empty cells
  */
 export func render(format as string, doc as Node) as string {
     if ($format != "html" and $format != "xhtml" and $format != "ansi") {
@@ -3496,7 +3591,7 @@ func htmlPage(m as Meta, body as string, xhtml as bool) as string {
     def head as string init html.render(pageHead($m));
     def prolog as string init "<!DOCTYPE html>\n";
     if ($xhtml) {
-        $frame = html.renderXhtml(html.element("html", $attrs, $none));
+        $frame = xmlSafe(html.renderXhtml(html.element("html", $attrs, $none)));
         $head = xmlSafe(html.renderXhtml(pageHead($m)));
         $prolog = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + $prolog;
     }
@@ -3646,7 +3741,8 @@ export func headingStyle(background as Fill) as HeadingStyle {
  * @field unencodable {string} substitute for a character no font of its role can
  *   draw: outside WinAnsi for a standard-14 font, missing from every embedded
  *   face ("?" default; "" drops it); `layoutPdf` lists each one
- * @field codeFill {Fill} background fill behind a code block (off for none)
+ * @field codeFill {Fill} background fill behind a code block no taller than a
+ *   page (off for none)
  * @field codeBorder {Fill} border stroke around a code block (off for none)
  * @field quoteFill {Fill} background fill behind a blockquote (off for none)
  * @field quoteRule {Fill} colour of the vertical bar down a blockquote's left edge (off for none)
@@ -4679,9 +4775,17 @@ func usableHeight(opts as PdfOptions) {
 }
 
 # pxToPoints converts a pixel length to whole points at the given dpi (72 pt per
-# inch). checkPdfOptions has refused a dpi under 1.
+# inch), at least one. checkPdfOptions has refused a dpi under 1.
 func pxToPoints(px as int, dpi as int) {
-    return $px * 72 // $dpi;
+    return atLeastOne($px * 72 // $dpi);
+}
+
+# atLeastOne is a length in points an image can be drawn with.
+func atLeastOne(n as int) as int {
+    if ($n < 1) {
+        return 1;
+    }
+    return $n;
 }
 
 # headingSize maps a heading level (1-6) to a point size.
@@ -4826,7 +4930,7 @@ func roleForInline(node as Node) {
     }
 }
 
-# inlineText is one inline node's display text; an image renders its alt in brackets.
+# inlineText is one inline node's display text (plainText); an image renders its alt in brackets.
 func inlineText(node as Node) {
     if (typeOf($node) == "image") {
         def alt as string init text($node);
@@ -4838,7 +4942,7 @@ func inlineText(node as Node) {
     if (typeOf($node) == "footnote_ref" or typeOf($node) == "citation_ref") {
         return noteLabel($node);
     }
-    return text($node);
+    return plainText($node);
 }
 
 # inlineWords flattens inline nodes into styled words (split on spaces), each tagged
@@ -4870,7 +4974,8 @@ func inlineWordsAs(nodes as list of Node, kit as FontKit, forceRole as string) {
         for (def a in $ir.anchors) {
             $anchors[] = $a;
         }
-        # A hard line break is a sentinel word packLines turns into a line end.
+        # A hard line break is a sentinel word packLines turns into a line end;
+        # no other word holds a "\n" (plainText).
         if ($ir.brk) {
             $out[] = IWord{
                 text: "\n",
@@ -5338,7 +5443,7 @@ func renderHeading(state as Layout, node as Node) {
     }
     def size as int init headingSize($lvl, $state.opts);
     # A number `number` set is printed in front of the text, as HTML does.
-    def raw as string init numberedText(numberOf($node), text($node));
+    def raw as string init numberedText(numberOf($node), plainText($node));
     def font as string init fontKey($state.kit, "heading");
     def htext as string init drawable($state.kit, $font, $raw);
     def lines as list of string init wrapK($state.kit, $font, $size, $htext, $state.width);
@@ -5466,7 +5571,8 @@ func renderCode(state as Layout, node as Node) {
     }
     # Optional background fill / border behind the whole block (drawn before the
     # text). Both default to noFill(), so the default output is unchanged. The
-    # block is kept together on one page so the panel frames all of it.
+    # block is kept together on one page so the panel frames all of it; one
+    # taller than a page starts on a new page, and its panel ends with that page.
     def fill as Fill init $state.opts.codeFill;
     def border as Fill init $state.opts.codeBorder;
     if ($fill.on or $border.on) {
@@ -5477,6 +5583,7 @@ func renderCode(state as Layout, node as Node) {
         $state = landAnchors($state);
         $state = artifactBegin($state);
         def top as int init $state.y + 4;
+        $blockH = math.min($blockH, usableHeight($state.opts) + 8);
         if ($fill.on) {
             $state.page = fillRect(
                 $state.page,
@@ -5547,7 +5654,7 @@ func renderList(state as Layout, node as Node, depth as int) {
             }
             $mw = 30;
         }
-        if (hasNonListBlock($item)) {
+        if (needsBlockLayout($item)) {
             # An item holding blocks: the marker on the first line, the blocks
             # laid out in the column past it.
             if (needsBreak($state, lineH($state.opts.bodySize))) {
@@ -6099,14 +6206,14 @@ func renderImage(state as Layout, node as Node) {
     # Never wider than the text column (keep aspect ratio).
     if ($w > $state.width) {
         $w = $state.width;
-        $h = $img.height * $w // $img.width;
+        $h = atLeastOne($img.height * $w // $img.width);
     }
     # Never taller than a full page's usable height (keep aspect ratio), so an
     # over-tall picture fits one page instead of overflowing forever.
     def maxH as int init usableHeight($state.opts);
     if ($h > $maxH) {
         $h = $maxH;
-        $w = $img.width * $h // $img.height;
+        $w = atLeastOne($img.width * $h // $img.height);
     }
     # Break to a fresh page when it will not fit below the current position; a
     # freshly-started (empty) page just takes it, since it has been capped to fit.

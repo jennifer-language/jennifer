@@ -13,6 +13,7 @@
  * `img`, ...) render without a closing tag and drop children.
  * @module html
  * @note `raw` is unescaped; pass data-driven `href` / `src` through `safeUrl`.
+ *   Selector steps match direct children; there is no `//`.
  * @example
  * use io;
  * import "html.j" as html;
@@ -334,22 +335,69 @@ func isVoid(tag as string) {
 
 # renderAttrs renders a leading-space-separated attribute list. Under `xhtml` a
 # boolean attribute renders as `name="name"` (XML has no minimized attributes)
-# rather than the bare HTML5 name.
+# rather than the bare HTML5 name, and what XML does not allow is refused (a
+# second attribute of a name, a name outside its name syntax).
 func renderAttrs(attrs as list of Attr, xhtml as bool) {
     def parts as list of string init [];
     for (def a in $attrs) {
         def name as string init renderName($a.name, "attribute");
+        if ($xhtml) {
+            checkXmlName($name, "attribute");
+        }
         if ($a.boolean) {
             if ($xhtml) {
                 $parts[] = " " + $name + "=\"" + $name + "\"";
             } else {
                 $parts[] = " " + $name;
             }
+        } elseif ($xhtml) {
+            $parts[] = " " + $name + "=\"" + escapeAttr(xmlChars($a.value)) + "\"";
         } else {
             $parts[] = " " + $name + "=\"" + escapeAttr($a.value) + "\"";
         }
     }
+    if ($xhtml and len($attrs) > 1 and len(uniqueAttrs($attrs)) < len($attrs)) {
+        throw Error{kind: "html", message: "html: XHTML has no two attributes of one name"};
+    }
     return strings.join($parts, "");
+}
+
+# uniqueAttrs is attrs less every attribute whose name came before.
+func uniqueAttrs(attrs as list of Attr) as list of Attr {
+    if (len($attrs) < 2) {
+        return $attrs;
+    }
+    def seen as map of string to bool init {};
+    def out as list of Attr init [];
+    for (def a in $attrs) {
+        if (not maps.has($seen, $a.name)) {
+            $seen[$a.name] = true;
+            $out[] = $a;
+        }
+    }
+    return $out;
+}
+
+# XML_NAME is an XML name, for the ASCII part: a letter, `_`, `:` or a
+# non-ASCII character, then also digits, `-` and `.`.
+def const XML_NAME as string init '^[A-Za-z_:\x{80}-\x{10FFFF}][A-Za-z0-9_:.\x{80}-\x{10FFFF}-]*$';
+# XML_CHAR_BAD is a character no XML 1.0 document may hold, not even escaped.
+def const XML_CHAR_BAD as string init '[\x00-\x08\x0B\x0C\x0E-\x1F\x{FFFE}\x{FFFF}]';
+
+# checkXmlName refuses a tag or attribute name XML does not allow.
+func checkXmlName(name as string, what as string) {
+    if (not regex.matches(XML_NAME, $name)) {
+        throw Error{
+            kind: "html",
+            message: "html: XHTML allows no " + $what + " name " + quotedName($name)
+        };
+    }
+    return;
+}
+
+# xmlChars is s with each character XML forbids replaced by U+FFFD.
+func xmlChars(s as string) as string {
+    return regex.replace(XML_CHAR_BAD, $s, "\uFFFD");
 }
 
 # renderNode serializes a node and its subtree. When `xhtml` is true the output
@@ -359,7 +407,12 @@ func renderAttrs(attrs as list of Attr, xhtml as bool) {
 # (attribute quoting, `&` `<` `>` `"` escaping) is already XML-clean in both modes.
 func renderNode(node as Node, xhtml as bool) {
     match ($node.kind) {
-        when Text { return escapeText($node.text); }
+        when Text {
+            if ($xhtml) {
+                return escapeText(xmlChars($node.text));
+            }
+            return escapeText($node.text);
+        }
         when Raw { return $node.text; }
         when Element {
             if ($node.tag == "#root") {
@@ -368,6 +421,9 @@ func renderNode(node as Node, xhtml as bool) {
             }
             def open as string init "<" + renderName($node.tag, "tag") +
                 renderAttrs($node.attrs, $xhtml);
+            if ($xhtml) {
+                checkXmlName($node.tag, "tag");
+            }
             if (isVoid($node.tag)) {
                 if ($xhtml) {
                     return $open + " />";
@@ -378,13 +434,28 @@ func renderNode(node as Node, xhtml as bool) {
             # child is O(output^2), so a node with many children (a paragraph
             # full of links) would otherwise be quadratic in its rendered size.
             def parts as list of string init [$open + ">"];
+            def script as bool init $xhtml and
+                lists.contains(["script", "style"], strings.lower($node.tag));
             for (def child in $node.children) {
-                $parts[] = renderNode($child, $xhtml);
+                if ($script and $child.kind == NodeKind.Raw) {
+                    $parts[] = xmlScript($child.text);
+                } else {
+                    $parts[] = renderNode($child, $xhtml);
+                }
             }
             $parts[] = "</" + $node.tag + ">";
             return strings.join($parts, "");
         }
     }
+}
+
+# xmlScript is the raw text of a `script` / `style` element for XHTML, where it
+# is ordinary character data: escaped, unless a CDATA section already guards it.
+func xmlScript(s as string) as string {
+    if (strings.contains($s, "<![CDATA[")) {
+        return xmlChars($s);
+    }
+    return escapeText(xmlChars($s));
 }
 
 # renderAllMode serializes a fragment in either mode.
@@ -467,10 +538,12 @@ def const MAX_PARSE_NODES as int init 200000;
 # `/`, quote or `<` - a name with a `<` makes the fast path fall back to
 # readStartTag, which drops it), then optionally `=` and a double-quoted, single-quoted or
 # unquoted value (groups: name, the `=` part, the three value forms).
-def const TAG_ATTR as string init "([^ \t\n\r=>/\"'<]+)" +
-    "([ \t\n\r]*=[ \t\n\r]*(?:\"([^\"]*)\"|'([^']*)'|([^ \t\n\r>\"'][^ \t\n\r>]*))?)?";
-# What may sit between attributes: spaces and `/` (which marks a self-closing tag).
-def const TAG_GAP as string init "^[ \t\n\r/]*$";
+def const TAG_ATTR as string init "([^ \t\n\r\\x0c=>/\"'<]+)" +
+    "([ \t\n\r\\x0c]*=[ \t\n\r\\x0c]*(?:\"([^\"]*)\"|'([^']*)'|" +
+    "([^ \t\n\r\\x0c>\"'][^ \t\n\r\\x0c>]*))?)?";
+# What may sit between attributes: spaces and `/` (which marks a self-closing
+# tag right before the `>` only).
+def const TAG_GAP as string init "^[ \t\n\r\\x0c/]*$";
 
 # The Scan* structs carry a sub-scan's result plus the new cursor, so the
 # closure-free parser can thread the scan position through return values.
@@ -492,7 +565,7 @@ def struct Step {
 };
 
 func isSpace(ch as string) {
-    return $ch == " " or $ch == "\t" or $ch == "\n" or $ch == "\r";
+    return $ch == " " or $ch == "\t" or $ch == "\n" or $ch == "\r" or $ch == "\u000C";
 }
 
 # findLit returns the rune index of the next occurrence of `lit` in src at or
@@ -541,7 +614,7 @@ func findLitCI(src as string, from as int, lit as string) {
 
 # endsRawTag reports whether ch may follow `</script` / `</style` in an end tag.
 func endsRawTag(ch as string) {
-    return isSpace($ch) or $ch == "\u000C" or $ch == "/" or $ch == ">";
+    return isSpace($ch) or $ch == "/" or $ch == ">";
 }
 
 func isVoidTag(tag as string) {
@@ -953,8 +1026,8 @@ func readStartTag(src as string, i as int, n as int) {
             $j = $j + 1;
             $done = true;
         } elseif ($c == "/") {
-            $selfClose = true;
             $j = $j + 1;
+            $selfClose = $j < $n and charAt($src, $j) == ">";
         } else {
             def anStart as int init $j;
             while ($j < $n and
@@ -1001,7 +1074,7 @@ func readStartTag(src as string, i as int, n as int) {
             }
         }
     }
-    return ScanTag{tag: $tag, attrs: $attrs, selfClose: $selfClose, i: $j};
+    return ScanTag{tag: $tag, attrs: uniqueAttrs($attrs), selfClose: $selfClose, i: $j};
 }
 
 # quickStartTag reads a start tag whose text (after "<", before its ">") is seg,
@@ -1011,18 +1084,14 @@ func readStartTag(src as string, i as int, n as int) {
 # equals readStartTag's. Otherwise (a quote in a name, a quoted value holding a
 # ">", ...) it returns i = -1 and the caller falls back to readStartTag.
 func quickStartTag(seg as string, next as int) {
-    def head as regex.Match init regex.find("^[^ \t\n\r>/]*", $seg);
+    def head as regex.Match init regex.find("^[^ \t\n\r\\x0c>/]*", $seg);
     def rest as string init $seg[$head.end..];
     def attrs as list of Attr init [];
-    def selfClose as bool init false;
     def pos as int init 0;
     for (def m in regex.findAll(TAG_ATTR, $rest)) {
         def gap as string init $rest[$pos..$m.start];
         if (not regex.matches(TAG_GAP, $gap)) {
             return ScanTag{tag: "", attrs: [], selfClose: false, i: -1};
-        }
-        if (strings.contains($gap, "/")) {
-            $selfClose = true;
         }
         def g as list of string init $m.groups;
         def aname as string init strings.lower($g[0]);
@@ -1039,10 +1108,12 @@ func quickStartTag(seg as string, next as int) {
     if (not regex.matches(TAG_GAP, $tailGap)) {
         return ScanTag{tag: "", attrs: [], selfClose: false, i: -1};
     }
-    if (strings.contains($tailGap, "/")) {
-        $selfClose = true;
-    }
-    return ScanTag{tag: parsedTag($head.text), attrs: $attrs, selfClose: $selfClose, i: $next};
+    return ScanTag{
+        tag: parsedTag($head.text),
+        attrs: uniqueAttrs($attrs),
+        selfClose: strings.endsWith($tailGap, "/"),
+        i: $next
+    };
 }
 
 /**
@@ -1093,6 +1164,10 @@ export func parse(src as string) as Node {
     $baseStack[] = 0;
     def sp as int init 1;
     def budget as int init 0;
+    # The next `-->` and `--!>` found so far (n for none left): searched again
+    # only once the scan has passed them, or each comment would walk the rest.
+    def endA as int init -1;
+    def endB as int init -1;
     def i as int init 0;
     while ($i < $n) {
         # c2 is the character after a "<" at i ("" for any other character).
@@ -1108,8 +1183,12 @@ export func parse(src as string) as Node {
             } elseif ($i + 5 < $n and $src[$i + 4..$i + 6] == "->") {
                 $i = $i + 6;
             } else {
-                def endA as int init findLit($src, $n, $i + 4, "-->");
-                def endB as int init findLit($src, $n, $i + 4, "--!>");
+                if ($endA < $i + 4) {
+                    $endA = findLit($src, $n, $i + 4, "-->");
+                }
+                if ($endB < $i + 4) {
+                    $endB = findLit($src, $n, $i + 4, "--!>");
+                }
                 if ($endA <= $endB) {
                     $i = $endA + 3;
                 } else {
@@ -1119,7 +1198,8 @@ export func parse(src as string) as Node {
                     $i = $n;
                 }
             }
-        } elseif ($c2 == "!") {
+        } elseif ($c2 == "!" or $c2 == "?") {
+            # A DOCTYPE, or what HTML reads as a comment (an XML prologue).
             $i = findLit($src, $n, $i + 2, ">");
             if ($i < $n) {
                 $i = $i + 1;
@@ -1342,11 +1422,19 @@ export func hasAttr(node as Node, name as string) as bool {
 # around a step are ignored; an index must be written `[k]` with k a decimal
 # integer of 1 or more and nothing else between the brackets (no sign, no
 # spaces), and any other `[` / `]` in a step is an error, so a typo cannot widen
-# the match to every child.
+# the match to every child. So is an empty step between two `/` (XPath's `//`).
 func parseSteps(selector as string) {
     def steps as list of Step init [];
-    for (def raw in strings.split($selector, "/")) {
-        def s as string init strings.trim($raw);
+    def raws as list of string init strings.split($selector, "/");
+    for (def k in 0..len($raws)) {
+        def s as string init strings.trim($raws[$k]);
+        if ($s == "" and $k > 0 and $k < len($raws) - 1) {
+            throw Error{
+                kind: "html",
+                message: "html: empty step in selector " + quotedName($selector) +
+                    " (a step matches direct children; there is no // for any depth)"
+            };
+        }
         if (len($s) > 0) {
             def name as string init $s;
             def idx as int init 0;
@@ -1378,6 +1466,7 @@ func parseSteps(selector as string) {
  * @param selector {string} the selector path (e.g. "body/ul/li")
  * @return {list of Node} the matching element nodes (empty if none)
  * @throws {Error} kind "html" for a step with a malformed index (`li[0]`, `li[x]`, `li[ 2 ]`)
+ *   or an empty step (`ul//li`, `//li`)
  */
 export func findAll(node as Node, selector as string) as list of Node {
     def frontier as list of Node init [$node];
@@ -1387,7 +1476,9 @@ export func findAll(node as Node, selector as string) as list of Node {
             def matchNum as int init 0;
             for (def child in $parent.children) {
                 def isEl as bool init $child.kind == NodeKind.Element;
-                if ($isEl and ($step.name == "*" or $child.tag == $step.name)) {
+                if ($isEl and
+                    ($step.name == "*" or $child.tag == $step.name or
+                    strings.lower($child.tag) == $step.name)) {
                     $matchNum = $matchNum + 1;
                     if ($step.index == 0 or $step.index == $matchNum) {
                         $next[] = $child;

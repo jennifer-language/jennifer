@@ -6,7 +6,7 @@
 #     jennifer test modules/tengine_test.j
 #
 # The overlay splices tengine.j in first, so these tests reach its private
-# helpers (trimMarkers, titleCase) and the exported newSet / add / render by bare
+# helpers (titleCase, urlize) and the exported newSet / add / render by bare
 # identifier. tengine.j already `use`s json / strings / lists / convert, so the
 # overlay only adds testing.
 use testing;
@@ -164,10 +164,161 @@ func testTrimMarkers() {
         "<ul>\n  <li>a</li>\n  <li>b</li>\n</ul>");
 }
 
-func testTrimMarkerHelper() {
-    # {{- x -}} collapses whitespace on both sides
-    testing.assertEqual(trimMarkers("a\n  \{\{- .x -\}\}  \nb"), 'a{{ .x }}b');
-    testing.assertEqual(titleCase("hello world"), "Hello World");
+# {{- x -}} collapses white space on both sides; a brace next to a marker
+# stays text, it never joins one into a new `{{`.
+func testTrimMarkerEdges() {
+    def d as json.Value init json.decode('{"x":"V"}');
+    testing.assertEqual(render(oneSet("a\n  \{\{- .x -\}\}  \nb"), "main", $d), "aVb");
+    testing.assertEqual(render(oneSet('{ {{- .x -}} }'), "main", $d), '{V}');
+    testing.assertEqual(render(oneSet('{ {{- "k" -}} : 1 }'), "main", $d), '{k: 1 }');
+    testing.assertEqual(
+        render(oneSet('{ {{- define "t" }}D{{ end -}} { {{ .x }}'), "main", $d),
+        '{{ V');
+    # A define's own markers trim its body and the text around it.
+    def s as Set init oneSet("a \{\{- define \"t\" -\}\} \{ \{\{- .x \}\} \{\{- end -\}\} b\{\{ template \"t\" . \}\}");
+    testing.assertEqual(render($s, "main", $d), 'ab{V');
+}
+
+# As in Go, a marker needs white space on its inner side: `{{-3}}` is a number.
+func testTrimMarkerNeedsSpace() {
+    def d as json.Value init json.decode('{"a":1}');
+    testing.assertEqual(render(oneSet('x {{-3}}'), "main", $d), "x -3");
+    testing.assertEqual(render(oneSet('x {{- 3 }}'), "main", $d), "x3");
+    for (def src in ['{{.a-}} b', '{{-.a}}', '{{-}}', '{{ "x"-}}', '{{-/* c */ -}}']) {
+        throwsKind($src, '{"a":1}', "tengine");
+    }
+}
+
+# throwsKind asserts that adding and rendering `src` throws the given kind.
+func throwsKind(src as string, data as string, kind as string) {
+    def got as string init "";
+    try {
+        render(oneSet($src), "main", json.decode($data));
+    } catch (e) {
+        $got = $e.kind;
+    }
+    testing.assertEqual($src + " " + $got, $src + " " + $kind);
+}
+
+# Two 64-bit integers a float cannot tell apart compare exactly.
+func testLargeIntegersCompareExactly() {
+    def d as json.Value init json.decode(
+        '{"a":9007199254740993,"b":9007199254740992,"f":9007199254740992.0}');
+    def src as string init '{{ if eq .a .b }}eq{{ end }}{{ if lt .b .a }}lt{{ end }}' +
+        '{{ if gt .a .f }}gt{{ end }}{{ if eq .b .f }}same{{ end }}';
+    testing.assertEqual(render(oneSet($src), "main", $d), "ltgtsame");
+}
+
+# Malformed shapes that used to render as something else.
+func testMalformedShapesThrow() {
+    for (def src in [
+        '{{ define "x" }}A{{ else }}B{{ end }}',
+        '{{ define "x" junk }}A{{ end }}',
+        '{{ titel }}',
+        '{{ if draft }}yes{{ end }}',
+        '{{ .a | default none }}',
+        '{{ $nope }}',
+        '{{ with $x:=.a }}{{ $x }}{{ end }}',
+        '{{ if .a }}{{ $x := 1 }}{{ end }}{{ $x }}',
+        '{{ range $i, $e := .l }}{{ else }}{{ $e }}{{ end }}',
+        '{{ $x := 1 }}{{ block "b" . }}{{ $x }}{{ end }}',
+        '{{ $1 }}',
+        '{{ printf "%d %s" .a }}',
+        '{{ printf "x" 1 }}',
+        '{{ .a | truncate -3 }}',
+        '{{ (.a | len) }}'
+    ]) {
+        throwsKind($src, '{"a":1,"l":[]}', "tengine");
+    }
+}
+
+func testVariableScopes() {
+    def d as json.Value init json.decode('{"l":[1,2]}');
+    testing.assertEqual(
+        render(
+            oneSet('{{ $x := 1 }}{{ if true }}{{ $x := 2 }}{{ $x }}{{ end }}{{ $x }}'),
+            "main",
+            $d),
+        "21");
+    testing.assertEqual(
+        render(
+            oneSet('{{ $s := "-" }}{{ range $i, $e := .l }}{{ $i }}{{ $s }}{{ $e }} {{ end }}'),
+            "main",
+            $d),
+        "0-1 1-2 ");
+}
+
+# `%.Nf` rounds half to even on the shortest decimal, as io.sprintf does.
+func testPrintfRounding() {
+    testing.assertEqual(
+        render(
+            oneSet('{{ printf "%.2f %.1f %.0f %.2f" .a .b .c .d }}'),
+            "main",
+            json.decode('{"a":0.125,"b":0.25,"c":2.5,"d":2.675}')),
+        "0.12 0.2 2 2.68");
+}
+
+# stepsOf is how many steps evaluating one pipeline over `data` counts.
+func stepsOf(src as string, data as json.Value) as int {
+    def budget as kv.Store init kv.open();
+    defer kv.close($budget);
+    kv.set($budget, "steps", "0", 0);
+    kv.set($budget, "built", "0", 0);
+    def n as Node init withPipe(newNode("output"), parsePipeline($src, ["v"]));
+    evalPipe($n.pipe, $data, $data, {"v": $data}, $budget);
+    return $n.cost + convert.toInt(kv.get($budget, "steps"));
+}
+
+# The work inside one action counts: terms and the characters it reads.
+func testWorkInsideAStepCounts() {
+    def d as json.Value init json.decode(
+        '{"s":"' + strings.replicate("x", 409600) + '","e":"","l":[1,2]}');
+    testing.assertEqual(stepsOf(".e", $d), 1);
+    testing.assertEqual(stepsOf('and .e .e | default "x"', $d), 1);
+    testing.assertEqual(stepsOf("and" + strings.replicate(" .s", 1600), $d), 101);
+    for (def src in [
+        "eq .s .e",
+        "lt .e .s",
+        ".s | len",
+        ".s | trim",
+        ".s | truncate 1",
+        '.s | printf "%.1s"',
+        'printf "%.1s" .s',
+        ".l | join .s"
+    ]) {
+        testing.assertEqual($src + " {stepsOf($src, $d)}", $src + " 101");
+    }
+    testing.assertTrue(stepsOf('$v | printf "%.1s"', $d) > 800);
+}
+
+# A body that assigns copies the variables, which counts; one that does not
+# reads those around it.
+func testManyVariables() {
+    def src as list of string init [];
+    for (def i in 0..500) {
+        $src[] = '{{ $v' + "{$i}" + ' := . }}';
+    }
+    def s as Set init oneSet(strings.join($src, "") + '{{ if . }}{{ $v0 }}{{ $v0 := 2 }}{{ $v0 }}' +
+        '{{ end }}{{ $v0 }}{{ $v499 }}');
+    testing.assertEqual(render($s, "main", json.decode("1")), "1211");
+}
+
+# A separator is counted before the joined text is built.
+func testJoinCountedBeforeBuilding() {
+    throwsKind(
+        '{{ $b := printf "%9000000s" "x" }}{{ $c := .l | join $b }}',
+        '{"l":[1,2,3,4,5,6,7,8,9]}',
+        "limit");
+}
+
+func testTitleAndLongTokens() {
+    testing.assertEqual(titleCase("hello  world"), "Hello  World");
+    testing.assertEqual(titleCase(""), "");
+    testing.assertEqual(urlize("Grüße an  Zoë_x!"), "gre-an-zo-x");
+    def key as string init strings.replicate("k", 100000);
+    testing.assertEqual(
+        render(oneSet('{{ .' + $key + ' }}'), "main", json.decode('{"' + $key + '":"V"}')),
+        "V");
 }
 
 # --- CMS features: $ root, conditionals, variables, more pipes -------------

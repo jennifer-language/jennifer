@@ -33,7 +33,7 @@ func opts() {
 func testColonFenceBecomesBacktickFence() {
     def out as string init preprocess(':::{note} Title
 body
-:::', 1, opts()).text;
+:::', 1, opts(), true).text;
     testing.assertContains($out, '```{note} Title');
     testing.assertContains($out, "body");
 }
@@ -54,11 +54,28 @@ Two.';
 }
 
 func testInlineMathRules() {
-    testing.assertEqual(inlineMath('a $x^2$ b'), 'a {math}`x^2` b');
-    testing.assertEqual(inlineMath('costs $5 and $10'), 'costs $5 and $10');
-    testing.assertEqual(inlineMath('`$x$` stays'), '`$x$` stays');
-    testing.assertEqual(inlineMath('escaped \$x\$'), 'escaped \$x\$');
-    testing.assertEqual(inlineMath('tick $a`b$'), 'tick {math}``a`b``');
+    def math as string init "<span class=\"math\">\\(";
+    testing.assertEqual(h('a $x^2$ b'), "<p>a " + $math + "x^2\\)</span> b</p>");
+    testing.assertEqual(h('costs $5 and $10'), "<p>costs $5 and $10</p>");
+    testing.assertEqual(h('`$x$` stays'), "<p><code>$x$</code> stays</p>");
+    testing.assertEqual(h('escaped \$x\$'), "<p>escaped $x$</p>");
+    testing.assertEqual(h('tick $a`b$'), "<p>tick " + $math + "a`b\\)</span></p>");
+}
+
+# A `$` in code, raw HTML or a URL is no maths, wherever the block stands.
+func testDollarsStayInCodeAndUrls() {
+    testing.assertEqual(
+        h("x\n\n    a = $x$ + $y$\n"),
+        "<p>x</p><pre><code>a = $x$ + $y$</code></pre>");
+    testing.assertEqual(
+        h("> ```\n> echo $a$ b\n> ```"),
+        "<blockquote><pre><code>echo $a$ b</code></pre></blockquote>");
+    testing.assertEqual(h("`a\n$b$ c`"), "<p><code>a $b$ c</code></p>");
+    testing.assertEqual(h('[t](/$a$b)'), '<p><a href="/$a$b">t</a></p>');
+    testing.assertEqual(
+        h("<pre>\n$a$\n% b\n\n+++\n</pre>\n% c\n\nd"),
+        "&lt;pre&gt;\n$a$\n% b\n\n+++\n&lt;/pre&gt;<p>d</p>");
+    testing.assertEqual(h("- <!-- a\n\nb\n% c\n\nd"), h("- <!-- a\n\nb\n\nd"));
 }
 
 func testDollarMathCanBeOff() {
@@ -449,7 +466,7 @@ b'), "<p>a<br />b</p>");
 # --- fence recognition ---
 
 # A backtick line whose info string holds a backtick is a code span, not a
-# fence: it is not stamped with a source line, and the lines after it are still
+# fence: the lines after it are still
 # read as MyST.
 func testBacktickInInfoStringIsNotAFence() {
     def out as string init h('```{x}y```
@@ -460,7 +477,7 @@ func testBacktickInInfoStringIsNotAFence() {
 hi
 :::
 ');
-    testing.assertFalse(strings.contains($out, LINE_MARK));
+    testing.assertFalse(strings.contains($out, "\uE001"));
     testing.assertFalse(strings.contains($out, "a comment"));
     testing.assertContains($out, '<p><code>{x}y</code></p>');
     testing.assertContains($out, "admonition-note");
@@ -476,7 +493,7 @@ func testIndentedFenceLineIsCode() {
 
 % c
 ');
-    testing.assertFalse(strings.contains($out, LINE_MARK));
+    testing.assertFalse(strings.contains($out, "\uE001"));
     testing.assertFalse(strings.contains($out, "% c"));
     testing.assertContains($out, '<pre><code>```{note}');
 }
@@ -565,7 +582,7 @@ func testImageOptionValues() {
 :scale: 50
 :align: left
 ```'),
-        []);
+        ["warning 1: The \"image\" directive's :scale: is not applied; give a :width:."]);
     testing.assertEqual(
         diagsOf('```{image} a.png
 :width: big
@@ -621,7 +638,7 @@ func testEvalRstDiagnosticsMatchItsParse() {
     testing.assertEqual(
         diagsOf('```{eval-rst}' + "\n" + $body + "```\n"),
         [
-            "warning 1: eval-rst: Sections nest deeper than 6 heading levels; deeper ones render " +
+            "warning 20: eval-rst: Sections nest deeper than 6 heading levels; deeper ones render " +
                 "at level 6."
         ]);
 }
@@ -1780,4 +1797,173 @@ func twContentsMillis(n as int) as int {
     def t0 as time.Time init time.now();
     parse($src);
     return time.milliseconds(time.sub(time.now(), $t0));
+}
+
+# --- one budget for the document, lines and strict options ------------
+
+func parseKind(src as string) as string {
+    try {
+        parse($src);
+    } catch (e) {
+        return $e.kind;
+    }
+    return "ok";
+}
+
+# lineDiags are the problems of `src` as "line: message" with the message cut.
+func lineDiags(src as string) as list of string {
+    def out as list of string init [];
+    for (def d in check($src)) {
+        $out[] = "{$d.line}: " + $d.message[..math.min(len($d.message), 24)];
+    }
+    return $out;
+}
+
+func budgetLeft(n as int) as Ctx {
+    def ctx as Ctx;
+    $ctx.lines = [];
+    $ctx.state = kv.open();
+    kv.set($ctx.state, "nodes", "{MAX_NODES - $n}", 0);
+    kv.set($ctx.state, "block", "", 0);
+    return $ctx;
+}
+
+func blocksWithin(src as string, n as int) as string {
+    def ctx as Ctx init budgetLeft($n);
+    defer kv.close($ctx.state);
+    try {
+        blocks($src, 1, $ctx, 0);
+    } catch (e) {
+        return $e.kind;
+    }
+    return "ok";
+}
+
+# The nodes of every directive's content count together.
+func testDirectivesShareOneBudget() {
+    def note as string init "```" + '{note}' + "\na\n\nb\n```\n\n";
+    testing.assertEqual(blocksWithin(strings.replicate($note, 10), 60), "ok");
+    testing.assertEqual(blocksWithin(strings.replicate($note, 10), 40), "limit");
+    # A csv-table's cells count before they are built, the padded ones too.
+    def wide as string init "```" + '{csv-table}' + "\n,,,,,,,,,b\na\na\n```\n\n";
+    testing.assertEqual(blocksWithin($wide, 60), "ok");
+    testing.assertEqual(blocksWithin($wide, 30), "limit");
+    testing.assertEqual(blocksWithin("```" + '{eval-rst}' + "\n*a* *b* *c*\n```\n", 6), "limit");
+    testing.assertEqual(blocksWithin("a", 0), "limit");
+}
+
+# Many local contents lists over many sections: each entry counts.
+func testContentsEntriesCount() {
+    def toc as string init "```" + '{contents}' + "\n:local:\n```\n\n";
+    def src as string init "# A\n\n" + strings.replicate($toc, 1200) +
+        strings.replicate("## x\n\n", 1200);
+    testing.assertEqual(parseKind($src), "limit");
+}
+
+# A title copied into many references counts by its length.
+func testCopiedTitlesCount() {
+    def src as string init "(a)=\n# " + strings.replicate("x", 128000) + "\n\n" +
+        strings.replicate('{numref}`a` ', 120);
+    testing.assertEqual(parseKind($src), "limit");
+}
+
+# Openers of `$$` without a closer, and roles without a target, are linear.
+func testUnclosedMathAndLostRoles() {
+    def src as string init strings.replicate("$$x\n\n", 3000);
+    testing.assertEqual(len(parse($src).children), 3000);
+    def many as list of string init [];
+    for (def k in 0..1500) {
+        $many[] = '{ref}`z' + "{$k}" + '`';
+    }
+    def ds as list of Diagnostic init check(strings.join($many, "\n\n"));
+    testing.assertEqual(len($ds), 1500);
+    testing.assertEqual($ds[1499].line, 2999);
+}
+
+func testLinesOfRolesAndTargets() {
+    testing.assertEqual(
+        lineDiags('The foo tool.
+
+{foo}`x` and
+{foo}`y`, {ref}`foo`
+
+- a
+- {ref}`b`
+
+| {foo}`c` |
+|---|
+| {foo}`d` |
+
+(end)=
+'),
+        [
+            "3: Unknown role \"foo\"; kept",
+            "4: Unknown role \"foo\"; kept",
+            "4: Unknown target \"foo\" in ",
+            "7: Unknown target \"b\" in a ",
+            "9: Unknown role \"foo\"; kept",
+            "11: Unknown role \"foo\"; kept",
+            "13: Target \"(end)=\" has noth"
+        ]);
+}
+
+# A directive in a quote has its lines, and its content is no document: a rule
+# that opens it is no front matter.
+func testDirectiveInAQuote() {
+    def src as string init "one\n\n> ```" + '{note}' + "\n> body " + '{zork}' + "`x`\n> ```\n";
+    testing.assertEqual(lineDiags($src), ["4: Unknown role \"zork\"; kep"]);
+    def ps as list of doctree.Node init doctree.findAll(parse($src), "quote/admonition/paragraph");
+    testing.assertEqual($ps[0].line, 4);
+    def ruled as string init h("> ```" + '{note}' +
+        "\n> :class: c\n> ---\n> kept\n> ---\n> b\n> ```");
+    testing.assertContains($ruled, "kept");
+    testing.assertEqual(
+        lineDiags("```" + '{note}' + " a " + '{foo}' + "`x`\nb " + '{foo}' + "`y`\n```"),
+        ["1: Unknown role \"foo\"; kept", "2: Unknown role \"foo\"; kept"]);
+}
+
+func testOptionsAreChecked() {
+    def toc as string init "# A\n\n```" + '{contents}' + "\n:depth: ";
+    testing.assertEqual(
+        lineDiags($toc + "99999999999999999999\n```"),
+        ["3: The \"contents\" directive"]);
+    testing.assertEqual(lineDiags($toc + "x\n```"), ["3: The \"contents\" directive"]);
+    testing.assertEqual(lineDiags($toc + "999999999\n```"), []);
+    def csv as string init "```" + '{csv-table}' + "\n:header: x,y\n:header-rows: ";
+    testing.assertEqual(
+        lineDiags($csv + "9223372036854775807\na,b\n```"),
+        ["1: The \"csv-table\" directiv"]);
+    testing.assertEqual(lineDiags($csv + "2\na,b\n```"), ["1: The \"csv-table\" directiv"]);
+    testing.assertEqual(lineDiags($csv + "1\na,b\n```"), []);
+    testing.assertEqual(
+        lineDiags("```" + '{note}' + "\n---\n# c\nclass: x\nhidden\n---\nb\n```"),
+        ["1: Option line \"hidden\" of "]);
+    testing.assertEqual(
+        lineDiags("```" + '{image}' + " a.png\n:scale: 50%\n```"),
+        ["1: The \"image\" directive's "]);
+}
+
+# Nothing an attribute list or an info string can hold is taken for a mark.
+func testDocumentTextIsNoMark() {
+    testing.assertEqual(h('# H {myst-label=x}'), "<h1>H</h1>");
+    testing.assertEqual(h('[a](b){myst-label=x}'), '<p><a href="b">a</a></p>');
+    testing.assertContains(
+        h("```" + '{note}' + " \uE00199999999999999999999\uE001\nx\n```"),
+        "admonition");
+}
+
+# Every section of a local contents list is in it, whatever the first's level.
+func testLocalContentsWithADeeperFirstSection() {
+    def out as string init h("# A\n\n```" + '{contents}' +
+        "\n:local:\n```\n\n### deep\n\n## b\n\n### c\n\n# D\n\n## e\n");
+    testing.assertContains(
+        $out,
+        '<ul><li><a href="#deep">deep</a></li><li><a href="#b">b</a><ul><li><a href="#c">c</a></li>' +
+            '</ul></li></ul></aside>');
+}
+
+func testByteOrderMarkAndLineEnds() {
+    testing.assertEqual(h("\uFEFF---\ntitle: x\n---\n# a"), "<h1>a</h1>");
+    testing.assertEqual(frontMatter("\uFEFF---\ntitle: x\n---\n# a"), "title: x");
+    testing.assertEqual(h("a\r\r% c\r\rb"), "<p>a</p><p>b</p>");
 }

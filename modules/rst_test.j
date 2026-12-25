@@ -643,7 +643,7 @@ func testAnonymousReferencesPairInOrder() {
 func testAnonymousMismatch() {
     testing.assertEqual(
         diagsOf("one__ and two__\n\n__ https://1.example/\n"),
-        ["error 0: Anonymous hyperlink mismatch: 2 references but 1 targets."]);
+        ["error 1: Anonymous hyperlink mismatch: 2 references but 1 targets."]);
 }
 
 func testSectionTitleIsAnImplicitTarget() {
@@ -1970,7 +1970,8 @@ func testWriteRefusals() {
     def nested as doctree.Node init twPara([twNode("emphasis", [twNode("strong", [twText("x")])])]);
     def cases as map of string to doctree.Node init {
         "a line end, tab or form feed": twPara([twText("a\tb")]),
-        "an emphasis of plain text": $nested,
+        "rst has no strong": $nested,
+        "an emphasis of plain text": twPara([twNode("emphasis", [twText("x ")])]),
         "a cite of plain text": twPara([twNode("cite", [twText(" x")])]),
         "an abbreviation of plain text": twPara([twNode("abbr", [twText("a (b)")])]),
         "a literal without spaces": twPara([
@@ -3007,10 +3008,9 @@ func testWriteOptionsTargetsClasses() {
 func testWriteDropReadsBack() {
     def drop as WriteOptions init twDefault();
     $drop.onLoss = "drop";
-    def t as doctree.Node init doctree.normalize(twPara([
-        twNode("emphasis", [twNode("strong", [twText("x")])]),
-        twText("- y")
-    ]));
+    def bad as doctree.Node init twNode("codespan", []);
+    $bad.text = " x";
+    def t as doctree.Node init twPara([$bad, twText("- y")]);
     def out as string init write($t, $drop);
     testing.assertEqual($out, "\\- y\n");
     testing.assertEqual(twShape(twTree($out)), 'document (paragraph (text "- y"))');
@@ -3286,7 +3286,7 @@ func jNode(kind as string, cls as string, kids as list of string) as string {
 # A loss in the inline content of a tight body (an item, a definition, a
 # field, a classifier) names that content, so "drop" leaves it out.
 func testWriteDropInTightBodies() {
-    def bad as string init jNode("emphasis", "", [jNode("strong", "", [jText("x")])]);
+    def bad as string init '{"kind":"codespan","text":" x"}';
     def run as list of string init [jText("a "), $bad];
     def term as string init jNode("def_term", "", [jText("t")]);
     def classified as string init jNode(
@@ -3429,4 +3429,341 @@ func testWriteLevelsAndMetaLosses() {
     def lone as doctree.Node init twNode("heading", [twText("H")]);
     $lone.level = 3;
     testing.assertEqual(write($lone, $drop), "H\n====\n");
+}
+
+# --- references, targets and ids across a document -------------------
+
+# hrefs is every link target of the HTML, in order.
+func hrefs(src as string) as list of string {
+    def out as list of string init [];
+    for (def m in regex.findAll('href="([^"]*)"', h($src))) {
+        $out[] = $m.groups[0];
+    }
+    return $out;
+}
+
+# References on one source line but in different cells or terms keep their own
+# targets.
+func testReferencesOnOneLineKeepTheirTargets() {
+    def notes as string init "\n\n.. [1] one\n.. [2] two\n";
+    def want as list of string init [
+        "#footnote-1",
+        "#footnote-2",
+        "#footnote-reference-1",
+        "#footnote-reference-2"
+    ];
+    for (def table in [
+        "=====  =====\nA      B\n=====  =====\n[1]_   [2]_\n=====  =====",
+        "+------+------+\n| [1]_ | [2]_ |\n+------+------+",
+        ".. csv-table::\n\n   a [1]_\n   b [2]_"
+    ]) {
+        testing.assertEqual(hrefs($table + $notes), $want);
+    }
+    testing.assertEqual(
+        hrefs("a__ : b__\n   def\n\n__ http://one\n__ http://two\n"),
+        ["http://one", "http://two"]);
+}
+
+# Names that make one slug get ids of their own; a section keeps its id.
+func testIdsAreUnique() {
+    testing.assertEqual(
+        h(".. _2024-results:\n\nOne\n\n.. _2025-results:\n\n`2024-results`_ `2025-results`_\n"),
+        "<p id=\"results\">One</p><p id=\"results-2\"><a href=\"#results\">2024-results</a> " +
+            "<a href=\"#results-2\">2025-results</a></p>");
+    testing.assertEqual(
+        h("Foo\n===\n\nBar\n===\n\n.. _foo:\n\npara foo_\n"),
+        "<h1 id=\"foo\">Foo</h1><h1 id=\"bar\">Bar</h1><p id=\"foo-2\">para " +
+            "<a href=\"#foo-2\">foo</a></p>");
+    testing.assertEqual(
+        hrefs("[2020a]_ [2021a]_\n\n.. [2020a] one\n.. [2021a] two\n"),
+        ["#citation-a", "#citation-a-2"]);
+}
+
+func testDuplicateInternalTargetsReported() {
+    testing.assertEqual(
+        diagsOf(".. _a:\n\nOne\n\n.. _a:\n\nTwo a_\n"),
+        ['warning 5: Duplicate explicit target name: "a".']);
+    testing.assertEqual(
+        h(".. _a:\n\nOne\n\n.. _a:\n\nTwo a_\n"),
+        "<p id=\"a\">One</p><p id=\"a-2\">Two <a href=\"#a\">a</a></p>");
+    testing.assertEqual(
+        diagsOf("_`a` and _`a`\n"),
+        ['warning 1: Duplicate explicit target name: "a".']);
+    testing.assertEqual(
+        diagsOf("[#a]_\n\n.. [#a] one\n.. [#a] two\n"),
+        ['warning 4: Duplicate footnote label: "#a".']);
+}
+
+# Targets on consecutive lines name one place.
+func testChainedTargetsShareTheUri() {
+    testing.assertEqual(
+        h(".. _archive:\n.. _sig: http://e.org/x\n\narchive_ sig_\n"),
+        "<p><a href=\"http://e.org/x\">archive</a> <a href=\"http://e.org/x\">sig</a></p>");
+}
+
+func testAnonymousSubstitutionReference() {
+    testing.assertEqual(h("|x|__\n\n.. |x| replace:: X\n"), "<p>X</p>");
+    testing.assertEqual(
+        diagsOf("|x|__\n\n.. |x| replace:: X\n"),
+        ["error 1: Anonymous hyperlink mismatch: 1 references but 0 targets."]);
+    testing.assertEqual(hrefs("|x|__\n\n.. |x| replace:: X\n\n__ http://u/\n"), ["http://u/"]);
+}
+
+func testEmbeddedAliasDefinesItsName() {
+    testing.assertEqual(
+        hrefs("`Python docs <python_>`_ and `Python docs`_\n\n.. _python: http://p\n"),
+        ["http://p", "http://p"]);
+}
+
+func testLoneAnonymousMarker() {
+    testing.assertEqual(h("para\n\n__\n"), "<p>para</p><p>__</p>");
+    testing.assertEqual(
+        diagsOf("para\n\n__\n"),
+        ["error 3: Anonymous hyperlink target without a URI."]);
+    doctree.toJson(parse("para\n\n__\n"));
+}
+
+# --- body elements ---------------------------------------------------
+
+# A line that opens another element is not the title of the line under it.
+func testMarkupLineIsNotATitle() {
+    testing.assertEqual(
+        h(".. _target:\n=====\nTitle\n=====\n\ntext\n"),
+        "<h1 id=\"title\" class=\"title\">Title</h1><p>text</p>");
+    testing.assertEqual(h("- a\n-----\n"), "<ul><li>a</li></ul><hr>");
+}
+
+func testNoBreakSpaceIsNotIndent() {
+    testing.assertEqual(h("\u00a0Hello\nmore\n"), "<p>\u00a0Hello more</p>");
+}
+
+func testClassBeforeATitle() {
+    testing.assertEqual(
+        h(".. class:: special\n\nTitle\n=====\n\nB\n=\n"),
+        "<h1 id=\"title\" class=\"special\">Title</h1><h1 id=\"b\">B</h1>");
+    def t as doctree.Node init twTree(".. class:: x\n\nTitle\n=====\n\ntext\n");
+    testing.assertEqual($t.children[0].attrs["class"], "title x");
+    testing.assertEqual(twTree(write($t, twDefault())), $t);
+}
+
+func testDiagnosticLines() {
+    testing.assertEqual(
+        diagsOf("| a\n  cont\n  cont\n| b *x\n"),
+        ["warning 4: Inline emphasis start-string without end-string."]);
+    testing.assertEqual(
+        diagsOf(":Author: me\ntext\n"),
+        ["warning 2: Field list ends without a blank line; unexpected unindent."]);
+}
+
+# A simple table ends at its second border below the top.
+func testSimpleTableEndsAtItsBorder() {
+    def src as string init "=== ===\na   b\n=== ===\nc   d\n=== ===\nafter\n\nSection\n-------\n" +
+        "\n=== ===\ne   f\n=== ===\n";
+    testing.assertEqual(
+        h($src),
+        "<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>c</td><td>d</td>" +
+            "</tr></tbody></table><p>after</p><h1 id=\"section\">Section</h1><table><tbody>" +
+            "<tr><td>e</td><td>f</td></tr></tbody></table>");
+    testing.assertEqual(diagsOf($src), ["warning 6: Blank line required after table."]);
+}
+
+# --- directives ------------------------------------------------------
+
+# refusedWith checks that a directive is reported with `msg` and kept as a
+# literal block.
+func refusedWith(src as string, msg as string) {
+    testing.assertEqual(diagsOf($src), ["error 1: " + $msg]);
+    testing.assertContains(h($src), "<pre class=\"literal-block\">");
+}
+
+func testDirectiveContentRefused() {
+    refusedWith(
+        ".. image:: x.png\n   :width: 5px\n\n   Lost\n",
+        'The "image" directive takes no content.');
+    refusedWith(".. rubric:: Hi\n\n   Lost\n", 'The "rubric" directive takes no content.');
+    refusedWith(
+        ".. image:: x.png\n   :alt: a\n   :alt: b\n",
+        'The "image" directive has a duplicate option "alt".');
+}
+
+func testDirectiveNumbersRefused() {
+    for (def bad in ["abc", "9223372036854775807", "99999999999999999999"]) {
+        refusedWith(
+            ".. contents::\n   :depth: " + $bad + "\n",
+            "The \"contents\" directive's :depth: must be a whole number of at most 9 digits; " +
+                "\"" + $bad + "\" is invalid.");
+        refusedWith(
+            ".. list-table::\n   :header-rows: " + $bad + "\n\n   * - a\n",
+            "The \"list-table\" directive's :header-rows: is not a row count of the table.");
+        refusedWith(
+            ".. list-table::\n   :stub-columns: " + $bad + "\n\n   * - a\n",
+            "The \"list-table\" directive's :stub-columns: is not a column count of the table.");
+    }
+}
+
+func testTableOptionsRefused() {
+    refusedWith(
+        ".. csv-table::\n   :escape: \\\n\n   a, b\n",
+        "The \"csv-table\" directive's :escape: option is not supported; double a quote in a " +
+            "quoted field.");
+    testing.assertEqual(
+        len(check(".. list-table::\n   :align: sideways\n\n   * - a\n     - b\n")),
+        1);
+}
+
+func testDirectiveOptionLines() {
+    testing.assertEqual(
+        h(".. note:: text here\n   :class: x\n   :name: foo\n"),
+        "<div id=\"foo\" class=\"admonition admonition-note x\"><p class=\"admonition-title\">" +
+            "Note</p><p>text here</p></div>");
+    testing.assertEqual(
+        h(".. image:: x.png\n   :alt: a\n     long\n   :width: 5px\n"),
+        "<p><img src=\"x.png\" alt=\"a long\" width=\"5px\"></p>");
+}
+
+# --- cost ------------------------------------------------------------
+
+func limitOf(src as string) as string {
+    try {
+        parse($src);
+    } catch (e) {
+        return $e.kind;
+    }
+    return "";
+}
+
+# What a short text multiplies into is capped before it is built.
+func testExpansionLimits() {
+    # Contents lists of all the headings.
+    def local as string init strings.replicate(".. contents::\n   :local:\n\n", 1000);
+    testing.assertEqual(limitOf($local + strings.replicate("A\n=\n\n", 1000)), "limit");
+    # Text of a substitution, and of a target's URL.
+    def long as string init strings.replicate("b", 20000);
+    testing.assertEqual(
+        limitOf(".. |a| replace:: " + $long + "\n\n" + strings.replicate("|a| ", 1000) + "\n"),
+        "limit");
+    testing.assertEqual(
+        limitOf(".. _a: http://x/" + $long + "\n\n" + strings.replicate("a_ ", 1000) + "\n"),
+        "limit");
+    # Lines times columns of a simple table.
+    def border as string init strings.replicate("= ", 500) + "=\n";
+    testing.assertEqual(limitOf($border + strings.replicate("a\n", 500) + $border), "limit");
+}
+
+# Parsing takes time in proportion to the text: 8 times the input may take 24
+# times as long (quadratic: 64). Up to three attempts, as timing is noisy.
+func testParseLinearTime() {
+    def units as map of string to string init {
+        "": "-_ ",
+        "\\ ": "\u00e9http://a ",
+        "x\n\n": "== ==\nx\n\n",
+        "y\n\n": "  a\n\n  -- b\n\n",
+        "z\n\n": "*a\n\n",
+        "| a\n": " b\n"
+    };
+    def times as map of string to int init {
+        "": 500,
+        "\\ ": 150,
+        "x\n\n": 150,
+        "y\n\n": 300,
+        "z\n\n": 200,
+        "| a\n": 3000
+    };
+    for (def head in $units) {
+        def tries as list of string init [];
+        while (len($tries) < 3) {
+            def n as int init $times[$head];
+            def small as int init twParseMillis($head + strings.replicate($units[$head], $n));
+            def big as int init twParseMillis($head + strings.replicate($units[$head], 8 * $n));
+            if ($big < 24 * $small + 100) {
+                break;
+            }
+            $tries[] = "{$small} ms, 8 times as much {$big} ms";
+        }
+        testing.assertEqual(
+            "{$units[$head]}{len($tries) < 3} {$tries}",
+            "{$units[$head]}true {$tries}");
+    }
+}
+
+# --- write -----------------------------------------------------------
+
+# Markup in inline markup is written as its text under "drop", and named as a
+# loss.
+func testWriteDropKeepsNestedText() {
+    def drop as WriteOptions init twDefault();
+    $drop.onLoss = "drop";
+    def cases as map of string to string init {
+        "[a `b` c](http://x/)": "`a b c <http://x/>`__\n",
+        "x **a `b` c** y": "x **a b c** y\n",
+        "x *a **b** c* y": "x *a b c* y\n"
+    };
+    for (def src in $cases) {
+        def t as doctree.Node init markdown.parse($src);
+        testing.assertEqual(write($t, $drop), $cases[$src]);
+        testing.assertEqual(len(doctree.losses($t, WRITE_CAPS)), 1);
+    }
+    def spaced as doctree.Node init twPara([
+        twText("some"),
+        twNode("strong", [twText(" bold ")]),
+        twText("end")
+    ]);
+    testing.assertEqual(write($spaced, $drop), "some **bold** end\n");
+    testing.assertEqual(write(twTree("see _`here` now\n"), $drop), "see here now\n");
+    testing.assertEqual(write(twTree("term : \\\n   def\n"), $drop), "term\n   def\n");
+}
+
+# Losses of one pass are taken out together.
+func testWriteDropManyLosses() {
+    def drop as WriteOptions init twDefault();
+    $drop.onLoss = "drop";
+    def bad as doctree.Node init twNode("codespan", []);
+    $bad.text = " x";
+    def kids as list of doctree.Node init [];
+    for (def k in 0..400) {
+        $kids[] = $bad;
+        $kids[] = twText("w{$k} ");
+    }
+    def t0 as time.Time init time.now();
+    def out as string init write(twPara($kids), $drop);
+    testing.assertTrue(strings.startsWith($out, "w0 w1 w2 "));
+    testing.assertTrue(strings.contains($out, " w399"));
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < 5000);
+}
+
+# What the reader makes of a title does not come back after it was dropped.
+func testWriteDropEnds() {
+    def drop as WriteOptions init twDefault();
+    $drop.onLoss = "drop";
+    testing.assertEqual(
+        write(parse("A\n=\n\n.. contents::\n   :local:\n\nB\n-\n"), $drop),
+        "A\n====\n\nB\n====\n");
+}
+
+func testWriteNumbersChecked() {
+    def drop as WriteOptions init twDefault();
+    $drop.onLoss = "drop";
+    def l as doctree.Node init twNode("list", [twNode("item", [twText("hey")])]);
+    $l.ordered = true;
+    for (def start in ["abc", "-1", "99999999999999999999"]) {
+        $l.attrs = {"start": $start};
+        testing.assertEqual(
+            twRefusal($l),
+            "rst.write: /root/attrs/start: a list starts at a whole number of up to 9 digits " +
+                "(onLoss \"refuse\")");
+        testing.assertEqual(write($l, $drop), "1. hey\n");
+    }
+    def t as doctree.Node init twNode(
+        "table",
+        [twNode("row", [twNode("cell", [twText("a")]), twNode("cell", [twText("b")])])]);
+    $t.attrs = {"headerRows": "99999999999999999999"};
+    testing.assertEqual(
+        twRefusal($t),
+        "rst.write: /root/attrs/headerRows: a table's header rows are a whole number " +
+            "(onLoss \"refuse\")");
+}
+
+func testWriteNestedLineBlock() {
+    def t as doctree.Node init twTree("| one\n|   nested\n|\n| two\n");
+    testing.assertEqual(twTree(write($t, twDefault())), $t);
 }

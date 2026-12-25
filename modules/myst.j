@@ -49,6 +49,8 @@ use regex;
 use convert;
 use lists;
 use maps;
+use kv;
+use math;
 
 /**
  * Options for `parse` and `toHtml`. The zero value is what they do without it.
@@ -89,14 +91,38 @@ def const MAX_TABLE_CELLS as int init 20000;
 # A source over this many characters is a kind "limit" error, checked before
 # anything is parsed (as in the markdown and rst modules).
 def const MAX_SOURCE as int init 4194304;
-# Each directive opener carries its source line in its info string, between
-# two of these private-use characters, until the lowering pass reads it.
-def const LINE_MARK as string init "";
+# The most nodes a whole document may have, its directives' content included
+# (markdown's own cap for one parse). A link's URL and title, and text copied
+# from a target, count a node for each COPY_CHARS characters.
+def const MAX_NODES as int init 200000;
+def const COPY_CHARS as int init 64;
+# The attribute holding a node's label until references are resolved: a name no
+# attribute list can spell (a reader turns U+0000 into U+FFFD).
+def const LABEL_KEY as string init "\u0000label";
 def const ROLE_RE as string init '\{([A-Za-z][A-Za-z0-9_:+.-]*)\}$';
 def const TARGET_RE as string init '^\(([^()\s][^()]*)\)=(?:\s+|$)';
 def const FENCE_RE as string init '^(`{3,}|~{3,})(.*)$';
 def const LIST_ITEM_RE as string init '^([-+*]|[0-9]{1,9}[.)])( +|$)';
 def const COLON_RE as string init '^(:{3,})\{([^}\s]+)\}(.*)$';
+
+# HTML whose text runs to a closer of its own (CommonMark's HTML blocks 1 to
+# 5): what opens it, and the closer.
+def const RAW_HTML as list of list of string init [
+    ['^<(?i:script|pre|style|textarea)(?:[\s>]|$)', '(?i)</(?:script|pre|style|textarea)>'],
+    ['^<!--', '-->'],
+    ['^<\?', '\?>'],
+    ['^<![A-Za-z]', '>'],
+    ['^<!\[CDATA\[', '\]\]>']
+];
+
+# What one run threads through the lowering: the options, the source lines (to
+# find the line of a role), and `state`, a counter store shared by every copy:
+# "nodes" made so far, and where the role search stands (see roleLine).
+def struct Ctx {
+    opts as Options,
+    lines as list of string,
+    state as kv.Store
+};
 
 # The parsed document and the problems found on the way.
 def struct Result {
@@ -136,6 +162,90 @@ func diagNode(severity as string, line as int, message as string) {
     $n.level = $line;
     $n.text = $message;
     return $n;
+}
+
+# --- the node budget ---------------------------------------------------
+
+func tooManyNodes() {
+    throw Error{kind: "limit", message: "myst: document too large (over {MAX_NODES} nodes)"};
+}
+
+# charge counts `n` nodes against the document's budget.
+func charge(ctx as Ctx, n as int) {
+    if (kv.incr($ctx.state, "nodes", $n) > MAX_NODES) {
+        tooManyNodes();
+    }
+    return;
+}
+
+# chargeCopy counts text copied from a target.
+func chargeCopy(ctx as Ctx, s as string) {
+    def n as int init len($s) // COPY_CHARS;
+    if ($n > 0) {
+        charge($ctx, $n);
+    }
+    return;
+}
+
+# nodeCost is what a subtree counts.
+func nodeCost(n as doctree.Node) as int {
+    def total as int init 1;
+    if ($n.url != "" or $n.title != "") {
+        $total = $total + (len($n.url) + len($n.title)) // COPY_CHARS;
+    }
+    for (def c in $n.children) {
+        $total = $total + nodeCost($c);
+    }
+    return $total;
+}
+
+# parseMarkdown is markdown.parse within what is left of the budget.
+func parseMarkdown(src as string, math as bool, ctx as Ctx) as doctree.Node {
+    def left as int init MAX_NODES - convert.toInt(kv.get($ctx.state, "nodes"));
+    if ($left <= 0) {
+        tooManyNodes();
+    }
+    def doc as doctree.Node init markdown.parse(
+        $src,
+        markdown.ParseOptions{math: $math, frontMatter: false, inlineMath: true, maxNodes: $left});
+    charge($ctx, nodeCost($doc) - 1);
+    return $doc;
+}
+
+# --- the line of a role ----------------------------------------------
+
+# roleLine is the source line of the next `{name}` role in the block starting
+# at `line`. Roles are met in source order, so the search goes on from the one
+# before in the same block; one it cannot find (its name written with an
+# escape) has the block's line, as has every role after it there.
+func roleLine(ctx as Ctx, line as int, name as string) as int {
+    if ($line <= 0 or $line > len($ctx.lines)) {
+        return $line;
+    }
+    def st as kv.Store init $ctx.state;
+    def at as int init $line;
+    def col as int init 0;
+    if (kv.get($st, "block") == "{$line}") {
+        $at = convert.toInt(kv.get($st, "line"));
+        $col = convert.toInt(kv.get($st, "col"));
+    }
+    kv.set($st, "block", "{$line}", 0);
+    while ($at > 0 and $at <= len($ctx.lines)) {
+        def k as int init strings.indexOf($ctx.lines[$at - 1], '{' + $name + '}`', $col);
+        if ($k >= 0) {
+            kv.set($st, "line", "{$at}", 0);
+            kv.set($st, "col", "{$k + len($name) + 3}", 0);
+            return $at;
+        }
+        if (strings.trim($ctx.lines[$at - 1]) == "") {
+            break;
+        }
+        $at = $at + 1;
+        $col = 0;
+    }
+    kv.set($st, "line", "0", 0);
+    kv.set($st, "col", "0", 0);
+    return $line;
 }
 
 # --- the line pre-pass -----------------------------------------------
@@ -182,87 +292,6 @@ func tickWrap(s as string) {
     return $fence + $s + $fence;
 }
 
-# inlineMath rewrites `$x$` (and `$$x$$`) on one line as the `{math}` role,
-# leaving code spans and escaped dollars alone. An opening `$` may not be
-# followed by a space, a closing one not preceded by a space nor followed by a
-# digit, so prices (`$5 and $10`) stay text.
-func inlineMath(line as string) {
-    if (not strings.contains($line, "$")) {
-        return $line;
-    }
-    def cs as list of string init strings.chars($line);
-    def n as int init len($cs);
-    def out as list of string init [];
-    def i as int init 0;
-    while ($i < $n) {
-        def c as string init $cs[$i];
-        if ($c == "\\" and $i + 1 < $n) {
-            $out[] = $c;
-            $out[] = $cs[$i + 1];
-            $i = $i + 2;
-            continue;
-        }
-        if ($c == "`") {
-            def e as int init $i;
-            while ($e < $n and $cs[$e] == "`") {
-                $e = $e + 1;
-            }
-            def tick as string init strings.join($cs[$i..$e], "");
-            def close as int init strings.indexOf($line, $tick, $e);
-            if ($close < 0) {
-                $close = $e - len($tick);
-            }
-            def upto as int init $close + len($tick);
-            for (def q in $i..$upto) {
-                $out[] = $cs[$q];
-            }
-            $i = $upto;
-            continue;
-        }
-        if ($c != "$") {
-            $out[] = $c;
-            $i = $i + 1;
-            continue;
-        }
-        def w as int init 1;
-        if ($i + 1 < $n and $cs[$i + 1] == "$") {
-            $w = 2;
-        }
-        def body as int init $i + $w;
-        def found as int init -1;
-        if ($body < $n and $cs[$body] != " " and $cs[$body] != "$") {
-            def j as int init $body;
-            while ($j < $n) {
-                if ($cs[$j] == "\\") {
-                    $j = $j + 2;
-                    continue;
-                }
-                if ($cs[$j] == "$") {
-                    def ok as bool init $cs[$j - 1] != " ";
-                    if ($w == 2) {
-                        $ok = $ok and $j + 1 < $n and $cs[$j + 1] == "$";
-                    } else {
-                        $ok = $ok and not ($j + 1 < $n and regex.matches('^[0-9]$', $cs[$j + 1]));
-                    }
-                    if ($ok) {
-                        $found = $j;
-                    }
-                    break;
-                }
-                $j = $j + 1;
-            }
-        }
-        if ($found < 0) {
-            $out[] = $c;
-            $i = $i + 1;
-            continue;
-        }
-        $out[] = '{math}' + tickWrap(strings.join($cs[$body..$found], ""));
-        $i = $found + $w;
-    }
-    return strings.join($out, "");
-}
-
 # isFenceRun reports whether a line is only a run of at least `least` `ch`
 # characters, the closer of a fence (counted here: a regex repeat count is
 # capped at 1000).
@@ -271,17 +300,30 @@ func isFenceRun(line as string, ch as string, least as int) {
     return len($t) >= $least and strings.replace($t, $ch, "") == "";
 }
 
+# unified is a source with every line ending a `\n`, and without a byte order
+# mark.
+func unified(src as string) as string {
+    def s as string init $src;
+    if (strings.startsWith($s, "\uFEFF")) {
+        $s = $s[1..];
+    }
+    if (not strings.contains($s, "\r")) {
+        return $s;
+    }
+    return strings.replace(strings.replace($s, "\r\n", "\n"), "\r", "\n");
+}
+
 # preprocess rewrites the MyST syntax markdown does not read into syntax it
-# does: colon fences into backtick fences, `$$` blocks into `{math}` fences,
-# `$x$` into the `{math}` role; it drops `%` comments and front matter, makes a
-# `+++` a thematic break, and stamps each directive opener with its source line
-# (`base` is the line number of the first line).
-func preprocess(src as string, base as int, opts as Options) {
-    def lines as list of string init strings.split(strings.replace($src, "\r\n", "\n"), "\n");
+# does: colon fences into backtick fences, `$$` blocks into `{math}` fences; it
+# drops `%` comments and, with `front`, the front matter, and makes a `+++` a
+# thematic break. `base` is the line number of the first line. Fenced code and
+# raw HTML stay as written.
+func preprocess(src as string, base as int, opts as Options, front as bool) {
+    def lines as list of string init strings.split($src, "\n");
     def out as list of string init [];
     def n as int init len($lines);
     def i as int init 0;
-    if ($base == 1) {
+    if ($front) {
         def fm as int init frontMatterEnd($lines);
         if ($fm > 0) {
             for (def k in 0..$fm + 1) {
@@ -292,6 +334,10 @@ func preprocess(src as string, base as int, opts as Options) {
     }
     def fenceCh as string init "";
     def fenceLen as int init 0;
+    # The closer of the raw HTML being read, "" outside any.
+    def rawEnd as string init "";
+    # Set once a `$$` block found no closer: no later one has any.
+    def mathOpen as bool init false;
     def listCols as list of int init [];
     def starts as list of int init [];
     def srcs as list of int init [];
@@ -333,16 +379,31 @@ func preprocess(src as string, base as int, opts as Options) {
                 $listCols[] = len($ind) + len($lm.groups[0]) + $gap;
             }
         }
+        if ($rawEnd != "" and $t != "" and len($ind) < $col) {
+            # The list item the HTML is in has ended.
+            $rawEnd = "";
+        }
+        if ($rawEnd == "" and $fenceable and strings.startsWith($t, "<")) {
+            for (def rh in RAW_HTML) {
+                if (regex.matches($rh[0], $t)) {
+                    $rawEnd = $rh[1];
+                }
+            }
+        }
+        if ($rawEnd != "") {
+            $out[] = $line;
+            if (regex.matches($rawEnd, $t)) {
+                $rawEnd = "";
+            }
+            $i = $i + 1;
+            continue;
+        }
         def fm2 as regex.Match init regex.find(FENCE_RE, $t);
         if ($fenceable and $fm2.start == 0 and
             not ($fm2.groups[0][..1] == "`" and strings.contains($fm2.groups[1], "`"))) {
             $fenceCh = $fm2.groups[0][..1];
             $fenceLen = len($fm2.groups[0]);
-            if ($fenceCh == "`" and strings.startsWith($fm2.groups[1], '{')) {
-                $out[] = $line + " " + LINE_MARK + "{$base + $i}" + LINE_MARK;
-            } else {
-                $out[] = $line;
-            }
+            $out[] = $line;
             $i = $i + 1;
             continue;
         }
@@ -354,9 +415,8 @@ func preprocess(src as string, base as int, opts as Options) {
                 $j = $j + 1;
             }
             def body as list of string init $lines[$i + 1..$j];
-            def ticks as string init strings.replicate("`", math2Max(3, longestTickRun($body) + 1));
-            $out[] = $ind + $ticks + '{' + $cm.groups[1] + '}' + $cm.groups[2] + " " + LINE_MARK +
-                "{$base + $i}" + LINE_MARK;
+            def ticks as string init strings.replicate("`", math.max(3, longestTickRun($body) + 1));
+            $out[] = $ind + $ticks + '{' + $cm.groups[1] + '}' + $cm.groups[2];
             for (def b in $body) {
                 $out[] = $b;
             }
@@ -389,7 +449,7 @@ func preprocess(src as string, base as int, opts as Options) {
                 }
                 def j as int init $i + 1;
                 def closed as bool init false;
-                while ($j < $n) {
+                while ($j < $n and not $mathOpen) {
                     def tj as string init strings.trim($lines[$j]);
                     def endm as regex.Match init regex.find('^(.*?)\$\$\s*(?:\(([^()]+)\))?$', $tj);
                     if ($endm.start == 0) {
@@ -404,13 +464,14 @@ func preprocess(src as string, base as int, opts as Options) {
                     $j = $j + 1;
                 }
                 if (not $closed) {
+                    $mathOpen = true;
                     $out[] = $line;
                     $i = $i + 1;
                     continue;
                 }
                 $next = $j + 1;
             }
-            $out[] = $ind + '```{math} ' + LINE_MARK + "{$base + $i}" + LINE_MARK;
+            $out[] = $ind + '```{math}';
             if ($label != "") {
                 $out[] = $ind + ":label: " + $label;
                 $out[] = "";
@@ -422,11 +483,7 @@ func preprocess(src as string, base as int, opts as Options) {
             $i = $next;
             continue;
         }
-        if (not $opts.noDollarMath) {
-            $out[] = inlineMath($line);
-        } else {
-            $out[] = $line;
-        }
+        $out[] = $line;
         $i = $i + 1;
     }
     return Pre{text: strings.join($out, "\n"), base: $base, starts: $starts, srcs: $srcs};
@@ -517,13 +574,6 @@ func shifted(n as doctree.Node, lines as int, cols as int) as doctree.Node {
     return $out;
 }
 
-func math2Max(a as int, b as int) {
-    if ($a > $b) {
-        return $a;
-    }
-    return $b;
-}
-
 # --- lowering the markdown tree ---------------------------------------
 
 func isBlockNode(n as doctree.Node) {
@@ -600,15 +650,17 @@ func labelNode(n as doctree.Node, label as string) {
         $id = slugOf($label);
     }
     $n.attrs["id"] = $id;
-    $n.attrs["myst-label"] = $label;
+    $n.attrs[LABEL_KEY] = $label;
     return $n;
 }
 
 # lowerKids lowers a list of children: blocks one by one (directives built,
-# targets attached), runs of inline nodes through the role pass.
-func lowerKids(kids as list of doctree.Node, opts as Options, depth as int) {
+# targets attached), runs of inline nodes through the role pass. `line` is the
+# line of the node they are in.
+func lowerKids(kids as list of doctree.Node, ctx as Ctx, depth as int, line as int) {
     def out as list of doctree.Node init [];
     def pending as string init "";
+    def pendingLine as int init 0;
     def inl as list of doctree.Node init [];
     for (def k in $kids) {
         if (not isBlockNode($k)) {
@@ -616,7 +668,7 @@ func lowerKids(kids as list of doctree.Node, opts as Options, depth as int) {
             continue;
         }
         if (len($inl) > 0) {
-            for (def x in lowerInline($inl)) {
+            for (def x in lowerInline($inl, $ctx, $line)) {
                 $out[] = $x;
             }
             $inl = [];
@@ -626,15 +678,16 @@ func lowerKids(kids as list of doctree.Node, opts as Options, depth as int) {
         if ($ts.label != "") {
             if (not $ts.rest) {
                 $pending = $ts.label;
+                $pendingLine = $node.line;
                 continue;
             }
             $node = labelNode(dropTarget($node), $ts.label);
         }
         def built as list of doctree.Node init [];
         if ($node.kind == "code" and regex.matches('^\{[^}]+\}$', $node.lang)) {
-            $built = placedDirective(directiveNodes($node, $opts, $depth), $node.line, $node.col);
+            $built = placedDirective(directiveNodes($node, $ctx, $depth), $node.line, $node.col);
         } else {
-            $built = [lowerNode($node, $opts, $depth)];
+            $built = [lowerNode($node, $ctx, $depth, $line)];
         }
         for (def b in $built) {
             if ($pending != "" and $b.kind != "myst_diag") {
@@ -646,14 +699,14 @@ func lowerKids(kids as list of doctree.Node, opts as Options, depth as int) {
         }
     }
     if (len($inl) > 0) {
-        for (def x in lowerInline($inl)) {
+        for (def x in lowerInline($inl, $ctx, $line)) {
             $out[] = $x;
         }
     }
     if ($pending != "") {
         $out[] = diagNode(
             "warning",
-            0,
+            $pendingLine,
             "Target \"(" + $pending + ")=\" has nothing after it to label.");
     }
     return $out;
@@ -683,11 +736,15 @@ func placedDirective(built as list of doctree.Node, line as int, col as int) {
     return $out;
 }
 
-func lowerNode(n as doctree.Node, opts as Options, depth as int) {
+func lowerNode(n as doctree.Node, ctx as Ctx, depth as int, line as int) {
     if (len($n.children) == 0) {
         return $n;
     }
-    return rebuilt($n, $n.attrs, lowerKids($n.children, $opts, $depth));
+    def at as int init $n.line;
+    if ($at == 0) {
+        $at = $line;
+    }
+    return rebuilt($n, $n.attrs, lowerKids($n.children, $ctx, $depth, $at));
 }
 
 # rebuilt is `n` with new attributes and children, built from n's fields: a
@@ -711,8 +768,8 @@ func rebuilt(n as doctree.Node, attrs as map of string to string, kids as list o
 }
 
 # lowerInline turns `{role}` + a code span into the role's node, recursing
-# into inline containers (emphasis, links, ...).
-func lowerInline(ns as list of doctree.Node) {
+# into inline containers (emphasis, links, ...). `line` is the block's line.
+func lowerInline(ns as list of doctree.Node, ctx as Ctx, line as int) {
     def out as list of doctree.Node init [];
     def n as int init len($ns);
     def i as int init 0;
@@ -724,7 +781,9 @@ func lowerInline(ns as list of doctree.Node) {
                 if ($m.start > 0) {
                     $out[] = textOf($c.text[..$m.start]);
                 }
-                for (def r in roleNodes($m.groups[0], $ns[$i + 1].text)) {
+                def name as string init $m.groups[0];
+                def at as int init roleLine($ctx, $line, $name);
+                for (def r in roleNodes($name, $ns[$i + 1].text, $at)) {
                     $out[] = $r;
                 }
                 $i = $i + 2;
@@ -732,7 +791,7 @@ func lowerInline(ns as list of doctree.Node) {
             }
         }
         if (len($c.children) > 0) {
-            $c.children = lowerInline($c.children);
+            $c.children = lowerInline($c.children, $ctx, $line);
         }
         $out[] = $c;
         $i = $i + 1;
@@ -764,9 +823,9 @@ func classed(n as doctree.Node, cls as string) {
     return $n;
 }
 
-# roleNodes is what a role becomes. Cross-references are placeholders
+# roleNodes is what a role on `line` becomes. Cross-references are placeholders
 # (`myst_ref`) until every label in the document is known.
-func roleNodes(name as string, content as string) {
+func roleNodes(name as string, content as string, line as int) {
     match ($name) {
         when "emphasis" { return [spanOf("emphasis", $content)]; }
         when "strong" { return [spanOf("strong", $content)]; }
@@ -806,7 +865,7 @@ func roleNodes(name as string, content as string) {
                     throw $e;
                 }
                 return [
-                    diagNode("error", 0, $e.message),
+                    diagNode("error", $line, $e.message),
                     textOf('{' + $name + '}' + tickWrap($content))
                 ];
             }
@@ -817,11 +876,12 @@ func roleNodes(name as string, content as string) {
             $r.lang = $name;
             $r.text = $rt.target;
             $r.title = $rt.text;
+            $r.level = $line;
             return [$r];
         }
         else {
             return [
-                diagNode("warning", 0, "Unknown role \"" + $name + "\"; kept as text."),
+                diagNode("warning", $line, "Unknown role \"" + $name + "\"; kept as text."),
                 textOf('{' + $name + '}' + tickWrap($content))
             ];
         }
@@ -841,22 +901,23 @@ func slugOf(title as string) {
 # --- parsing a body of MyST --------------------------------------------
 
 # blocks parses MyST source into block nodes, with diagnostics left in place
-# as placeholders. `base` is the source line of the first line.
-func blocks(src as string, base as int, opts as Options, depth as int) {
+# as placeholders. `base` is the source line of the first line. Front matter
+# opens the document only (`depth` 0), never a directive's content.
+func blocks(src as string, base as int, ctx as Ctx, depth as int) {
     if ($depth > MAX_DEPTH) {
         throw Error{
             kind: "limit",
             message: "myst: document nests too deep (over {MAX_DEPTH} directive levels)"
         };
     }
-    def pre as Pre init preprocess($src, $base, $opts);
-    def doc as doctree.Node init markdown.parse($pre.text);
+    def pre as Pre init preprocess($src, $base, $ctx.opts, $depth == 0);
+    def doc as doctree.Node init parseMarkdown($pre.text, not $ctx.opts.noDollarMath, $ctx);
     if (lineMapped($pre)) {
         $doc = remapped($doc, $pre);
     } elseif ($base != 1) {
         $doc = shifted($doc, $base - 1, 0);
     }
-    return lowerKids($doc.children, $opts, $depth);
+    return lowerKids($doc.children, $ctx, $depth, $base);
 }
 
 # --- references ------------------------------------------------------
@@ -870,8 +931,8 @@ def struct Target {
 func collectLabels(n as doctree.Node, into as map of string to Target) { # lint-disable: L205
     def out as map of string to Target init $into;
     for (def c in $n.children) {
-        if (maps.has($c.attrs, "myst-label")) {
-            def key as string init strings.lower($c.attrs["myst-label"]);
+        if (maps.has($c.attrs, LABEL_KEY)) {
+            def key as string init strings.lower($c.attrs[LABEL_KEY]);
             if (not maps.has($out, $key)) {
                 $out[$key] = Target{id: $c.attrs["id"], title: labelTitle($c)};
             }
@@ -904,46 +965,46 @@ func labelTitle(n as doctree.Node) {
 
 # resolveRefs replaces each myst_ref with a link to its target (or, for an
 # unknown label, its text and a warning), and drops the bookkeeping attrs.
-func resolveRefs(n as doctree.Node, labels as map of string to Target) {
+func resolveRefs(n as doctree.Node, labels as map of string to Target, ctx as Ctx) {
     if (len($n.children) == 0) {
         return cleanAttrs($n);
     }
     def kids as list of doctree.Node init [];
     for (def c in $n.children) {
         if ($c.kind == "myst_ref") {
-            for (def x in refLink($c, $labels)) {
+            for (def x in refLink($c, $labels, $ctx)) {
                 $kids[] = $x;
             }
         } else {
-            $kids[] = resolveRefs($c, $labels);
+            $kids[] = resolveRefs($c, $labels, $ctx);
         }
     }
     return rebuilt($n, cleanedAttrs($n.attrs), $kids);
 }
 
 func cleanAttrs(n as doctree.Node) {
-    if (not maps.has($n.attrs, "myst-label")) {
+    if (not maps.has($n.attrs, LABEL_KEY)) {
         return $n;
     }
     $n.attrs = cleanedAttrs($n.attrs);
     return $n;
 }
 
-# cleanedAttrs is attrs without the `myst-label` bookkeeping key.
+# cleanedAttrs is attrs without the label bookkeeping key.
 func cleanedAttrs(attrs as map of string to string) {
-    if (not maps.has($attrs, "myst-label")) {
+    if (not maps.has($attrs, LABEL_KEY)) {
         return $attrs;
     }
     def out as map of string to string init {};
     for (def k in maps.keys($attrs)) {
-        if ($k != "myst-label") {
+        if ($k != LABEL_KEY) {
             $out[$k] = $attrs[$k];
         }
     }
     return $out;
 }
 
-func refLink(r as doctree.Node, labels as map of string to Target) {
+func refLink(r as doctree.Node, labels as map of string to Target, ctx as Ctx) {
     if ($r.lang == "doc" or $r.lang == "download") {
         def text as string init $r.title;
         if ($text == "") {
@@ -962,7 +1023,7 @@ func refLink(r as doctree.Node, labels as map of string to Target) {
         return [
             diagNode(
                 "warning",
-                0,
+                $r.level,
                 "Unknown target \"" + $r.text + "\" in a " + '{' + $r.lang + '}' + " reference."),
             textOf($shown)
         ];
@@ -974,6 +1035,7 @@ func refLink(r as doctree.Node, labels as map of string to Target) {
     def text as string init $r.title;
     if ($text == "") {
         $text = $t.title;
+        chargeCopy($ctx, $text);
     }
     if ($text == "" and $r.lang == "eq") {
         $text = "(" + $r.text + ")";
@@ -1029,42 +1091,8 @@ func stripDiags(n as doctree.Node) {
     return rebuilt($n, $n.attrs, $kids);
 }
 
-# lineOfRef finds the first source line naming a role's target, for a
-# reference whose diagnostic has no line of its own.
-func fillLines(diags as list of Diagnostic, src as string) { # lint-disable: L205
-    def lines as list of string init strings.split($src, "\n");
-    for (def k in 0..len($diags)) {
-        if ($diags[$k].line != 0) {
-            continue;
-        }
-        def m as regex.Match init regex.find('"([^"]+)"', $diags[$k].message);
-        if ($m.start < 0) {
-            continue;
-        }
-        for (def j in 0..len($lines)) {
-            if (strings.contains($lines[$j], $m.groups[0])) {
-                $diags[$k].line = $j + 1;
-                break;
-            }
-        }
-    }
-    return $diags;
-}
-
-func sortDiags(ds as list of Diagnostic) { # lint-disable: L205
-    if (len($ds) < 2) {
-        return $ds;
-    }
-    for (def k in 1..len($ds)) {
-        def d as Diagnostic init $ds[$k];
-        def j as int init $k - 1;
-        while ($j >= 0 and $ds[$j].line > $d.line) {
-            $ds[$j + 1] = $ds[$j];
-            $j = $j - 1;
-        }
-        $ds[$j + 1] = $d;
-    }
-    return $ds;
+func diagLine(d as Diagnostic) {
+    return $d.line;
 }
 
 # run parses a document, resolves its references and contents, and collects
@@ -1076,13 +1104,21 @@ func run(src as string, opts as Options) {
             message: "myst: document too large (over {MAX_SOURCE} characters)"
         };
     }
-    def doc as doctree.Node init withChildren("document", blocks($src, 1, $opts, 0));
+    def text as string init unified($src);
+    def ctx as Ctx;
+    $ctx.opts = $opts;
+    $ctx.lines = strings.split($text, "\n");
+    $ctx.state = kv.open();
+    defer kv.close($ctx.state);
+    kv.set($ctx.state, "nodes", "0", 0);
+    kv.set($ctx.state, "block", "", 0);
+    def doc as doctree.Node init withChildren("document", blocks($text, 1, $ctx, 0));
     if (hasContents($doc)) {
-        $doc = contentsPass($doc);
+        $doc = contentsPass($doc, $ctx);
     }
     def labels as map of string to Target init {};
     $labels = collectLabels($doc, $labels);
-    $doc = resolveRefs($doc, $labels);
+    $doc = resolveRefs($doc, $labels, $ctx);
     def found as list of Diagnostic init [];
     def fm as string init frontMatter($src);
     if (strings.trim($fm) != "") {
@@ -1098,7 +1134,7 @@ func run(src as string, opts as Options) {
     for (def d in gatherDiags($doc)) {
         $found[] = $d;
     }
-    def diags as list of Diagnostic init sortDiags(fillLines($found, $src));
+    def diags as list of Diagnostic init lists.sortBy($found, diagLine);
     if (len($diags) > 0) {
         $doc = stripDiags($doc);
     }
@@ -1117,9 +1153,10 @@ func defaultOptions() {
  * Parse MyST into a document tree: a `doctree.Node` whose `typeOf` is
  * `"document"`, walked with `doctree.findAll` / `doctree.text` and friends and
  * rendered with `doctree.render` / `doctree.renderPdf`. Problems are recovered
- * from (see `check`); a source over 4194304 characters, a document over
- * markdown's node budget and directives nested too deep are a catchable kind
- * `"limit"` error.
+ * from (see `check`); a source over 4194304 characters, a document of over
+ * 200000 nodes with its directives' content (each 64 characters of a URL or of
+ * a title copied from a target count as one) and directives nested too deep are
+ * a catchable kind `"limit"` error.
  * @param src {string} the MyST source
  * @param opts? {Options} the parse options; left out, the defaults (recovering, `$` maths and
  *   `:::` fences read)
@@ -1208,7 +1245,7 @@ export func toAnsi(src as string) as string {
  * @return {string} the front matter's YAML text
  */
 export func frontMatter(src as string) as string {
-    def lines as list of string init strings.split(strings.replace($src, "\r\n", "\n"), "\n");
+    def lines as list of string init strings.split(unified($src), "\n");
     def end as int init frontMatterEnd($lines);
     if ($end < 0) {
         return "";

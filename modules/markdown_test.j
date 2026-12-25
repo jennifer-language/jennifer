@@ -27,7 +27,7 @@ import "./pdf.j" as pdf;
 
 func inlineOf(s as string) {
     def no as map of string to list of string init {};
-    return parseInline($s, $no, 1, false);
+    return parseInline($s, $no, 1, false, MAX_DOC_NODES).nodes;
 }
 
 def const MDIMGPNG as string init "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAAGklEQVR42mNkYG" +
@@ -1601,7 +1601,7 @@ func testPdfStandard14Golden() {
     def out as bytes init toPdf($md, $o);
     testing.assertEqual(
         encoding.toText("hex", hash.compute("sha256", pdfCanonical($out))),
-        "8c7f6b032c17631c520483e3cb7bc67c2c762c5bde45dbb1a9854432ae3a3b4d");
+        "c902f4769ce72dafa5888ef9fa52f57f18fee4295255f5934c6d00b2eef05cdc");
 }
 
 # pdfCanonical is a PDF with every FlateDecode stream inflated and every
@@ -1720,7 +1720,7 @@ func wideTable(rows as int) {
 }
 
 func overBudgetBlocks() {
-    blockParse(wideTable(1990), false);
+    blockParse(wideTable(1990), false, 0);
 }
 
 # One more paragraph whose inline markup pushes the document over the budget.
@@ -1743,7 +1743,7 @@ func testNodeBudgetCountedWhileParsing() {
 func testATightListCountsItsFinalNodes() {
     def src as string init strings.replicate("- x\n", 3400);
     testing.assertEqual(countNodes(parse($src)), 6802);
-    testing.assertEqual(blockParse($src, false).nodes, 6801);
+    testing.assertEqual(blockParse($src, false, 0).nodes, 6801);
 }
 
 func overSourceCap() {
@@ -3730,4 +3730,245 @@ func twLink(url as string, kids as list of doctree.Node) as doctree.Node {
     def n as doctree.Node init twKind("link", $kids);
     $n.url = $url;
     return $n;
+}
+
+# --- caps, linear scans and strict reading ---------------------------
+
+func htmlOf(d as doctree.Node) as string {
+    return doctree.renderHtml($d);
+}
+
+func dropping() as WriteOptions {
+    def o as WriteOptions;
+    $o.onLoss = "drop";
+    return $o;
+}
+
+# parseKind is the kind of the error parsing `src` throws, or "ok".
+func parseKind(src as string, maxNodes as int) as string {
+    try {
+        parse($src, ParseOptions{math: false, frontMatter: false, maxNodes: $maxNodes});
+    } catch (e) {
+        return $e.kind;
+    }
+    return "ok";
+}
+
+func testMaxNodesLowersTheBudget() {
+    testing.assertEqual(parseKind("a\n\nb\n", 0), "ok");
+    testing.assertEqual(parseKind("a\n\nb\n", 5), "ok");
+    testing.assertEqual(parseKind("a\n\nb\n", 4), "limit");
+    testing.assertEqual(parseKind("*a* *b*", 3), "limit");
+    testing.assertEqual(parseKind("a", -1), "markdown");
+    testing.assertEqual(parseKind("a", MAX_DOC_NODES + 1), "markdown");
+}
+
+# A table's padded cells count before they are built, header row included.
+func testTableCellsCountBeforeTheyAreBuilt() {
+    def st as BP init blockParse("a", false, MAX_DOC_NODES - 100);
+    testing.assertEqual($st.nodes, MAX_DOC_NODES - 98);
+    def wide as string init strings.replicate("|a", 40) + "\n" + strings.replicate("|-", 40) + "\n";
+    testing.assertEqual(parseKind($wide + strings.replicate("a\n", 2), 400), "ok");
+    testing.assertEqual(parseKind($wide + strings.replicate("a\n", 8), 300), "limit");
+    testing.assertEqual(
+        parseKind(
+            strings.replicate("|a", 3000) + "\n" + strings.replicate("|-", 3000) + "\n" +
+                strings.replicate("a\n", 3000),
+            0),
+        "limit");
+}
+
+# A reference link copies its definition: 64 characters count as a node.
+func testReferenceCopiesCount() {
+    def src as string init "[a]: /" + strings.replicate("x", 6399) + "\n\n" +
+        strings.replicate("[a] ", 10);
+    testing.assertEqual(parseKind($src, 2000), "ok");
+    testing.assertEqual(parseKind($src, 900), "limit");
+}
+
+# Escapes, entities and soft breaks stay in one text token; each paragraph's
+# tokens are capped.
+func testInlineTokensStayFew() {
+    def got as Inlines init parseInline(strings.replicate("\\*&amp;\n", 3000), {}, 1, false, 9);
+    testing.assertEqual(len($got.nodes), 1);
+    testing.assertEqual(len($got.nodes[0].text), 9000);
+    testing.assertEqual(
+        parseKind(strings.replicate("*a ", MAX_INLINE_TOKENS // 2 + 2), 0),
+        "limit");
+}
+
+# Many `<` or `[^` in one paragraph: every start is read once.
+func testUnclosedMarkupIsLinear() {
+    for (def u in ["<a", "<a b='", "<a b=\"", "<!--", "<?", "<![CDATA[", "<a b c ", "[^a b "]) {
+        def src as string init strings.replicate($u, 8000) + "> ]";
+        testing.assertEqual(len(doctree.text(parse($src))), len($src));
+    }
+}
+
+func testRawTagsWithQuotedAngles() {
+    for (def tag in [
+        "<a b=\"x>y>z>1>2>3>4>5>6>7>8>9\">",
+        "<a b='<'>",
+        "<a b = 1 c d='>' />",
+        "<!-- a > b -->",
+        "<!-->",
+        "<!--->",
+        "<? a > b ?>",
+        "<![CDATA[ > ]]>",
+        "<!DOC a>",
+        "</a  >"
+    ]) {
+        def d as doctree.Node init parse("x " + $tag + "y");
+        testing.assertEqual($tag + " {len($d.children[0].children)}", $tag + " 3");
+        testing.assertEqual($d.children[0].children[1].kind, "html_inline");
+        testing.assertEqual($d.children[0].children[1].text, $tag);
+    }
+    for (def bad in ["<a b=\">", "<a =b>", "<a b=c\"d>", "</a b>", "<1>", "<a\"b\">", "<!-- a >"]) {
+        def d as doctree.Node init parse("x " + $bad);
+        testing.assertEqual(len($d.children[0].children), 1);
+        testing.assertEqual(doctree.text($d), "x " + $bad);
+    }
+}
+
+func testFootnoteAfterBangAndBrackets() {
+    def d as doctree.Node init parse("Great![^1] and [text][^1]\n\n[^1]: note\n");
+    def k as list of doctree.Node init $d.children[0].children;
+    testing.assertEqual($k[0].text, "Great!");
+    testing.assertEqual($k[1].kind, "footnote_ref");
+    testing.assertEqual($k[2].text, " and [text]");
+    testing.assertEqual($k[3].kind, "footnote_ref");
+    # With a destination it is an image, as before.
+    $d = parse("![^1](u)\n\n[^1]: note\n");
+    testing.assertEqual($d.children[0].children[0].kind, "image");
+    testing.assertEqual($d.children[0].children[0].url, "u");
+}
+
+func testInlineMathOnly() {
+    def d as doctree.Node init parse(
+        "$$\nx\n$$\n\n$a$",
+        ParseOptions{math: true, frontMatter: false, inlineMath: true});
+    testing.assertEqual($d.children[0].kind, "paragraph");
+    testing.assertEqual($d.children[1].children[0].kind, "math_inline");
+    $d = parse("$a$", ParseOptions{math: false, frontMatter: false, inlineMath: true});
+    testing.assertEqual($d.children[0].children[0].kind, "text");
+}
+
+func testCommonMarkWhiteSpaceAndEntities() {
+    # Only spaces and tabs make a line blank or are trimmed.
+    testing.assertEqual(htmlOf(parse("a\n\u00A0\nb")), "<p>a \u00A0 b</p>");
+    testing.assertEqual(htmlOf(parse("\u00A0a")), "<p>\u00A0a</p>");
+    testing.assertEqual(htmlOf(parse("# \u00A0a")), "<h1>\u00A0a</h1>");
+    # A byte order mark is no text.
+    testing.assertEqual(htmlOf(parse("\uFEFF# a")), "<h1>a</h1>");
+    # A numeric reference is digits only.
+    testing.assertEqual(parse("[a](x&#+35;)").children[0].children[0].url, "x&#+35;");
+    testing.assertEqual(parse("[a](x&#35;)").children[0].children[0].url, "x#");
+    # Any character of a destination with an escape is kept.
+    testing.assertEqual(parse("[a](\\*\uE000)").children[0].children[0].url, "*\uE000");
+    testing.assertEqual(parse("[a](\\&amp;)").children[0].children[0].url, "&amp;");
+    # A fence's language ends at a tab too.
+    testing.assertEqual(parse("```a\tb\nx\n```").children[0].lang, "a");
+    # An escaped brace opens no attribute list.
+    testing.assertEqual(htmlOf(parse('# H \{a=b}')), '<h1>H {a=b}</h1>');
+    testing.assertEqual(htmlOf(parse('# H \\{#b}')), '<h1 id="b">H \</h1>');
+    # An escaped pipe at a row's end is the last cell's text.
+    testing.assertEqual(splitCells('| a | b \|'), ["a", "b |"]);
+}
+
+func testHelpersReadBack() {
+    testing.assertEqual(htmlOf(parse(header("h1", "Learn C #"))), "<h1>Learn C #</h1>");
+    testing.assertEqual(htmlOf(parse(header("h2", "# ## "))), "<h2># ##</h2>");
+    testing.assertEqual(htmlOf(parse(header("h1", "a\r\nb\rc\nd"))), "<h1>a b c d</h1>");
+    testing.assertEqual(header("h1", "C# and F#"), "# C# and F#");
+    def url as string init "http://h/?a=1&copy;=2&b=3&#35;";
+    testing.assertEqual(parse(link("t", $url)).children[0].children[0].url, $url);
+    testing.assertEqual(link("t", "/?a=1&b=2"), "[t](</?a=1&b=2>)");
+    def t as doctree.Node init parse(table(["a", "b"], [], [["x\r\ny\rz\nw", "1"]]));
+    testing.assertEqual(len($t.children[0].children), 2);
+    testing.assertEqual(doctree.text($t.children[0].children[1].children[0]), "x y z w");
+}
+
+func testTablePrettyKeepsTheRest() {
+    # Extra cells stay, a fence is left alone, a nested table keeps its place.
+    testing.assertEqual(
+        tablePretty("|a|b|\n|-|-|\n|1|2|extra|\nlazy"),
+        "| a   | b   |\n| --- | --- |\n| 1   | 2   | extra |\nlazy");
+    def code as string init "```\n|a|b|\n|-|-|\n```\n\n    |a|\n    |-|\n";
+    testing.assertEqual(tablePretty($code), $code);
+    testing.assertEqual(
+        tablePretty("- x\n\n  |a|b|\n  |-|-|\n  |1|2|\n"),
+        "- x\n\n  | a   | b   |\n  | --- | --- |\n  | 1   | 2   |\n");
+    testing.assertEqual(
+        tablePretty("> - |a|\n>   |-:|\n>   |1|\n"),
+        "> - |   a |\n>   | --: |\n>   |   1 |\n");
+    testing.assertEqual(
+        tablePretty("\uFEFF|a|\r\n|-|\r\n|1|\r\nx\r\n"),
+        "\uFEFF| a   |\r\n| --- |\r\n| 1   |\r\nx\r\n");
+    testing.assertEqual(
+        tablePretty("x[^n]\n\n[^n]: |a|\n    |-|\n"),
+        "x[^n]\n\n[^n]: | a   |\n    | --- |\n");
+}
+
+# Blocks of a tight list item that would run together get a blank line.
+func testWriteItemOfBlocks() {
+    for (def src in [
+        "- > a\n\n  > b\n",
+        "- | a |\n  | --- |\n\n  | b |\n  | --- |\n",
+        "- <div>\n  </div>\n\n  # h\n",
+        "- t\n  : d\n\n  text\n",
+        "- - a\n\n  | b |\n  | --- |\n",
+        "- <!-- c -->\n  # h\n- x\n"
+    ]) {
+        def d as doctree.Node init parse($src);
+        testing.assertEqual(htmlOf(parse(write($d))), htmlOf($d));
+    }
+    def tight as doctree.Node init parse("- t\n  : d\n  text\n");
+    testing.assertEqual(write($tight), "- t\n  : d\n  text\n");
+}
+
+func orderedFrom(start as string) as doctree.Node {
+    def d as doctree.Node init parse("1. a\n2. b\n");
+    $d.children[0].attrs = {"start": $start};
+    return $d;
+}
+
+func writeFromWord() {
+    write(orderedFrom("x"));
+}
+
+func writePastTheLastNumber() {
+    write(orderedFrom("999999999"));
+}
+
+func testWriteListStart() {
+    testing.assertThrows("writeFromWord", "doctree");
+    testing.assertThrows("writePastTheLastNumber", "doctree");
+    testing.assertEqual(write(orderedFrom("999999998")), "999999998. a\n999999999. b\n");
+    testing.assertEqual(write(orderedFrom("x"), dropping()), "1. a\n2. b\n");
+}
+
+# Losses in many blocks are all left out, those of nested blocks too.
+func testWriteDropsManyLosses() {
+    def bad as doctree.Node init parse("x ~q~ y\n");
+    $bad.children[0].children[1].children[0].text = "a b";
+    def lst as doctree.Node init parse("- z\n\n  z\n");
+    $lst.children[0].children[0].children[1] = $bad.children[0];
+    def d as doctree.Node init nodeOf("document");
+    def want as list of string init [];
+    for (def k in 0..60) {
+        $d.children[] = $bad.children[0];
+        $want[] = "x  y\n";
+    }
+    $d.children[] = $lst.children[0];
+    $want[] = "- z\n\n  x  y\n";
+    def got as string init write($d, dropping());
+    testing.assertEqual(
+        htmlOf(parse($got)),
+        htmlOf(parse(regex.replace("  y", strings.join($want, "\n"), "&#32; y"))));
+}
+
+func testWriteLeadingByteOrderMark() {
+    def d as doctree.Node init parse("&#65279;a\n");
+    testing.assertEqual(doctree.text($d), "\uFEFFa");
+    testing.assertEqual(write($d), "&#65279;a\n");
 }

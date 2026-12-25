@@ -65,10 +65,11 @@ func isPdfLink(n as Node) as bool {
         $n.kind == "footnote_ref" or $n.kind == "citation_ref";
 }
 
-# holdsPdfLink reports whether a subtree holds a link the layout draws.
-func holdsPdfLink(n as Node) as bool {
+# holdsRuns reports whether a subtree holds a link or a line break the layout
+# draws.
+func holdsRuns(n as Node) as bool {
     for (def c in $n.children) {
-        if (isPdfLink($c) or holdsPdfLink($c)) {
+        if ($c.kind == "line_break" or isPdfLink($c) or holdsRuns($c)) {
             return true;
         }
     }
@@ -118,7 +119,7 @@ func inlineRuns(nodes as list of Node, role as string, acc as IRuns) as IRuns {
             $r = roleForInline($n);
         }
         def link as bool init isPdfLink($n);
-        if (not $link and $n.kind != "line_break" and holdsPdfLink($n)) {
+        if (not $link and $n.kind != "line_break" and holdsRuns($n)) {
             if (maps.has($n.attrs, "id") and $n.attrs["id"] != "") {
                 $out.anchors[] = $n.attrs["id"];
             }

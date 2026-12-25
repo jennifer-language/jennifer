@@ -28,7 +28,8 @@
  * `len`. Over the compiled-in `json` / `strings` / `lists` / `maps` / `convert`
  * libraries, so it runs on **both** binaries.
  * @module tengine
- * @note Not auto-escaped: pipe HTML through `html`.
+ * @note Not auto-escaped: pipe HTML through `html`. A trim marker needs white
+ *   space (`{{- .x -}}`); a bare word or undefined variable throws.
  * @example
  * use json;
  * import "tengine.j" as tengine;
@@ -61,15 +62,6 @@ export def struct Set {
     sources as list of string
 };
 
-# The two halves of a control body, plus the index of the source just after the
-# closing `{{ end }}` (into the shared rune list, so the caller resumes by setting
-# its cursor - not by rebuilding the remaining template).
-def struct BlockParts {
-    thenPart as string,
-    elsePart as string,
-    remainderStart as int
-};
-
 # A parsed `"name" arg` tail of a template / block / define action.
 def struct NameArg {
     name as string,
@@ -90,17 +82,22 @@ def struct RangeVars {
     source as string
 };
 
-# The evolving state of a `{{ else }}` / `{{ else if }}` split inside takeBlock.
-def struct ElseState {
-    inElse as bool,
-    opened as int,
-    elsePart as string
+# One `{{ ... }}` read off a source: its text without the trim markers and
+# outer white space, whether it trims the text on its left / right, where it
+# starts and the index just past its `}}`.
+def struct Action {
+    text as string,
+    trimLeft as bool,
+    trimRight as bool,
+    start as int,
+    next as int
 };
 
 # One parsed action or text run. `kind` is "text", "output", "assign", "if",
 # "with", "range", "template", "block" or "define"; `text` holds the literal
 # text, the assigned variable or the template name; `pipe` the pipeline, one
-# token list per stage; `body` / `elseBody` index Prog.bodies (-1 for none).
+# token list per stage; `body` / `elseBody` index Prog.bodies (-1 for none);
+# `cost` is the steps one evaluation counts.
 def struct Node {
     kind as string,
     text as string,
@@ -108,7 +105,8 @@ def struct Node {
     indexVar as string,
     elemVar as string,
     body as int,
-    elseBody as int
+    elseBody as int,
+    cost as int
 };
 
 # A parsed template: a flat node table, the bodies as lists of node indices
@@ -127,7 +125,8 @@ def struct Lexed {
 
 # The recursive-descent parser state, threaded through its helpers. `stop` is
 # how the last body ended ("eof", "end" or "else"), `stopRest` the tail of that
-# else (`if C` in `{{ else if C }}`), `body` the index of the body just parsed.
+# else (`if C` in `{{ else if C }}`), `body` the index of the body just parsed,
+# `scope` the variables assigned so far in the open bodies.
 def struct Parser {
     items as list of string,
     isText as list of bool,
@@ -135,7 +134,8 @@ def struct Parser {
     prog as Prog,
     stop as string,
     stopRest as string,
-    body as int
+    body as int,
+    scope as list of string
 };
 
 # Everything a render shares: the set, one Prog per set entry (parsed when the
@@ -146,15 +146,13 @@ def struct Ctx {
     budget as kv.Store
 };
 
-# A parsed printf verb spec (`%[-][0][width][.prec]verb`) and the format position
-# just past it.
+# A parsed printf verb spec (`%[-][0][width][.prec]verb`).
 def struct Verb {
     verb as string,
     width as int,
     leftAlign as bool,
     zeroPad as bool,
-    prec as int,
-    pos as int
+    prec as int
 };
 
 # Nesting cap for exec's recursion: control blocks, template / block includes,
@@ -178,12 +176,19 @@ def const MAX_OUTPUT_BYTES as int init 10485760;
 # doubles per action, 9 bytes rendered), or nested ranges with empty bodies.
 # MAX_BUILD_BYTES bounds the characters built by printf and the string pipes
 # plus the string values assigned to variables; MAX_STEPS bounds the actions
-# evaluated plus the range iterations. Both are per render.
+# evaluated plus the range iterations. Both are per render. Work inside one
+# action counts as further steps: one per STEP_OPERANDS terms, STEP_CHARS
+# characters a comparison, pipe or printf reads, and STEP_VARS variables copied
+# for a body that assigns one.
 def const MAX_BUILD_BYTES as int init 67108864;
 def const MAX_STEPS as int init 250000;
+def const STEP_OPERANDS as int init 16;
+def const STEP_CHARS as int init 4096;
+def const STEP_ENCODED as int init 512;
+def const STEP_VARS as int init 64;
 
 # MAX_FLOAT_PREC caps a `%f` precision: past 18 digits a float64 carries no
-# more information, and the fixed-point rounding below needs 10^prec in an int.
+# more information.
 def const MAX_FLOAT_PREC as int init 18;
 
 # countOut adds a produced output fragment to the render-wide shared counter and
@@ -220,15 +225,38 @@ func countBuilt(budget as kv.Store, n as int) {
     return;
 }
 
-# countStep charges one evaluated action or range iteration against MAX_STEPS.
-func countStep(budget as kv.Store) {
-    if (kv.incr($budget, "steps", 1) > MAX_STEPS) {
+# countSteps charges `n` steps (evaluated actions, range iterations and the
+# work inside them) against MAX_STEPS.
+func countSteps(budget as kv.Store, n as int) {
+    if (kv.incr($budget, "steps", $n) > MAX_STEPS) {
         throw Error{
             kind: "limit",
             message: "tengine: render exceeds {MAX_STEPS} actions and range iterations"
         };
     }
     return;
+}
+
+# countRead charges the steps of reading a string of any length.
+func countRead(budget as kv.Store, s as string) {
+    def n as int init len($s) // STEP_CHARS;
+    if ($n > 0) {
+        countSteps($budget, $n);
+    }
+    return;
+}
+
+# readText is nodeToString for a value an operation reads, its length charged;
+# a list or map, which is encoded first, counts STEP_ENCODED characters a step.
+func readText(v as json.Value, budget as kv.Store) as string {
+    def s as string init nodeToString($v);
+    def t as string init json.typeOf($v);
+    if ($t == "list" or $t == "map") {
+        countSteps($budget, len($s) // STEP_ENCODED);
+    } else {
+        countRead($budget, $s);
+    }
+    return $s;
 }
 
 # fail throws a malformed-template error.
@@ -268,69 +296,81 @@ func setHas(set as Set, name as string) {
     return lists.contains($set.names, $name);
 }
 
-# setGet returns the source of a named template, or "" if absent.
-func setGet(set as Set, name as string) {
-    def i as int init lists.indexOf($set.names, $name);
-    if ($i < 0) {
-        return "";
-    }
-    return $set.sources[$i];
-}
-
 /**
  * Add a template source under `name`, returning a new Set. Any top-level
  * `{{ define "x" }}...{{ end }}` blocks are pulled out and registered as their
  * own entries `x`, so a page can define the sections its base layout pulls in.
- * Whitespace-trim markers (`{{-` / `-}}`) are applied as the source is stored.
  * A name (or a `define`d name) already in the set is replaced.
  * @param set {Set} the set to extend
  * @param name {string} the template name
  * @param src {string} the template source text
  * @return {Set} a new Set with the template (and any `define`s) added
- * @throws {Error} kind "tengine" on an unterminated action
+ * @throws {Error} kind "tengine" on an unterminated action, a trim marker
+ *   without its white space, or a malformed `define` (no `end`, an `else`,
+ *   anything after its name)
  */
 export func add(set as Set, name as string, src as string) as Set {
     def s as Set init $set;
-    # Actions are stripped out as the source is stored; the residual text
-    # accumulates in a list and joins once, so a template with many actions is
-    # not re-copied per action (O(N^2) in the source size).
-    def residual as list of string init [];
-    def text as string init trimMarkers($src);
-    def ops as list of int init openPositions($text);
+    def ops as list of int init openPositions($src);
     if (len($ops) == 0) {
-        return addRaw($s, $name, $text);
+        return addRaw($s, $name, $src);
     }
-    def cs as list of string init strings.chars($text);
+    # The source is kept as written, cut only at its defines: each leaves an
+    # empty comment that carries the trim markers of its tags, so the text on
+    # either side of it is never joined into a new `{{`.
+    def residual as list of string init [];
+    def cs as list of string init strings.chars($src);
     def n as int init len($cs);
     def pos as int init 0;
+    def from as int init 0;
     def oc as int init 0;
     while (true) {
         $oc = seekOpen($ops, $oc, $pos);
         def i as int init openAt($ops, $oc);
         if ($i < 0) {
-            $residual[] = tSlice($cs, $pos, $n);
             break;
         }
-        def pre as string init tSlice($cs, $pos, $i);
-        def actionStart as int init $i + 2;
-        def j as int init closeActionAt($cs, $actionStart);
-        if ($j < 0) {
-            throw Error{kind: "tengine", message: "tengine: unterminated action in " + $name};
+        def act as Action init readAction($cs, $i);
+        $pos = $act.next;
+        if (firstWord($act.text) != "define") {
+            continue;
         }
-        def action as string init strings.trim(tSlice($cs, $actionStart, $j));
-        def tailStart as int init $j + 2;
-        if (firstWord($action) == "define") {
-            $residual[] = $pre;
-            def na as NameArg init parseNameArg("define", strings.trim(afterFirstWord($action)));
-            def bp as BlockParts init takeBlock($ops, $oc, $cs, $tailStart);
-            $s = addRaw($s, $na.name, $bp.thenPart);
-            $pos = $bp.remainderStart;
-        } else {
-            $residual[] = $pre + '{{' + $action + '}}';
-            $pos = $tailStart;
+        def na as NameArg init parseNameArg("define", strings.trim(afterFirstWord($act.text)));
+        if ($na.arg != "") {
+            fail("unexpected " + $na.arg + " after the name of a define");
         }
+        def ea as Action init blockEnd($ops, $oc, $cs, $act.next);
+        def body as string init tSlice($cs, $act.next, $ea.start);
+        if ($act.trimRight) {
+            $body = trimJoint(false, true) + $body;
+        }
+        if ($ea.trimLeft) {
+            $body = $body + trimJoint(true, false);
+        }
+        $s = addRaw($s, $na.name, $body);
+        $residual[] = tSlice($cs, $from, $i);
+        $residual[] = trimJoint($act.trimLeft, $ea.trimRight);
+        $pos = $ea.next;
+        $from = $pos;
     }
+    if ($from == 0) {
+        return addRaw($s, $name, $src);
+    }
+    $residual[] = tSlice($cs, $from, $n);
     return addRaw($s, $name, strings.join($residual, ""));
+}
+
+# trimJoint is an empty comment action with the given trim markers.
+func trimJoint(left as bool, right as bool) as string {
+    def out as string init '{{';
+    if ($left) {
+        $out = $out + "- ";
+    }
+    $out = $out + "/**/";
+    if ($right) {
+        $out = $out + " -";
+    }
+    return $out + '}}';
 }
 
 # --- rendering (exported) ---------------------------------------------------
@@ -402,11 +442,61 @@ func newNode(kind as string) {
         indexVar: "",
         elemVar: "",
         body: -1,
-        elseBody: -1
+        elseBody: -1,
+        cost: 1
     };
 }
 
-# lex splits a template source into its text runs and (trimmed) actions.
+# withPipe is `n` with its pipeline, and the steps evaluating it costs.
+func withPipe(n as Node, pipe as list of list of string) as Node {
+    def terms as int init 0;
+    for (def stage in $pipe) {
+        $terms = $terms + len($stage);
+    }
+    $n.pipe = $pipe;
+    $n.cost = 1 + $terms // STEP_OPERANDS;
+    return $n;
+}
+
+# TRIM_CHARS is the white space a trim marker removes and needs beside it.
+def const TRIM_CHARS as string init " \t\r\n";
+
+# readAction reads the action whose `{{` is at cs[i]. As in Go, `{{-` is a trim
+# marker only before white space (`{{-3}}` is a number) and `-}}` only after it.
+func readAction(cs as list of string, i as int) as Action {
+    def j as int init closeActionAt($cs, $i + 2);
+    if ($j < 0) {
+        fail("unterminated action");
+    }
+    def out as Action init Action{
+        text: tSlice($cs, $i + 2, $j),
+        trimLeft: false,
+        trimRight: false,
+        start: $i,
+        next: $j + 2
+    };
+    if (strings.startsWith($out.text, "-")) {
+        def after as string init $cs[$i + 3];
+        if ($j == $i + 3 or strings.contains(TRIM_CHARS, $after)) {
+            $out.trimLeft = true;
+            $out.text = $out.text[1..];
+        } elseif (not isDigit($after)) {
+            fail('{{- needs white space after it, in {{' + $out.text + '}}');
+        }
+    }
+    if (strings.endsWith($out.text, "-")) {
+        if (not strings.contains(TRIM_CHARS, $cs[$j - 2])) {
+            fail('-}} needs white space before it, in {{' + $out.text + '}}');
+        }
+        $out.trimRight = true;
+        $out.text = $out.text[..len($out.text) - 1];
+    }
+    $out.text = strings.trim($out.text);
+    return $out;
+}
+
+# lex splits a template source into its text runs, trimmed as the actions
+# beside them ask, and its actions.
 func lex(src as string) {
     def items as list of string init [];
     def isText as list of bool init [];
@@ -422,27 +512,37 @@ func lex(src as string) {
     def n as int init len($cs);
     def pos as int init 0;
     def oc as int init 0;
-    while (true) {
+    def trimNext as bool init false;
+    def done as bool init false;
+    while (not $done) {
         $oc = seekOpen($ops, $oc, $pos);
         def i as int init openAt($ops, $oc);
+        def act as Action;
         if ($i < 0) {
-            if ($pos < $n) {
-                $items[] = tSlice($cs, $pos, $n);
-                $isText[] = true;
-            }
-            break;
+            $i = $n;
+            $done = true;
+        } else {
+            $act = readAction($cs, $i);
         }
         if ($i > $pos) {
-            $items[] = tSlice($cs, $pos, $i);
-            $isText[] = true;
+            def text as string init tSlice($cs, $pos, $i);
+            if ($trimNext) {
+                $text = strings.trimLeftSet($text, TRIM_CHARS);
+            }
+            if ($act.trimLeft) {
+                $text = strings.trimRightSet($text, TRIM_CHARS);
+            }
+            if ($text != "") {
+                $items[] = $text;
+                $isText[] = true;
+            }
         }
-        def j as int init closeActionAt($cs, $i + 2);
-        if ($j < 0) {
-            fail("unterminated action");
+        if (not $done) {
+            $items[] = $act.text;
+            $isText[] = false;
+            $trimNext = $act.trimRight;
+            $pos = $act.next;
         }
-        $items[] = strings.trim(tSlice($cs, $i + 2, $j));
-        $isText[] = false;
-        $pos = $j + 2;
     }
     return Lexed{items: $items, isText: $isText};
 }
@@ -457,7 +557,8 @@ func compile(src as string) {
         prog: emptyProg(),
         stop: "",
         stopRest: "",
-        body: -1
+        body: -1,
+        scope: []
     };
     $p = parseBody($p, true);
     return $p.prog;
@@ -474,6 +575,16 @@ func newBody(p as Parser) {
 func addNode(p as Parser, b as int, n as Node) {
     $p.prog.nodes[] = $n;
     $p.prog.bodies[$b][] = len($p.prog.nodes) - 1;
+    return $p;
+}
+
+# parseScoped is parseBody for a body whose variables are `scope` plus what it
+# assigns itself, which ends with it.
+func parseScoped(p as Parser, scope as list of string) {
+    def outer as list of string init $p.scope;
+    $p.scope = $scope;
+    $p = parseBody($p, false);
+    $p.scope = $outer;
     return $p;
 }
 
@@ -508,9 +619,12 @@ func parseBody(p as Parser, top as bool) {
         if ($kw == "if" or $kw == "with" or $kw == "range" or $kw == "block" or $kw == "define") {
             $p = parseControl($p, $b, $kw, strings.trim(afterFirstWord($item)));
         } elseif ($text or not strings.startsWith($item, "/*")) {
-            def sn as Node init simpleNode($item, $text, $kw);
+            def sn as Node init simpleNode($item, $text, $kw, $p.scope);
             if ($kw == "template") {
                 $p.prog.refs[] = $sn.text;
+            }
+            if ($sn.kind == "assign" and not lists.contains($p.scope, $sn.text)) {
+                $p.scope[] = $sn.text;
             }
             $p = addNode($p, $b, $sn);
         }
@@ -531,7 +645,7 @@ func checkStop(top as bool, kw as string, item as string) {
 }
 
 # simpleNode parses a text run or a template / assignment / output action.
-func simpleNode(item as string, text as bool, kw as string) {
+func simpleNode(item as string, text as bool, kw as string, scope as list of string) {
     if ($text) {
         def tn as Node init newNode("text");
         $tn.text = $item;
@@ -542,28 +656,25 @@ func simpleNode(item as string, text as bool, kw as string) {
         def n as Node init newNode("template");
         $n.text = $na.name;
         if (len($na.arg) > 0) {
-            $n.pipe = parsePipeline($na.arg);
+            $n = withPipe($n, parsePipeline($na.arg, $scope));
         }
         return $n;
     }
     if (regex.matches('^\$[^\s|()"\x27`]*\s*:=', $item)) {
-        return parseAssign($item);
+        return parseAssign($item, $scope);
     }
-    def on as Node init newNode("output");
-    $on.pipe = parsePipeline($item);
-    return $on;
+    return withPipe(newNode("output"), parsePipeline($item, $scope));
 }
 
 # parseAssign parses `$name := PIPELINE`.
-func parseAssign(action as string) {
+func parseAssign(action as string, scope as list of string) {
     if (not regex.matches('^\$[A-Za-z_][A-Za-z0-9_]*\s*:=', $action)) {
         fail('bad variable name in {{ ' + $action + ' }}');
     }
     def eq as int init strings.indexOf($action, ":=");
     def n as Node init newNode("assign");
     $n.text = strings.trim($action[1..$eq]);
-    $n.pipe = parsePipeline($action[$eq + 2..]);
-    return $n;
+    return withPipe($n, parsePipeline($action[$eq + 2..], $scope));
 }
 
 # parseControl parses an if / with / range / block / define action, its body,
@@ -572,24 +683,32 @@ func parseAssign(action as string) {
 # the closing `{{ end }}`), adding the node to body `b`.
 func parseControl(p as Parser, b as int, kw as string, rest as string) {
     def n as Node init newNode($kw);
+    def scope as list of string init $p.scope;
     if ($kw == "if" or $kw == "with") {
-        $n.pipe = parsePipeline($rest);
+        $n = withPipe($n, parsePipeline($rest, $p.scope));
     } elseif ($kw == "range") {
         def rv as RangeVars init parseRange($rest);
         $n.indexVar = $rv.indexVar;
         $n.elemVar = $rv.elemVar;
-        $n.pipe = parsePipeline($rv.source);
+        $n = withPipe($n, parsePipeline($rv.source, $p.scope));
+        for (def v in [$rv.indexVar, $rv.elemVar]) {
+            if ($v != "") {
+                $scope[] = $v;
+            }
+        }
     } else {
         def na as NameArg init parseNameArg($kw, $rest);
         $n.text = $na.name;
         if (len($na.arg) > 0) {
-            $n.pipe = parsePipeline($na.arg);
+            $n = withPipe($n, parsePipeline($na.arg, $p.scope));
         }
         if ($kw == "block") {
             $p.prog.refs[] = $na.name;
         }
+        # A named template starts without the variables around it.
+        $scope = [];
     }
-    $p = parseBody($p, false);
+    $p = parseScoped($p, $scope);
     $n.body = $p.body;
     if ($p.stop == "else") {
         if ($kw == "block" or $kw == "define") {
@@ -597,7 +716,7 @@ func parseControl(p as Parser, b as int, kw as string, rest as string) {
         }
         def tail as string init $p.stopRest;
         if (len($tail) == 0) {
-            $p = parseBody($p, false);
+            $p = parseScoped($p, $p.scope);
             if ($p.stop == "else") {
                 fail('a second {{ else }} in one block');
             }
@@ -636,29 +755,70 @@ func parseRange(pipeline as string) {
     return RangeVars{indexVar: $idx[1..], elemVar: $elem[1..], source: $source};
 }
 
+# TOKEN_RE matches one token of a pipeline: a quoted string (up to the end of
+# the text when it is unterminated, which unquote refuses), `(`, `)`, `|` or a
+# run of anything else.
+def const TOKEN_RE as string init '(?s)"(?:\\.|[^"\\])*(?:"|\\?$)|\x27[^\x27]*(?:\x27|$)|' +
+    '`[^`]*(?:`|$)|[()|]|[^ \t\r\n()|"\x27`]+';
+
 # parsePipeline splits and tokenises a pipeline and checks its shape: the first
 # stage is one expression, each later stage a known pipe with the right number
-# of arguments.
-func parsePipeline(src as string) {
+# of arguments, and every variable one of `scope`. A `|` in a string is text.
+func parsePipeline(src as string, scope as list of string) {
     if (len(strings.trim($src)) == 0) {
         fail("missing value in action");
     }
+    if (not regex.matches('[ \t\r\n()|"\x27`]', $src)) {
+        # One token: a path, a variable, a number.
+        def one as list of string init [$src];
+        checkExpr($one, 0);
+        checkVars($one, $scope);
+        return [$one];
+    }
+    def stages as list of list of string init [[]];
+    def depth as int init 0;
+    for (def m in regex.findAll(TOKEN_RE, $src)) {
+        if ($m.text == "|" and $depth == 0) {
+            $stages[] = [];
+            continue;
+        }
+        if ($m.text == "(") {
+            $depth = $depth + 1;
+        } elseif ($m.text == ")" and $depth > 0) {
+            $depth = $depth - 1;
+        }
+        $stages[len($stages) - 1][] = $m.text;
+    }
     def out as list of list of string init [];
-    for (def seg in splitPipes($src)) {
-        def toks as list of string init tokenize($seg);
+    for (def toks in $stages) {
         if (len($toks) == 0) {
             fail("empty pipeline stage in " + $src);
         }
         if (len($out) == 0) {
-            if (checkExpr($toks, 0) < len($toks)) {
-                fail("unexpected " + $toks[checkExpr($toks, 0)] + " in " + $src);
+            def end as int init checkExpr($toks, 0);
+            if ($end < len($toks)) {
+                fail("unexpected " + $toks[$end] + " in " + $src);
             }
         } else {
             checkStage($toks);
         }
+        checkVars($toks, $scope);
         $out[] = decodeLiterals($toks);
     }
     return $out;
+}
+
+# checkVars refuses a variable that is not one of `scope`.
+func checkVars(toks as list of string, scope as list of string) {
+    for (def t in $toks) {
+        if (strings.startsWith($t, "$") and $t != "$" and not strings.startsWith($t, "$.")) {
+            def name as string init strings.split($t[1..], ".")[0];
+            if (not lists.contains($scope, $name)) {
+                fail("undefined variable $" + $name);
+            }
+        }
+    }
+    return;
 }
 
 # decodeLiterals replaces each quoted literal (checked by checkTerm) with its
@@ -719,7 +879,7 @@ func checkExpr(toks as list of string, pos as int) as int {
         }
         return $q + 1;
     }
-    if ($tok == ")" or $tok == ":=") {
+    if ($tok == ")" or $tok == ":=" or $tok == "|") {
         fail("unexpected " + $tok + " in " + strings.join($toks, " "));
     }
     if ($tok == "not") {
@@ -739,8 +899,8 @@ func checkExpr(toks as list of string, pos as int) as int {
     return $pos + 1;
 }
 
-# checkTerm rejects a malformed literal: a bad string, or a token that starts
-# like a number but is not one.
+# checkTerm rejects a token that is no term: a bad string, number or variable
+# name, or a bare word other than `true` / `false`.
 func checkTerm(tok as string) {
     def c as string init $tok[..1];
     if (isQuote($c)) {
@@ -756,6 +916,16 @@ func checkTerm(tok as string) {
         } catch (e) {
             fail("number out of range " + $tok);
         }
+        return;
+    }
+    if ($c == "$") {
+        if (not regex.matches('^\$(?:[A-Za-z_][A-Za-z0-9_]*)?(?:\.|$)', $tok)) {
+            fail("bad variable name " + $tok);
+        }
+        return;
+    }
+    if ($c != "." and $tok != "true" and $tok != "false") {
+        fail("unknown word " + $tok + " (a string needs quotes, a key a leading dot)");
     }
     return;
 }
@@ -766,6 +936,7 @@ func checkTerm(tok as string) {
 # root (`$`), and the variable environment, returning the output. `depth` counts
 # nesting levels (control blocks, template / block includes, range bodies) and
 # trips MAX_NESTING so an include cycle throws instead of overflowing the stack.
+# `vars` is only read here: a body that assigns goes on in execAssigning.
 func exec(
     ctx as Ctx,
     ti as int,
@@ -783,21 +954,34 @@ func exec(
     # Collect output fragments and join once: an accumulating `+` over a large
     # template (or a big rendered sub-block) is O(N^2) in the output size.
     def parts as list of string init [];
+    for (def at in 0..len($ctx.progs[$ti].bodies[$b])) {
+        def ni as int init $ctx.progs[$ti].bodies[$b][$at];
+        if ($ctx.progs[$ti].nodes[$ni].kind == "assign") {
+            $parts[] = execAssigning($ctx, $ti, $b, $at, $node, $root, $vars, $depth);
+            break;
+        }
+        $parts[] = execNode($ctx, $ti, $ni, $node, $root, $vars, $depth);
+    }
+    return strings.join($parts, "");
+}
+
+# execAssigning is exec from entry `from` of a body on, with a copy of the
+# variables that the body's assignments change.
+func execAssigning(
+    ctx as Ctx,
+    ti as int,
+    b as int,
+    from as int,
+    node as json.Value,
+    root as json.Value,
+    vars as map of string to json.Value,
+    depth as int) {
+    countSteps($ctx.budget, len($vars) // STEP_VARS);
     def env as map of string to json.Value init $vars;
-    for (def ni in $ctx.progs[$ti].bodies[$b]) {
-        def kind as string init $ctx.progs[$ti].nodes[$ni].kind;
-        if ($kind == "text") {
-            def t as string init $ctx.progs[$ti].nodes[$ni].text;
-            countOut($ctx.budget, $t);
-            $parts[] = $t;
-        } elseif ($kind == "output") {
-            countStep($ctx.budget);
-            def s as string init nodeToString(
-                evalPipe($ctx.progs[$ti].nodes[$ni].pipe, $node, $root, $env, $ctx.budget));
-            countOut($ctx.budget, $s);
-            $parts[] = $s;
-        } elseif ($kind == "assign") {
-            countStep($ctx.budget);
+    def parts as list of string init [];
+    for (def ni in $ctx.progs[$ti].bodies[$b][$from..]) {
+        if ($ctx.progs[$ti].nodes[$ni].kind == "assign") {
+            countSteps($ctx.budget, $ctx.progs[$ti].nodes[$ni].cost);
             def v as json.Value init evalPipe(
                 $ctx.progs[$ti].nodes[$ni].pipe,
                 $node,
@@ -808,19 +992,39 @@ func exec(
                 countBuilt($ctx.budget, len(json.asString($v)));
             }
             $env[$ctx.progs[$ti].nodes[$ni].text] = $v;
-        } elseif (not ($kind == "define")) {
-            countStep($ctx.budget);
-            $parts[] = execControl(
-                $ctx,
-                $ti,
-                $ctx.progs[$ti].nodes[$ni],
-                $node,
-                $root,
-                $env,
-                $depth);
+        } else {
+            $parts[] = execNode($ctx, $ti, $ni, $node, $root, $env, $depth);
         }
     }
     return strings.join($parts, "");
+}
+
+# execNode renders one node other than an assignment.
+func execNode(
+    ctx as Ctx,
+    ti as int,
+    ni as int,
+    node as json.Value,
+    root as json.Value,
+    vars as map of string to json.Value,
+    depth as int) as string {
+    def kind as string init $ctx.progs[$ti].nodes[$ni].kind;
+    if ($kind == "text") {
+        def t as string init $ctx.progs[$ti].nodes[$ni].text;
+        countOut($ctx.budget, $t);
+        return $t;
+    }
+    if ($kind == "define") {
+        return "";
+    }
+    countSteps($ctx.budget, $ctx.progs[$ti].nodes[$ni].cost);
+    if ($kind == "output") {
+        def s as string init nodeToString(
+            evalPipe($ctx.progs[$ti].nodes[$ni].pipe, $node, $root, $vars, $ctx.budget));
+        countOut($ctx.budget, $s);
+        return $s;
+    }
+    return execControl($ctx, $ti, $ctx.progs[$ti].nodes[$ni], $node, $root, $vars, $depth);
 }
 
 # execControl renders one control or include node, returning the produced
@@ -895,10 +1099,15 @@ func execRange(
     if ($t == "map") {
         $keys = json.keys($val);
     }
-    def env as map of string to json.Value init $vars;
+    def binds as bool init $n.indexVar != "" or $n.elemVar != "";
+    def env as map of string to json.Value init {};
+    if ($binds) {
+        countSteps($ctx.budget, len($vars) // STEP_VARS);
+        $env = $vars;
+    }
     def empty as bool init len($ctx.progs[$ti].bodies[$n.body]) == 0;
     for (def i in 0..$count) {
-        countStep($ctx.budget);
+        countSteps($ctx.budget, 1);
         if (not $empty) {
             def ptr as string init "/{$i}";
             if ($t == "map") {
@@ -911,7 +1120,11 @@ func execRange(
             if (len($n.elemVar) > 0) {
                 $env[$n.elemVar] = $elem;
             }
-            $parts[] = exec($ctx, $ti, $n.body, $elem, $root, $env, $depth + 1);
+            if ($binds) {
+                $parts[] = exec($ctx, $ti, $n.body, $elem, $root, $env, $depth + 1);
+            } else {
+                $parts[] = exec($ctx, $ti, $n.body, $elem, $root, $vars, $depth + 1);
+            }
         }
     }
     return strings.join($parts, "");
@@ -935,121 +1148,39 @@ func pointerKey(k as string) {
     return strings.replace(strings.replace($k, "~", "~0"), "/", "~1");
 }
 
-# takeBlock scans forward from just after an opening keyword to its matching
-# `{{ end }}`, splitting on a depth-0 `{{ else }}`. A depth-0 `{{ else if C }}`
-# is desugared into a nested `{{ if C }}` inside the else part. Nested openers
-# bump depth. `from` is the caller's cursor into `ops`, at or before `start`.
-func takeBlock(ops as list of int, from as int, cs as list of string, start as int) {
+# blockEnd is the `{{ end }}` that closes the block whose content starts at
+# `start`. `from` is the caller's cursor into `ops`, at or before `start`.
+func blockEnd(ops as list of int, from as int, cs as list of string, start as int) as Action {
     def depth as int init 0;
-    def inElse as bool init false;
-    def opened as int init 0;
-    # Parts accumulate in lists and join once at the end; appending to a string
-    # per action is O(N^2) in the block body size. The scan runs over the shared
-    # rune list `cs` from `start` (no re-chars of the tail), and the remainder is
-    # returned as an index so the caller resumes by moving its cursor.
-    def thenList as list of string init [];
-    def elseList as list of string init [];
     def pos as int init $start;
     def oc as int init $from;
     while (true) {
         $oc = seekOpen($ops, $oc, $pos);
         def i as int init openAt($ops, $oc);
         if ($i < 0) {
-            throw Error{kind: "tengine", message: 'tengine: missing {{ end }}'};
+            fail('missing {{ end }}');
         }
-        def pre as string init tSlice($cs, $pos, $i);
-        if ($inElse) {
-            $elseList[] = $pre;
-        } else {
-            $thenList[] = $pre;
-        }
-        def actionStart as int init $i + 2;
-        def j as int init closeActionAt($cs, $actionStart);
-        if ($j < 0) {
-            throw Error{kind: "tengine", message: "tengine: unterminated action"};
-        }
-        def action as string init strings.trim(tSlice($cs, $actionStart, $j));
-        def tailStart as int init $j + 2;
-        def fw as string init firstWord($action);
-        def literal as string init '{{' + $action + '}}';
+        def act as Action init readAction($cs, $i);
+        def fw as string init firstWord($act.text);
         if ($fw == "if" or $fw == "range" or $fw == "with" or $fw == "block" or $fw == "define") {
             $depth = $depth + 1;
-            if ($inElse) {
-                $elseList[] = $literal;
-            } else {
-                $thenList[] = $literal;
-            }
-        } elseif ($action == "end") {
+        } elseif ($act.text == "end") {
             if ($depth == 0) {
-                return BlockParts{
-                    thenPart: strings.join($thenList, ""),
-                    elsePart: repeatEnds(strings.join($elseList, ""), $opened),
-                    remainderStart: $tailStart
-                };
+                return $act;
             }
             $depth = $depth - 1;
-            if ($inElse) {
-                $elseList[] = $literal;
-            } else {
-                $thenList[] = $literal;
-            }
         } elseif ($fw == "else" and $depth == 0) {
-            def es as ElseState init handleElse(
-                $action,
-                $inElse,
-                $opened,
-                strings.join($elseList, ""));
-            $inElse = $es.inElse;
-            $opened = $es.opened;
-            $elseList = [$es.elsePart];
-        } else {
-            if ($inElse) {
-                $elseList[] = $literal;
-            } else {
-                $thenList[] = $literal;
-            }
+            fail('{{ else }} inside {{ define }}');
         }
-        $pos = $tailStart;
+        $pos = $act.next;
     }
-}
-
-# repeatEnds appends `n` closing `{{end}}` actions (to balance desugared else-ifs).
-func repeatEnds(s as string, n as int) {
-    def out as string init $s;
-    def k as int init 0;
-    while ($k < $n) {
-        $out = $out + '{{end}}';
-        $k = $k + 1;
-    }
-    return $out;
-}
-
-# handleElse advances the else-split state for a depth-0 `{{ else }}` /
-# `{{ else if C }}`: a plain else starts (or, in an else-if chain, appends) the
-# else part; an else-if desugars to a nested `{{ if C }}` counted in `opened`.
-func handleElse(action as string, inElse as bool, opened as int, elsePart as string) {
-    def cond as string init strings.trim(afterFirstWord($action));
-    if (len($cond) == 0) {
-        if ($opened == 0 and not $inElse) {
-            return ElseState{inElse: true, opened: $opened, elsePart: $elsePart};
-        }
-        return ElseState{inElse: $inElse, opened: $opened, elsePart: $elsePart + '{{else}}'};
-    }
-    if ($opened == 0 and not $inElse) {
-        return ElseState{inElse: true, opened: 1, elsePart: $elsePart + '{{' + $cond + '}}'};
-    }
-    return ElseState{
-        inElse: $inElse,
-        opened: $opened + 1,
-        elsePart: $elsePart + '{{else}}{{' + $cond + '}}'
-    };
 }
 
 # --- expression evaluation (private) ----------------------------------------
 
 # resolveTerm resolves one term to a json.Value: `.` / `.a.b` (against the node),
 # `$` / `$.a.b` (root), `$var` / `$var.a.b` (variable), a "quoted" string, a
-# number, `true` / `false`, or a bare word (a string).
+# number, or `true` / `false`.
 func resolveTerm(
     term as string,
     node as json.Value,
@@ -1094,10 +1225,8 @@ func resolveTerm(
     if ($term == "false") {
         return boolVal(false);
     }
-    if (isNumber($term)) {
-        return json.decode($term);
-    }
-    return strVal($term);
+    # a number: checkTerm admits no other word
+    return json.decode($term);
 }
 
 # lookup resolves a dotted path (".a.b") against a base value, one key per
@@ -1317,82 +1446,6 @@ func closeActionAt(cs as list of string, from as int) {
     return -1;
 }
 
-# splitPipes splits a pipeline on top-level `|`, ignoring a `|` inside a quoted
-# string or parentheses (so `printf "%s|%s"` and a literal `"a|b"` stay one
-# stage). Replaces a naive `strings.split(pipeline, "|")`.
-func splitPipes(s as string) {
-    def out as list of string init [];
-    def cur as string init "";
-    def cs as list of string init strings.chars($s);
-    def n as int init len($cs);
-    def i as int init 0;
-    def depth as int init 0;
-    while ($i < $n) {
-        def c as string init $cs[$i];
-        if (isQuote($c)) {
-            def e as int init quoteEnd($cs, $i);
-            $cur = $cur + tSlice($cs, $i, $e);
-            $i = $e - 1;
-        } elseif ($c == "(") {
-            $depth = $depth + 1;
-            $cur = $cur + $c;
-        } elseif ($c == ")") {
-            if ($depth > 0) {
-                $depth = $depth - 1;
-            }
-            $cur = $cur + $c;
-        } elseif ($c == "|" and $depth == 0) {
-            $out[] = $cur;
-            $cur = "";
-        } else {
-            $cur = $cur + $c;
-        }
-        $i = $i + 1;
-    }
-    $out[] = $cur;
-    return $out;
-}
-
-func tokenize(expr as string) {
-    def toks as list of string init [];
-    def cur as string init "";
-    def cs as list of string init strings.chars($expr);
-    def i as int init 0;
-    def n as int init len($cs);
-    while ($i < $n) {
-        def c as string init $cs[$i];
-        if ($c == " " or $c == "\t" or $c == "\r" or $c == "\n") {
-            if (len($cur) > 0) {
-                $toks[] = $cur;
-                $cur = "";
-            }
-            $i = $i + 1;
-        } elseif ($c == "(" or $c == ")") {
-            if (len($cur) > 0) {
-                $toks[] = $cur;
-                $cur = "";
-            }
-            $toks[] = $c;
-            $i = $i + 1;
-        } elseif (isQuote($c)) {
-            if (len($cur) > 0) {
-                $toks[] = $cur;
-                $cur = "";
-            }
-            def e as int init quoteEnd($cs, $i);
-            $toks[] = tSlice($cs, $i, $e);
-            $i = $e;
-        } else {
-            $cur = $cur + $c;
-            $i = $i + 1;
-        }
-    }
-    if (len($cur) > 0) {
-        $toks[] = $cur;
-    }
-    return $toks;
-}
-
 # isFunc reports whether a token names a built-in function usable in an
 # expression (comparison / boolean, or printf).
 func isFunc(name as string) {
@@ -1465,19 +1518,18 @@ func evalFunc(
     }
     def a as Eval init evalExpr($toks, $pos, $node, $root, $vars, $budget);
     def b as Eval init evalExpr($toks, $a.pos, $node, $root, $vars, $budget);
-    return Eval{value: boolVal(compareValues($name, $a.value, $b.value)), pos: $b.pos};
+    return Eval{value: boolVal(compareValues($name, $a.value, $b.value, $budget)), pos: $b.pos};
 }
 
 # compareValues applies a comparison function to two values.
-func compareValues(op as string, a as json.Value, b as json.Value) {
-    def equal as bool init valuesEqual($a, $b);
+func compareValues(op as string, a as json.Value, b as json.Value, budget as kv.Store) {
     if ($op == "eq") {
-        return $equal;
+        return valuesEqual($a, $b, $budget);
     }
     if ($op == "ne") {
-        return not $equal;
+        return not valuesEqual($a, $b, $budget);
     }
-    def order as int init compareOrder($a, $b);
+    def order as int init compareOrder($a, $b, $budget);
     if ($op == "lt") {
         return $order < 0;
     }
@@ -1492,43 +1544,63 @@ func compareValues(op as string, a as json.Value, b as json.Value) {
 
 # valuesEqual is type-aware equality: numbers compare numerically, strings and
 # bools by value; mixed types are unequal.
-func valuesEqual(a as json.Value, b as json.Value) {
+func valuesEqual(a as json.Value, b as json.Value, budget as kv.Store) {
     def ta as string init json.typeOf($a);
     def tb as string init json.typeOf($b);
     if (isNumeric($ta) and isNumeric($tb)) {
-        return numOf($a) == numOf($b);
+        return numOrder($a, $b) == 0;
     }
     if ($ta == "string" and $tb == "string") {
-        return json.asString($a) == json.asString($b);
+        return readText($a, $budget) == readText($b, $budget);
     }
     if ($ta == "bool" and $tb == "bool") {
         return json.asBool($a) == json.asBool($b);
     }
-    if ($ta == "null" and $tb == "null") {
-        return true;
-    }
-    return false;
+    return $ta == "null" and $tb == "null";
 }
 
 # compareOrder returns -1 / 0 / 1: numeric when both are numbers, else lexical.
-func compareOrder(a as json.Value, b as json.Value) {
+func compareOrder(a as json.Value, b as json.Value, budget as kv.Store) {
     if (isNumeric(json.typeOf($a)) and isNumeric(json.typeOf($b))) {
-        def fa as float init numOf($a);
-        def fb as float init numOf($b);
-        if ($fa < $fb) {
-            return -1;
-        }
-        if ($fa > $fb) {
-            return 1;
-        }
-        return 0;
+        return numOrder($a, $b);
     }
-    def sa as string init nodeToString($a);
-    def sb as string init nodeToString($b);
+    def sa as string init readText($a, $budget);
+    def sb as string init readText($b, $budget);
     if ($sa < $sb) {
         return -1;
     }
     if ($sa > $sb) {
+        return 1;
+    }
+    return 0;
+}
+
+# numOrder compares two numbers exactly, returning -1 / 0 / 1: each stays an
+# int or a float, since a 64-bit int does not fit a float.
+func numOrder(a as json.Value, b as json.Value) as int {
+    if (json.typeOf($a) == "int") {
+        def x as int init json.asInt($a);
+        if (json.typeOf($b) == "int") {
+            def y as int init json.asInt($b);
+            return orderOf($x < $y, $x > $y);
+        }
+        def f as float init json.asFloat($b);
+        return orderOf($x < $f, $x > $f);
+    }
+    def g as float init json.asFloat($a);
+    if (json.typeOf($b) == "int") {
+        def z as int init json.asInt($b);
+        return orderOf($g < $z, $g > $z);
+    }
+    def h as float init json.asFloat($b);
+    return orderOf($g < $h, $g > $h);
+}
+
+func orderOf(less as bool, more as bool) as int {
+    if ($less) {
+        return -1;
+    }
+    if ($more) {
         return 1;
     }
     return 0;
@@ -1569,25 +1641,25 @@ func applyPipe(
     budget as kv.Store) {
     def name as string init $toks[0];
     if ($name == "upper") {
-        return built($budget, strings.upper(nodeToString($val)));
+        return built($budget, strings.upper(readText($val, $budget)));
     }
     if ($name == "lower") {
-        return built($budget, strings.lower(nodeToString($val)));
+        return built($budget, strings.lower(readText($val, $budget)));
     }
     if ($name == "title") {
-        return built($budget, titleCase(nodeToString($val)));
+        return built($budget, titleCase(readText($val, $budget)));
     }
     if ($name == "trim") {
-        return built($budget, strings.trim(nodeToString($val)));
+        return built($budget, strings.trim(readText($val, $budget)));
     }
     if ($name == "html") {
-        return built($budget, escapeHtml(nodeToString($val)));
+        return built($budget, escapeHtml(readText($val, $budget)));
     }
     if ($name == "urlize") {
-        return built($budget, urlize(nodeToString($val)));
+        return built($budget, urlize(readText($val, $budget)));
     }
     if ($name == "len") {
-        return numVal(lengthOf($val));
+        return numVal(lengthOf($val, $budget));
     }
     if ($name == "printf") {
         def fmtEval as Eval init evalExpr($toks, 1, $node, $root, $vars, $budget);
@@ -1612,112 +1684,101 @@ func applyPipe(
         if (not (json.typeOf($arg) == "int")) {
             fail("truncate needs an integer, got " + json.typeOf($arg));
         }
-        return built($budget, truncateStr(nodeToString($val), json.asInt($arg)));
+        def keep as int init json.asInt($arg);
+        if ($keep < 0) {
+            fail("truncate needs a length of 0 or more, got {$keep}");
+        }
+        return built($budget, truncateStr(readText($val, $budget), $keep));
     }
     # join (checkStage admits no other name)
-    return built($budget, joinList($val, nodeToString($arg)));
+    return strVal(joinList($val, readText($arg, $budget), $budget));
 }
 
 # --- printf (private) -------------------------------------------------------
+
+# VERB_RE is what follows the `%` of a verb: flags, width, precision, verb.
+def const VERB_RE as string init '(?s)^([-0]*)([0-9]*)(?:(\.)([0-9]*))?(.?)';
 
 # sprintfValues formats `args` per a printf format string. Verbs: %s %v (string),
 # %d (integer), %f (float), %t (bool), %% (literal). Flags `-` (left-align) and
 # `0` (zero-pad), a width, and `.prec` (float decimals, or a string's max length).
 # Each formatted piece is charged against MAX_BUILD_BYTES before the pieces are
-# joined; a lone `%` or another verb throws.
+# joined; a lone `%`, another verb, and a verb count other than the argument
+# count throw.
 func sprintfValues(format as string, args as list of json.Value, budget as kv.Store) {
-    def pieces as list of string init [];
-    def cs as list of string init strings.chars($format);
-    def i as int init 0;
-    def n as int init len($cs);
+    countRead($budget, $format);
+    # The text before the first `%`, then what follows each one.
+    def segs as list of string init strings.split($format, "%");
+    def pieces as list of string init [$segs[0]];
+    countBuilt($budget, len($segs[0]));
     def ai as int init 0;
-    def lit as int init 0;
-    while ($i < $n) {
-        if (not ($cs[$i] == "%")) {
-            $pieces[] = $cs[$i];
-            $lit = $lit + 1;
-            $i = $i + 1;
-        } elseif ($i + 1 < $n and $cs[$i + 1] == "%") {
-            $pieces[] = "%";
-            $lit = $lit + 1;
-            $i = $i + 2;
+    def k as int init 1;
+    while ($k < len($segs)) {
+        def piece as string init "%";
+        def lit as string init $segs[$k];
+        $k = $k + 1;
+        if ($lit == "" and $k < len($segs)) {
+            # `%%`: the text after it is the next segment
+            $lit = $segs[$k];
+            $k = $k + 1;
         } else {
-            def spec as Verb init parseVerb($cs, $i + 1);
-            $i = $spec.pos;
-            def arg as json.Value init nullVal();
-            if ($ai < len($args)) {
-                $arg = $args[$ai];
-                $ai = $ai + 1;
+            def m as regex.Match init regex.find(VERB_RE, $lit);
+            def spec as Verb init parseVerb($m);
+            if ($ai >= len($args)) {
+                fail("printf: no argument for %" + $m.text);
             }
-            def piece as string init formatVerb($spec, $arg);
-            countBuilt($budget, len($piece));
-            $pieces[] = $piece;
+            $piece = formatVerb($spec, $args[$ai], $budget);
+            $ai = $ai + 1;
+            $lit = $lit[$m.end..];
         }
+        countBuilt($budget, len($piece) + len($lit));
+        $pieces[] = $piece;
+        $pieces[] = $lit;
     }
-    countBuilt($budget, $lit);
+    if ($ai < len($args)) {
+        fail("printf: {len($args)} arguments for {$ai} verbs");
+    }
     return strings.join($pieces, "");
 }
 
-# parseVerb reads a verb spec from `cs` starting just after the `%`.
-func parseVerb(cs as list of string, start as int) {
-    def i as int init $start;
-    def n as int init len($cs);
-    def leftAlign as bool init false;
-    def zeroPad as bool init false;
-    while ($i < $n and ($cs[$i] == "-" or $cs[$i] == "0")) {
-        if ($cs[$i] == "-") {
-            $leftAlign = true;
-        } else {
-            $zeroPad = true;
-        }
-        $i = $i + 1;
-    }
-    def width as int init 0;
-    while ($i < $n and isDigit($cs[$i])) {
-        $width = verbNumber($width, $cs[$i]);
-        $i = $i + 1;
-    }
+# parseVerb reads a verb spec from a match of VERB_RE.
+func parseVerb(m as regex.Match) {
     def prec as int init -1;
-    if ($i < $n and $cs[$i] == ".") {
-        $i = $i + 1;
-        $prec = 0;
-        while ($i < $n and isDigit($cs[$i])) {
-            $prec = verbNumber($prec, $cs[$i]);
-            $i = $i + 1;
-        }
-    }
-    def verb as string init "";
-    if ($i < $n) {
-        $verb = $cs[$i];
-        $i = $i + 1;
+    if ($m.groups[2] != "") {
+        $prec = verbNumber($m.groups[3]);
     }
     return Verb{
-        verb: $verb,
-        width: $width,
-        leftAlign: $leftAlign,
-        zeroPad: $zeroPad,
-        prec: $prec,
-        pos: $i
+        verb: $m.groups[4],
+        width: verbNumber($m.groups[1]),
+        leftAlign: strings.contains($m.groups[0], "-"),
+        zeroPad: strings.contains($m.groups[0], "0"),
+        prec: $prec
     };
 }
 
-# verbNumber appends a digit to a width / precision. Past MAX_OUTPUT_BYTES it
+# verbNumber reads a width / precision ("" is 0). Past MAX_OUTPUT_BYTES it
 # throws: the padding would be allocated before the output budget sees it.
-func verbNumber(acc as int, digit as string) {
-    def v as int init $acc * 10 + toDigit($digit);
-    if ($v > MAX_OUTPUT_BYTES) {
+func verbNumber(digits as string) as int {
+    def s as string init strings.trimLeftSet($digits, "0");
+    if ($s == "") {
+        return 0;
+    }
+    if (len($s) > 8 or convert.toInt($s) > MAX_OUTPUT_BYTES) {
         throw Error{
             kind: "limit",
             message: "tengine: printf width / precision exceeds {MAX_OUTPUT_BYTES}"
         };
     }
-    return $v;
+    return convert.toInt($s);
 }
 
 # formatVerb renders one argument per a parsed verb spec.
-func formatVerb(spec as Verb, arg as json.Value) {
-    if (not strings.contains("sdftv", $spec.verb) or len($spec.verb) == 0) {
+func formatVerb(spec as Verb, arg as json.Value, budget as kv.Store) {
+    if (len($spec.verb) == 0 or not strings.contains("sdftv", $spec.verb)) {
         fail("printf: bad verb %" + $spec.verb);
+    }
+    if (($spec.verb == "d" or $spec.verb == "f") and json.typeOf($arg) == "string") {
+        countRead($budget, json.asString($arg));
     }
     if ($spec.verb == "d") {
         return padNumber(
@@ -1735,7 +1796,7 @@ func formatVerb(spec as Verb, arg as json.Value) {
             fail("printf: %f precision above {MAX_FLOAT_PREC}");
         }
         return padNumber(
-            formatFloatStr(floatValueOf($arg), $p),
+            io.sprintf("%f|prec={$p}", floatValueOf($arg)),
             $spec.width,
             $spec.leftAlign,
             $spec.zeroPad);
@@ -1743,7 +1804,7 @@ func formatVerb(spec as Verb, arg as json.Value) {
     if ($spec.verb == "t") {
         return padStr(boolStr(isTruthy($arg)), $spec.width, $spec.leftAlign);
     }
-    def s as string init nodeToString($arg);
+    def s as string init readText($arg, $budget);
     if ($spec.prec >= 0 and len($s) > $spec.prec) {
         $s = $s[..$spec.prec];
     }
@@ -1778,39 +1839,6 @@ func padNumber(s as string, width as int, leftAlign as bool, zeroPad as bool) {
         return strings.replicate("0", $count) + $s;
     }
     return strings.replicate(" ", $count) + $s;
-}
-
-# formatFloatStr renders a float with exactly `prec` decimal places (prec <=
-# MAX_FLOAT_PREC). It rounds in fixed point; a value too large for that (its
-# fraction is gone at that size anyway) is left to io.sprintf.
-func formatFloatStr(f as float, prec as int) {
-    def neg as bool init $f < 0.0;
-    def a as float init $f;
-    if ($neg) {
-        $a = 0.0 - $a;
-    }
-    def scale as int init 1;
-    def k as int init 0;
-    while ($k < $prec) {
-        $scale = $scale * 10;
-        $k = $k + 1;
-    }
-    if ($a * convert.toFloat($scale) >= 9.0e18) {
-        return io.sprintf("%f|prec={$prec}", $f);
-    }
-    def scaled as int init math.round($a * convert.toFloat($scale));
-    def s as string init convert.toString($scaled // $scale);
-    if ($prec > 0) {
-        def frac as string init convert.toString($scaled % $scale);
-        while (len($frac) < $prec) {
-            $frac = "0" + $frac;
-        }
-        $s = $s + "." + $frac;
-    }
-    if ($neg) {
-        return "-" + $s;
-    }
-    return $s;
 }
 
 # intValueOf coerces a value to an int for %d: an int as is, a float or a
@@ -1869,10 +1897,6 @@ func boolStr(b as bool) {
     return "false";
 }
 
-func toDigit(c as string) {
-    return strings.indexOf("0123456789", $c);
-}
-
 # --- value helpers (private) ------------------------------------------------
 
 # nodeToString renders a json.Value as output text (null -> "").
@@ -1899,6 +1923,8 @@ func nodeToString(v as json.Value) {
     return json.encode($v);
 }
 
+def const EMPTY_STRING as json.Value init json.decode('""');
+
 # isTruthy reports whether a value counts as true: non-null, non-empty string,
 # non-zero number, true, or a non-empty list / map.
 func isTruthy(v as json.Value) {
@@ -1910,7 +1936,8 @@ func isTruthy(v as json.Value) {
         return json.asBool($v);
     }
     if ($t == "string") {
-        return len(json.asString($v)) > 0;
+        # not json.asString, which walks the whole string
+        return $v != EMPTY_STRING;
     }
     if ($t == "int") {
         return not (json.asInt($v) == 0);
@@ -1928,21 +1955,12 @@ func isNumeric(t as string) {
     return $t == "int" or $t == "float";
 }
 
-func numOf(v as json.Value) {
-    def t as string init json.typeOf($v);
-    if ($t == "int") {
-        return convert.toFloat(json.asInt($v));
-    }
-    if ($t == "float") {
-        return json.asFloat($v);
-    }
-    return 0.0;
-}
-
-func lengthOf(v as json.Value) {
+func lengthOf(v as json.Value, budget as kv.Store) {
     def t as string init json.typeOf($v);
     if ($t == "string") {
-        return len(json.asString($v));
+        def n as int init len(json.asString($v));
+        countSteps($budget, $n // STEP_CHARS);
+        return $n;
     }
     if ($t == "list" or $t == "map") {
         return json.length($v);
@@ -1955,17 +1973,23 @@ func truncateStr(s as string, n as int) {
     if (len($s) <= $n) {
         return $s;
     }
-    return $s[..math.max($n, 0)] + "...";
+    return $s[..$n] + "...";
 }
 
-# joinList joins a list value's elements with `sep`; a non-list stringifies as-is.
-func joinList(v as json.Value, sep as string) {
+# joinList joins a list value's elements with `sep`; a non-list stringifies
+# as-is. The result is charged against MAX_BUILD_BYTES before it is built.
+func joinList(v as json.Value, sep as string, budget as kv.Store) {
     if (not (json.typeOf($v) == "list")) {
-        return nodeToString($v);
+        def s as string init readText($v, $budget);
+        countBuilt($budget, len($s));
+        return $s;
     }
     def parts as list of string init [];
+    def sepLen as int init len($sep);
     for (def i in 0..json.length($v)) {
-        $parts[] = nodeToString(json.get($v, "/{$i}"));
+        def part as string init nodeToString(json.get($v, "/{$i}"));
+        countBuilt($budget, len($part) + $sepLen);
+        $parts[] = $part;
     }
     return strings.join($parts, $sep);
 }
@@ -2017,60 +2041,6 @@ func parseNameArg(kw as string, rest as string) {
     return NameArg{name: $name, arg: strings.trim(tSlice($cs, $e, len($cs)))};
 }
 
-# trimMarkers normalizes `{{-` / `-}}` whitespace-trim markers: `{{-` drops the
-# whitespace before the action, `-}}` the whitespace after it. The returned
-# source carries plain `{{ }}` actions.
-func trimMarkers(src as string) {
-    # Pieces accumulate and join once: growing `out` with `+` per action is
-    # O(N^2) over the action count of a large template.
-    def ops as list of int init openPositions($src);
-    if (len($ops) == 0) {
-        return $src;
-    }
-    def pieces as list of string init [];
-    def cs as list of string init strings.chars($src);
-    def n as int init len($cs);
-    def pos as int init 0;
-    def oc as int init 0;
-    while (true) {
-        $oc = seekOpen($ops, $oc, $pos);
-        def i as int init openAt($ops, $oc);
-        if ($i < 0) {
-            $pieces[] = tSlice($cs, $pos, $n);
-            break;
-        }
-        def pre as string init tSlice($cs, $pos, $i);
-        def actionStart as int init $i + 2;
-        def j as int init closeActionAt($cs, $actionStart);
-        if ($j < 0) {
-            throw Error{kind: "tengine", message: "tengine: unterminated action"};
-        }
-        def inner as string init tSlice($cs, $actionStart, $j);
-        def tailStart as int init $j + 2;
-        def trimLeft as bool init strings.startsWith($inner, "-");
-        def trimRight as bool init strings.endsWith($inner, "-");
-        def clean as string init $inner;
-        if ($trimLeft) {
-            $clean = $clean[1..];
-        }
-        if ($trimRight and len($clean) > 0) {
-            $clean = $clean[..len($clean) - 1];
-        }
-        if ($trimLeft) {
-            $pre = strings.trimRight($pre);
-        }
-        $pieces[] = $pre + '{{' + $clean + '}}';
-        $pos = $tailStart;
-        if ($trimRight) {
-            while ($pos < $n and
-                ($cs[$pos] == " " or $cs[$pos] == "\t" or $cs[$pos] == "\r" or $cs[$pos] == "\n")) {
-                $pos = $pos + 1;
-            }
-        }
-    }
-    return strings.join($pieces, "");
-}
-
 # escapeHtml replaces the five HTML-significant characters with entities.
 func escapeHtml(s as string) {
     def r as string init strings.replace($s, "&", "&amp;");
@@ -2083,42 +2053,22 @@ func escapeHtml(s as string) {
 
 # titleCase upper-cases the first letter of each space-separated word.
 func titleCase(s as string) {
-    def out as string init "";
-    def first as bool init true;
+    def out as list of string init [];
     for (def w in strings.split($s, " ")) {
-        if (not $first) {
-            $out = $out + " ";
-        }
-        $first = false;
-        if (len($w) > 0) {
-            $out = $out + strings.upper($w[..1]) +
-                $w[1..];
+        if ($w == "") {
+            $out[] = "";
+        } else {
+            $out[] = strings.upper($w[..1]) + $w[1..];
         }
     }
-    return $out;
+    return strings.join($out, " ");
 }
 
 # urlize slugifies a string: lower-case, alphanumerics kept, spaces / dashes /
-# underscores collapsed to single dashes. Chars collect and join once (per-char
-# `+` is O(N^2) over the string).
+# underscores collapsed to single dashes.
 func urlize(s as string) {
-    def parts as list of string init [];
-    for (def c in strings.chars(strings.lower($s))) {
-        if (isAlnum($c)) {
-            $parts[] = $c;
-        } elseif ($c == " " or $c == "-" or $c == "_") {
-            $parts[] = "-";
-        }
-    }
-    def out as string init strings.join($parts, "");
-    while (strings.contains($out, "--")) {
-        $out = strings.replace($out, "--", "-");
-    }
-    return $out;
-}
-
-func isAlnum(c as string) {
-    return strings.contains("abcdefghijklmnopqrstuvwxyz0123456789", $c);
+    def kept as string init regex.replace('[^a-z0-9 _-]+', strings.lower($s), "");
+    return regex.replace('[ _-]+', $kept, "-");
 }
 
 func isDigit(c as string) {

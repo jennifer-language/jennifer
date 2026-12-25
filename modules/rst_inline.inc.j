@@ -128,21 +128,18 @@ func deadScan(next as int, warn as string, dead as list of int) {
     return $sc;
 }
 
-# refNode builds an rst_ref placeholder. `key` is unique in the document (the
-# source line and the column in the joined paragraph), which lets the reference
-# pass pair anonymous references and auto-numbered footnotes by position.
+# refNode builds an rst_ref placeholder.
 func refNode(
     lang as string,
     name as string,
     url as string,
     kids as list of doctree.Node,
-    raw as string,
-    key as string) {
+    raw as string) {
     def n as doctree.Node init withChildren("rst_ref", $kids);
     $n.lang = $lang;
     $n.text = $name;
     $n.url = $url;
-    $n.attrs = {"key": $key, "raw": $raw, "suffix": ""};
+    $n.attrs = {"raw": $raw, "suffix": ""};
     return $n;
 }
 
@@ -288,49 +285,19 @@ func escapedNodes(text as string) {
         $esc[] = false;
         $k = $k + 1;
     }
-    def d as string init strings.join($vis, "");
     def out as list of doctree.Node init [];
     def at as int init 0;
-    if (strings.contains($d, ":") or strings.contains($d, "@")) {
-        def ms as list of regex.Match init regex.findAll(LINK_RE, $d);
-        def i as int init 0;
-        # A match refused for its escapes is searched again one character on
-        # (`mailto\:x@y.z` holds the address `x@y.z`): `next` holds that one.
-        def next as regex.Match;
-        $next.start = -1;
-        while (true) {
-            def m as regex.Match init $next;
-            if ($m.start >= 0) {
-                $next.start = -1;
-            } elseif ($i < len($ms)) {
-                $m = $ms[$i];
-                $i = $i + 1;
-            } else {
-                break;
-            }
-            if ($m.start < $at) {
-                continue;
-            }
-            if (($m.start > 0 and not linkMayStart($vis[$m.start - 1])) or
-                not escapesFitLink($m, $esc)) {
-                def r as regex.Match init regex.find(LINK_RE, $d[$m.start + 1..]);
-                if ($r.start >= 0) {
-                    $next = $r;
-                    $next.start = $r.start + $m.start + 1;
-                    $next.end = $r.end + $m.start + 1;
-                }
-                continue;
-            }
-            if ($m.start > $at) {
-                $out[] = textOf(unescapedRun($vis, $esc, $at, $m.start));
-            }
-            def url as string init $m.text;
-            if (not strings.contains($url, ":")) {
-                $url = "mailto:" + $url;
-            }
-            $out[] = linkNode($url, [textOf($m.text)]);
-            $at = $m.end;
+    for (def lk in escapedLinks($vis, $esc)) {
+        if ($lk.start > $at) {
+            $out[] = textOf(unescapedRun($vis, $esc, $at, $lk.start));
         }
+        def shown as string init strings.join($vis[$lk.start..$lk.stop], "");
+        def url as string init $shown;
+        if (not strings.contains($url, ":")) {
+            $url = "mailto:" + $url;
+        }
+        $out[] = linkNode($url, [textOf($shown)]);
+        $at = $lk.stop;
     }
     if ($at < len($vis)) {
         def rest as string init unescapedRun($vis, $esc, $at, len($vis));
@@ -341,24 +308,156 @@ func escapedNodes(text as string) {
     return $out;
 }
 
-# escapesFitLink reports whether a link found in escaped text is one docutils
-# reads: no escaped character in a URI's scheme (through `://` or `mailto:`)
-# nor at its start, no escaped `@` in an email address.
-func escapesFitLink(m as regex.Match, esc as list of bool) {
-    def head as int init strings.indexOf($m.text, "://") + 3;
-    if (strings.startsWith($m.text, "mailto:")) {
-        $head = 7;
+# escapedLinks finds the links escapedNodes makes: LINK_RE's matches that start
+# where a link may and have no escape docutils refuses. A match refused leaves
+# the text after its first character to be searched again (`mailto\:x@y.z`
+# holds the address `x@y.z`), so the text is read once from one link head
+# (`scheme://`, `mailto:` or `@`) to the next instead of matching each time.
+func escapedLinks(vis as list of string, esc as list of bool) as list of Span {
+    def out as list of Span init [];
+    def d as string init strings.join($vis, "");
+    if (not (strings.contains($d, ":") or strings.contains($d, "@"))) {
+        return $out;
     }
-    if ($head < 3) {
-        def a as int init $m.start + strings.indexOf($m.text, "@");
-        return not $esc[$a];
-    }
-    for (def k in $m.start..$m.start + $head) {
-        if ($esc[$k]) {
-            return false;
+    def at as int init 0;
+    # The link run (what a link's text may hold) around the last head, for a
+    # URI and for a `mailto:`: its end, and the end of the link in it.
+    def uri as LinkRun init LinkRun{stop: 0, last: 0, at: -1};
+    def mail as LinkRun init LinkRun{stop: 0, last: 0, at: -1};
+    for (def h in regex.findAll(LINK_HEAD_RE, $d)) {
+        if ($h.start < $at) {
+            continue;
+        }
+        if ($h.text == "@") {
+            def a as Span init addressAt($vis, $esc, $h.start, $at);
+            if ($a.stop > $a.start) {
+                $out[] = $a;
+                $at = $a.stop;
+            }
+            continue;
+        }
+        if (not linkStartsAt($vis, $h.start) or hasEscape($esc, $h.start, $h.end)) {
+            continue;
+        }
+        def stop as int init 0;
+        if ($h.text == "mailto:") {
+            if ($h.end > $mail.stop) {
+                $mail = linkRun($vis, $h.end, '\s<>"');
+            }
+            if ($mail.at >= 0 and $mail.at < $h.end) {
+                $mail.at = lists.indexOf($vis[$h.end..$mail.stop], "@");
+                if ($mail.at >= 0) {
+                    $mail.at = $mail.at + $h.end;
+                }
+            }
+            # An address needs a character on either side of its `@`.
+            if ($mail.at > $h.end and $mail.last > $mail.at + 1) {
+                $stop = $mail.last;
+            }
+        } else {
+            if ($h.end > $uri.stop) {
+                $uri = linkRun($vis, $h.end, '\s<>"\x60');
+            }
+            if ($uri.last > $h.end) {
+                $stop = $uri.last;
+            }
+        }
+        if ($stop > 0) {
+            $out[] = Span{start: $h.start, stop: $stop};
+            $at = $stop;
         }
     }
-    return true;
+    return $out;
+}
+
+# The start of a URI or `mailto:` address, or an address's `@`.
+def const LINK_HEAD_RE as string init '(?:https?|ftps?|sftp|file|news|nntp|telnet|irc|git|ssh)://' +
+    '|mailto:|@';
+
+# A run of the characters a link may hold: the index after it, the index after
+# its last character that may end a link, and its first `@` (-1 for none).
+def struct LinkRun {
+    stop as int,
+    last as int,
+    at as int
+};
+
+# linkRun reads the link run from `from` on, up to a character of the regular
+# expression class `stops`.
+func linkRun(vis as list of string, from as int, stops as string) as LinkRun {
+    def run as LinkRun init LinkRun{stop: $from, last: $from, at: -1};
+    def width as int init 128;
+    def n as int init len($vis);
+    while ($run.stop < $n) {
+        def to2 as int init minInt($n, $run.stop + $width);
+        def piece as string init strings.join($vis[$run.stop..$to2], "");
+        def m as regex.Match init regex.find("^[^" + $stops + "]*", $piece);
+        if ($run.at < 0) {
+            def a as int init strings.indexOf($m.text, "@");
+            if ($a >= 0) {
+                $run.at = $run.stop + $a;
+            }
+        }
+        def good as regex.Match init regex.find('^.*[^.,;:!?)\]}\x27]', $m.text);
+        if ($good.start == 0) {
+            $run.last = $run.stop + $good.end;
+        }
+        $run.stop = $run.stop + $m.end;
+        if ($run.stop < $to2) {
+            break;
+        }
+        $width = $width * 2;
+    }
+    return $run;
+}
+
+# addressAt is the email address whose `@` is at `a`, starting no earlier than
+# `from`, or an empty span.
+func addressAt(vis as list of string, esc as list of bool, a as int, from as int) as Span {
+    def none as Span init Span{start: 0, stop: 0};
+    if ($esc[$a]) {
+        return $none;
+    }
+    # The earliest place in the characters before the `@` a link may start at.
+    def start as int init -1;
+    def k as int init $a - 1;
+    while ($k >= $from and strings.contains(ADDRESS_CHARS, $vis[$k])) {
+        if (linkStartsAt($vis, $k)) {
+            $start = $k;
+        }
+        $k = $k - 1;
+    }
+    if ($start < 0) {
+        return $none;
+    }
+    def stop as int init $a + 1;
+    while ($stop < len($vis) and strings.contains(DOMAIN_CHARS, $vis[$stop])) {
+        $stop = $stop + 1;
+    }
+    def m as regex.Match init regex.find(
+        '^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+',
+        strings.join($vis[$a + 1..$stop], ""));
+    if ($m.start != 0) {
+        return $none;
+    }
+    return Span{start: $start, stop: $a + 1 + $m.end};
+}
+
+def const DOMAIN_CHARS as string init "ABCDEFGHIJKLMNOPQRSTUVWXYZ" +
+    "abcdefghijklmnopqrstuvwxyz0123456789-.";
+def const ADDRESS_CHARS as string init DOMAIN_CHARS + "_%+";
+
+func linkStartsAt(vis as list of string, k as int) as bool {
+    return $k == 0 or linkMayStart($vis[$k - 1]);
+}
+
+func hasEscape(esc as list of bool, from as int, to2 as int) as bool {
+    for (def k in $from..$to2) {
+        if ($esc[$k]) {
+            return true;
+        }
+    }
+    return false;
 }
 
 # unescapedRun is vis[from..to2] less its escaped spaces.
@@ -380,16 +479,12 @@ func linkMayStart(before as string) {
 func scanAt(cs as list of string, p as int, line as int, dead as map of int to bool) {
     match ($cs[$p]) {
         when "*", "`" { return scanMarkup($cs, $p, $line, $dead); }
-        when "_" { return scanInlineTarget($cs, $p, $dead); }
+        when "_" { return scanInlineTarget($cs, $p, $line, $dead); }
         when "[" { return scanNoteRef($cs, $p, $line); }
         when "|" { return scanSubstRef($cs, $p, $line); }
         when ":" { return scanRolePrefix($cs, $p, $line, $dead); }
     }
     return noScan($p + 1);
-}
-
-func keyOf(line as int, p as int) {
-    return "{$line}:{$p}";
 }
 
 # startString is the inline start-string at i: `**`, `*`, ``` `` ``` or `` ` ``.
@@ -625,12 +720,12 @@ func interpreted(
             "Mismatch: both interpreted text role prefix and reference suffix.");
     }
     def raws as string init strings.join($cs[$i..$f], "");
-    return gotScan(phraseRef(strings.join($raw, ""), $suffix, $raws, $line, keyOf($line, $i)), $f);
+    return gotScan(phraseRef(strings.join($raw, ""), $suffix, $raws, $line), $f);
 }
 
 # phraseRef builds a phrase reference: `text`_, `text <uri>`_ (an embedded URI),
 # or `text <name_>`_ (an embedded alias).
-func phraseRef(content as string, suffix as string, raw as string, line as int, key as string) {
+func phraseRef(content as string, suffix as string, raw as string, line as int) {
     def text as string init $content;
     def target as string init "";
     if (strings.endsWith($content, ">")) {
@@ -644,11 +739,15 @@ func phraseRef(content as string, suffix as string, raw as string, line as int, 
     def lang as string init refLang("named", $suffix);
     def name as string init normName($label);
     def uri as string init "";
+    def alias as string init "";
     if ($target != "" and strings.endsWith($target, "_") and not strings.endsWith($target, "\\_")) {
         $lang = "alias";
         $name = normName(stripTicks($target[..len($target) - 1]));
         if ($label == "") {
             $label = $name;
+        } elseif ($suffix != "__") {
+            # `text <name_>`_ also names the target "text".
+            $alias = normName($label);
         }
     } elseif ($target != "") {
         $lang = refLang("embedded", $suffix);
@@ -658,7 +757,8 @@ func phraseRef(content as string, suffix as string, raw as string, line as int, 
         }
         $name = normName($label);
     }
-    def r as doctree.Node init refNode($lang, $name, $uri, [textOf($label)], $raw, $key);
+    def r as doctree.Node init refNode($lang, $name, $uri, [textOf($label)], $raw);
+    $r.title = $alias;
     $r.level = $line;
     return $r;
 }
@@ -787,11 +887,23 @@ func scanNameRef(cs as list of string, p as int, i as int, line as int) {
     if (($f < $n and $cs[$f] == "_") or not followAllowed($cs, $f) or $p == $i) {
         return noScan($p + 1);
     }
-    def m as regex.Match init regex.find(REFNAME_TAIL_RE, strings.join($cs[$i..$p], ""));
-    if ($m.start < 0) {
-        return noScan($p + 1);
+    # The name is looked for in a short tail of the run, doubled while the name
+    # may start before it, so a long run is not read again at every `_`.
+    def width as int init 32;
+    def from as int init $p;
+    def m as regex.Match;
+    while ($from > $i and $m.start <= 1) {
+        $from = $p - $width;
+        if ($from < $i) {
+            $from = $i;
+        }
+        $m = regex.find(REFNAME_TAIL_RE, strings.join($cs[$from..$p], ""));
+        if ($m.start < 0) {
+            return noScan($p + 1);
+        }
+        $width = $width * 2;
     }
-    def q as int init $i + $m.start;
+    def q as int init $from + $m.start;
     if ($q > 0 and not linkMayStart($cs[$q - 1])) {
         return noScan($p + 1);
     }
@@ -802,8 +914,7 @@ func scanNameRef(cs as list of string, p as int, i as int, line as int) {
         normName($m.text),
         "",
         [textOf($m.text)],
-        $m.text + $suffix,
-        keyOf($line, $q));
+        $m.text + $suffix);
     $r.level = $line;
     def sc as InlineScan init gotScan($r, $f);
     $sc.from = $q;
@@ -811,7 +922,7 @@ func scanNameRef(cs as list of string, p as int, i as int, line as int) {
 }
 
 # scanInlineTarget reads an inline target, _`text`, at p.
-func scanInlineTarget(cs as list of string, p as int, dead as map of int to bool) {
+func scanInlineTarget(cs as list of string, p as int, line as int, dead as map of int to bool) {
     if (not startAllowed($cs, $p, 2)) {
         return noScan($p + 1);
     }
@@ -834,6 +945,7 @@ func scanInlineTarget(cs as list of string, p as int, dead as map of int to bool
         if ($cs[$j] == "`" and endAllowed($cs, $j, $j + 1)) {
             def t as doctree.Node init mk("rst_itarget");
             $t.text = unescapeChars($cs[$p + 2..$j]);
+            $t.level = $line;
             return gotScan($t, $j + 1);
         }
         $j = $j + 1;
@@ -862,13 +974,7 @@ func scanNoteRef(cs as list of string, p as int, line as int) {
     if (regex.matches('^([0-9]+|#.*|\*)$', $label)) {
         $lang = "footnote";
     }
-    def r as doctree.Node init refNode(
-        $lang,
-        $label,
-        "",
-        [],
-        "[" + $label + "]_",
-        keyOf($line, $p));
+    def r as doctree.Node init refNode($lang, $label, "", [], "[" + $label + "]_");
     $r.level = $line;
     return gotScan($r, $k + 2);
 }
@@ -893,7 +999,7 @@ func scanSubstRef(cs as list of string, p as int, line as int) {
     }
     def name as string init regex.replace('\s+', unescapeChars($cs[$p + 1..$k]), " ");
     def raw as string init strings.join($cs[$p..$f], "");
-    def r as doctree.Node init refNode("subst", $name, "", [], $raw, keyOf($line, $p));
+    def r as doctree.Node init refNode("subst", $name, "", [], $raw);
     $r.level = $line;
     $r.attrs["suffix"] = strings.join($cs[$k + 1..$f], "");
     return gotScan($r, $f);

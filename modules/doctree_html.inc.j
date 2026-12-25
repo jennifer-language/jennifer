@@ -410,15 +410,35 @@ func fhBlockCtx(ctx as FhCtx) as FhCtx {
     return FhCtx{strict: $ctx.strict, inline: false};
 }
 
-# fhKids reads a list of html nodes.
+# fhKids reads a list of html nodes. A block unwrapped into inline content is
+# set off by a space, so its text does not run into its neighbour's.
 func fhKids(kids as list of html.Node, ctx as FhCtx) as list of Node {
     def out as list of Node init [];
+    def gap as bool init false;
     for (def c in $kids) {
+        def block as bool init $ctx.inline and fhIsBlock(fhTag($c));
+        $gap = $gap or $block;
         for (def k in fhNode($c, $ctx)) {
+            if ($gap and len($out) > 0 and not fhSpaced($out[len($out) - 1], $k)) {
+                $out[] = textNode(" ");
+            }
+            $gap = false;
             $out[] = $k;
         }
+        $gap = $gap or $block;
     }
     return $out;
+}
+
+# fhIsBlock reports whether an element is one a browser sets on its own lines.
+func fhIsBlock(tag as string) as bool {
+    return maps.has(FH_BLOCK, $tag) or maps.has(FH_SECTION, $tag) or maps.has(FH_PLACED, $tag);
+}
+
+# fhSpaced reports whether white space or a line break parts two inline nodes.
+func fhSpaced(before as Node, after as Node) as bool {
+    return $before.kind == "line_break" or $after.kind == "line_break" or
+        regex.matches('\s$', text($before)) or regex.matches('^\s', text($after));
 }
 
 # fhInlineKids reads an element's content as inline nodes.
@@ -1404,25 +1424,14 @@ func fhHasToc(n as Node) as bool {
     return false;
 }
 
-# fhTocEntries is how many entries a `toc` of `depth` lists.
-func fhTocEntries(gi as GenIndex, depth as int) as int {
-    def k as int init 0;
-    for (def e in $gi.headings) {
-        if ($e.level <= $depth) {
-            $k = $k + 1;
-        }
-    }
-    return $k;
-}
-
 # fhTocDepths gives each `toc` under `n` the depth that lists as many headings
 # as its entry count (in `level`, cleared): none when all levels do, else the
 # deepest that does. A count no depth gives sets none.
-func fhTocDepths(n as Node, gi as GenIndex) as Node {
+func fhTocDepths(n as Node, t as TocTotals) as Node {
     if ($n.kind == "toc") {
         def depth as int init 0;
         for (def d in 1..7) {
-            if (fhTocEntries($gi, $d) == $n.level) {
+            if ($t.entries[$d] == $n.level) {
                 $depth = $d;
             }
         }
@@ -1434,7 +1443,7 @@ func fhTocDepths(n as Node, gi as GenIndex) as Node {
     }
     def i as int init 0;
     for (def c in $n.children) {
-        $n.children[$i] = fhTocDepths($c, $gi);
+        $n.children[$i] = fhTocDepths($c, $t);
         $i = $i + 1;
     }
     return $n;
@@ -1565,7 +1574,7 @@ export func fromHtml(node as html.Node, opts? as HtmlReadOptions) as Node {
         for (def b in $doc.children) {
             $gi = indexInto($gi, $b);
         }
-        $doc = fhTocDepths($doc, $gi);
+        $doc = fhTocDepths($doc, tocTotals($gi));
     }
     $doc = normalize($doc);
     checkTree($doc, "", "/root", 1, MAX_JSON_NODES, JSON_VERSION);

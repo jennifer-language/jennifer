@@ -165,7 +165,8 @@ Errors are catchable:
 | nesting (control blocks, `template` / `block` includes, `range` bodies) past 256 levels, so a template that includes itself, directly or through a partner, fails cleanly | `"limit"` |
 | more than 10 MiB of output in one `render` | `"limit"` |
 | more than 64 Mi characters built in one `render` by `printf` and the string pipes, plus the string values assigned to variables | `"limit"` |
-| more than 250,000 steps in one `render`: each evaluated action and each `range` iteration is one | `"limit"` |
+| a bare word (`{{ titel }}`), a variable no `:=` or `range` before it defines, `{{ define }}` with an `{{ else }}` or text after the name, a `printf` whose argument count differs from its verbs, a negative `truncate` | `"tengine"` |
+| more than 250,000 steps in one `render`: each evaluated action and each `range` iteration is one, plus one per 16 operands, per 4096 characters a comparison, test or pipe reads, per 512 characters of a value turned to JSON, and per 64 variables copied for a body that assigns | `"limit"` |
 | a `printf` width or precision above 10 MiB, before any padding is built | `"limit"` |
 
 The caps are fixed per render. Each bounds one way a template can run away:
@@ -189,7 +190,7 @@ where the piped value is the last argument: `{{ .n | printf "%02d" }}` renders
 `07`. Verbs: `%s` / `%v` (string), `%d` (integer), `%f` (float), `%t` (bool), and
 `%%` (a literal `%`). Each verb accepts the flags `-` (left-align) and `0`
 (zero-pad), a width, and a `.precision` (decimal places for `%f`, at most 18,
-or a maximum length for `%s`). `%d` truncates a float and `%d` / `%f` parse a
+or a maximum length for `%s`). `%f` rounds half to even. `%d` truncates a float and `%d` / `%f` parse a
 numeric string; a string that is not a number throws, and any other value
 (null, a bool, a list) formats as 0:
 
@@ -204,8 +205,10 @@ This is a self-contained subset, not the full Go / `io.printf` verb set: no
 
 ### Whitespace-trim markers
 
-A leading `{{-` trims the whitespace immediately **before** the action; a
-trailing `-}}` trims the whitespace **after** it - the same as Go. This keeps
+A leading `{{- ` trims the whitespace immediately **before** the action; a
+trailing ` -}}` trims the whitespace **after** it. The marker needs white space
+between it and the action, as in Go: `{{-3}}` is the number, `{{-.x}}` and
+`{{.x-}}` are `"tengine"` errors. This keeps
 generated output tidy without cramming the template onto one line:
 
 ```

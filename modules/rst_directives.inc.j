@@ -51,7 +51,6 @@ def const CSV_OPTIONS as list of string init [
     "delim",
     "quote",
     "keepspace",
-    "escape",
     "file",
     "url",
     "encoding"
@@ -70,7 +69,8 @@ def const CODE_OPTIONS as list of string init [
 
 # A directive block read apart. `content` is dedented; `contentLine` is the
 # source line of content[0], `contentCol` the source column (0-based) its
-# lines are dedented to; `next` the first line after the block.
+# lines are dedented to; `next` the first line after the block; `problem` what is
+# wrong with the options.
 def struct Directive {
     name as string,
     arg as string,
@@ -79,13 +79,14 @@ def struct Directive {
     contentLine as int,
     contentCol as int,
     line as int,
-    next as int
+    next as int,
+    problem as string
 };
 
 # readDirective splits a directive block. A directive that takes an argument
 # reads it from the rest of the first line and the lines right under it (up to a
-# blank or an option line); one that does not takes the first line's text as the
-# start of its content. Options are the `:name: value` lines that follow.
+# blank or an option line); one that does not takes that text as the start of
+# its content. Options are the `:name: value` lines that follow.
 func readDirective(
     lines as list of string,
     i as int,
@@ -100,28 +101,43 @@ func readDirective(
     $d.contentCol = $blk.col;
     def first as string init strings.trim($lines[$i][$m.end..]);
     def rest as list of string init $blk.lines[1..];
-    def k as int init 0;
+    def arg as Argument init splitArgument($first, $rest);
     if (not $takesArg and $first != "") {
         $d.content = [$first];
-        for (def l in $rest) {
+        $d.contentLine = $base + $i;
+        def stop as int init $arg.next;
+        if ($stop == len($rest) or len($rest[$stop]) == 0) {
+            # No options: the content is the whole block.
+            for (def l in $rest) {
+                $d.content[] = $l;
+            }
+            return $d;
+        }
+        def after as DirectiveBody init directiveBody($rest[$stop..]);
+        $d.options = $after.options;
+        $d.problem = $after.problem;
+        for (def l in $rest[..$stop]) {
             $d.content[] = $l;
         }
-        $d.contentLine = $base + $i;
+        # Blank lines stand for the options, so the lines keep their numbers.
+        for (def k in 0..$after.start) {
+            $d.content[] = "";
+        }
+        for (def l in $after.content) {
+            $d.content[] = $l;
+        }
         return $d;
     }
-    def arg as string init $first;
+    def k as int init 0;
     if ($takesArg) {
-        while ($k < len($rest) and len($rest[$k]) > 0 and
-            regex.find(OPTION_LINE_RE, $rest[$k]).start != 0) {
-            $arg = strings.trim($arg + " " + strings.trim($rest[$k]));
-            $k = $k + 1;
-        }
+        $d.arg = $arg.text;
+        $k = $arg.next;
     }
-    $d.arg = $arg;
     def body as DirectiveBody init directiveBody($rest[$k..]);
     $d.options = $body.options;
+    $d.problem = $body.problem;
     $d.content = $body.content;
-    $d.contentLine = $base + $i + 1 + $k + len($body.options);
+    $d.contentLine = $base + $i + 1 + $k + $body.start;
     return $d;
 }
 
@@ -140,7 +156,11 @@ func withoutOption(d as Directive, name as string) {
 }
 
 func hasContent(d as Directive) {
-    for (def l in $d.content) {
+    return anyText($d.content);
+}
+
+func anyText(lines as list of string) as bool {
+    for (def l in $lines) {
         if (len($l) > 0) {
             return true;
         }
@@ -229,6 +249,35 @@ func finish(d as Directive, node as doctree.Node, allowed as list of string) {
     return Step{nodes: $out, next: $d.next};
 }
 
+# The directives that take no argument: text on the first line is content.
+def const NO_ARGUMENT as list of string init ["epigraph", "highlights", "pull-quote"];
+# The other directives, in directiveBlock's order.
+def const DIRECTIVES as list of string init [
+    "admonition",
+    "code",
+    "code-block",
+    "sourcecode",
+    "math",
+    "image",
+    "figure",
+    "topic",
+    "sidebar",
+    "rubric",
+    "epigraph",
+    "highlights",
+    "pull-quote",
+    "container",
+    "compound",
+    "class",
+    "raw",
+    "contents",
+    "list-table",
+    "csv-table",
+    "include"
+];
+# The directives that take no content.
+def const NO_CONTENT as list of string init ["image", "rubric", "contents"];
+
 # directiveBlock builds the nodes for one directive block.
 func directiveBlock(
     lines as list of string,
@@ -238,101 +287,54 @@ func directiveBlock(
     base as int,
     depth as int) {
     def name as string init strings.lower($m.groups[0]);
-    if (lists.contains(ADMONITIONS, $name)) {
-        return admonitionDirective(
+    def admonition as bool init lists.contains(ADMONITIONS, $name);
+    if (not $admonition and not lists.contains(DIRECTIVES, $name)) {
+        return unknownDirective($lines, $i, $blk.next, $m.groups[0], $base);
+    }
+    def d as Directive init readDirective(
+        $lines,
+        $i,
+        $blk,
+        $m,
+        $base,
+        not $admonition and not lists.contains(NO_ARGUMENT, $name));
+    if ($d.problem != "") {
+        return directiveError(
             $lines,
             $i,
-            readDirective($lines, $i, $blk, $m, $base, false),
-            $depth);
+            $d,
+            "The \"" + $name + "\" directive has a " + $d.problem + ".");
+    }
+    if (lists.contains(NO_CONTENT, $name) and hasContent($d)) {
+        return directiveError($lines, $i, $d, "The \"" + $name + "\" directive takes no content.");
+    }
+    if ($admonition) {
+        return admonitionDirective($lines, $i, $d, $depth);
     }
     match ($name) {
-        when "admonition" {
-            return admonitionDirective(
-                $lines,
-                $i,
-                readDirective($lines, $i, $blk, $m, $base, true),
-                $depth);
-        }
-        when "code", "code-block", "sourcecode" {
-            return codeDirective($lines, $i, readDirective($lines, $i, $blk, $m, $base, true));
-        }
-        when "math" {
-            return mathDirective($lines, $i, readDirective($lines, $i, $blk, $m, $base, true));
-        }
-        when "image" {
-            return imageDirective($lines, $i, readDirective($lines, $i, $blk, $m, $base, true));
-        }
-        when "figure" {
-            return figureDirective(
-                $lines,
-                $i,
-                readDirective($lines, $i, $blk, $m, $base, true),
-                $depth);
-        }
-        when "topic", "sidebar" {
-            return topicDirective(
-                $lines,
-                $i,
-                readDirective($lines, $i, $blk, $m, $base, true),
-                $depth);
-        }
-        when "rubric" {
-            return rubricDirective($lines, $i, readDirective($lines, $i, $blk, $m, $base, true));
-        }
+        when "admonition" { return admonitionDirective($lines, $i, $d, $depth); }
+        when "code", "code-block", "sourcecode" { return codeDirective($lines, $i, $d); }
+        when "math" { return mathDirective($lines, $i, $d); }
+        when "image" { return imageDirective($lines, $i, $d); }
+        when "figure" { return figureDirective($lines, $i, $d, $depth); }
+        when "topic", "sidebar" { return topicDirective($lines, $i, $d, $depth); }
+        when "rubric" { return rubricDirective($lines, $i, $d); }
         when "epigraph", "highlights", "pull-quote" {
-            return quoteDirective(
-                $lines,
-                $i,
-                readDirective($lines, $i, $blk, $m, $base, false),
-                $depth);
+            return quoteDirective($lines, $i, $d, $depth);
         }
-        when "container", "compound" {
-            return containerDirective(
-                $lines,
-                $i,
-                readDirective($lines, $i, $blk, $m, $base, true),
-                $depth);
-        }
-        when "class" {
-            return classDirective(
-                $lines,
-                $i,
-                readDirective($lines, $i, $blk, $m, $base, true),
-                $depth);
-        }
-        when "raw" {
-            return rawDirective($lines, $i, readDirective($lines, $i, $blk, $m, $base, true));
-        }
-        when "contents" {
-            return contentsDirective(
-                $lines,
-                $i,
-                readDirective($lines, $i, $blk, $m, $base, true),
-                $depth);
-        }
-        when "list-table" {
-            return listTableDirective(
-                $lines,
-                $i,
-                readDirective($lines, $i, $blk, $m, $base, true),
-                $depth);
-        }
-        when "csv-table" {
-            return csvTableDirective(
-                $lines,
-                $i,
-                readDirective($lines, $i, $blk, $m, $base, true),
-                $depth);
-        }
-        when "include" {
-            def inc as Directive init readDirective($lines, $i, $blk, $m, $base, true);
+        when "container", "compound" { return containerDirective($lines, $i, $d, $depth); }
+        when "class" { return classDirective($lines, $i, $d, $depth); }
+        when "raw" { return rawDirective($lines, $i, $d); }
+        when "contents" { return contentsDirective($lines, $i, $d, $depth); }
+        when "list-table" { return listTableDirective($lines, $i, $d, $depth); }
+        when "csv-table" { return csvTableDirective($lines, $i, $d, $depth); }
+        else {
             return directiveError(
                 $lines,
                 $i,
-                $inc,
+                $d,
                 "The \"include\" directive is not supported (rst reads no files).");
         }
-        else { return unknownDirective($lines, $i, $blk.next, $m.groups[0], $base); }
     }
 }
 
@@ -469,25 +471,22 @@ func classDirective(lines as list of string, i as int, d as Directive, depth as 
 # is reported. Call it as `$kids = applyClasses($kids);`.
 func applyClasses(kids as list of doctree.Node) { # lint-disable: L205
     def out as list of doctree.Node init [];
-    def pending as string init "";
+    def pending as list of string init [];
     def pendingLine as int init 0;
     for (def k in $kids) {
         if ($k.kind == "rst_class") {
-            if ($pending != "") {
-                $pending = $pending + " ";
-            }
-            $pending = $pending + $k.text;
+            $pending[] = $k.text;
             $pendingLine = $k.level;
             continue;
         }
-        if ($pending != "" and not isPlaceholder($k.kind) and $k.kind != "rst_diag") {
-            $out[] = addClass($k, $pending);
-            $pending = "";
+        if (len($pending) > 0 and not isPlaceholder($k.kind)) {
+            $out[] = addClass($k, strings.join($pending, " "));
+            $pending = [];
             continue;
         }
         $out[] = $k;
     }
-    if ($pending != "") {
+    if (len($pending) > 0) {
         $out[] = diagNode(
             "warning",
             $pendingLine,
@@ -623,6 +622,15 @@ func imageOptionProblem(
         return $prefix + ":scale: must be a non-negative whole percentage; \"" + $options["scale"] +
             "\" is invalid.";
     }
+    return alignProblem($prefix, $options, $aligns);
+}
+
+# alignProblem is what is wrong with an `align` option that takes `aligns`, or
+# "".
+func alignProblem(
+    prefix as string,
+    options as map of string to string,
+    aligns as list of string) as string {
     if (maps.has($options, "align") and
         not lists.contains($aligns, strings.lower(strings.trim($options["align"])))) {
         return $prefix + ":align: must be \"" + $aligns[0] + "\", \"" + $aligns[1] + "\" or \"" +
@@ -739,8 +747,10 @@ func figureDirective(lines as list of string, i as int, d as Directive, depth as
 
 # --- the table of contents ---------------------------------------------
 
-# One heading as the table of contents sees it.
+# One heading as the table of contents sees it: `at` is its index among the
+# top-level blocks.
 def struct TocEntry {
+    at as int,
     level as int,
     id as string,
     text as string
@@ -762,9 +772,12 @@ func contentsDirective(lines as list of string, i as int, d as Directive, depth 
     def p as doctree.Node init mk("rst_contents");
     $p.title = $d.arg;
     $p.level = $d.line;
-    def depthOpt as string init opt($d, "depth");
-    if ($depthOpt != "" and regex.matches('^[0-9]+$', $depthOpt)) {
-        $p.attrs["depth"] = $depthOpt;
+    def levels as int init countOpt($d, "depth");
+    if ($levels < 0) {
+        return directiveError($lines, $i, $d, countProblem($d, "depth"));
+    }
+    if ($levels > 0) {
+        $p.attrs["depth"] = "{$levels}";
     }
     if (maps.has($d.options, "local")) {
         $p.attrs["local"] = "true";
@@ -776,41 +789,61 @@ func contentsDirective(lines as list of string, i as int, d as Directive, depth 
 # contentsPass replaces each rst_contents placeholder in the top-level blocks
 # with a `toc`, or with `:local:` a `topic` (class `contents local`) holding a
 # nested list of links to the sections inside the section the directive sits
-# in. Runs after promote, so heading levels and ids are final.
+# in. Runs after promote, so heading levels and ids are final. The headings
+# each local list reads count against the node budget (an entry is an item, a
+# link and a text) before any list is built.
 func contentsPass(kids as list of doctree.Node) { # lint-disable: L205
     def out as list of doctree.Node init [];
+    def all as list of TocEntry init tocEntries($kids);
+    if (len($all) == 0) {
+        for (def k in 0..len($kids)) {
+            if ($kids[$k].kind != "rst_contents") {
+                $out[] = $kids[$k];
+            }
+        }
+        return $out;
+    }
+    # The headings before the current block, and the nodes of the local lists.
+    def passed as int init 0;
+    def listed as int init 0;
     for (def k in 0..len($kids)) {
         if ($kids[$k].kind != "rst_contents") {
             $out[] = $kids[$k];
             continue;
         }
-        def entries as list of TocEntry init tocEntries($kids, $k);
-        if (len($entries) == 0) {
+        def maxDepth as int init convert.toInt(maps.get($kids[$k].attrs, "depth", "0"));
+        if (not maps.has($kids[$k].attrs, "local")) {
+            $out[] = tocNode($kids[$k], $all[0].level, $maxDepth);
             continue;
         }
-        def maxDepth as int init 0;
-        if (maps.has($kids[$k].attrs, "depth")) {
-            $maxDepth = convert.toInt($kids[$k].attrs["depth"]);
+        while ($passed < len($all) and $all[$passed].at < $k) {
+            $passed = $passed + 1;
         }
-        def local as bool init maps.has($kids[$k].attrs, "local");
-        if (not $local) {
-            $out[] = tocNode($kids[$k], $entries, $maxDepth);
+        # The list ends at the next heading as high as the section it is in.
+        def stop as int init 0;
+        if ($passed > 0) {
+            $stop = $all[$passed - 1].level;
+        }
+        def end as int init $passed;
+        while ($end < len($all) and $all[$end].level > $stop) {
+            $end = $end + 1;
+        }
+        if ($end == $passed) {
             continue;
+        }
+        $listed = $listed + 3 * ($end - $passed);
+        if ($listed > MAX_NODES) {
+            rstLimit("document too large (contents lists over {MAX_NODES} nodes)");
         }
         def topic as doctree.Node init withChildren(
             "topic",
-            [tocBuild($entries, 0, 1, $maxDepth).node]);
+            [tocBuild($all[$passed..$end], 0, 1, $maxDepth).node]);
         $topic.title = $kids[$k].title;
-        if ($topic.title == "" and not $local) {
-            $topic.title = "Contents";
-        }
-        $topic.attrs = {"class": "contents"};
+        def cls as string init "contents";
         if (maps.has($kids[$k].attrs, "class")) {
-            $topic.attrs["class"] = "contents " + $kids[$k].attrs["class"];
+            $cls = "contents " + $kids[$k].attrs["class"];
         }
-        if ($local) {
-            $topic.attrs["class"] = $topic.attrs["class"] + " local";
-        }
+        $topic.attrs = {"class": $cls + " local"};
         $out[] = $topic;
     }
     return $out;
@@ -818,9 +851,9 @@ func contentsPass(kids as list of doctree.Node) { # lint-disable: L205
 
 # tocNode is a contents placeholder over the whole document as a doctree
 # `toc`, which the renderers fill: its title ("Contents" by default), its id
-# and class, and `:depth:` (levels counted from the first section's) as the
+# and class, and `:depth:` (levels counted from the first section's, `first`) as the
 # deepest heading level listed. The renderers list the document title too.
-func tocNode(p as doctree.Node, entries as list of TocEntry, maxDepth as int) {
+func tocNode(p as doctree.Node, first as int, maxDepth as int) {
     def toc as doctree.Node init mk("toc");
     $toc.title = $p.title;
     if ($toc.title == "") {
@@ -832,7 +865,7 @@ func tocNode(p as doctree.Node, entries as list of TocEntry, maxDepth as int) {
         }
     }
     if ($maxDepth > 0) {
-        def last as int init $entries[0].level + $maxDepth - 1;
+        def last as int init $first + $maxDepth - 1;
         if ($last < 6) {
             $toc.attrs["depth"] = "{$last}";
         }
@@ -840,41 +873,25 @@ func tocNode(p as doctree.Node, entries as list of TocEntry, maxDepth as int) {
     return $toc;
 }
 
-# tocEntries lists the section headings a contents placeholder at index at
-# covers: every one but the document title, or with `local` the ones after it up
-# to the end of the section it is in.
-func tocEntries(kids as list of doctree.Node, at as int) {
-    def local as bool init maps.has($kids[$at].attrs, "local");
-    def from as int init 0;
-    def stop as int init 0;
-    if ($local) {
-        $from = $at + 1;
-        for (def k in 0..$at) {
-            if ($kids[$k].kind == "heading" and not isTitle($kids[$k])) {
-                $stop = $kids[$k].level;
-            }
-        }
-    }
+# tocEntries lists the section headings a contents list may hold: every one but
+# the document title.
+func tocEntries(kids as list of doctree.Node) {
     def out as list of TocEntry init [];
-    for (def k in $from..len($kids)) {
-        def h as doctree.Node init $kids[$k];
-        if ($h.kind != "heading" or isTitle($h)) {
-            continue;
+    for (def k in 0..len($kids)) {
+        if ($kids[$k].kind == "heading" and not isTitle($kids[$k])) {
+            $out[] = TocEntry{
+                at: $k,
+                level: $kids[$k].level,
+                id: attrOf($kids[$k], "id"),
+                text: doctree.text($kids[$k])
+            };
         }
-        if ($local and $h.level <= $stop) {
-            break;
-        }
-        def id as string init "";
-        if (maps.has($h.attrs, "id")) {
-            $id = $h.attrs["id"];
-        }
-        $out[] = TocEntry{level: $h.level, id: $id, text: doctree.text($h)};
     }
     return $out;
 }
 
 func isTitle(h as doctree.Node) {
-    return maps.has($h.attrs, "class") and $h.attrs["class"] == "title";
+    return firstClass($h) == "title";
 }
 
 # tocBuild builds the list for the entries from k on that sit at entries[k]'s
@@ -912,32 +929,49 @@ func tableExtras(t as doctree.Node, d as Directive) {
     if (opt($d, "align") != "") {
         $out = addClass($out, "align-" + classNames(opt($d, "align")));
     }
-    def stubs as int init 0;
-    if (regex.matches('^[0-9]+$', opt($d, "stub-columns"))) {
-        $stubs = convert.toInt(opt($d, "stub-columns"));
-    }
+    def stubs as int init countOpt($d, "stub-columns");
     if ($stubs == 0) {
         return $out;
     }
     for (def r in 0..len($out.children)) {
-        for (def c in 0..minInt($stubs, len($out.children[$r].children))) {
+        for (def c in 0..$stubs) {
             $out.children[$r].children[$c] = addClass($out.children[$r].children[$c], "stub");
         }
     }
     return $out;
 }
 
-# headerRowsOpt reads `:header-rows:`, which must be a number no larger than the
-# table; -1 means it was not a number.
-func headerRowsOpt(d as Directive, fallback as int) {
-    def v as string init opt($d, "header-rows");
-    if ($v == "") {
-        return $fallback;
+# countOpt reads an option that is a count, 0 when it is not given; -1 means it
+# is not a whole number of at most nine digits.
+func countOpt(d as Directive, name as string) as int {
+    if (not maps.has($d.options, $name)) {
+        return 0;
     }
-    if (not regex.matches('^[0-9]+$', $v)) {
+    if (not regex.matches('^[0-9]{1,9}$', $d.options[$name])) {
         return -1;
     }
-    return convert.toInt($v);
+    return convert.toInt($d.options[$name]);
+}
+
+func countProblem(d as Directive, name as string) as string {
+    return "The \"" + $d.name + "\" directive's :" + $name +
+        ": must be a whole number of at most 9 digits; \"" +
+        opt($d, $name) + "\" is invalid.";
+}
+
+# tableProblem is what is wrong with the options list-table and csv-table
+# share, for a table of `rows` rows by `cols` columns, or "".
+func tableProblem(d as Directive, rows as int, cols as int) as string {
+    def prefix as string init "The \"" + $d.name + "\" directive's ";
+    def heads as int init countOpt($d, "header-rows");
+    if ($heads < 0 or $heads > $rows) {
+        return $prefix + ":header-rows: is not a row count of the table.";
+    }
+    def stubs as int init countOpt($d, "stub-columns");
+    if ($stubs < 0 or $stubs > $cols) {
+        return $prefix + ":stub-columns: is not a column count of the table.";
+    }
+    return alignProblem($prefix, $d.options, ALIGN_H);
 }
 
 # listTableDirective reads a uniform two-level bullet list: each item a row,
@@ -978,14 +1012,11 @@ func listTableDirective(lines as list of string, i as int, d as Directive, depth
         $width = len($row.children);
         $rows[] = $row;
     }
-    def headerRows as int init headerRowsOpt($d, 0);
-    if ($headerRows < 0 or $headerRows > len($rows)) {
-        return directiveError(
-            $lines,
-            $i,
-            $d,
-            "The \"list-table\" directive's :header-rows: is not a row count of the table.");
+    def problem as string init tableProblem($d, len($rows), $width);
+    if ($problem != "") {
+        return directiveError($lines, $i, $d, $problem);
     }
+    def headerRows as int init countOpt($d, "header-rows");
     def st as Step init finish($d, tableExtras(tableOf($rows, $headerRows), $d), TABLE_OPTIONS);
     def out as list of doctree.Node init $lead;
     for (def x in $st.nodes) {
@@ -1057,6 +1088,14 @@ func csvTableDirective(lines as list of string, i as int, d as Directive, depth 
             "The \"csv-table\" directive's :file: and :url: options are not supported (rst reads " +
                 "no files).");
     }
+    if (maps.has($d.options, "escape")) {
+        return directiveError(
+            $lines,
+            $i,
+            $d,
+            "The \"csv-table\" directive's :escape: option is not supported; double a quote " +
+                "in a quoted field.");
+    }
     def delim as string init csvDelim(opt($d, "delim"));
     if (len($delim) != 1) {
         return directiveError(
@@ -1105,6 +1144,10 @@ func csvTableDirective(lines as list of string, i as int, d as Directive, depth 
     if (len($all) * $width > MAX_TABLE_CELLS) {
         rstLimit("table too large (over {MAX_TABLE_CELLS} cells)");
     }
+    def problem as string init tableProblem($d, len($data), $width);
+    if ($problem != "") {
+        return directiveError($lines, $i, $d, $problem);
+    }
     def rows as list of doctree.Node init [];
     for (def r in $all) {
         def row as doctree.Node init mk("row");
@@ -1118,15 +1161,8 @@ func csvTableDirective(lines as list of string, i as int, d as Directive, depth 
         }
         $rows[] = $row;
     }
-    def headerRows as int init headerRowsOpt($d, 0);
-    if ($headerRows < 0 or $headerRows > len($data)) {
-        return directiveError(
-            $lines,
-            $i,
-            $d,
-            "The \"csv-table\" directive's :header-rows: is not a row count of the table.");
-    }
-    def t as doctree.Node init tableOf($rows, len($head) + $headerRows);
+    def heads as int init len($head) + countOpt($d, "header-rows");
+    def t as doctree.Node init tableOf($rows, $heads);
     def allowed as list of string init [];
     for (def o in TABLE_OPTIONS) {
         $allowed[] = $o;

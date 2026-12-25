@@ -14,6 +14,7 @@
 use testing;
 use strings;
 import "./html.j" as html;
+import "./ansi.j" as ansi;
 import "./doctree.j" as doctree;
 import "./markdown.j" as markdown;
 import "./rst.j" as rst;
@@ -454,7 +455,7 @@ func testUnknownElementUnwrapped() {
 func testBlockInInlineFlattened() {
     def doc as doctree.Node init read("<h2>a<div>b</div></h2><p><a href=\"/x\"><div><p>c</p>" +
         "</div></a></p>");
-    testing.assertEqual(doctree.textOf($doc), "ab\nc");
+    testing.assertEqual(doctree.textOf($doc), "a b\nc");
     testing.assertEqual($doc.children[1].children[0].kind, "link");
 }
 
@@ -898,4 +899,80 @@ func testFromHtmlOptionsOptional() {
     testing.assertEqual(
         doctree.fromHtml(html.parse($src)),
         doctree.fromHtml(html.parse($src), $lenient));
+}
+
+# --- text kept apart, contents lists, references ---------------------
+
+func testInlineBlocksKeepWordsApart() {
+    testing.assertEqual(doctree.textOf(read("<b><p>one</p><p>two</p></b>")), "one two");
+    testing.assertEqual(
+        doctree.textOf(read("<p><a href=\"/x\"><h2>Title</h2><p>text</p> more</a></p>")),
+        "Title text more");
+}
+
+func testAnsiNestedLists() {
+    def t as doctree.Node init markdown.parse("- a\n  - b\n  1. c\n- d\n");
+    testing.assertEqual(ansi.strip(doctree.render("ansi", $t)), "  - a\n    - b\n    1. c\n  - d");
+    testing.assertEqual(
+        ansi.strip(doctree.render("ansi", read("<ul><li>a<ul><li>b</li></ul>tail</li></ul>"))),
+        "  - a\n    - b\n    tail");
+}
+
+func testCellTextOnOneLine() {
+    def t as doctree.Node init read("<table><tr><td>x<br>y</td><td><ul><li>i1</li><li>i2</li>" +
+        "</ul></td></tr></table>");
+    def o as doctree.TextOptions;
+    $o.onLoss = "drop";
+    testing.assertEqual(strings.trim(doctree.renderText($t, $o)), "x y | i1 i2");
+    def shown as string init ansi.strip(doctree.render("ansi", $t));
+    testing.assertFalse(strings.contains($shown, "\n"));
+}
+
+func limitOf(t as doctree.Node) as string {
+    try {
+        doctree.render("html", $t);
+    } catch (e) {
+        return $e.kind;
+    }
+    return "";
+}
+
+# Contents lists and references are capped before they are built.
+func testGeneratedLimits() {
+    def navs as string init strings.replicate("<nav class=\"toc\"><li></li></nav>", 400);
+    testing.assertEqual(limitOf(read($navs + strings.replicate("<h2>x</h2>", 400))), "limit");
+    def many as string init "<h1 id=\"a\">" + strings.replicate("b", 20000) + "</h1>";
+    def t as doctree.Node init read($many);
+    def r as doctree.Node;
+    $r.kind = "ref";
+    $r.url = "#a";
+    def p as doctree.Node;
+    $p.kind = "paragraph";
+    for (def k in 0..1000) {
+        $p.children[] = $r;
+    }
+    $t.children[] = $p;
+    testing.assertEqual(limitOf($t), "limit");
+}
+
+func testReferenceDecodesItsFragment() {
+    def r as doctree.Node;
+    $r.kind = "ref";
+    $r.url = "#caf%C3%A9";
+    def t as doctree.Node init read("<h1 id=\"caf\u00e9\">T</h1><p></p>");
+    def p as doctree.Node;
+    $p.kind = "paragraph";
+    $p.children = [$r];
+    $t.children = [$t.children[0], $p];
+    testing.assertEqual(len(doctree.checkLinks($t)), 0);
+    testing.assertContains(toHtml($t), "<p><a href=\"#caf%C3%A9\">T</a></p>");
+}
+
+func testXhtmlLanguageIsWellFormed() {
+    def t as doctree.Node init read("<p>x</p>");
+    $t.meta.lang = "e\u0001n";
+    def o as doctree.HtmlOptions;
+    $o.xhtml = true;
+    $o.standalone = true;
+    testing.assertContains(doctree.renderHtml($t, $o), "lang=\"e\ufffdn\" xml:lang=\"e\ufffdn\"");
 }
