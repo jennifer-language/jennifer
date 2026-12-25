@@ -100,6 +100,7 @@ func Install(in runtime.Registry) {
 
 	// Response.
 	in.RegisterNamespaced(LibraryName, "setHeader", setHeaderFn)
+	in.RegisterNamespaced(LibraryName, "removeHeader", removeHeaderFn)
 	in.RegisterNamespaced(LibraryName, "etag", etagFn)
 	in.RegisterNamespaced(LibraryName, "respond", respondFn)
 	in.RegisterNamespaced(LibraryName, "serveFile", serveFileFn)

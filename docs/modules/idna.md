@@ -54,7 +54,9 @@ Malformed labels are errors too (`kind "idna"`), on both sides:
   IDNA2008 in some contexts (CONTEXTJ); those rules are not implemented, so they
   are always rejected.
 - A Unicode label (U-label) holds no ASCII besides letters, digits and hyphens,
-  does not begin or end with a hyphen, and has no `--` in positions 3-4.
+  does not begin or end with a hyphen, and has no `--` in positions 3-4. An
+  A-label that decodes to one with a full stop (U+3002, U+FF0E, U+FF61) is
+  rejected: `toAscii` reads those as label separators.
 - An all-ASCII label is otherwise passed through lowercased: `_` (as in
   `_dmarc`), `*` or an IPv6 literal's `:` are not refused, since DNS names and
   the hosts the callers hand in are not limited to letters, digits and hyphens.

@@ -8,9 +8,14 @@
 # The overlay splices webapi.j in front of this file, so the tests reach its
 # private matchSegs / findRoute / requestData and its structs by bare identifier.
 # Everything here is the pure core (Spec evaluation, routing, discovery, the
-# builder) - no server. The engine-facing guard / envelopes / pagination are
-# exercised end-to-end in the Go suite (TestWebapi).
+# builder), except for the few at the end that serve a request on loopback. The
+# engine-facing guard / envelopes / pagination are exercised end-to-end in the
+# Go suite (TestWebapi).
 use testing;
+use net;
+use task;
+use channel;
+use encoding;
 
 # A convenient authenticated identity with the given scopes.
 func idWith(scopes as list of string) {
@@ -537,4 +542,107 @@ func testRemovedFailWith() {
         $msg = $e.message;
     }
     testing.assertContains($msg, "function \"failWith\" is not defined");
+}
+
+# --- request data from a JSON body ---
+
+# A key with `/` or `~` is a key, not a path, and only the named fields are
+# read; an integer keeps its digits, one outside int64 too.
+func testScalarsOf() {
+    def doc as json.Value init json.decode(
+        '{"a":{"b":"nested"},"a/b":2,"a~b":true,"x":99999999999999999999999,' +
+            '"n":-7,"f":1.5,"":"e"}');
+    testing.assertEqual(
+        scalarsOf($doc, ["a", "a/b", "a~b", "x", "n", "f", "", "none"]),
+        {
+            "a/b": "2",
+            "a~b": "true",
+            "x": "99999999999999999999999",
+            "n": "-7",
+            "f": "1.5",
+            "": "e"
+        });
+    testing.assertEqual(len(scalarsOf(json.decode("[1]"), ["0"])), 0);
+}
+
+func unnamedWildcard() {
+    get(new(), "/files/*", getDeck, public());
+}
+func unnamedParam() {
+    get(new(), "/user/:", getDeck, public());
+}
+func testUnnamedSegmentsRefused() {
+    testing.assertThrows("unnamedWildcard", "webapi");
+    testing.assertThrows("unnamedParam", "webapi");
+}
+
+# --- served on loopback ---
+
+# served sends one raw request to the API and returns the whole answer.
+func served(a as Api, request as string) {
+    def app as web.App init attach(web.new(), $a);
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    def loop as task of null init spawn {
+        web.serveOn($app, $srv);
+    };
+    def c as net.Conn init net.connect(httpd.address($srv));
+    net.setIdleTimeout($c, 3000);
+    net.writeBytes($c, encoding.encode("utf-8", $request));
+    def reply as string init encoding.decode("utf-8", net.readAll($c));
+    net.close($c);
+    httpd.shutdown($srv);
+    task.wait($loop);
+    return $reply;
+}
+
+func handlerDies(ctx as web.Context) {
+    web.setHeader($ctx, "Cache-Control", "public, max-age=3600");
+    web.setHeader($ctx, "Content-Encoding", "gzip");
+    web.setHeader($ctx, "Content-Length", "9999");
+    throw Error{kind: "x", message: "handler died"};
+}
+
+# The 500 envelope carries none of the headers set for the body it replaces.
+func testErrorEnvelopeDropsBodyHeaders() {
+    def a as Api init get(mount(new(), 1, "/v1"), "/x", handlerDies, public());
+    def r as string init served($a, "GET /v1/x HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    testing.assertTrue(strings.startsWith($r, "HTTP/1.1 500 "));
+    testing.assertTrue(strings.endsWith($r, '{"error":"internal server error"}'));
+    testing.assertContains($r, "Cache-Control: no-store\r\n");
+    testing.assertFalse(strings.contains($r, "Content-Encoding"));
+}
+
+func answerOk(ctx as web.Context) {
+    web.text($ctx, 200, "ok");
+}
+
+# A subject that reads like an address has a bucket of its own.
+func testLimitKeysDoNotMix() {
+    def keys as channel of string init channel.make(2);
+    def spec as Spec init public();
+    $spec.rateLimit = 5;
+    def a as Api init get(mount(new(), 1, "/v1"), "/x", answerOk, $spec);
+    $a = authenticator($a, func(token as string) as Identity {
+        return Identity{ok: true, subject: $token, display: "", scopes: []};
+    });
+    $a = limiter($a, func(key as string, limit as int) as ratelimit.Result {
+        channel.send($keys, $key);
+        def r as ratelimit.Result;
+        $r.allowed = true;
+        return $r;
+    });
+    def head as string init "GET /v1/x HTTP/1.1\r\nHost: x\r\nConnection: close\r\n";
+    served($a, $head + "\r\n");
+    served($a, $head + "Authorization: Bearer 127.0.0.1\r\n\r\n");
+    testing.assertEqual(channel.recvTimeout($keys, 1000), "address:127.0.0.1");
+    testing.assertEqual(channel.recvTimeout($keys, 1000), "subject:127.0.0.1");
+}
+
+func testRetryAfterOf() {
+    def r as ratelimit.Result;
+    testing.assertEqual(retryAfterOf($r), 0);
+    $r.retryAfter = 7;
+    testing.assertEqual(retryAfterOf($r), 7);
+    $r.retryAfterSec = 9;
+    testing.assertEqual(retryAfterOf($r), 9);
 }

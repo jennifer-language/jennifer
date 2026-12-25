@@ -67,7 +67,7 @@ builders keep up to date; read them if you need to, never build them.
 | `webapi.authenticator(a, fn)` | the token-verifier `func` value |
 | `webapi.limiter(a, fn)` | the rate-limit `func` value (returns a `ratelimit.Result`) |
 | `webapi.limitKey(a, fn)` | how an unauthenticated request is keyed for rate limiting (default: the client host, IPv6 by /64) |
-| `webapi.get/post/put/patch/delete(a, pattern, handler, spec)` | register a route (`handler` a `func` value) with a `Spec` |
+| `webapi.get/post/put/patch/delete(a, pattern, handler, spec)` | register a route (`handler` a `func` value) with a `Spec`; a `:` or `*` segment without a name throws kind `webapi` |
 | `webapi.feature(a, name)` | label the last route for the discovery document |
 | `webapi.attach(app, a)` | register every route (once per mount) with the guard as its handler, holding the `Api` as it is now |
 | `webapi.install(a, app, guard)` | deprecated (removed in 0.32.0): `attach` with an entry-program guard function; `jennifer fix` rewrites it |
@@ -84,7 +84,7 @@ scopes, rules, or rate limit.
 | `scopes` | `list of string` | the permissions the identity needs |
 | `rules` | `map of string to list of validate.Rule` | request validation |
 | `rateLimit` | `int` | requests per identity per window; 0 = none, a negative throws kind `webapi` at registration |
-| `produces` | `Produces` | `Produces.Json`, `Html` or `Negotiate` |
+| `produces` | `Produces` | `Produces.Json`, `Html` or `Negotiate`: a description only, not enforced; the handler picks the body (`webapi.wants`, `webapi.negotiate`) |
 
 An `Identity` (from the authenticator) has `ok` (false = rejected), `subject`
 (a stable id), `display` and `scopes`.
@@ -118,7 +118,8 @@ needs the identity.
 
 A throw from the handler - or from the authenticator, limiter or key function -
 is answered `500` with `{"error": "internal server error"}` (nothing of the
-error itself is sent), unless the handler had already answered. The guard then
+error itself is sent, nor the headers the handler set for its body, see
+`web.resetForError`), unless the handler had already answered. The guard then
 rethrows it, so `web` writes it to stderr and calls the `web.onError` hook
 (`webapi.onError`) with it; the hook observes, it cannot change the response.
 A `web.WebError` with a 4xx status (a body that cannot be read, `400`; one
@@ -141,7 +142,7 @@ func countHit(key as string, limit as int) -> ratelimit.Result
 A route with `Spec.rateLimit > 0` calls the limiter with a key and the route's
 limit, for every request of the route (also those the guard then rejects).
 Without a `limiter`, `rateLimit` has no effect. The
-limiter returns a [`ratelimit.Result`](ratelimit.md); when it is not `allowed`, the guard answers `429` with `Retry-After` set from its `retryAfter`.
+limiter returns a [`ratelimit.Result`](ratelimit.md); when it is not `allowed`, the guard answers `429` with `Retry-After` set from its `retryAfterSec`.
 The usual limiter is `ratelimit.check` over a limiter built for the route's
 limit:
 
@@ -158,9 +159,11 @@ func countHit(key as string, limit as int) {
 
 The key is chosen in this order:
 
-1. **The identity's subject**, when the request is authenticated.
-2. **The `limitKey` function's result**, when one is set.
-3. **The client host** otherwise: `web.remoteHost`, never the `host:port`
+1. **The identity's subject**, as `subject:<subject>`, when the request is
+   authenticated.
+2. **The `limitKey` function's result**, as returned, when one is set. Do not
+   let it start with `subject:`, which is a signed-in caller's bucket.
+3. **The client host** otherwise, as `address:<host>`: `web.remoteHost`, never the `host:port`
    address (a client opens a new port per connection, which would give it a
    fresh bucket every time). An IPv6 client is keyed by its /64, since one host
    routinely holds a whole /64; an IPv4-mapped address counts as IPv4.
@@ -215,7 +218,7 @@ a field wins. The body is read by its `Content-Type`:
 
 | Content-Type | Read |
 | ---- | ---- |
-| `application/json`, `application/*+json` | the top-level scalars (an empty body: none) |
+| `application/json`, `application/*+json` | the top-level scalars (an empty body: none); an integer as its digits, also one outside the `int` range |
 | `application/x-www-form-urlencoded` | the form fields |
 | anything else (`multipart/form-data`, ...) | nothing; the handler reads it |
 

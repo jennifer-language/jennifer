@@ -98,7 +98,8 @@ uri.resolve($base, "https://x/y"); # "https://x/y"     (absolute ref, returned a
 It applies the RFC 3986 §5.2.4 `remove_dot_segments` algorithm, so `.` and `..`
 segments collapse (`/a/b/../c` -> `/a/c`), in time linear in the path length,
 and passes every example of RFC 3986 §5.4. An empty authority is still one:
-`resolve("http://a/b", "///x")` is `http:///x`, not `http://a/x`.
+`resolve("http://a/b", "///x")` is `http:///x`, not `http://a/x`. An empty query
+replaces the base's: `resolve("http://h/a?q=1", "?")` is `http://h/a`.
 
 ## Notes and scope
 
@@ -110,6 +111,10 @@ and passes every example of RFC 3986 §5.4. An empty authority is still one:
   `encodeForm` yourself). `parse` -> `build` gives back the same URL, except
   that an empty `?`, `#` or port `:` is dropped and `file:/p` is written
   `file:///p` (the same URL under RFC 8089).
+- **A path stays a path.** Without a host, `build` and `resolve` write a path
+  `//x` as `/.//x` and, without a scheme, a path `a:b` as `./a:b` (RFC 3986 4.2,
+  5.3), so neither is read back as a host or a scheme:
+  `resolve("/app/page", "..//evil.example")` is `/.//evil.example`.
 - **A scheme must be a scheme name.** The text before the first `:` counts as
   a scheme only when it is a letter followed by letters, digits, `+`, `-` or
   `.`, so `git@host:22/x` parses as a relative path, not as scheme `git@host`.

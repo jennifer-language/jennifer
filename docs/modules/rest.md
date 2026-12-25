@@ -38,7 +38,7 @@ The `Client` is value-semantic: pass it to each call, auth lives in its
 
 | Call / type                                   | Notes                                                            |
 | --------------------------------------------- | ---------------------------------------------------------------- |
-| `rest.Client`                                 | `baseUrl`, default `headers`, and an `http.Options` request policy (`options`) applied to every request. |
+| `rest.Client`                                 | `baseUrl`, default `headers`, an `http.Options` request policy (`options`) applied to every request, and `allowInsecureHttp` (see [Cleartext credentials](#cleartext-credentials)). |
 | `rest.Response`                               | `status`, `headers`, `body`.                                     |
 | `rest.client(baseUrl)`                        | Build a client: no default headers, full TLS verification.       |
 | `rest.get(c, path, query)`                    | GET; `query` is a `map of string to string` ({} for none).       |
@@ -51,8 +51,8 @@ The `Client` is value-semantic: pass it to each call, auth lives in its
 | `rest.putJson(c, path, body)`                 | PUT a `json.Value`.                                              |
 | `rest.patchJson(c, path, body)`               | PATCH a `json.Value`.                                            |
 | `rest.bearer(token)`                          | An `Authorization` value: `Bearer <token>`.                      |
-| `rest.basic(user, pass)`                      | An `Authorization` value: `Basic <base64(user:pass)>`.           |
-| `rest.withHeader(c, name, value)`             | A copy of the client with one default header set.                |
+| `rest.basic(user, pass)`                      | An `Authorization` value: `Basic <base64(user:pass)>`. A `:` in `user` throws kind `"rest"`. |
+| `rest.withHeader(c, name, value)`             | A copy of the client with one default header set, replacing one of that name in any case. |
 | `rest.withCA(c, pem)`                         | A copy trusting a private-CA / self-signed PEM cert (`bytes`) for `https://`. The safer TLS opt-out: the server is still authenticated. |
 | `rest.withSkipVerify(c)`                      | A copy that skips TLS certificate verification (accepts any cert). Disables authentication - trusted-LAN endpoints only; prefer `withCA`. |
 | `rest.withTimeout(c, timeoutMs)`              | A copy with a per-request idle timeout (ms; 0 = 30s default).     |
@@ -66,7 +66,8 @@ The `Client` is value-semantic: pass it to each call, auth lives in its
 
 - **Base-URL joining** puts exactly one slash between `baseUrl` and `path`, so
   `"https://api"` + `"/users"` and `"https://api/"` + `"users"` both give
-  `https://api/users`.
+  `https://api/users`. A base URL with a query or a fragment is refused (kind
+  `"rest"`): send a key such as `?key=K` in each call's query map.
 - **Path values are not escaped.** A path is sent as given, so a value spliced
   into it from untrusted input can add segments, a query or a fragment
   (`"/users/" + "../admin?x="`). Percent-encode each such segment with
@@ -75,10 +76,28 @@ The `Client` is value-semantic: pass it to each call, auth lives in its
   headers - never pass an untrusted string as the entire path.
 - **Query strings** are built from a `map of string to string` and
   form-encoded by `uri.buildQuery` (`{"q": "a b&c"}` -> `?q=a+b%26c`: a space
-  becomes `+`).
+  becomes `+`). A path that already has a query is continued with `&`
+  (`"/x?a=1"` + `{"b": "2"}` -> `/x?a=1&b=2`); its fragment is dropped.
 - **Auth** is a header: set `Client.headers["Authorization"]` to `rest.bearer(token)`
   or `rest.basic(user, pass)` when building the client, or add it later with
   `rest.withHeader`. Basic base64-encodes `user:pass` through `encoding`.
+
+### Cleartext credentials
+
+A call whose client headers hold `Authorization`, `Proxy-Authorization` or
+`Cookie` is refused before it is sent (`HttpError`, kind `"rest"`, status 0) when
+its URL is plain `http://` to a host other than loopback (`127.0.0.0/8`,
+`[::1]`, `localhost`). For a trusted network, set the client's field:
+
+```jennifer
+import "rest.j" as rest;
+def api as rest.Client init rest.withHeader(rest.client("http://192.168.1.10"),
+    "Authorization", rest.basic("admin", "secret"));
+$api.allowInsecureHttp = true;
+```
+
+A key in another header (`X-API-Key`) or in the query is not recognised as a
+credential.
 
 ## TLS (self-signed / private CA)
 
@@ -162,8 +181,8 @@ kind `"rest"` is one, so the fields are safe to read once the kind matches:
 | Field | Meaning |
 |---|---|
 | `kind` | always `"rest"` |
-| `message` | `<function>: HTTP <status>: <body>`; for a `Link` header `paginate` cannot follow, `rest.paginate: <reason>` (the page's status, a 2xx) |
-| `status` | the HTTP status |
+| `message` | `<function>: HTTP <status>: <body>`; for a `Link` header `paginate` cannot follow, `rest.paginate: <reason>` (the page's status, a 2xx); for a request refused before it is sent, `rest: <reason>` |
+| `status` | the HTTP status, 0 for a refused request |
 | `headers` | the response headers, keys lowercased (`retry-after`, ...) |
 | `body` | the response body |
 

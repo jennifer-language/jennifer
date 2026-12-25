@@ -34,6 +34,7 @@ import (
 	"path"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1436,6 +1437,36 @@ func setHeaderFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		return runtime.Null(), answeredErr("httpd.setHeader", rs)
 	}
 	rs.respHeaders = append(rs.respHeaders, respHeader{key: name, value: value})
+	return runtime.Null(), nil
+}
+
+// removeHeaderFn drops the response headers of one name set so far (setHeader,
+// etag), so an error answer does not carry a Content-Encoding or a
+// Cache-Control meant for the body it replaces. A name that was not set is not
+// an error; the headers net/http adds itself are not touched.
+func removeHeaderFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
+	if len(args) != 2 {
+		return runtime.Null(), fmt.Errorf("httpd.removeHeader expects 2 arguments (httpd.Request, name), got %d", len(args))
+	}
+	rs, err := reqField("httpd.removeHeader", args)
+	if err != nil {
+		return runtime.Null(), err
+	}
+	name, err := takeStringArg("httpd.removeHeader", args, 1, "name")
+	if err != nil {
+		return runtime.Null(), err
+	}
+	if !validHeaderName(name) {
+		return runtime.Null(), fmt.Errorf("httpd.removeHeader: invalid header name %q (letters, digits and !#$%%&'*+-.^_`|~ only)", name)
+	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if rs.responded {
+		return runtime.Null(), answeredErr("httpd.removeHeader", rs)
+	}
+	rs.respHeaders = slices.DeleteFunc(rs.respHeaders, func(h respHeader) bool {
+		return strings.EqualFold(h.key, name)
+	})
 	return runtime.Null(), nil
 }
 

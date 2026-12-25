@@ -38,6 +38,7 @@
  * webdav.put($c, "/Documents/notes.txt", encoding.encode("utf-8", "hello"));
  */
 use convert;
+use encoding;
 use lists;
 use maps;
 use regex;
@@ -222,14 +223,6 @@ func fail(message as string) {
 # "closed" for a reply cut short, "cancelled") as they are, otherwise the
 # request's WebdavError with status 0 (no response was read). A net.NetError
 # never reaches it (`e` is an Error): the callers pass kind "net" on first.
-# optionsOf is the http.Options of a request of `c`.
-func optionsOf(c as Client) {
-    def o as http.Options;
-    $o.tlsOptions = $c.tlsOptions;
-    $o.timeoutMs = $c.timeoutMs;
-    return $o;
-}
-
 func transportFailed(method as string, path as string, e as Error) {
     if ($e.kind == "limit") {
         throw Error{kind: "limit", message: "webdav: " + $method + " " + $path + ": " + $e.message};
@@ -238,6 +231,27 @@ func transportFailed(method as string, path as string, e as Error) {
         throw $e;
     }
     failAt($method, $path, $e.message, 0, "");
+}
+
+# optionsOf is the http.Options of a request of `c`.
+func optionsOf(c as Client) {
+    def o as http.Options;
+    $o.tlsOptions = $c.tlsOptions;
+    $o.timeoutMs = $c.timeoutMs;
+    return $o;
+}
+
+# replaceHeader sets a header, dropping one whose name differs only in case:
+# both would be sent.
+func replaceHeader(headers as map of string to string, name as string, value as string) {
+    def lower as string init strings.lower($name);
+    for (def held in maps.keys($headers)) {
+        if ($held != $name and strings.lower($held) == $lower) {
+            $headers = maps.delete($headers, $held);
+        }
+    }
+    $headers[$name] = $value;
+    return $headers;
 }
 
 # failAt throws the WebdavError of a request: its method and path, the
@@ -565,24 +579,27 @@ func withProp(r as Resource, p as xml.Value) {
 
 /**
  * Decode a `207 Multi-Status` body into its resources. Properties a server
- * reports with a non-2xx status are left out, and so are responses that are
- * a status only (`404` for a member that vanished).
+ * reports with a non-2xx status are left out, and so is a member reported as
+ * `404` only (it vanished). Any other status without a resource (`403` for a
+ * member, `507` for a listing the server cut short) throws: the list would
+ * not be complete.
  *
  * @param body {string} the XML
  * @return {list of Resource} the resources, in the order of the reply;
  *   `path` is "" (the client fills it in)
  * @throws {WebdavError} kind `"webdav"` when the body is not a `DAV:multistatus`,
  *   a response has no `DAV:href` or neither a `DAV:propstat` nor a `DAV:status`,
- *   a status line is malformed, or a size, quota or date is not one
+ *   a status line is malformed, or a size, quota or date is not one; with the
+ *   `status` and `member` of a response that reports another failure than 404
  * @throws {Error} kind `"limit"` for a body past `xml`'s decoding caps
  */
 export func parseMultistatus(body as string) as list of Resource {
-    return multistatusFrom($body, "");
+    return multistatusFrom($body, "", "", "");
 }
 
-# multistatusFrom is parseMultistatus with every href checked against
-# `origin` ("" for none), as hrefPath does.
-func multistatusFrom(body as string, origin as string) as list of Resource {
+# multistatusDoc decodes a reply that must be a DAV:multistatus. `at` starts the
+# error message ("" or `<method> <path>: `).
+func multistatusDoc(body as string, at as string) as xml.Value {
     def doc as xml.Value;
     try {
         $doc = xml.decode($body);
@@ -591,11 +608,23 @@ func multistatusFrom(body as string, origin as string) as list of Resource {
         if ($e.kind == "limit") {
             throw $e;
         }
-        fail("the reply is not XML: " + plain($e.message, SHOWN));
+        fail($at + "the reply is not XML: " + plain($e.message, SHOWN));
     }
     if (xml.namespace($doc) != DAV_NS or xml.localName($doc) != "multistatus") {
-        fail("the reply is not a DAV:multistatus but " + shown(xml.tag($doc)));
+        fail($at + "the reply is not a DAV:multistatus but " + shown(xml.tag($doc)));
     }
+    return $doc;
+}
+
+# multistatusFrom is parseMultistatus with every href checked against
+# `origin` ("" for none), as hrefPath does. `method` and `path` name the request
+# in the error for a member the server could not report ("" for none).
+func multistatusFrom(
+    body as string,
+    origin as string,
+    method as string,
+    path as string) as list of Resource {
+    def doc as xml.Value init multistatusDoc($body, "");
     def ns as map of string to string init {"d": DAV_NS};
     def out as list of Resource init [];
     for (def response in xml.findAll($doc, "d:response", $ns)) {
@@ -605,18 +634,25 @@ func multistatusFrom(body as string, origin as string) as list of Resource {
         def href as string init xml.text(xml.get($response, "d:href", $ns));
         def r as Resource init emptyResource(hrefPath($href, $origin));
         def stats as list of xml.Value init xml.findAll($response, "d:propstat", $ns);
+        # The status that kept the resource out of the list; 404 (a member that
+        # vanished, a property it does not have) is no failure.
+        def refused as int init 404;
         if (len($stats) == 0) {
-            # a status-only response (a member that vanished): its line must
-            # still be one
             if (not xml.has($response, "d:status", $ns)) {
                 fail("a DAV:response has neither a DAV:propstat nor a DAV:status");
             }
-            statusCode(xml.text(xml.get($response, "d:status", $ns)));
+            $refused = statusCode(xml.text(xml.get($response, "d:status", $ns)));
         }
         def any as bool init false;
         for (def ps in $stats) {
             def code as int init propstatCode($ps);
-            if ($code < 200 or $code >= 300 or not xml.has($ps, "d:prop", $ns)) {
+            if ($code < 200 or $code >= 300) {
+                if ($code != 404) {
+                    $refused = $code;
+                }
+                continue;
+            }
+            if (not xml.has($ps, "d:prop", $ns)) {
                 continue;
             }
             $any = true;
@@ -626,9 +662,29 @@ func multistatusFrom(body as string, origin as string) as list of Resource {
         }
         if ($any) {
             $out[] = $r;
+        } elseif ($refused != 404) {
+            incomplete($method, $path, $refused, $r.href);
         }
     }
     return $out;
+}
+
+# incomplete throws the WebdavError of a listing in which the server reports a
+# status in place of `member`.
+func incomplete(method as string, path as string, status as int, member as string) {
+    def at as string init "";
+    if ($method != "") {
+        $at = $method + " " + $path + ": ";
+    }
+    throw WebdavError{
+        kind: ERROR_KIND,
+        message: "webdav: " + $at + "the reply is not complete: HTTP " +
+            convert.toString($status) + " for " + shown($member),
+        method: $method,
+        path: $path,
+        status: $status,
+        member: $member
+    };
 }
 
 /**
@@ -803,7 +859,8 @@ func proppatchBody(set as map of string to string, remove as list of string) {
  *   `https://cloud.example.com/remote.php/dav/files/alice`
  * @return {Client} the client; 30 s idle timeout, full certificate checking
  * @throws {WebdavError} kind `"webdav"` on a URL that is not http(s) or carries
- *   credentials (use `withBasicAuth`), a query or a fragment
+ *   credentials (use `withBasicAuth`), a query or a fragment, or has a bad `%`
+ *   escape, host or port
  */
 export func connect(url as string) as Client {
     def u as string init strings.trim($url);
@@ -816,8 +873,13 @@ export func connect(url as string) as Client {
     }
     def rest as string init $u[strings.indexOf($u, "://") + 3..];
     def base as string init "";
-    if (strings.contains($rest, "/")) {
-        $base = uri.decode($rest[strings.indexOf($rest, "/")..]);
+    try {
+        http.isCleartextRemote($u); # checks the host and port
+        if (strings.contains($rest, "/")) {
+            $base = uri.decode($rest[strings.indexOf($rest, "/")..]);
+        }
+    } catch (e) {
+        fail("a WebDAV URL has a valid host, port and % escapes, got " + shown($url));
     }
     def c as Client;
     $c.url = $u;
@@ -828,7 +890,8 @@ export func connect(url as string) as Client {
 }
 
 /**
- * Send a header with every request, such as `OCS-APIRequest: true`.
+ * Send a header with every request, such as `OCS-APIRequest: true`. It
+ * replaces one of the same name in any case.
  *
  * @param c {Client} the client
  * @param name {string} the header name
@@ -845,7 +908,7 @@ export func withHeader(c as Client, name as string, value as string) as Client {
     if (lists.contains(FRAMING_HEADERS, strings.lower($name))) {
         fail("the client sets " + $name + " itself");
     }
-    $c.headers[$name] = $value;
+    $c.headers = replaceHeader($c.headers, $name, $value);
     return $c;
 }
 
@@ -865,7 +928,7 @@ export func withBasicAuth(c as Client, user as string, password as string) as Cl
     if (strings.contains($user, ":") or regex.matches("[\\x00-\\x1f\\x7f]", $user + $password)) {
         fail("a Basic user name holds no :, and neither holds control characters");
     }
-    $c.headers["Authorization"] = http.basic($user, $password);
+    $c.headers = replaceHeader($c.headers, "Authorization", http.basic($user, $password));
     return $c;
 }
 
@@ -881,7 +944,7 @@ export func withToken(c as Client, token as string) as Client {
     if ($token == "" or regex.matches("[\\s\\x00-\\x1f\\x7f]", $token)) {
         fail("a token is not empty and holds no spaces or control characters");
     }
-    $c.headers["Authorization"] = "Bearer " + $token;
+    $c.headers = replaceHeader($c.headers, "Authorization", "Bearer " + $token);
     return $c;
 }
 
@@ -914,16 +977,16 @@ export func withSkipVerify(c as Client) as Client {
  * Set the idle timeout of each request.
  *
  * @param c {Client} the client
- * @param ms {int} milliseconds; 0 for the default, 30 s
+ * @param timeoutMs {int} milliseconds; 0 for the default, 30 s
  * @return {Client} the changed copy
- * @throws {WebdavError} kind "webdav" for a negative `ms`
+ * @throws {WebdavError} kind "webdav" for a negative `timeoutMs`
  */
-export func withTimeout(c as Client, ms as int) as Client {
-    if ($ms < 0) {
-        fail("withTimeout: timeout {$ms} ms is negative (0 = the 30 s default)");
+export func withTimeout(c as Client, timeoutMs as int) as Client {
+    if ($timeoutMs < 0) {
+        fail("withTimeout: timeout {$timeoutMs} ms is negative (0 = the 30 s default)");
     }
-    $c.timeoutMs = $ms;
-    if ($ms == 0) {
+    $c.timeoutMs = $timeoutMs;
+    if ($timeoutMs == 0) {
         $c.timeoutMs = DEFAULT_TIMEOUT_MS;
     }
     return $c;
@@ -986,7 +1049,8 @@ func urlOf(c as Client, path as string, isDir as bool) {
  * @param isDir {bool} address it as a collection
  * @param extra {map of string to string} headers for this request
  * @param body {string} the body; "" for none
- * @return {http.Response} the response
+ * @return {http.BytesResponse} the response; `replyText` reads a body that is
+ *   needed, so an error page in another charset does not hide the status
  */
 func exchange(
     c as Client,
@@ -998,20 +1062,24 @@ func exchange(
     checkTransport($c, $method, $path);
     def headers as map of string to string init $c.headers;
     for (def key in maps.keys($extra)) {
-        $headers[$key] = $extra[$key];
+        $headers = replaceHeader($headers, $key, $extra[$key]);
     }
     if ($body != "") {
-        $headers["Content-Type"] = "application/xml; charset=utf-8";
+        $headers = replaceHeader($headers, "Content-Type", "application/xml; charset=utf-8");
     }
     def o as http.Options init optionsOf($c);
     def url as string init urlOf($c, $path, $isDir);
-    def r as http.Response;
+    def data as bytes init encoding.encode("utf-8", $body);
+    def r as http.BytesResponse;
     try {
-        $r = http.send($method, $url, $headers, $body, $o);
+        $r = http.sendBytes($method, $url, $headers, $data, $o);
         if (lists.contains([301, 302, 307, 308], $r.status) and not $isDir) {
-            def location as string init strings.trim(http.header($r, "Location"));
+            def location as string init "";
+            if (maps.has($r.headers, "location")) {
+                $location = strings.trim($r.headers["location"]);
+            }
             if (sameTarget($location, $url + "/")) {
-                $r = http.send($method, $url + "/", $headers, $body, $o);
+                $r = http.sendBytes($method, $url + "/", $headers, $data, $o);
             }
         }
     } catch (e) {
@@ -1022,6 +1090,26 @@ func exchange(
         transportFailed($method, $path, $e);
     }
     return $r;
+}
+
+/**
+ * The body of a reply that is read, as text.
+ *
+ * @param r {http.BytesResponse} the response
+ * @param method {string} the method, for the error
+ * @param path {string} the path, for the error
+ * @return {string} the body
+ * @throws {WebdavError} kind `"webdav"` with the reply's status when it is not UTF-8
+ */
+func replyText(r as http.BytesResponse, method as string, path as string) {
+    try {
+        return encoding.decode("utf-8", $r.body);
+    } catch (e) {
+        if ($e.kind != "encoding") {
+            throw $e;
+        }
+    }
+    failAt($method, $path, "the reply is not UTF-8", $r.status, "");
 }
 
 /**
@@ -1047,12 +1135,12 @@ func sameTarget(location as string, url as string) {
 /**
  * Refuse a response whose status is not one of `wanted`.
  *
- * @param r {http.Response} the response
+ * @param r {http.BytesResponse} the response
  * @param method {string} the method, for the message
  * @param path {string} the path, for the message
  * @param wanted {list of int} the statuses that mean success
  */
-func expect(r as http.Response, method as string, path as string, wanted as list of int) {
+func expect(r as http.BytesResponse, method as string, path as string, wanted as list of int) {
     if (not lists.contains($wanted, $r.status)) {
         failAt($method, $path, statusText($r.status, $r.statusText), $r.status, "");
     }
@@ -1107,7 +1195,7 @@ func relative(c as Client, href as string) as string {
  * @return {list of Resource} the resources, `path` filled in
  */
 func find(c as Client, path as string, depth as int, props as list of string, isDir as bool) {
-    def r as http.Response init exchange(
+    def r as http.BytesResponse init exchange(
         $c,
         "PROPFIND",
         $path,
@@ -1116,7 +1204,11 @@ func find(c as Client, path as string, depth as int, props as list of string, is
         propfindBody($props));
     expect($r, "PROPFIND", $path, [207]);
     def out as list of Resource init [];
-    for (def one in multistatusFrom($r.body, clientOrigin($c))) {
+    for (def one in multistatusFrom(
+        replyText($r, "PROPFIND", $path),
+        clientOrigin($c),
+        "PROPFIND",
+        $path)) {
         $one.path = relative($c, $one.href);
         $out[] = $one;
     }
@@ -1178,7 +1270,7 @@ export func stat(c as Client, path as string) as Resource {
 export func exists(c as Client, path as string) as bool {
     def p as string init cleanPath($path);
     def body as string init propfindBody(["\{DAV:\}resourcetype"]);
-    def r as http.Response init exchange($c, "PROPFIND", $p, false, {"Depth": "0"}, $body);
+    def r as http.BytesResponse init exchange($c, "PROPFIND", $p, false, {"Depth": "0"}, $body);
     if ($r.status == 404) {
         return false;
     }
@@ -1193,7 +1285,9 @@ export func exists(c as Client, path as string) as bool {
  * @param path {string} e.g. `/Documents`; `/` for the client's URL
  * @return {list of Resource} the members, in the server's order
  * @throws {WebdavError} kind `"webdav"` when it is a file, does not exist, the
- *   server lists a path that is not a direct member, or the server refuses
+ *   server lists a path that is not a direct member, the listing is not
+ *   complete (a member it reports with another status than 404, HTTP 507 for one
+ *   it cut short), or the server refuses
  */
 export func readDir(c as Client, path as string) as list of Resource {
     def p as string init cleanPath($path);
@@ -1282,7 +1376,7 @@ export func get(c as Client, path as string, opts? as GetOptions) as bytes {
     def p as string init cleanPath($path);
     checkTransport($c, "GET", $p);
     def headers as map of string to string init $c.headers;
-    $headers["Accept"] = "*/*";
+    $headers = replaceHeader($headers, "Accept", "*/*");
     def o as http.Options init optionsOf($c);
     $o.maxBytes = $maxBytes;
     def none as bytes;
@@ -1340,17 +1434,17 @@ export func put(c as Client, path as string, data as bytes, options? as PutOptio
     }
     checkTransport($c, "PUT", $p);
     def headers as map of string to string init $c.headers;
-    $headers["Content-Type"] = $options.contentType;
+    $headers = replaceHeader($headers, "Content-Type", $options.contentType);
     if ($options.ifMatch != "") {
         # If-Match compares strongly (RFC 7232), so a weak tag never matches.
         if (strings.startsWith($options.ifMatch, "W/")) {
             fail("PUT " + $p + ": ifMatch needs a strong ETag, got the weak " +
                 shown($options.ifMatch) + "; stat the file again later");
         }
-        $headers["If-Match"] = $options.ifMatch;
+        $headers = replaceHeader($headers, "If-Match", $options.ifMatch);
     }
     if ($options.onlyIfNew) {
-        $headers["If-None-Match"] = "*";
+        $headers = replaceHeader($headers, "If-None-Match", "*");
     }
     def r as http.BytesResponse;
     try {
@@ -1415,7 +1509,7 @@ export func mkdirAll(c as Client, path as string) as null {
     def at as string init "";
     for (def segment in strings.split($p[1..], "/")) {
         $at = $at + "/" + $segment;
-        def r as http.Response init exchange($c, "MKCOL", $at, false, {}, "");
+        def r as http.BytesResponse init exchange($c, "MKCOL", $at, false, {}, "");
         if ($r.status == 405) {
             if (not stat($c, $at).isDir) {
                 fail("MKCOL " + $at + ": a file is in the way");
@@ -1440,9 +1534,9 @@ export func delete(c as Client, path as string) as null {
     if ($p == "/") {
         fail("DELETE /: refusing to delete the client's root");
     }
-    def r as http.Response init exchange($c, "DELETE", $p, false, {}, "");
+    def r as http.BytesResponse init exchange($c, "DELETE", $p, false, {}, "");
     if ($r.status == 207) {
-        def bad as Failed init firstFailed($r.body);
+        def bad as Failed init firstFailed(replyText($r, "DELETE", $p));
         failAt(
             "DELETE",
             $p,
@@ -1464,8 +1558,8 @@ def struct Failed {
  * The first member a `207` reply reports as failed.
  *
  * @param body {string} the multistatus XML
- * @return {Failed} its path and status; `""` and 207 when the reply names none
- *   or is no XML
+ * @return {Failed} its path and status, a member reported with 2xx skipped;
+ *   `""` and 207 when the reply names none or is no XML
  * @throws {Error} a generic kind (`"limit"` for a body past `xml`'s decoding
  *   caps, `"timeout"`, `"closed"`, `"cancelled"`, `"net"`) as it is
  */
@@ -1476,6 +1570,9 @@ func firstFailed(body as string) {
         for (def response in xml.findAll($doc, "d:response", $ns)) {
             if (xml.has($response, "d:status", $ns) and xml.has($response, "d:href", $ns)) {
                 def code as int init statusCode(xml.text(xml.get($response, "d:status", $ns)));
+                if ($code >= 200 and $code < 300) {
+                    continue;
+                }
                 def href as string init decodeHref(xml.text(xml.get($response, "d:href", $ns)));
                 return Failed{path: $href, status: $code};
             }
@@ -1536,9 +1633,9 @@ func transfer(
     if ($method == "COPY") {
         $extra["Depth"] = "infinity";
     }
-    def r as http.Response init exchange($c, $method, $from, false, $extra, "");
+    def r as http.BytesResponse init exchange($c, $method, $from, false, $extra, "");
     if ($r.status == 207) {
-        def bad as Failed init firstFailed($r.body);
+        def bad as Failed init firstFailed(replyText($r, $method, $from));
         failAt(
             $method,
             $from,
@@ -1585,8 +1682,9 @@ export func copy(c as Client, source as string, target as string, overwrite as b
  * @param set {map of string to string} text properties to set, by Clark
  *   name, e.g. `{http://owncloud.org/ns}favorite: "1"`
  * @param remove {list of string} properties to remove, by Clark name
- * @throws {WebdavError} kind `"webdav"` on a bad name, or when the server refuses
- *   a property (naming it)
+ * @throws {WebdavError} kind `"webdav"` on a bad name, when the server refuses
+ *   a property (naming it) or the whole update, or on a 207 reply that is not a
+ *   `DAV:multistatus` naming a resource
  */
 export func proppatch(
     c as Client,
@@ -1597,7 +1695,7 @@ export func proppatch(
     if (len($set) == 0 and len($remove) == 0) {
         return;
     }
-    def r as http.Response init exchange(
+    def r as http.BytesResponse init exchange(
         $c,
         "PROPPATCH",
         $p,
@@ -1608,16 +1706,23 @@ export func proppatch(
     if ($r.status == 200) {
         return;
     }
-    def doc as xml.Value;
-    try {
-        $doc = xml.decode($r.body);
-    } catch (e) {
-        if ($e.kind == "limit") {
-            throw $e;
-        }
-        fail("PROPPATCH " + $p + ": the reply is not XML");
-    }
+    def at as string init "PROPPATCH " + $p + ": ";
+    def doc as xml.Value init multistatusDoc(replyText($r, "PROPPATCH", $p), $at);
     def ns as map of string to string init {"d": DAV_NS};
+    def responses as list of xml.Value init xml.findAll($doc, "d:response", $ns);
+    if (len($responses) == 0) {
+        fail($at + "the reply names no resource");
+    }
+    for (def response in $responses) {
+        if (xml.has($response, "d:status", $ns)) {
+            def code as int init statusCode(xml.text(xml.get($response, "d:status", $ns)));
+            if ($code < 200 or $code >= 300) {
+                failAt("PROPPATCH", $p, "HTTP " + convert.toString($code), $code, "");
+            }
+        } elseif (not xml.has($response, "d:propstat", $ns)) {
+            fail($at + "a DAV:response has neither a DAV:propstat nor a DAV:status");
+        }
+    }
     for (def ps in xml.findAll($doc, "d:response/d:propstat", $ns)) {
         def code as int init propstatCode($ps);
         if ($code < 200 or $code >= 300) {

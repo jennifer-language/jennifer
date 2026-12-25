@@ -40,6 +40,55 @@ func testQueryStringMulti() {
 # Percent-encoding lives in the `url` module (tested in url_test.j); rest's
 # query building is covered by the testQueryString* cases below.
 
+# The query map goes on after a query the path has; a fragment is dropped.
+func testRequestUrl() {
+    def q as map of string to string init {"b": "2"};
+    testing.assertEqual(requestUrl("http://api", "/x", $q), "http://api/x?b=2");
+    testing.assertEqual(requestUrl("http://api", "/x?a=1", $q), "http://api/x?a=1&b=2");
+    testing.assertEqual(requestUrl("http://api", "/x?", $q), "http://api/x?b=2");
+    testing.assertEqual(requestUrl("http://api", "/x?a=1&", $q), "http://api/x?a=1&b=2");
+    testing.assertEqual(requestUrl("http://api", "/x#f", $q), "http://api/x?b=2");
+    testing.assertEqual(requestUrl("http://api", "/x?a=1", {}), "http://api/x?a=1");
+    testing.assertThrows("baseWithQuery", "rest");
+    testing.assertThrows("baseWithFragment", "rest");
+}
+
+func baseWithQuery() {
+    requestUrl("http://api/v1?key=K", "/y", {});
+}
+
+func baseWithFragment() {
+    requestUrl("http://api/v1#x", "/y", {});
+}
+
+# A credential does not go over plain http:// to a remote host; loopback, https
+# and the opt-out do, and so does a request without one.
+func testCredentialsNeedTls() {
+    def remote as string init "http://192.0.2.7/x";
+    def c as Client init client("http://192.0.2.7");
+    checkTransport($c, $remote);
+    for (def name in ["authorization", "Proxy-Authorization", "Cookie"]) {
+        def authed as Client init withHeader($c, $name, "secret");
+        def got as string init "sent";
+        try {
+            checkTransport($authed, $remote);
+        } catch (e) {
+            $got = "{$e.kind} {$e.status}";
+        }
+        testing.assertEqual($got, "rest 0");
+        checkTransport($authed, "https://192.0.2.7/x");
+        checkTransport($authed, "http://127.0.0.1:8080/x");
+        $authed.allowInsecureHttp = true;
+        checkTransport($authed, $remote);
+    }
+    # refused before a connection is opened
+    testing.assertThrows("remoteCredential", "rest");
+}
+
+func remoteCredential() {
+    get(withHeader(client("http://192.0.2.7"), "Authorization", bearer("t")), "/", {});
+}
+
 func testBearer() {
     testing.assertEqual(bearer("my-token"), "Bearer my-token");
 }
@@ -47,6 +96,24 @@ func testBearer() {
 func testBasic() {
     # base64("user:pass") == "dXNlcjpwYXNz"
     testing.assertEqual(basic("user", "pass"), "Basic dXNlcjpwYXNz");
+}
+
+func basicColon() {
+    basic("a:b", "c");
+}
+
+func testBasicRefusesAColonInTheUser() {
+    testing.assertThrows("basicColon", "rest");
+}
+
+# A header set again in another case is replaced, not sent twice.
+func testWithHeaderReplacesAnyCase() {
+    def c as Client init withHeader(client("http://api"), "authorization", "old");
+    $c = withHeader($c, "Authorization", "new");
+    testing.assertEqual($c.headers, {"Authorization": "new"});
+    testing.assertEqual(
+        replaceHeader({"content-type": "a", "X": "1"}, "Content-Type", "b"),
+        {"X": "1", "Content-Type": "b"});
 }
 
 func testWithHeader() {

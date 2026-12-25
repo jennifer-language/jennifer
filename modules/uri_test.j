@@ -189,6 +189,30 @@ func testResolveEmptyAuthority() {
     testing.assertEqual(resolve("http://a/b", "//h/x"), "http://h/x");
 }
 
+# "?" alone replaces the base's query with an empty one (RFC 3986 5.2.2).
+func testResolveEmptyQuery() {
+    testing.assertEqual(resolve("http://h/a?q=1", "?"), "http://h/a");
+    testing.assertEqual(resolve("http://h/a?q=1", "?#f"), "http://h/a#f");
+    testing.assertEqual(resolve("http://h/a?q=1", "#a?b"), "http://h/a?q=1#a?b");
+}
+
+# Without a host, a path never turns into an authority, nor its first segment
+# into a scheme.
+func testAPathStaysAPath() {
+    testing.assertEqual(resolve("/", "/.//evil.example/x"), "/.//evil.example/x");
+    testing.assertEqual(resolve("/app/page", "..//evil.example/x"), "/.//evil.example/x");
+    testing.assertEqual(resolve("urn:x", "/.//evil.example"), "urn:/.//evil.example");
+    testing.assertEqual(resolve("http://h/", "/.//x"), "http://h//x");
+    testing.assertEqual(resolve("a", "./b:c"), "./b:c");
+    def u as Uri;
+    $u.path = "//evil.example";
+    testing.assertEqual(build($u), "/.//evil.example");
+    testing.assertEqual(parse(build($u)).host, "");
+    $u.path = "a/b:c";
+    testing.assertEqual(build($u), "a/b:c");
+    testing.assertEqual(build(parse("///x")), "/x");
+}
+
 func testDotSegmentHelpers() {
     testing.assertEqual(removeDotSegments("/a/b/c/./../../g"), "/a/g");
     testing.assertEqual(removeDotSegments("mid/content=5/../6"), "mid/6");

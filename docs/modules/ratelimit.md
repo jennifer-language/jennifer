@@ -16,7 +16,7 @@ import "kvstore.j" as kvstore;
 def lim as ratelimit.Limiter init ratelimit.slidingWindow(kvstore.inProcessStore(), 100, 60);
 def r as ratelimit.Result init ratelimit.check($lim, "ip:203.0.113.7");
 if (not $r.allowed) {
-    # respond 429; set Retry-After: $r.retryAfter, X-RateLimit-Remaining: $r.remaining
+    # respond 429; set Retry-After: $r.retryAfterSec, X-RateLimit-Remaining: $r.remaining
 }
 ```
 
@@ -24,16 +24,25 @@ if (not $r.allowed) {
 
 | Call / type | Returns | |
 | ----------- | ------- | - |
-| `ratelimit.fixedWindow(store, limit, window)` | `Limiter` | a fixed-window limiter: `limit` hits per aligned `window` seconds |
-| `ratelimit.slidingWindow(store, limit, window)` | `Limiter` | a sliding-window limiter (smooths the boundary burst) |
+| `ratelimit.fixedWindow(store, limit, windowSec)` | `Limiter` | a fixed-window limiter: `limit` hits per aligned `windowSec` seconds |
+| `ratelimit.slidingWindow(store, limit, windowSec)` | `Limiter` | a sliding-window limiter (smooths the boundary burst) |
 | `ratelimit.check(limiter, key)` | `Result` | **record** a hit and report the decision + metadata |
 | `ratelimit.peek(limiter, key)` | `Result` | report the current state **without** recording a hit |
-| `ratelimit.Limiter` | | `store` (`kvstore.Store`), `limit` (int), `window` (seconds), `algorithm`: `"fixed"` (default) or `"sliding"` |
-| `ratelimit.Result` | | `allowed` (bool), `remaining` (int), `retryAfter` (seconds, `0` when allowed), `resetSeconds` (seconds to the window roll) |
+| `ratelimit.Limiter` | | `store` (`kvstore.Store`), `limit` (int), `windowSec` (int), `algorithm`: `"fixed"` (default) or `"sliding"` |
+| `ratelimit.Result` | | `allowed` (bool), `remaining` (int), `retryAfterSec` (seconds until one more hit fits if no other comes first, `0` when allowed), `resetSec` (seconds to the window roll) |
 
-A `limit` or `window` below 1, or a `window` over 2147483647 seconds, throws
-`Error{kind: "ratelimit"}`, and so does `check` / `peek` with any other
-`algorithm` (`""` included).
+The fields `Limiter.window`, `Result.retryAfter` and `Result.resetSeconds` are
+deprecated names of `windowSec`, `retryAfterSec` and `resetSec`, removed in
+0.32.0: each still holds the same value.
+
+A `limit` or `windowSec` below 1, or a `windowSec` over 2147483647 seconds, throws
+`Error{kind: "ratelimit"}`, from the two constructors and, for a `Limiter` built
+by hand, from `check` / `peek`; so does any other `algorithm` (`""` included).
+
+The counter's name in the store is made of `key` and the window alone. Two
+limiters on one store with the same window therefore **share the count of a
+key**: name the limit in the key (`login:203.0.113.7`, `api:203.0.113.7`) to
+count them apart.
 
 ## Fixed vs sliding window
 
@@ -48,7 +57,8 @@ increment.
   window's, weighted by how far into the current window you are. At the
   start of a new window the previous window still carries full weight, so a fresh
   burst is blocked; its influence decays linearly to zero by the window's end.
-  This smooths the fixed-window boundary burst.
+  This smooths the fixed-window boundary burst. A denied hit is counted as well,
+  so a client that keeps retrying pushes `retryAfterSec` further out.
 
 The counter is created and armed with a TTL of twice the window on the first
 hit (the sliding window still reads the previous window's counter), so it
@@ -64,9 +74,9 @@ if ($r.allowed) {
     # ... serve; optionally advertise X-RateLimit-Remaining: $r.remaining ...
 } else {
     # HTTP 429 Too Many Requests
-    #   Retry-After: $r.retryAfter
+    #   Retry-After: $r.retryAfterSec
     #   X-RateLimit-Remaining: 0
-    #   X-RateLimit-Reset: $r.resetSeconds
+    #   X-RateLimit-Reset: $r.resetSec
 }
 ```
 

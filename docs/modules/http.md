@@ -36,7 +36,7 @@ string (`""` for none).
 | `http.Response`                             | `status` (int), `statusText`, `headers` (lowercased keys), `body` (string, UTF-8). |
 | `http.BytesResponse`                        | Same, but `body` is raw `bytes` - the byte-safe response for binary downloads. |
 | `http.request(method, url, headers, body)`  | One request with the defaults (`send` with zero `Options`); returns a `Response`. |
-| `http.sendBytes(method, url, headers, body, options)` | `send` with a raw `bytes` body (written byte-for-byte: a `multipart/form-data` upload, a protobuf) and a `BytesResponse`; same redirects, retries and cookies. Set your own `Content-Type`. |
+| `http.sendBytes(method, url, headers, body, options?)` | `send` with a raw `bytes` body (written byte-for-byte: a `multipart/form-data` upload, a protobuf) and a `BytesResponse`; same redirects, retries and cookies. Set your own `Content-Type`. |
 | `http.getBytes(url, headers)`               | GET returning a raw-`bytes` body (the download shortcut). |
 | `http.get(url, headers)`                    | GET.                                                               |
 | `http.post(url, contentType, body, headers)`| POST; sets `Content-Type`.                                         |
@@ -46,23 +46,23 @@ string (`""` for none).
 | `http.head(url, headers)`                   | HEAD (status + headers, no body).                                  |
 | `http.options(url, headers)`                | OPTIONS (capability probe; read the `Allow` header).              |
 | `http.header(resp, name)`                   | Read a response header case-insensitively, or `""` if absent.      |
-| `http.basic(user, pass)`                    | Build a `Basic <base64>` `Authorization` value (mirrors `rest.basic`). |
+| `http.basic(user, pass)`                    | Build a `Basic <base64>` `Authorization` value (mirrors `rest.basic`). A `:` in `user` is kind `"http"`: it would read as the start of the password. |
 | `http.isCleartextRemote(url)`               | `true` for an `http://` URL to a host other than loopback (`127.0.0.0/8`, `[::1]`, `localhost`): credentials sent there cross the network in the clear. `false` for `https://` and loopback `http://`; kind `"http"` for a URL a request would refuse. |
-| `http.sendDigest(method, url, headers, body, options, user, password)` | `send` with **HTTP Digest** auth: answers a `401` Digest challenge once (twice for a `stale` nonce). See [Digest auth](#digest-auth). |
+| `http.sendDigestAuth(method, url, headers, body, user, password, options?)` | `send` with **HTTP Digest** auth: answers a `401` Digest challenge once (twice for a `stale` nonce). See [Digest auth](#digest-auth). `sendDigest`, with `options` before `user`, is deprecated and removed in 0.32.0. |
 | `http.digestAuthorization(challenge, method, url, user, password, body)` | The `Authorization` value answering a `WWW-Authenticate` Digest challenge, for any other request call. |
 | `http.Options`                              | Request policy, see [Options](#options). Zero value = defaults, verified TLS, no redirects, no retries, only non-credential headers kept on a cross-origin redirect, and an `https://` to `http://` redirect refused. |
 | `http.defaultOptions()`                     | The zero `Options`, for inline use. |
-| `http.send(method, url, headers, body, options)` | One request **with policy**: follow up to `maxRedirects` 3xx, retry a 429 / 5xx up to `maxRetries` with backoff, carry cookies across the redirect chain. A redirect to a **different origin keeps only** `Accept`, `Accept-Encoding`, `Accept-Language`, `Cache-Control`, `Content-Language`, `Content-Type`, `If-*`, `Pragma`, `Range` and `User-Agent` and drops the cookie jar, so `Authorization`, `Cookie` and any custom key header (`X-API-Key`, `PRIVATE-TOKEN`, ...) stay behind, unless `allowInsecureCrossOriginRedirect` is set; a redirect from `https://` to `http://` throws unless `allowInsecureRedirect` is set. Returns a `Response`. |
+| `http.send(method, url, headers, body, options?)` | One request **with policy**: follow up to `maxRedirects` 3xx, retry a 429 / 5xx up to `maxRetries` with backoff, carry cookies across the redirect chain. A redirect to a **different origin keeps only** `Accept`, `Accept-Encoding`, `Accept-Language`, `Cache-Control`, `Content-Language`, `Content-Type`, `If-*`, `Pragma`, `Range` and `User-Agent` and drops the cookie jar, so `Authorization`, `Cookie` and any custom key header (`X-API-Key`, `PRIVATE-TOKEN`, ...) stay behind, unless `allowInsecureCrossOriginRedirect` is set; a redirect from `https://` to `http://` throws unless `allowInsecureRedirect` is set. Returns a `Response`. |
 | `http.Session`                              | A persistent (keep-alive) connection to one origin, with a cookie jar. |
 | `http.Exchange`                             | `response` (`Response`) + `session` (`Session`) to thread onward. |
-| `http.connect(url, options)`                | Open a persistent `Session` to the origin of `url`. |
+| `http.connect(url, options?)`               | Open a persistent `Session` to the origin of `url`. |
 | `http.exchange(session, method, path, headers, body)` | One request over the reused socket; returns an `Exchange`. |
 | `http.close(session)`                       | Close a `Session`'s connection. |
-| `http.openStream(method, url, headers, body, options)` | Send a request and return a `Stream` once the head is read, the body unread. See [Streaming responses](#streaming-responses). |
+| `http.openStream(method, url, headers, body, options?)` | Send a request and return a `Stream` once the head is read, the body unread. See [Streaming responses](#streaming-responses). |
 | `http.readStream(stream)`                   | The next piece of a `Stream`'s body: a `StreamRead{data, done, stream}`. |
 | `http.closeStream(stream)`                  | Close a `Stream` early (safe twice). |
-| `http.sendFile(method, url, headers, path, options)` | A request whose body is a file, sent from disk a piece at a time. See [Streaming request bodies](#streaming-request-bodies). |
-| `http.sendParts(method, url, headers, parts, options)` | A request whose body is a `list of multipart.BodyPart` (in-memory data or a file each). |
+| `http.sendFile(method, url, headers, path, options?)` | A request whose body is a file, sent from disk a piece at a time. See [Streaming request bodies](#streaming-request-bodies). |
+| `http.sendParts(method, url, headers, parts, options?)` | A request whose body is a `list of multipart.BodyPart` (in-memory data or a file each). |
 
 The response body is bounded by default: `http` reads at most **64 MiB**
 and raises a catchable error beyond it. The per-read timeout
@@ -117,14 +117,14 @@ def r as http.Response init http.send("GET", "https://example.com/", {}, "", $o)
 
 - **Redirects.** A `301` / `302` / `303` / `307` / `308` with a `Location` is
   followed up to `maxRedirects` hops (`0` returns the 3xx as-is). A `303` (and a
-  `301`/`302` on a `POST`) becomes a bodyless `GET`; `307` / `308` preserve the
-  method and body. Cookies set along the chain are replayed on later hops. A
-  hop from `https://` to plain `http://` would send the next request (path,
+  `301`/`302` on a `POST`) becomes a bodyless `GET`, except that a `HEAD` stays
+  one; `307` / `308` preserve the method and body. Cookies set along the chain
+  are replayed on later hops, at most 3000 of them (kind `"limit"`). A hop from `https://` to plain `http://` would send the next request (path,
   and the body on a `307` / `308`) unencrypted, so it throws
   `Error{kind: "http"}` unless `allowInsecureRedirect` is set. A
   network-path `Location` (`//host/path`) keeps the current scheme; a
   relative one (`../next`, `?page=2`) resolves as RFC 3986 says
-  (`uri.resolve`).
+  (`uri.resolve`), and one that is no URL is kind `"http"`.
 - **Retries.** A `429` or `5xx` is retried up to `maxRetries` with exponential
   backoff (`backoffMs * 2^attempt`), raised to the server's `Retry-After` when
   it asks for longer, and clamped to 30s. `Retry-After` is delay-seconds
@@ -169,7 +169,7 @@ the test they use.
 
 ### Digest auth
 
-`http.sendDigest` sends the request without credentials and answers a `401`
+`http.sendDigestAuth` sends the request without credentials and answers a `401`
 whose `WWW-Authenticate` carries a Digest challenge (RFC 7616; the RFC 2617 and
 RFC 2069 forms too), the way cameras, routers and older appliances ask:
 
@@ -177,9 +177,9 @@ RFC 2069 forms too), the way cameras, routers and older appliances ask:
 use os;
 import "http.j" as http;
 def password as string init os.getEnv("CAMERA_PASSWORD");
-def r as http.Response init http.sendDigest(
+def r as http.Response init http.sendDigestAuth(
     "GET", "http://192.168.1.20/ISAPI/Streaming/channels/1/picture", {}, "",
-    http.defaultOptions(), "admin", $password);
+    "admin", $password);
 ```
 
 - **Choice:** the strongest challenge offered wins: `SHA-256`, `SHA-256-sess`,
@@ -197,7 +197,8 @@ def r as http.Response init http.sendDigest(
   cross-origin hop. An `Authorization` among `headers` is replaced.
 - **Safety:** a control character in the challenge's `realm`, `nonce` or
   `opaque`, the user name or the request target is refused (`Error{kind:
-  "http"}`), so a server cannot inject header lines into the answer.
+  "http"}`), so a server cannot inject header lines into the answer. A
+  `WWW-Authenticate` value over 16384 characters is kind `"limit"`.
 - **Other calls:** for a byte download or a `Session`, read the challenge from
   the `401` and send `http.digestAuthorization(challenge, method, url, user,
   password, body)` as `Authorization` yourself.
@@ -214,7 +215,7 @@ instead of one per request. The `Session` is value-semantic, but its underlying
 
 ```jennifer
 import "http.j" as http;
-def s as http.Session init http.connect("https://api.example.com", http.defaultOptions());
+def s as http.Session init http.connect("https://api.example.com");
 def x1 as http.Exchange init http.exchange($s, "GET", "/items?page=1", {}, "");
 $s = $x1.session;                 # carry the reused socket + any cookies
 def x2 as http.Exchange init http.exchange($s, "GET", "/items?page=2", {}, "");
@@ -223,19 +224,23 @@ http.close($s);
 ```
 
 `exchange` maintains a small **cookie jar** on the session (name -> value; it
-preserves multiple `Set-Cookie` lines and replays them as one `Cookie` header)
-and reconnects transparently when a response said it would close the
-connection. A server that drops an idle connection unannounced (a keep-alive
-timeout racing the next request) shows as the reused socket closing or
-resetting before a single byte of the answer: `exchange` then dials a new
+preserves multiple `Set-Cookie` lines and replays them as one `Cookie` header;
+more than 3000 cookies are kind `"limit"`) and reconnects transparently when a
+response said it would close the connection. Bytes that follow a framed answer
+belong to no request, so the connection is dropped rather than reused. After a
+pause of 10 ms or more, `exchange` first looks at the socket (1 ms): if the
+server closed it or sent something unasked, the request goes to a new one. A
+server that drops the connection while the request is on its way shows as the
+reused socket closing or resetting before a single byte of the answer:
+`exchange` then dials a new
 connection and sends the request once more, but only when repeating it is
 safe - an idempotent method (`GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT`,
 `DELETE`, RFC 9110 9.2.2) or a request carrying an `Idempotency-Key` header.
 Any other request (a `POST`, a `PATCH`) may already have been acted on, so the
 `net.NetError` (reason `"closed"` or `"reset"`, `replied` false) reaches the
 caller, as does any failure on a socket dialed by that very call. When an
-`exchange` fails partway (a write that times out halfway through a body, a
-read timeout, a bad response), its socket is closed so neither the next
+`exchange` fails (a write that times out halfway through a body, a
+read timeout, a bad response, a body that is not UTF-8), its socket is closed so neither the next
 request lands in the middle of the unsent body nor the late answer is read as
 the next one's;
 the next `exchange` on the session dials a new connection. It does **not**
@@ -267,7 +272,10 @@ exception is a `Host` that names the URL's own host and port, such as
 `192.168.1.5:80` for `http://192.168.1.5/`: it is sent as written, for devices
 that want the default port spelled out. An empty `POST` / `PUT` / `PATCH` is sent with `Content-Length: 0`, which some servers
 require. A method or header name that is not an HTTP token, or a CR / LF / NUL
-in a header value, throws `Error{kind: "http"}` before anything is sent.
+in a header value, throws `Error{kind: "http"}` before anything is sent, and so
+do two names that differ only in case (`authorization` and `Authorization`): a
+server would get the header twice. `post` / `put` / `patch` replace a
+`Content-Type` among `headers`, whatever its case.
 
 Response header names are **lowercased** (HTTP header names are
 case-insensitive), so `$r.headers["content-type"]` works regardless of how the
@@ -510,6 +518,12 @@ try {
     throw $e;
 }
 ```
+
+A server may answer before it has read the whole request and close (a `413` or
+`401` for a large upload). When a write fails, the client reads that answer and
+returns it; if there is none, the `net.NetError` of the write is thrown. The
+closing server's TCP reset can discard an answer already on its way, so this
+recovers most cases, not every one.
 
 ## Out of scope
 

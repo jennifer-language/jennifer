@@ -36,6 +36,7 @@ use strings;
 use convert;
 use encoding;
 use maps;
+use lists;
 use json;
 use regex;
 import "./http.j" as http;
@@ -50,11 +51,14 @@ import "./uri.j" as uri;
  * @field headers {map of string to string} default headers sent with every request
  * @field options {http.Options} the request policy (timeout, cap, redirects, retries, tls); zero
  *   value = defaults, full TLS verification, no redirects / retries
+ * @field allowInsecureHttp {bool} let an `Authorization`, `Proxy-Authorization` or `Cookie` header
+ *   go over plain `http://` to a host other than loopback (default false: the call throws)
  */
 export def struct Client {
     baseUrl as string,
     headers as map of string to string,
-    options as http.Options
+    options as http.Options,
+    allowInsecureHttp as bool
 };
 
 /**
@@ -70,13 +74,14 @@ export def struct Response {
 };
 
 /**
- * A non-2xx response where the module needed a JSON body. Thrown by
- * `getJson`, `paginate` and `paginateCursor`; every error of kind `"rest"` is
- * one, so its fields are safe to read once the kind matches.
+ * A non-2xx response where the module needed a JSON body (`getJson`,
+ * `paginate`, `paginateCursor`), or a request refused before it is sent. Every
+ * error of kind `"rest"` is one, so its fields are safe to read once the kind
+ * matches.
  * @field kind {string} always `"rest"`
  * @field message {string} `<function>: HTTP <status>: <body>`, or `rest.paginate: <reason>` for a
- *   Link header it cannot follow
- * @field status {int} the HTTP status code
+ *   Link header it cannot follow, `rest: <reason>` for a refused request
+ * @field status {int} the HTTP status code, 0 when no request was sent
  * @field headers {map of string to string} the response headers (lowercased keys)
  * @field body {string} the response body text
  * @example
@@ -100,13 +105,22 @@ export def struct HttpError {
 
 # --- pure helpers (private + exported) -----------------------------
 
+# refuse throws the HttpError for a request that is not sent.
+func refuse(why as string) {
+    throw HttpError{kind: "rest", message: "rest: " + $why, status: 0, headers: {}, body: ""};
+}
+
 # joinUrl joins a base URL and a path with exactly one slash between them. An
 # already-absolute path (a full http(s):// URL, e.g. a Link-header "next") is
 # returned as-is, so pagination can feed back a server-supplied absolute URL.
+# A base URL with a query or a fragment has no place for the path.
 func joinUrl(baseUrl as string, path as string) {
     def low as string init strings.lower($path);
     if (strings.startsWith($low, "http://") or strings.startsWith($low, "https://")) {
         return $path;
+    }
+    if (strings.contains($baseUrl, "?") or strings.contains($baseUrl, "#")) {
+        refuse("the base URL must not have a query or a fragment");
     }
     def base as string init $baseUrl;
     if (strings.endsWith($base, "/")) {
@@ -127,6 +141,55 @@ func queryString(params as map of string to string) {
     return "?" + uri.buildQuery($params);
 }
 
+# requestUrl is the URL a call requests: the base joined with `path`, then the
+# query map, which goes on with "&" after a query the path already has. A
+# fragment is dropped (it is never sent).
+func requestUrl(baseUrl as string, path as string, params as map of string to string) {
+    def url as string init strings.split(joinUrl($baseUrl, $path), "#")[0];
+    def query as string init queryString($params);
+    if ($query == "" or not strings.contains($url, "?")) {
+        return $url + $query;
+    }
+    if (strings.endsWith($url, "?") or strings.endsWith($url, "&")) {
+        return $url + $query[1..];
+    }
+    return $url + "&" + $query[1..];
+}
+
+# CREDENTIAL_HEADERS (lowercase) are not sent in the clear to a remote host.
+def const CREDENTIAL_HEADERS as list of string init [
+    "authorization",
+    "proxy-authorization",
+    "cookie"
+];
+
+# checkTransport refuses a credential over plain http:// to a remote host,
+# where anyone on the path could read it.
+func checkTransport(c as Client, url as string) {
+    if ($c.allowInsecureHttp or not http.isCleartextRemote($url)) {
+        return;
+    }
+    for (def name in $c.headers) {
+        if (lists.contains(CREDENTIAL_HEADERS, strings.lower($name))) {
+            refuse("credentials need an https:// URL (http:// only with allowInsecureHttp)");
+        }
+    }
+}
+
+# replaceHeader returns headers with `name` set to `value`, any entry of that
+# name in another case dropped: the two would go out as two header lines.
+func replaceHeader(headers as map of string to string, name as string, value as string) {
+    def lname as string init strings.lower($name);
+    def out as map of string to string init {};
+    for (def k in $headers) {
+        if (strings.lower($k) != $lname) {
+            $out[$k] = $headers[$k];
+        }
+    }
+    $out[$name] = $value;
+    return $out;
+}
+
 /**
  * Build an `Authorization` value for a Bearer token.
  * @param token {string} the bearer token
@@ -141,14 +204,20 @@ export func bearer(token as string) as string {
  * @param user {string} the username
  * @param pass {string} the password
  * @return {string} the "Basic <base64>" header value
+ * @throws {HttpError} kind "rest" for a user name holding `:`, which would read as the start of the
+ *   password (RFC 7617)
  */
 export func basic(user as string, pass as string) as string {
+    if (strings.contains($user, ":")) {
+        refuse("basic: the user name must not contain \":\"");
+    }
     def creds as bytes init encoding.encode("utf-8", $user + ":" + $pass);
     return "Basic " + encoding.toText("base64", $creds);
 }
 
 /**
- * Return a copy of the client with one default header set.
+ * Return a copy of the client with one default header set, replacing one of
+ * that name in any case.
  * @param c {Client} the client to copy
  * @param name {string} the header name
  * @param value {string} the header value
@@ -156,20 +225,23 @@ export func basic(user as string, pass as string) as string {
  */
 export func withHeader(c as Client, name as string, value as string) as Client {
     def nc as Client init $c;
-    $nc.headers[$name] = $value;
+    $nc.headers = replaceHeader($c.headers, $name, $value);
     return $nc;
 }
 
 /**
  * Build a Client for a base URL, with no default headers and full TLS
  * verification. Layer auth / headers on with `withHeader` and TLS relaxation
- * with `withCA` / `withSkipVerify`.
- * @param baseUrl {string} the base URL every path joins onto
+ * with `withCA` / `withSkipVerify`. A call with an `Authorization` or `Cookie`
+ * header needs an `https://` URL or a loopback host, unless
+ * `$c.allowInsecureHttp` is set.
+ * @param baseUrl {string} the base URL every path joins onto, without a query or fragment (a call
+ *   on such a base throws kind "rest")
  * @return {Client} a new client
  */
 export func client(baseUrl as string) as Client {
     def o as http.Options; # zero value: default timeout / cap, verify TLS, no redirects / retries
-    return Client{baseUrl: $baseUrl, headers: {}, options: $o};
+    return Client{baseUrl: $baseUrl, headers: {}, options: $o, allowInsecureHttp: false};
 }
 
 /**
@@ -264,10 +336,11 @@ func send(
     query as map of string to string,
     contentType as string,
     body as string) {
-    def url as string init joinUrl($c.baseUrl, $path) + queryString($query);
+    def url as string init requestUrl($c.baseUrl, $path, $query);
+    checkTransport($c, $url);
     def headers as map of string to string init $c.headers;
     if (len($contentType) > 0) {
-        $headers["Content-Type"] = $contentType;
+        $headers = replaceHeader($headers, "Content-Type", $contentType);
     }
     # Route through http.send so the client's whole policy applies: per-request
     # timeout / body cap, redirect-following, retry / backoff, and TLS. A zero
@@ -282,8 +355,11 @@ func send(
  * Issue a GET with an optional query map ({} for none).
  * @param c {Client} the client
  * @param path {string} the request path, joined onto the base URL
- * @param query {map of string to string} query parameters ({} for none)
+ * @param query {map of string to string} query parameters ({} for none), added to a query the path
+ *   already has
  * @return {Response} the response
+ * @throws {HttpError} kind "rest" when the request is refused before it is sent: a credential for a
+ *   remote `http://` host, or a base URL with a query or fragment (every call of this module)
  */
 export func get(c as Client, path as string, query as map of string to string) as Response {
     return send($c, "GET", $path, $query, "", "");
@@ -510,7 +586,7 @@ export func paginate(
     def nextQuery as map of string to string init $query;
     def count as int init 0;
     while (len($nextPath) > 0 and $count < $maxPages) {
-        def pageUrl as string init joinUrl($c.baseUrl, $nextPath) + queryString($nextQuery);
+        def pageUrl as string init requestUrl($c.baseUrl, $nextPath, $nextQuery);
         def r as Response init get($c, $nextPath, $nextQuery);
         $pages[] = decodeOk("rest.paginate", $r);
         $count = $count + 1;

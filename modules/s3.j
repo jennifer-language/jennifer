@@ -41,7 +41,6 @@ use regex;
 use strings;
 use lists;
 use maps;
-use math;
 import "./http.j" as http;
 
 # The default per-request idle timeout, so a hung S3 endpoint fails instead of
@@ -143,10 +142,10 @@ export def struct PutOptions {
 };
 
 /**
- * How `getBytes` downloads an object. The zero value is what it does without
- * it.
- * @field maxBytes {int} the largest body accepted, in bytes (0 = the 64 MiB
- *   default; `math.MAX_INT` = unlimited; negative throws "s3"); a larger one
+ * How `get` / `getBytes` download an object. The zero value is what they do
+ * without it.
+ * @field maxBytes {int} the largest body accepted, in bytes (0 = the default,
+ *   64 MiB; `math.MAX_INT` = unlimited; negative throws "s3"); a larger one
  *   throws "limit"
  */
 export def struct GetOptions {
@@ -344,7 +343,8 @@ func httpOptions(client as Client, maxBytes as int) {
 }
 
 # doRequest signs and sends one request, returning the http.Response. maxBytes
-# caps the response body (math.MAX_INT lifts it for an object download).
+# caps the response body (math.MAX_INT lifts it for an object download). A body
+# that is not UTF-8 is an S3Error with the reply's status.
 func doRequest(
     client as Client,
     method as string,
@@ -373,7 +373,12 @@ func doRequest(
     if (not ($canonicalQuery == "")) {
         $url = $url + "?" + $canonicalQuery;
     }
-    return http.send($method, $url, $headers, $body, httpOptions($client, $maxBytes));
+    return textResponse(http.sendBytes(
+        $method,
+        $url,
+        $headers,
+        encoding.encode("utf-8", $body),
+        httpOptions($client, $maxBytes)));
 }
 
 # canonicalHeaderValue trims a header value and collapses each run of spaces to a
@@ -456,19 +461,13 @@ func sendSigned(
     canonicalQuery as string,
     body as string,
     extra as map of string to string) {
-    def headers as map of string to string init prepareHeaders(
+    return sendSignedBytes(
         $client,
         $method,
         $canonicalUri,
         $canonicalQuery,
-        hexDigest($body),
+        encoding.encode("utf-8", $body),
         $extra);
-    return http.send(
-        $method,
-        requestUrl($client, $canonicalUri, $canonicalQuery),
-        $headers,
-        $body,
-        httpOptions($client, MAX_REPLY_BYTES));
 }
 
 # sendSignedBytes signs and sends a request with a raw `bytes` body (written
@@ -521,7 +520,8 @@ func textResponse(r as http.BytesResponse) {
 
 # metadataHeaders builds the extra-signed-header map from PutOptions: the
 # content type ("" is refused) and the user metadata (keys get
-# the `x-amz-meta-` prefix S3 stores them under). Header names are
+# the `x-amz-meta-` prefix S3 stores them under, so they are header name
+# characters; a value is one line). Header names are
 # case-insensitive and signed lowercased, so two keys that differ only in case
 # would collapse into one signed header while both are sent: they are refused.
 func metadataHeaders(o as PutOptions) {
@@ -532,6 +532,13 @@ func metadataHeaders(o as PutOptions) {
     $extra["Content-Type"] = $o.contentType;
     def seen as map of string to bool init {};
     for (def k in $o.metadata) {
+        if (not regex.matches("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$", $k)) {
+            throw s3Error("s3: a metadata key is letters, digits and !#$%&'*+-.^_`|~, got \"" +
+                regex.replace('[\x00-\x1f\x7f]', $k, "?") + "\"");
+        }
+        if (regex.matches('[\x00-\x08\x0a-\x1f\x7f]', $o.metadata[$k])) {
+            throw s3Error("s3: the metadata value of \"" + $k + "\" holds a control character");
+        }
         def lower as string init strings.lower($k);
         if (maps.has($seen, $lower)) {
             throw s3Error("s3: metadata keys differ only in case: \"" + $k + "\"");
@@ -545,17 +552,34 @@ func metadataHeaders(o as PutOptions) {
 # --- object operations (exported) -------------------------------------------
 
 /**
- * GET an object. The response body is the object's contents; a missing object
- * comes back as a 404 `http.Response`, not an error.
+ * GET an object as text. The response body is the object's contents; a missing
+ * object comes back as a 404 `http.Response`, not an error. A body
+ * larger than the cap (64 MiB, or `GetOptions.maxBytes`) throws "limit" instead
+ * of being read into memory.
  * @param client {Client} the client
  * @param bucketName {string} the bucket
  * @param key {string} the object key
+ * @param o? {GetOptions} the size cap; left out, 64 MiB
  * @return {http.Response} the response (body = object contents on 200)
+ * @throws {S3Error} kind "s3" for a negative `maxBytes`, or a body that is not UTF-8 (`getBytes`
+ *   reads any object)
+ * @throws {Error} kind "limit" for a body larger than the cap
  */
-export func get(client as Client, bucketName as string, key as string) as http.Response {
-    # math.MAX_INT lifts http's body cap: an object may be larger than any fixed cap, and
-    # the bucket is the caller's own.
-    return doRequest($client, "GET", objectPath($bucketName, $key), "", "", math.MAX_INT);
+export func get(
+    client as Client,
+    bucketName as string,
+    key as string,
+    o? as GetOptions) as http.Response {
+    checkGetOptions($o);
+    return doRequest($client, "GET", objectPath($bucketName, $key), "", "", $o.maxBytes);
+}
+
+# checkGetOptions throws for a negative cap.
+func checkGetOptions(o as GetOptions) {
+    if ($o.maxBytes < 0) {
+        throw s3Error("s3: GetOptions.maxBytes must be >= 0 (0 = the default, " +
+            "math.MAX_INT = unlimited), got " + convert.toString($o.maxBytes));
+    }
 }
 
 /**
@@ -570,7 +594,9 @@ export func get(client as Client, bucketName as string, key as string) as http.R
  * @param body {string} the object contents
  * @param o? {PutOptions} the content type and user metadata; left out, none
  * @return {http.Response} the response (200 on success)
- * @throws {S3Error} kind "s3" for an empty content type, metadata keys that differ only in case
+ * @throws {S3Error} kind "s3" for an empty content type, a metadata key that is not a token or
+ *   differs from another only in case, a metadata value with a control character, or a reply
+ *   body that is not UTF-8
  */
 export func put(
     client as Client,
@@ -620,10 +646,7 @@ export func getBytes(
     bucketName as string,
     key as string,
     o? as GetOptions) as http.BytesResponse {
-    if ($o.maxBytes < 0) {
-        throw s3Error("s3: GetOptions.maxBytes must be >= 0 (0 = the 64 MiB default, " +
-            "math.MAX_INT = unlimited), got " + convert.toString($o.maxBytes));
-    }
+    checkGetOptions($o);
     def headers as map of string to string init prepareHeaders(
         $client,
         "GET",
@@ -669,8 +692,7 @@ export func getBytesWith(
  * @param data {bytes} the object contents
  * @param o? {PutOptions} the content type and user metadata; left out, none
  * @return {http.Response} the response (200 on success)
- * @throws {S3Error} kind "s3" for an empty content type, metadata keys that differ
- *   only in case, or a reply body that is not UTF-8
+ * @throws {S3Error} kind "s3" as `put`
  */
 export func putBytes(
     client as Client,
@@ -847,11 +869,17 @@ func tokenEncode(s as string) {
  * @param bucketName {string} the bucket
  * @param token {string} the continuation token from the previous page
  * @return {http.Response} the response (body = ListBucketResult XML on 200)
+ * @throws {S3Error} kind "s3" for an empty token (a page that says it is truncated and names no
+ *   next one), which would fetch the first page again
  */
 export func listObjectsFrom(
     client as Client,
     bucketName as string,
     token as string) as http.Response {
+    if ($token == "") {
+        throw s3Error("s3: listObjectsFrom needs a continuation token, got an empty one " +
+            "(the previous page named no next page)");
+    }
     def o as ListOptions;
     $o.continuationToken = $token;
     return listObjects($client, $bucketName, $o);
@@ -982,7 +1010,7 @@ func escapeXml(s as string) {
  * @param method {string} the HTTP method the URL authorizes (e.g. "GET", "PUT")
  * @param bucketName {string} the bucket
  * @param key {string} the object key
- * @param expiresSeconds {int} the validity window in seconds (1 to 604800 = 7 days)
+ * @param expiresSec {int} the validity window in seconds (1 to 604800 = 7 days)
  * @return {string} the presigned URL
  * @throws {S3Error} kind "s3" for an expiry outside 1..604800, a method that is
  *   not an uppercase token, a bad bucket name or an empty key
@@ -992,9 +1020,9 @@ export func presign(
     method as string,
     bucketName as string,
     key as string,
-    expiresSeconds as int) as string {
+    expiresSec as int) as string {
     def isoDate as string init time.format(time.utc(), "%Y%m%dT%H%M%SZ");
-    return presignAt($client, $method, $bucketName, $key, $expiresSeconds, $isoDate);
+    return presignAt($client, $method, $bucketName, $key, $expiresSec, $isoDate);
 }
 
 # --- multipart upload (exported) --------------------------------------------

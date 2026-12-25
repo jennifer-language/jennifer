@@ -50,6 +50,7 @@ func TestWebapiBodyErrors(t *testing.T) {
 	dir := t.TempDir()
 	prog := fmt.Sprintf(`use testing;
 use httpd;
+use channel;
 use task;
 use json;
 use strings;
@@ -83,6 +84,11 @@ $api = webapi.post($api, "/raw", rawJson, webapi.public());
 $api = webapi.post($api, "/boom", boom, webapi.public());
 def app as web.App init web.new();
 $app = webapi.attach($app, $api);
+# The guard answers before web logs, and web calls the hook after it logged.
+def logged as channel of bool init channel.make(1);
+$app = web.onServerError($app, func(e as Error) as null {
+    channel.send($logged, true);
+});
 def srv as httpd.Server init httpd.listen("127.0.0.1:0");
 def base as string init "http://" + httpd.address($srv);
 def server as task of null init spawn { web.serveOn($app, $srv); };
@@ -129,6 +135,7 @@ testing.assertEqual($r.status, 413);
 $r = http.post($base + "/v1/boom", "text/plain", "", $h);
 testing.assertEqual($r.status, 500);
 testing.assertEqual($r.body, '{"error":"internal server error"}');
+channel.recvTimeout($logged, 10000);
 
 httpd.shutdown($srv);
 task.wait($server);

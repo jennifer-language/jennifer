@@ -260,20 +260,31 @@ export func parse(raw as string) as Uri {
  * Reassemble a URL string from its parts (the inverse of parse). Components are
  * emitted verbatim (already-encoded); build does not re-encode. An empty
  * query, fragment or port marker ("?", "#", ":") is not kept, and a `file:`
- * URL with a path and no host is written with "//" ("file:///etc").
+ * URL with a path and no host is written with "//" ("file:///etc"). A path that
+ * would read as something else is guarded as RFC 3986 says: without a host,
+ * `//x` is written `/.//x` (not a host `x`), and `a:b` without a scheme `./a:b`.
  * @param u {Uri} the parts to assemble
  * @return {string} the URL string
  */
 export func build(u as Uri) as string {
-    def s as string init "";
-    if ($u.scheme != "") {
-        $s = $u.scheme + ":";
-    }
     # A `file:` URL keeps its empty authority ("file:///etc"), which RFC 8089
     # treats as the same as "file:/etc".
     def fileRoot as bool init strings.lower($u.scheme) == "file" and
         strings.startsWith($u.path, "/");
-    if ($u.host != "" or $u.user != "" or $fileRoot) {
+    return assemble($u, $u.host != "" or $u.user != "" or $fileRoot);
+}
+
+# SCHEME_RE matches a text that starts with a scheme and its colon.
+def const SCHEME_RE as string init '^[A-Za-z][A-Za-z0-9+.-]*:';
+
+# assemble writes the parts of `u`, with a "//" authority (which may be empty)
+# when `withAuth` is set.
+func assemble(u as Uri, withAuth as bool) as string {
+    def s as string init "";
+    if ($u.scheme != "") {
+        $s = $u.scheme + ":";
+    }
+    if ($withAuth) {
         $s = $s + "//";
         if ($u.user != "") {
             $s = $s + $u.user + "@";
@@ -282,6 +293,10 @@ export func build(u as Uri) as string {
         if ($u.port != "") {
             $s = $s + ":" + $u.port;
         }
+    } elseif (strings.startsWith($u.path, "//")) {
+        $s = $s + "/."; # the path is no authority
+    } elseif ($u.scheme == "" and regex.matches(SCHEME_RE, $u.path)) {
+        $s = "./"; # its first segment is no scheme
     }
     $s = $s + $u.path;
     if ($u.query != "") {
@@ -375,7 +390,7 @@ export func resolve(base as string, ref as string) as string {
             $withAuth = hasAuthority($base, $b);
             if ($r.path == "") {
                 $out.path = $b.path;
-                if ($r.query != "") {
+                if (hasQuery($ref)) {
                     $out.query = $r.query;
                 } else {
                     $out.query = $b.query;
@@ -391,21 +406,13 @@ export func resolve(base as string, ref as string) as string {
         }
     }
     $out.fragment = $r.fragment;
-    if ($withAuth and $out.host == "" and $out.user == "") {
-        # build writes "//" only for a host or userinfo: keep an empty one.
-        def s as string init "";
-        if ($out.scheme != "") {
-            $s = $out.scheme + ":";
-        }
-        $s = $s + "//";
-        if ($out.port != "") {
-            $s = $s + ":" + $out.port;
-        }
-        $out.scheme = "";
-        $out.port = "";
-        return $s + build($out);
-    }
-    return build($out);
+    return assemble($out, $withAuth);
+}
+
+# hasQuery reports whether the reference `ref` has a "?", even with nothing
+# after it: an empty query replaces the base's (RFC 3986 5.2.2).
+func hasQuery(ref as string) as bool {
+    return strings.contains(strings.split($ref, "#")[0], "?");
 }
 
 # hasAuthority reports whether the URL text `raw`, parsed as `u`, has a "//"

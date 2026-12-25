@@ -33,13 +33,13 @@ the `with*` functions return a changed copy.
 
 | Function | Returns | Does |
 |---|---|---|
-| `webdav.connect(url)` | `Client` | a client for `http(s)://host[/path]` (no credentials in it); 30 s idle timeout |
+| `webdav.connect(url)` | `Client` | a client for `http(s)://host[/path]` (no credentials in it; a bad host, port or `%` escape throws); 30 s idle timeout |
 | `webdav.withBasicAuth(c, user, password)` | `Client` | HTTP Basic (use an app password where the server has them) |
 | `webdav.withToken(c, token)` | `Client` | `Authorization: Bearer` |
-| `webdav.withHeader(c, name, value)` | `Client` | another header on every request |
+| `webdav.withHeader(c, name, value)` | `Client` | another header on every request, replacing one of that name in any case; the headers of a request itself (`Depth`, `Content-Type`, ...) win over it |
 | `webdav.withCA(c, pem)` | `Client` | trust a certificate (PEM bytes) |
 | `webdav.withSkipVerify(c)` | `Client` | accept any certificate |
-| `webdav.withTimeout(c, ms)` | `Client` | the idle timeout; 0 for 30 s, negative throws `"webdav"` |
+| `webdav.withTimeout(c, timeoutMs)` | `Client` | the idle timeout; 0 for 30 s, negative throws `"webdav"` |
 
 A credential (an `Authorization` header from `withBasicAuth` or `withToken`,
 or a `Cookie` set with `withHeader`) is sent only over `https://`, or
@@ -72,7 +72,14 @@ listing cannot lead the walk outside the tree, nor a caller that saves members
 by name outside its directory. Every client request that reads a multistatus
 (`readDir`, `walk`, `stat`, `propfind`) also throws on an href outside the
 client's URL path, or a full-URL href naming another scheme, host or port than
-the client's. A collection named without its trailing slash
+the client's.
+
+A listing is complete or an error: a member the server reports with a status
+instead of its properties (`403`) throws a `WebdavError` with that `status` and
+`member`, and so does `507` for the collection, how a server marks a listing it cut
+short. Only a `404` member, one that vanished meanwhile, is left out.
+
+A collection named without its trailing slash
 is fine: when a server redirects to the slashed URL (Apache does), the request
 is sent there once.
 
@@ -126,7 +133,7 @@ webdav.proppatch($c, "/Documents/a.txt", {webdav.clark($oc, "favorite"): "1"}, [
 | Function | Returns | Does |
 |---|---|---|
 | `webdav.propfind(c, path, depth, props)` | `list of Resource` | depth 0 or 1; `[]` asks for all (`allprop`) |
-| `webdav.proppatch(c, path, set, remove)` | | set and remove properties, all or none |
+| `webdav.proppatch(c, path, set, remove)` | | set and remove properties, all or none; throws when the server refuses one, refuses the whole update (`423` locked), or answers `207` without a `DAV:multistatus` |
 | `webdav.clark(ns, local)` | `string` | `{ns}local` |
 
 A property that holds elements comes back as its XML; one the server reports
@@ -154,7 +161,8 @@ neither a `DAV:propstat` nor a `DAV:status`, a `DAV:propstat` without a
 `getcontentlength` that is not a whole number, a quota that is not an integer
 (Nextcloud's negative quota values are kept), and a `getlastmodified` that is
 not an RFC 1123 date each throw a `WebdavError` instead of being skipped or
-read as 0.
+read as 0. So does a response with a status other than `404` in place of
+properties, with that `status` and `member`.
 
 `multistatus` and `parseMultistatus` are inverses: a `Resource` encoded and
 decoded again comes back equal, except `path`, which `parseMultistatus` leaves
@@ -168,7 +176,8 @@ Every error of kind `"webdav"` is a `webdav.WebdavError`, naming the method,
 the path and the status: `webdav: MOVE /a: HTTP 412 Precondition Failed`. They
 are fields too: `method`, `path`, `status` (412 a failed `ifMatch`, 423 locked,
 507 out of space, ...; 0 when no response was read), and for a `207
-Multi-Status` reply the first failed `member` with its status. Strings from
+Multi-Status` reply the first failed `member` (none with a 2xx) with its status.
+A refused request keeps its status whatever the error page's charset. Strings from
 the caller or the server are cut short and stripped of control characters
 in messages.
 

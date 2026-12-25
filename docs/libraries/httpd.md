@@ -74,6 +74,7 @@ for (def i in 0..4) {
 | `httpd.requestValue(req, key)` | `string` | Read a request-scoped note (`""` if unset). Per-request scratch space, not a header and never sent to the client. |
 | `httpd.setRequestValue(req, key, value)` | `null` | Store a request-scoped note: a place to memoize a value computed at most once per request (see below). |
 | `httpd.setHeader(req, name, value)` | `null` | Set a response header (before `respond`). An invalid name (not an RFC 9110 token) or a value with a control character (CR, LF, NUL, ...) is an error, never silently dropped or rewritten, and so is `Transfer-Encoding` (the server frames the response). |
+| `httpd.removeHeader(req, name)` | `null` | Drop every response header of that name set so far, whatever its case (`Set-Cookie` and an `ETag` from `httpd.etag` too), before an error answer replaces the body they described. A name not set is no error. |
 | `httpd.etag(req, tag)` | `bool` | Set the `ETag` validator and honour a conditional GET: answers `304` and returns `true` (stop) when the request's `If-None-Match` matches `tag` (`412` for a method other than GET / HEAD), else returns `false` (send the full body). A `tag` with a quote, space or control character is an error. |
 | `httpd.respond(req, status, body)` | `null` | Send the response; `body` is a `string` or `bytes`. `status` is a final status, `200` to `999` (a 1xx is an error). A `Content-Length` header that does not match the body is an error, except on a HEAD answer, a `204` or a `304`. |
 | `httpd.serveFile(req, path)` | `null` | Answer with a file (content type, range requests handled by `net/http`). A directory is served through its `index.html`; one without is `404` unless `dirListing` is on. With `etag` on, plus a content-hash `ETag` (see [Static files](#static-files)). |
@@ -81,8 +82,8 @@ for (def i in 0..4) {
 | `httpd.shutdown(srv)` | `null` | Graceful drain: stop accepting, unblock parked `accept` calls, answer requests not yet accepted `503`, give accepted requests 5 s to be answered and written, then close what is left. A second `shutdown` does nothing. |
 
 Each request must be answered **exactly once**: a second `respond` /
-`serveFile` / `serveDir` on the same request, or a `setHeader` after the
-answer, throws `Error{kind: "closed"}` (`request already answered`). A write to
+`serveFile` / `serveDir` on the same request, or a `setHeader` /
+`removeHeader` after the answer, throws `Error{kind: "closed"}` (`request already answered`). A write to
 a request the engine already answered after the respond timeout fails with
 kind `"closed"` too, and says so (`httpd.timedOut` tells it from the program's
 own double answer).

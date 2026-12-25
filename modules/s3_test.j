@@ -13,8 +13,10 @@
 # checks run here against a loopback httpd. s3.j already `use`s hash /
 # encoding / convert / time / regex / strings / lists, so the overlay adds testing.
 # The signature vector is cross-checked against an independent SigV4 implementation.
+use math;
 use encoding;
 use testing;
+use net;
 use maps;
 use httpd;
 use task;
@@ -697,4 +699,111 @@ func getWithTimeout(ms as int) {
 }
 func testNegativeClientTimeoutThrows() {
     testing.assertThrowsArgs("getWithTimeout", [-1], "s3");
+}
+
+# codeOf runs `op` and returns the kind and status it throws, or "" when it returns.
+func codeOf(op as func() as null) {
+    try {
+        $op();
+    } catch (e) {
+        if ($e.kind == "s3") {
+            def s as S3Error init $e;
+            return "s3 " + convert.toString($s.status);
+        }
+        return $e.kind;
+    }
+    return "";
+}
+
+# serveLatin answers `n` requests with a 403 whose body is not UTF-8.
+func serveLatin(srv as httpd.Server, n as int) {
+    for (def i in 0..$n) {
+        def req as httpd.Request init httpd.accept($srv);
+        httpd.respond($req, 403, encoding.encode("iso-8859-1", "verfügbar"));
+    }
+    return $n;
+}
+
+# A reply that is not UTF-8 keeps its status, whichever call reads it.
+func testAReplyNotUtf8KeepsItsStatus() {
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    def t as task of int init spawn {
+        return serveLatin($srv, 5);
+    };
+    def c as Client init connect("http://" + httpd.address($srv), "us-east-1", "AK", "SK");
+    testing.assertEqual(codeOf(func() as null {
+        put($c, "b", "k", "x");
+    }), "s3 403");
+    testing.assertEqual(codeOf(func() as null {
+        get($c, "b", "k");
+    }), "s3 403");
+    testing.assertEqual(codeOf(func() as null {
+        delete($c, "b", "k");
+    }), "s3 403");
+    testing.assertEqual(codeOf(func() as null {
+        listObjects($c, "b");
+    }), "s3 403");
+    testing.assertEqual(codeOf(func() as null {
+        copy($c, "b", "k", "b", "k2");
+    }), "s3 403");
+    task.wait($t);
+    httpd.shutdown($srv);
+}
+
+func metadataOf(key as string, value as string) {
+    metadataHeaders(PutOptions{contentType: "text/plain", metadata: {$key: $value}});
+}
+func testMetadataIsAHeader() {
+    testing.assertThrowsArgs("metadataOf", ["a b", "x"], "s3");
+    testing.assertThrowsArgs("metadataOf", ["", "x"], "s3");
+    testing.assertThrowsArgs("metadataOf", ["a", "x\r\ny"], "s3");
+    metadataOf("a-b_c.d", "x \t é");
+}
+
+# A page that is truncated without a token ends the paging loop with an error.
+func testListObjectsFromNeedsAToken() {
+    def c as Client init connect("http://127.0.0.1:1", "us-east-1", "AK", "SK");
+    def token as string init nextContinuationToken("<IsTruncated>true</IsTruncated>");
+    testing.assertEqual(codeOf(func() as null {
+        listObjectsFrom($c, "b", $token);
+    }), "s3 0");
+}
+
+# Without a cap of its own, `get` stops at 64 MiB as `getBytes` does; a larger
+# declared body is refused before any of it is read.
+func testGetHasADefaultCap() {
+    def srv as net.Listener init net.listen("127.0.0.1:0");
+    def t as task of null init spawn {
+        def conn as net.Conn init net.accept($srv);
+        net.writeBytes(
+            $conn,
+            encoding.encode("utf-8", "HTTP/1.1 200 OK\r\nContent-Length: 67108865\r\n\r\nx"));
+        net.close($conn);
+        return null;
+    };
+    def c as Client init connect("http://" + net.address($srv), "us-east-1", "AK", "SK");
+    testing.assertEqual(codeOf(func() as null {
+        get($c, "b", "k");
+    }), "limit");
+    task.wait($t);
+    net.close($srv);
+}
+
+func testGetWithCap() {
+    def ten as Canned init Canned{status: 200, headers: {}, body: "0123456789"};
+    def f as Fake init fake([$ten, $ten, $ten]);
+    def c as Client init connect($f.url, "us-east-1", "AK", "SK");
+    testing.assertEqual(
+        codeOf(func() as null {
+            get($c, "b", "k", GetOptions{maxBytes: 9});
+        }),
+        "limit");
+    testing.assertEqual(get($c, "b", "k", GetOptions{maxBytes: 10}).body, "0123456789");
+    testing.assertEqual(get($c, "b", "k").body, "0123456789");
+    finish($f);
+    testing.assertEqual(
+        codeOf(func() as null {
+            get($c, "b", "k", GetOptions{maxBytes: -1});
+        }),
+        "s3 0");
 }

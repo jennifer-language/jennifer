@@ -59,8 +59,10 @@ export def enum Auth {
 };
 
 /**
- * What a route produces, driving content negotiation. `Json` always answers
- * JSON, `Html` always HTML, `Negotiate` picks from the request's `Accept`.
+ * What a route answers with: JSON, HTML, or either by the request's `Accept`.
+ * A description for readers of the `Spec`: the guard does not enforce it, the
+ * handler picks the body itself (`webapi.wants` and `webapi.negotiate` read
+ * `Accept`).
  */
 export def enum Produces {
     Json,
@@ -77,7 +79,7 @@ export def enum Produces {
  * @field rules {map of string to list of validate.Rule} per-field request validation
  * @field rateLimit {int} allowed requests per identity per window (0 = unlimited; a negative
  *   throws kind "webapi" when the route is registered)
- * @field produces {Produces} the response content type policy
+ * @field produces {Produces} what the route answers with, as documentation (see `Produces`)
  */
 export def struct Spec {
     summary as string,
@@ -404,7 +406,7 @@ export func authenticator(a as Api, handler as func) as Api {
  * Set the rate limiter: an entry-program `func(key as string, limit as int) ->
  * ratelimit.Result` value - usually `ratelimit.check` over a limiter built for
  * `limit`. A denied request is answered `429` with `Retry-After` from the
- * result's `retryAfter`. The key is the identity's subject when authenticated,
+ * result's `retryAfterSec`. The key is the identity's subject when authenticated,
  * else the `limitKey` function's result, else the client host (an IPv6 client by
  * its /64, since one host routinely holds a whole /64).
  * @param a {Api} the builder to extend
@@ -447,6 +449,12 @@ func addRoute(a as Api, method as string, pattern as string, handler as func, sp
         apiFail("webapi: Spec.rateLimit must be 0 (unlimited) or a positive request count, " +
             "got {$spec.rateLimit} for " + $method + " " + $pattern);
     }
+    # web refuses these too, but only when the API is attached.
+    for (def s in pathSegs($pattern)) {
+        if ($s == ":" or $s == "*") {
+            apiFail("webapi: the route pattern \"{$pattern}\" has a \"{$s}\" without a name");
+        }
+    }
     def out as Api init $a;
     $out.routes[] = RouteDef{
         method: $method,
@@ -465,7 +473,8 @@ func addRoute(a as Api, method as string, pattern as string, handler as func, sp
  * @param handler {func} the entry-program handler func value
  * @param spec {Spec} the route's specification
  * @return {Api} a new Api with the route added
- * @throws {Error} kind "webapi" for a negative `spec.rateLimit`
+ * @throws {Error} kind "webapi" for a negative `spec.rateLimit` or a pattern with an unnamed `:` or
+ *   `*` segment
  */
 export func get(a as Api, pattern as string, handler as func, spec as Spec) as Api {
     return addRoute($a, "GET", $pattern, $handler, $spec);
@@ -478,7 +487,8 @@ export func get(a as Api, pattern as string, handler as func, spec as Spec) as A
  * @param handler {func} the entry-program handler func value
  * @param spec {Spec} the route's specification
  * @return {Api} a new Api with the route added
- * @throws {Error} kind "webapi" for a negative `spec.rateLimit`
+ * @throws {Error} kind "webapi" for a negative `spec.rateLimit` or a pattern with an unnamed `:` or
+ *   `*` segment
  */
 export func post(a as Api, pattern as string, handler as func, spec as Spec) as Api {
     return addRoute($a, "POST", $pattern, $handler, $spec);
@@ -491,7 +501,8 @@ export func post(a as Api, pattern as string, handler as func, spec as Spec) as 
  * @param handler {func} the entry-program handler func value
  * @param spec {Spec} the route's specification
  * @return {Api} a new Api with the route added
- * @throws {Error} kind "webapi" for a negative `spec.rateLimit`
+ * @throws {Error} kind "webapi" for a negative `spec.rateLimit` or a pattern with an unnamed `:` or
+ *   `*` segment
  */
 export func put(a as Api, pattern as string, handler as func, spec as Spec) as Api {
     return addRoute($a, "PUT", $pattern, $handler, $spec);
@@ -504,7 +515,8 @@ export func put(a as Api, pattern as string, handler as func, spec as Spec) as A
  * @param handler {func} the entry-program handler func value
  * @param spec {Spec} the route's specification
  * @return {Api} a new Api with the route added
- * @throws {Error} kind "webapi" for a negative `spec.rateLimit`
+ * @throws {Error} kind "webapi" for a negative `spec.rateLimit` or a pattern with an unnamed `:` or
+ *   `*` segment
  */
 export func patch(a as Api, pattern as string, handler as func, spec as Spec) as Api {
     return addRoute($a, "PATCH", $pattern, $handler, $spec);
@@ -517,7 +529,8 @@ export func patch(a as Api, pattern as string, handler as func, spec as Spec) as
  * @param handler {func} the entry-program handler func value
  * @param spec {Spec} the route's specification
  * @return {Api} a new Api with the route added
- * @throws {Error} kind "webapi" for a negative `spec.rateLimit`
+ * @throws {Error} kind "webapi" for a negative `spec.rateLimit` or a pattern with an unnamed `:` or
+ *   `*` segment
  */
 export func delete(a as Api, pattern as string, handler as func, spec as Spec) as Api {
     return addRoute($a, "DELETE", $pattern, $handler, $spec);
@@ -771,26 +784,40 @@ func isFormBody(ctx as web.Context) {
     return mediaType($ctx) == "application/x-www-form-urlencoded";
 }
 
-# jsonScalars flattens a JSON body's top-level scalar fields into a string map;
-# a nested / array field is skipped (read it with web.bodyJson). Only a body
-# declared JSON is read, and an empty one yields an empty map; any other body
-# too. A malformed JSON body throws web's WebError (400), past a cap its 413.
-func jsonScalars(ctx as web.Context) {
+# pointerTo is the JSON Pointer of a top-level key (RFC 6901: `~` and `/` in it
+# are written `~0` and `~1`).
+func pointerTo(key as string) {
+    return "/" + strings.replace(strings.replace($key, "~", "~0"), "/", "~1");
+}
+
+# jsonScalars flattens the named top-level scalar fields of a JSON body into a
+# string map; a nested / array field is skipped (read it with web.bodyJson).
+# Only a body declared JSON is read, and an empty one yields an empty map; any
+# other body too. A malformed JSON body throws web's WebError (400), past a cap
+# its 413.
+func jsonScalars(ctx as web.Context, fields as list of string) {
     def out as map of string to string init {};
     if (not isJsonBody($ctx) or len(web.body($ctx)) == 0) {
         return $out;
     }
-    def doc as json.Value init web.bodyJson($ctx);
+    return scalarsOf(web.bodyJson($ctx), $fields);
+}
+
+# scalarsOf is the scalar fields among `fields` of a JSON map, as text. An
+# integer keeps every digit, one outside int64 too: whether it is in range is
+# for the field's rules and the handler, as it is for a query parameter.
+func scalarsOf(doc as json.Value, fields as list of string) {
+    def out as map of string to string init {};
     if (not (json.typeOf($doc, "") == "map")) {
         return $out;
     }
-    for (def k in json.keys($doc, "")) {
-        def ptr as string init "/" + $k;
+    for (def k in $fields) {
+        def ptr as string init pointerTo($k);
         def t as string init json.typeOf($doc, $ptr);
         if ($t == "string") {
             $out[$k] = json.asString($doc, $ptr);
         } elseif ($t == "int") {
-            $out[$k] = convert.toString(json.asInt($doc, $ptr));
+            $out[$k] = convert.toString(json.asDecimal($doc, $ptr));
         } elseif ($t == "float") {
             $out[$k] = convert.toString(json.asFloat($doc, $ptr));
         } elseif ($t == "bool") {
@@ -815,7 +842,7 @@ func requestData(ctx as web.Context, fields as list of string) {
     if (isFormBody($ctx)) {
         $form = web.form($ctx);
     }
-    def jsonB as map of string to string init jsonScalars($ctx);
+    def jsonB as map of string to string init jsonScalars($ctx, $fields);
     for (def f in $fields) {
         def q as string init web.query($ctx, $f);
         if (not ($q == "")) {
@@ -866,14 +893,7 @@ export func formData(ctx as web.Context) as map of string to string {
  * @return {map of string to string} the present scalar fields
  */
 export func jsonData(ctx as web.Context, fields as list of string) as map of string to string {
-    def all as map of string to string init jsonScalars($ctx);
-    def out as map of string to string init {};
-    for (def f in $fields) {
-        if (maps.has($all, $f)) {
-            $out[$f] = $all[$f];
-        }
-    }
-    return $out;
+    return jsonScalars($ctx, $fields);
 }
 
 /**
@@ -1069,6 +1089,8 @@ func check(a as Api, ctx as web.Context, dispatch as bool) {
         # onError hook; web's own fallback 500 then finds the request answered.
         if (web.isOpen($ctx)) {
             try {
+                # Not the headers the handler set for the body it did not send.
+                web.resetForError($ctx);
                 fail($ctx, 500, "internal server error");
             } catch (lateErr) { # lint-disable: L103
                 # answered meanwhile - web reports the original error below.
@@ -1077,6 +1099,15 @@ func check(a as Api, ctx as web.Context, dispatch as bool) {
         throw $err;
     }
     return true;
+}
+
+# retryAfterOf is a limiter result's wait in seconds; a limiter of the program's
+# own may still fill the deprecated field.
+func retryAfterOf(r as ratelimit.Result) as int {
+    if ($r.retryAfterSec == 0) {
+        return $r.retryAfter;
+    }
+    return $r.retryAfterSec;
 }
 
 # admit runs the guard's checks for a matched route, answering and returning
@@ -1095,8 +1126,9 @@ func admit(a as Api, ctx as web.Context, m as Matched) {
         def lim as func init $a.limiter;
         def r as ratelimit.Result init $lim(limitKeyFor($a, $ctx, $who), $m.spec.rateLimit);
         if (not $r.allowed) {
-            if ($r.retryAfter > 0) {
-                web.setHeader($ctx, "Retry-After", convert.toString($r.retryAfter));
+            def wait as int init retryAfterOf($r);
+            if ($wait > 0) {
+                web.setHeader($ctx, "Retry-After", convert.toString($wait));
             }
             fail($ctx, 429, "rate limit exceeded");
             return false;
@@ -1142,15 +1174,16 @@ func admit(a as Api, ctx as web.Context, m as Matched) {
 # limitKeyFor picks the rate-limit key: the identity subject when authenticated,
 # else the app's key function, else the client host - so an unauthenticated flood
 # is bounded per client, not per connection (the port changes every connection).
+# The two built-in keys are prefixed: a subject may read like an address.
 func limitKeyFor(a as Api, ctx as web.Context, who as Identity) {
     if ($who.ok and $who.subject != "") {
-        return $who.subject;
+        return "subject:" + $who.subject;
     }
     if ($a.hasLimitKey) {
         def keyOf as func init $a.limitKey;
         return $keyOf($ctx);
     }
-    return addressKey(web.remoteHost($ctx));
+    return "address:" + addressKey(web.remoteHost($ctx));
 }
 
 # addressKey turns a client host into a rate-limit key: an IPv4 address as is

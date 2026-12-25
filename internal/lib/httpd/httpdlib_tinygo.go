@@ -72,6 +72,9 @@ func setRequestValueFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 func setHeaderFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.setHeader")
 }
+func removeHeaderFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("httpd.removeHeader")
+}
 func etagFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("httpd.etag") }
 func respondFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.respond")

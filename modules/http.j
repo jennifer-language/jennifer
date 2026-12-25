@@ -318,6 +318,20 @@ func rejectInjection(u as Url, headers as map of string to string) {
 }
 
 # buildRequest renders the full request text for a method / URL / headers / body.
+# replaceHeader returns headers with `name` set to `value`, any entry of that name
+# in another case dropped: the two would go out as two header lines.
+func replaceHeader(headers as map of string to string, name as string, value as string) {
+    def lname as string init strings.lower($name);
+    def out as map of string to string init {};
+    for (def k in $headers) {
+        if (strings.lower($k) != $lname) {
+            $out[$k] = $headers[$k];
+        }
+    }
+    $out[$name] = $value;
+    return $out;
+}
+
 # hasHeaderCI reports whether headers holds a key equal to lname (already
 # lowercased), matching case-insensitively per RFC 7230.
 func hasHeaderCI(headers as map of string to string, lname as string) {
@@ -370,6 +384,7 @@ func buildHeadConn(
     if (not hasHeaderCI($headers, "user-agent")) {
         $out = $out + "User-Agent: jennifer-http\r\n";
     }
+    def seen as map of string to bool init {};
     for (def k in $headers) {
         # Skip the framing headers the client owns: re-emitting a caller's Host /
         # Connection / Content-Length yields a duplicate that strict servers
@@ -380,6 +395,12 @@ func buildHeadConn(
             $lk == "transfer-encoding") {
             continue;
         }
+        # Two keys differing only in case are one header sent twice: which of the
+        # two a server reads (two credentials, two content types) is its choice.
+        if (maps.has($seen, $lk)) {
+            throw Error{kind: "http", message: "header given twice, in different case: " + $k};
+        }
+        $seen[$lk] = true;
         $out = $out + $k + ": " + $headers[$k] + "\r\n";
     }
     # An empty POST / PUT / PATCH still says "Content-Length: 0": without it
@@ -619,21 +640,56 @@ func sendCore(
     # read timeout or a parse error must not leak the connection (a poller
     # hitting timeouts would otherwise exhaust file descriptors).
     defer net.close($conn);
-    # writeIdle re-arms the write deadline per chunk; readSock arms each response
-    # read. A small body goes out with the head in one write; a large one is
-    # written apart, not copied onto the head.
-    if (len($body) <= WRITE_CHUNK_BYTES) {
-        writeIdle($conn, binary.concat($head, $body), $lim.timeoutMs);
-    } else {
-        writeIdle($conn, $head, $lim.timeoutMs);
-        writeIdle($conn, $body, $lim.timeoutMs);
-    }
     # Read one framed response (Content-Length / chunked / read-to-EOF, per RFC
     # 9112 6.3), then let the deferred net.close retire the socket. A server that
     # ignores our Connection: close and holds the socket open (Cisco appliances,
     # some proxies) still terminates here as soon as the framing says the body is
     # complete, instead of blocking until the idle timeout.
+    return roundTrip($conn, $head, $body, $method, $lim);
+}
+
+# roundTrip writes one request and reads its response. writeIdle re-arms the
+# write deadline per chunk; readSock arms each response read. A small body goes
+# out with the head in one write; a large one is written apart, not copied onto
+# the head.
+func roundTrip(
+    conn as net.Conn,
+    head as bytes,
+    body as bytes,
+    method as string,
+    lim as Limits) as Reply {
+    try {
+        if (len($body) <= WRITE_CHUNK_BYTES) {
+            writeIdle($conn, binary.concat($head, $body), $lim.timeoutMs);
+        } else {
+            writeIdle($conn, $head, $lim.timeoutMs);
+            writeIdle($conn, $body, $lim.timeoutMs);
+        }
+    } catch (e) {
+        if ($e.kind != "net") {
+            throw $e;
+        }
+        # The server closed before it read the whole request: it may have answered
+        # first (a 413 or a 401 for an upload it does not want).
+        try {
+            def early as Reply init readReply($conn, $lim.timeoutMs, $lim.limit, $method);
+            $early.surplus = true;
+            return $early;
+        } catch (e2) {
+            if (outranksWrite($e2.kind)) {
+                throw $e2;
+            }
+        }
+        throw $e;
+    }
     return readReply($conn, $lim.timeoutMs, $lim.limit, $method);
+}
+
+# outranksWrite reports whether an error reading an early reply is thrown in
+# place of the failed write that led to the read: a reached cap or a cancelled
+# task. After any other the write error is the one that says what happened.
+func outranksWrite(kind as string) as bool {
+    return $kind == "limit" or $kind == "cancelled";
 }
 
 # textOf turns a BytesResponse into a text Response, decoding the body as
@@ -703,8 +759,7 @@ export func post(
     contentType as string,
     body as string,
     headers as map of string to string) as Response {
-    def h as map of string to string init $headers;
-    $h["Content-Type"] = $contentType;
+    def h as map of string to string init replaceHeader($headers, "Content-Type", $contentType);
     return request("POST", $url, $h, $body);
 }
 
@@ -721,8 +776,7 @@ export func put(
     contentType as string,
     body as string,
     headers as map of string to string) as Response {
-    def h as map of string to string init $headers;
-    $h["Content-Type"] = $contentType;
+    def h as map of string to string init replaceHeader($headers, "Content-Type", $contentType);
     return request("PUT", $url, $h, $body);
 }
 
@@ -739,8 +793,7 @@ export func patch(
     contentType as string,
     body as string,
     headers as map of string to string) as Response {
-    def h as map of string to string init $headers;
-    $h["Content-Type"] = $contentType;
+    def h as map of string to string init replaceHeader($headers, "Content-Type", $contentType);
     return request("PATCH", $url, $h, $body);
 }
 
@@ -924,8 +977,13 @@ export func defaultOptions() as Options {
  * @param user {string} the username
  * @param pass {string} the password
  * @return {string} the "Basic <base64>" header value
+ * @throws {Error} kind "http" for a user name holding `:`, which would read as the start of the
+ *   password (RFC 7617)
  */
 export func basic(user as string, pass as string) as string {
+    if (strings.contains($user, ":")) {
+        throw Error{kind: "http", message: "http: basic: the user name must not contain \":\""};
+    }
     def creds as bytes init encoding.encode("utf-8", $user + ":" + $pass);
     return "Basic " + encoding.toText("base64", $creds);
 }
@@ -942,6 +1000,10 @@ def struct AuthChallenge {
 # The Digest algorithms answered, by their RFC 7616 names, with the `hash`
 # algorithm each uses. Listed best first: the strongest offered is chosen.
 def const DIGEST_ALGORITHMS as list of string init ["SHA-256", "SHA-256-SESS", "MD5", "MD5-SESS"];
+
+# MAX_CHALLENGE caps the length of a WWW-Authenticate value read for a Digest
+# challenge: real ones are a few hundred characters.
+def const MAX_CHALLENGE as int init 16384;
 
 # A control character: refused in anything written into the Authorization
 # header, which a server could otherwise use to inject header lines.
@@ -985,8 +1047,12 @@ func paramValue(header as string, i as int) as ParamValue {
     }
     $k = $k + 1;
     def parts as list of string init [];
+    def quote as int init nextOf($header, "\"", $k);
     while ($k < $n) {
-        def quote as int init nextOf($header, "\"", $k);
+        # Searched again only when the last escape was the quote itself.
+        if ($quote < $k) {
+            $quote = nextOf($header, "\"", $k);
+        }
         def slash as int init nextOf($header, "\\", $k);
         if ($slash >= $quote) {
             $parts[] = $header[$k..$quote];
@@ -1067,9 +1133,16 @@ func authChallenges(header as string) {
  * `auth-int`.
  * @param header {string} the `WWW-Authenticate` value
  * @return {AuthChallenge} the challenge
- * @throws {Error} kind "http" when no Digest challenge can be answered
+ * @throws {Error} kind "http" when no Digest challenge can be answered, "limit"
+ *   for a value longer than MAX_CHALLENGE
  */
 func pickDigest(header as string) {
+    if (len($header) > MAX_CHALLENGE) {
+        throw Error{
+            kind: "limit",
+            message: "http: digest: WWW-Authenticate exceeds {MAX_CHALLENGE} characters"
+        };
+    }
     def best as AuthChallenge init AuthChallenge{scheme: "", params: {}};
     def rank as int init len(DIGEST_ALGORITHMS);
     for (def c in authChallenges($header)) {
@@ -1224,7 +1297,8 @@ func digestAnswer(
  * @param body {string} the request body ("" for none)
  * @return {string} the header value, "Digest username=..."
  * @throws {Error} kind "http" when no Digest challenge can be answered, or a
- *   value would put a control character into the header
+ *   value would put a control character into the header; "limit" for a challenge
+ *   longer than 16384 characters
  */
 export func digestAuthorization(
     challenge as string,
@@ -1254,20 +1328,20 @@ export func digestAuthorization(
  * @param headers {map of string to string} request headers ({} for none); an
  *   `Authorization` among them is replaced
  * @param body {string} the request body ("" for none)
- * @param options {Options} the request policy
  * @param user {string} the user name
  * @param password {string} the password
+ * @param options? {Options} the request policy; left out, the defaults
  * @return {Response} the final response
  * @throws {Error} kind "http" as `send`, or as `digestAuthorization`
  */
-export func sendDigest(
+export func sendDigestAuth(
     method as string,
     url as string,
     headers as map of string to string,
     body as string,
-    options as Options,
     user as string,
-    password as string) as Response {
+    password as string,
+    options? as Options) as Response {
     def plain as map of string to string init {};
     for (def k in $headers) {
         if (strings.lower($k) != "authorization") {
@@ -1284,6 +1358,9 @@ export func sendDigest(
         try {
             $c = pickDigest($challenge);
         } catch (e) {
+            if ($e.kind != "http") {
+                throw $e;
+            }
             # No Digest challenge (Basic only, or none): the 401 is the answer.
             return $r;
         }
@@ -1306,6 +1383,31 @@ export func sendDigest(
     return $r;
 }
 
+/**
+ * `sendDigestAuth` with the options before the user name.
+ * @param method {string} the HTTP method
+ * @param url {string} the absolute request URL
+ * @param headers {map of string to string} request headers ({} for none); an
+ *   `Authorization` among them is replaced
+ * @param body {string} the request body ("" for none)
+ * @param options {Options} the request policy
+ * @param user {string} the user name
+ * @param password {string} the password
+ * @return {Response} the final response
+ * @throws {Error} kind "http" as `send`, or as `digestAuthorization`
+ * @deprecated use `http.sendDigestAuth`; removed in 0.32.0
+ */
+export func sendDigest(
+    method as string,
+    url as string,
+    headers as map of string to string,
+    body as string,
+    options as Options,
+    user as string,
+    password as string) as Response {
+    return sendDigestAuth($method, $url, $headers, $body, $user, $password, $options);
+}
+
 # isAllDigits reports whether s is one or more ASCII digits (a numeric header).
 func isAllDigits(s as string) {
     return regex.matches('^[0-9]+$', $s);
@@ -1317,6 +1419,10 @@ func isAllDigits(s as string) {
 # raw header block, before parseHeaders comma-folds them) so no cookie is lost,
 # and replays them as one `Cookie` header. A full RFC 6265 store (attribute
 # scoping, expiry) is a documented follow-up.
+
+# MAX_COOKIES caps the cookies of a jar (kind "limit" past it): the 3000 RFC 6265
+# asks a client to hold for all sites together.
+def const MAX_COOKIES as int init 3000;
 
 # jarAdd stores one Set-Cookie line's name=value (attributes after the first ";"
 # are ignored), returning the updated jar.
@@ -1336,6 +1442,20 @@ func jarAdd(jar as map of string to string, setCookie as string) {
     }
     def out as map of string to string init $jar;
     $out[$name] = strings.trim($pair[$eq + 1..]);
+    if (len($out) > MAX_COOKIES) {
+        throw Error{kind: "limit", message: "http: more than {MAX_COOKIES} cookies"};
+    }
+    return $out;
+}
+
+# jarAddAll stores every Set-Cookie line of a response. The loop runs over a
+# local outside any `try`: only there does `$jar = jarAdd($jar, ...)` hand the
+# jar over without a copy.
+func jarAddAll(jar as map of string to string, setCookies as list of string) {
+    def out as map of string to string init $jar;
+    for (def sc in $setCookies) {
+        $out = jarAdd($out, $sc);
+    }
     return $out;
 }
 
@@ -1506,9 +1626,17 @@ func originOf(url as string) {
 # resolveLocation resolves a Location value against the current URL per RFC
 # 3986 section 5 (`uri.resolve`): an absolute URL is used as-is, `//host/p`
 # keeps the current scheme, and a relative one (`../x`, `?page=2`) resolves
-# against the current path, dot segments removed.
+# against the current path, dot segments removed. A Location that is no URI
+# reference is a malformed response, kind "http".
 func resolveLocation(curUrl as string, loc as string) {
-    return uri.resolve($curUrl, strings.trim($loc));
+    try {
+        return uri.resolve($curUrl, strings.trim($loc));
+    } catch (e) {
+        if ($e.kind != "uri") {
+            throw $e;
+        }
+        throw Error{kind: "http", message: "http: malformed redirect Location"};
+    }
 }
 
 # isDowngrade reports whether a redirect leaves https for plain http.
@@ -1608,9 +1736,7 @@ func sendPolicy(
             $options,
             $lim);
         def r as BytesResponse init responseOf($reply);
-        for (def sc in $reply.fields.setCookies) {
-            $jar = jarAdd($jar, $sc);
-        }
+        $jar = jarAddAll($jar, $reply.fields.setCookies);
         def follow as bool init isRedirect($r.status) and $redirectsLeft > 0 and
             maps.has($r.headers, "location");
         if (not $follow) {
@@ -1631,7 +1757,8 @@ func sendPolicy(
             $jar = {};
         }
         $curUrl = $nextUrl;
-        if ($r.status == 303 or
+        # A HEAD stays one (RFC 9110 15.4.4): as a GET it would bring a body.
+        if (($r.status == 303 and strings.upper($curMethod) != "HEAD") or
             (($r.status == 301 or $r.status == 302) and $curMethod == "POST")) {
             $curMethod = "GET";
             $curBody = $curBody[0..0];
@@ -1645,14 +1772,15 @@ func sendPolicy(
  * Send a request with a policy: follow up to `options.maxRedirects` 3xx
  * redirects, retry a 429 / 5xx up to `options.maxRetries` with exponential
  * backoff (honouring `Retry-After`, seconds or an HTTP-date), and carry cookies across the
- * redirect chain. A `303` (and a `301`/`302` on a `POST`) becomes a bodyless
- * `GET`; `307`/`308` preserve the method and body. With a zero `Options` it is a
+ * redirect chain (at most 3000 of them, kind "limit" past that). A `303` (and a
+ * `301`/`302` on a `POST`) becomes a bodyless `GET`, except that a `HEAD` stays
+ * one; `307`/`308` preserve the method and body. With a zero `Options` it is a
  * one-shot request, exactly like `request`.
  * @param method {string} the HTTP method
  * @param url {string} the absolute request URL
  * @param headers {map of string to string} request headers ({} for none)
  * @param body {string} the request body ("" for none), sent UTF-8-encoded
- * @param options {Options} the request policy
+ * @param options? {Options} the request policy; left out, the defaults
  * @return {Response} the final response (after any redirects / retries)
  * @throws {Error} kind "http" if the response or the request is malformed or `options` is out of
  *   range, "limit" past a cap, "timeout", "closed" for a reply cut short, or a `net.NetError` (kind
@@ -1663,7 +1791,7 @@ export func send(
     url as string,
     headers as map of string to string,
     body as string,
-    options as Options) as Response {
+    options? as Options) as Response {
     return textOf(sendPolicy($method, $url, $headers, encoding.encode("utf-8", $body), $options));
 }
 
@@ -1676,7 +1804,7 @@ export func send(
  * @param url {string} the absolute request URL
  * @param headers {map of string to string} request headers ({} for none; set your own Content-Type)
  * @param body {bytes} the raw request body (empty for none)
- * @param options {Options} the request policy
+ * @param options? {Options} the request policy; left out, the defaults
  * @return {BytesResponse} the final response, its body raw bytes
  * @throws {Error} as `send`
  * @example
@@ -1690,7 +1818,7 @@ export func sendBytes(
     url as string,
     headers as map of string to string,
     body as bytes,
-    options as Options) as BytesResponse {
+    options? as Options) as BytesResponse {
     return sendPolicy($method, $url, $headers, $body, $options);
 }
 
@@ -1799,7 +1927,8 @@ def const CHUNK_CRLF as int init 4;
 # the data or CRLF bytes still to come. `line` holds a size or trailer line
 # split across reads. `data` sums the chunk sizes declared so far: the decoded
 # body length the cap is checked against, known as soon as a size line arrives,
-# before its data is read. `parts` holds the decoded data.
+# before its data is read. `parts` holds the decoded data. `surplus` is set when
+# bytes followed the last chunk's trailers.
 def struct ChunkScan {
     mode as int,
     remaining as int,
@@ -1807,7 +1936,8 @@ def struct ChunkScan {
     data as int,
     chunks as int,
     maxChunks as int,
-    parts as list of bytes
+    parts as list of bytes,
+    surplus as bool
 };
 
 # newChunkScan starts a ChunkScan allowing `maxChunks` chunks.
@@ -1820,7 +1950,8 @@ func newChunkScan(maxChunks as int) as ChunkScan {
         data: 0,
         chunks: 0,
         maxChunks: $maxChunks,
-        parts: []
+        parts: [],
+        surplus: false
     };
 }
 
@@ -1926,6 +2057,7 @@ func scanChunks(st as ChunkScan, b as bytes, from as int) as ChunkScan {
     $st.remaining = $remaining;
     $st.data = $data;
     $st.chunks = $chunks;
+    $st.surplus = $i < $n;
     return $st;
 }
 
@@ -1965,13 +2097,22 @@ func hasNoBody(method as string, status as int) {
 
 # Reply is one response read off a connection, its head parsed once: the
 # status line, the header fields, the body as framed (de-chunked, cut at the
-# Content-Length) and whether it is HTTP/1.0.
+# Content-Length), whether it is HTTP/1.0, and whether the connection is out of
+# step after it (`surplus`: bytes followed the framed body, or the request was
+# not written whole), so nothing more can be read from it.
 def struct Reply {
     status as int,
     statusText as string,
     fields as HeadFields,
     body as bytes,
-    http10 as bool
+    http10 as bool,
+    surplus as bool
+};
+
+# Body is a framed response body and whether bytes followed it.
+def struct Body {
+    data as bytes,
+    surplus as bool
 };
 
 # readReply reads exactly one response off a (possibly reused) connection.
@@ -1991,20 +2132,22 @@ func readReply(conn as net.Conn, timeoutMs as int, maxBytes as int, method as st
     def sl as StatusLine init parseStatusLine($lines[0]);
     def fields as HeadFields init headFields($lines);
     try {
+        def b as Body init readBody(
+            $conn,
+            $h.buf,
+            $h.hend,
+            $fields.headers,
+            $h.status,
+            $timeoutMs,
+            $limit,
+            $method);
         return Reply{
             status: $sl.status,
             statusText: $sl.text,
             fields: $fields,
-            body: readBody(
-                $conn,
-                $h.buf,
-                $h.hend,
-                $fields.headers,
-                $h.status,
-                $timeoutMs,
-                $limit,
-                $method),
-            http10: strings.startsWith($lines[0], "HTTP/1.0")
+            body: $b.data,
+            http10: strings.startsWith($lines[0], "HTTP/1.0"),
+            surplus: $b.surplus
         };
     } catch (e) {
         if ($e.kind == "net") {
@@ -2125,10 +2268,10 @@ func readBody(
     status as int,
     timeoutMs as int,
     limit as int,
-    method as string) as bytes {
+    method as string) as Body {
     def bodyStart as int init $hend + 4;
     if (hasNoBody($method, $status)) {
-        return $buf[0..0];
+        return Body{data: $buf[0..0], surplus: len($buf) > $bodyStart};
     }
     if (isChunked($headers)) {
         return readChunked($conn, $buf, $bodyStart, $limit, $timeoutMs);
@@ -2147,7 +2290,10 @@ func readBody(
             def remaining as int init $need - len($buf);
             armIdle($conn, $timeoutMs);
             if ($remaining <= READ_PIECE_BYTES) {
-                return binary.concat($buf[$bodyStart..], net.readN($conn, $remaining));
+                return Body{
+                    data: binary.concat($buf[$bodyStart..], net.readN($conn, $remaining)),
+                    surplus: false
+                };
             }
             # net.readN refuses more than 256 MiB a call, so a larger body (an
             # uncapped download) is read in pieces and joined once.
@@ -2157,18 +2303,23 @@ func readBody(
                 $pieces[] = net.readN($conn, $n);
                 $remaining = $remaining - $n;
             }
-            return binary.join($pieces);
+            return Body{data: binary.join($pieces), surplus: false};
         }
-        return $buf[$bodyStart..$need];
+        return Body{data: $buf[$bodyStart..$need], surplus: len($buf) > $need};
     }
     # No Content-Length, no chunked: the body runs to the server's close.
-    return readToClose($conn, $buf, $bodyStart, $limit, $timeoutMs);
+    return Body{data: readToClose($conn, $buf, $bodyStart, $limit, $timeoutMs), surplus: false};
 }
 
 # readChunked reads the rest of a chunked response whose head (and whatever
 # followed it in the same reads) is `buf`, the body starting at `bodyStart`,
 # and returns the decoded body.
-func readChunked(conn as net.Conn, buf as bytes, bodyStart as int, limit as int, timeoutMs as int) {
+func readChunked(
+    conn as net.Conn,
+    buf as bytes,
+    bodyStart as int,
+    limit as int,
+    timeoutMs as int) as Body {
     # A ChunkScan decodes the framing read by read, so the end is known
     # exactly, trailers included, and the data pieces are joined once. The cap
     # counts the decoded data (the declared chunk sizes), checked as each size
@@ -2188,7 +2339,7 @@ func readChunked(conn as net.Conn, buf as bytes, bodyStart as int, limit as int,
         $scan = scanChunks($scan, $chunk, 0);
         chunkGuard($scan, $wire, $limit);
     }
-    return binary.join($scan.parts);
+    return Body{data: binary.join($scan.parts), surplus: $scan.surplus};
 }
 
 # readToClose reads the rest of a response framed by the server closing the
@@ -2235,9 +2386,14 @@ func readToClose(conn as net.Conn, buf as bytes, bodyStart as int, limit as int,
 # responseClosesConn reports whether a response ends the connection (RFC 9112
 # 9.3): a `close` among its Connection options (a list such as `keep-alive,
 # close` too), an HTTP/1.0 response without `keep-alive`, or the
-# framing-to-EOF case (no Content-Length, no chunked), which only terminates
-# by the server closing the socket.
-func responseClosesConn(headers as map of string to string, http10 as bool) {
+# framing-to-EOF case (a body with no Content-Length, no chunked), which only
+# terminates by the server closing the socket. After a 101 the connection speaks
+# another protocol.
+func responseClosesConn(
+    headers as map of string to string,
+    http10 as bool,
+    method as string,
+    status as int) {
     def options as list of string init [];
     if (maps.has($headers, "connection")) {
         for (def o in strings.split($headers["connection"], ",")) {
@@ -2249,6 +2405,9 @@ func responseClosesConn(headers as map of string to string, http10 as bool) {
     }
     if ($http10 and not lists.contains($options, "keep-alive")) {
         return true;
+    }
+    if (hasNoBody($method, $status)) {
+        return $status == 101;
     }
     return not isChunked($headers) and not maps.has($headers, "content-length");
 }
@@ -2280,6 +2439,28 @@ func isStaleClose(ne as net.NetError) {
     return not $ne.replied and ($ne.reason == "closed" or $ne.reason == "reset");
 }
 
+# IDLE_CHECK_MS is how long a session must have been idle before `exchange` looks
+# at its connection: a request loop does not pay the 1 ms of the look.
+def const IDLE_CHECK_MS as int init 10;
+
+# isQuiet reports whether an idle keep-alive connection can take a request:
+# open, with nothing to read. Bytes there belong to no request of ours (a late
+# second answer, a `408` before the close) and would be read as the answer to
+# the next one; an end of stream is a server that closed it while idle. The
+# read waits 1 ms, the shortest idle timeout there is.
+func isQuiet(conn as net.Conn) as bool {
+    try {
+        armIdle($conn, 1);
+        net.readBytes($conn, 1);
+        return false;
+    } catch (e) {
+        if ($e.kind == "cancelled") {
+            throw $e;
+        }
+        return $e.kind == "timeout";
+    }
+}
+
 # closeQuietly closes a socket that may already be closed.
 func closeQuietly(conn as net.Conn) {
     try {
@@ -2306,6 +2487,7 @@ func closeQuietly(conn as net.Conn) {
  * @field open {bool} whether `conn` is currently usable (false after the server closed it)
  * @field jar {map of string to string} the accumulated cookies (name -> value)
  * @field options {Options} the request options (timeout, cap, tls)
+ * @field lastUsed {time.Time} when the last `exchange` ended (internal)
  */
 export def struct Session {
     conn as net.Conn,
@@ -2314,7 +2496,8 @@ export def struct Session {
     port as int,
     open as bool,
     jar as map of string to string,
-    options as Options
+    options as Options,
+    lastUsed as time.Time
 };
 
 /**
@@ -2334,12 +2517,12 @@ export def struct Exchange {
  * reused across `exchange` calls to the same origin, so a request loop pays one
  * handshake instead of N.
  * @param url {string} a URL whose origin to connect to
- * @param options {Options} the request options (timeout, cap, tls)
+ * @param options? {Options} the request options (timeout, cap, tls); left out, the defaults
  * @return {Session} an open session
  * @throws {Error} kind "http" for a malformed URL, or a `net.NetError` (kind "net") or "timeout" if
  *   the connection cannot be opened
  */
-export func connect(url as string, options as Options) as Session {
+export func connect(url as string, options? as Options) as Session {
     def u as Url init parseUrl($url);
     def lim as Limits init limitsOf($options);
     def conn as net.Conn init dial($u, $lim.tls, $lim.timeoutMs);
@@ -2351,7 +2534,8 @@ export func connect(url as string, options as Options) as Session {
         port: $u.port,
         open: true,
         jar: $emptyJar,
-        options: $options
+        options: $options,
+        lastUsed: time.now()
     };
 }
 
@@ -2362,13 +2546,15 @@ export func connect(url as string, options as Options) as Session {
  * session's origin (e.g. "/items?page=2"). Cookies from the response are folded
  * into the session jar and replayed on later requests. If the connection was
  * closed (by a prior `Connection: close` or a to-EOF response, or by an
- * `exchange` that failed partway), it is transparently reopened. When a reused
- * socket turns out stale (the server closed or reset it before any byte of the
- * answer), the request is sent once more on a new connection if that is safe:
- * an idempotent method (GET, HEAD, OPTIONS, TRACE, PUT, DELETE) or an
- * `Idempotency-Key` header; otherwise the `net.NetError` is thrown. Redirects are **not** followed
- * here (that can cross origins and break the socket) - use `send` for redirect-following;
- * `exchange` returns the 3xx.
+ * `exchange` that failed), it is transparently reopened, and so is one that
+ * the server closed, or sent bytes on that no request asked for, during a pause
+ * of 10 ms or more (looking takes 1 ms). When a reused socket turns out stale
+ * only after the request was written (the server closed or reset it before any
+ * byte of the answer), the request is sent once more on a new connection if that
+ * is safe: an idempotent method (GET, HEAD, OPTIONS, TRACE, PUT, DELETE) or an
+ * `Idempotency-Key` header; otherwise the `net.NetError` is thrown. Redirects
+ * are **not** followed here (that can cross origins and break the socket) - use
+ * `send` for redirect-following; `exchange` returns the 3xx.
  * @param session {Session} the session (from `connect` or a prior `exchange`)
  * @param method {string} the HTTP method
  * @param path {string} the request path on the session's origin
@@ -2387,61 +2573,38 @@ export func exchange(
     body as string) as Exchange {
     def s as Session init $session;
     def u as Url init Url{scheme: $s.scheme, host: $s.host, port: $s.port, path: $path};
-    # reused: the socket was not dialed by this call, so the server may have
-    # closed it while it sat idle (a keep-alive timeout).
-    def reused as bool init $s.open;
     def lim as Limits init limitsOf($s.options);
-    if (not $s.open) {
+    # The request is built (and validated) before a socket is opened: a bad path
+    # or header must not leave one behind.
+    def payload as bytes init encoding.encode("utf-8", $body);
+    def head as bytes init encoding.encode(
+        "utf-8",
+        buildHeadConn($method, $u, withCookies($headers, $s.jar), len($payload), true));
+    # reused: the socket was not dialed by this call, so the server may still
+    # close it under the request (a keep-alive timeout).
+    def idleMs as int init time.milliseconds(time.sub(time.now(), $s.lastUsed));
+    def reused as bool init $s.open and
+        (($idleMs >= 0 and $idleMs < IDLE_CHECK_MS) or isQuiet($s.conn));
+    if (not $reused) {
+        if ($s.open) {
+            closeQuietly($s.conn);
+        }
         $s.conn = dial($u, $lim.tls, $lim.timeoutMs);
         $s.open = true;
     }
-    def timeoutMs as int init $lim.timeoutMs;
-    def reqHeaders as map of string to string init withCookies($headers, $s.jar);
-    def blen as int init 0;
-    if (len($body) > 0) {
-        $blen = len(encoding.encode("utf-8", $body));
-    }
-    def wire as bytes init encoding.encode(
-        "utf-8",
-        buildHeadConn($method, $u, $reqHeaders, $blen, true) + $body);
-    def replayable as bool init isReplayable($method, $headers);
-    # writeIdle arms the write deadline per chunk; readSock re-arms the read
-    # deadline before each read of the response. Read and write deadlines are
-    # independent, so a prior read's deadline can never expire this write.
-    try {
-        writeIdle($s.conn, $wire, $timeoutMs);
-    } catch (e) {
-        # "closed": a socket an earlier failed exchange closed (see below), so
-        # nothing was sent; "net" on a reused socket: the server dropped it while
-        # idle, and the request is resent only when replaying it is safe.
-        # A failed write may have sent part of the request: close the socket
-        # before any rethrow, so the next exchange dials a new one instead of
-        # sending its request into the middle of this one's body.
-        closeQuietly($s.conn);
-        if ($e.kind != "closed" and not ($e.kind == "net" and $reused and $replayable)) {
-            throw $e;
-        }
-        $s.conn = dial($u, $lim.tls, $lim.timeoutMs);
-        $reused = false;
-        try {
-            writeIdle($s.conn, $wire, $timeoutMs);
-        } catch (e2) {
-            closeQuietly($s.conn);
-            throw $e2;
-        }
-    }
     def reply as Reply;
     try {
-        $reply = readReply($s.conn, $timeoutMs, $lim.limit, $method);
+        $reply = roundTrip($s.conn, $head, $payload, $method, $lim);
     } catch (e) {
-        # A timeout or bad framing leaves the rest of this response on the
-        # socket, where the next exchange would read it as its own answer.
-        # Close it; the next exchange on this session dials a new one.
+        # A failed write may have sent part of the request, and a timeout or bad
+        # framing leaves the rest of the response on the socket, where the next
+        # exchange would read it as its own answer. Close it; the next exchange
+        # on this session dials a new one.
         closeQuietly($s.conn);
         def stale as bool init false;
-        if ($reused and $replayable and $e.kind == "net") {
+        if ($reused and $e.kind == "net" and isReplayable($method, $headers)) {
             def ne as net.NetError init $e;
-            $stale = isStaleClose($ne);
+            $stale = $ne.op == "write" or isStaleClose($ne);
         }
         if (not $stale) {
             throw $e;
@@ -2451,30 +2614,27 @@ export func exchange(
         # request. Resend once on a new connection (RFC 9112 9.3.1).
         $s.conn = dial($u, $lim.tls, $lim.timeoutMs);
         try {
-            writeIdle($s.conn, $wire, $timeoutMs);
-            $reply = readReply($s.conn, $timeoutMs, $lim.limit, $method);
+            $reply = roundTrip($s.conn, $head, $payload, $method, $lim);
         } catch (e2) {
             closeQuietly($s.conn);
             throw $e2;
         }
     }
-    def r as BytesResponse init responseOf($reply);
-    for (def sc in $reply.fields.setCookies) {
-        $s.jar = jarAdd($s.jar, $sc);
+    try {
+        $s.jar = jarAddAll($s.jar, $reply.fields.setCookies);
+        def r as Response init textOf(responseOf($reply));
+        if ($reply.surplus or
+            responseClosesConn($r.headers, $reply.http10, $method, $r.status)) {
+            closeQuietly($s.conn);
+            $s.open = false;
+        }
+        $s.lastUsed = time.now();
+        return Exchange{response: $r, session: $s};
+    } catch (e) {
+        # The caller never sees a socket dialed above.
+        closeQuietly($s.conn);
+        throw $e;
     }
-    if (responseClosesConn($r.headers, $reply.http10)) {
-        net.close($s.conn);
-        $s.open = false;
-    }
-    return Exchange{
-        response: Response{
-            status: $r.status,
-            statusText: $r.statusText,
-            headers: $r.headers,
-            body: bodyText($r.body)
-        },
-        session: $s
-    };
 }
 
 /**
@@ -2602,7 +2762,7 @@ func singleLimits(o as Options, call as string) {
  * @param url {string} the absolute request URL
  * @param headers {map of string to string} request headers ({} for none)
  * @param body {string} the request body ("" for none), sent UTF-8-encoded
- * @param options {Options} timeout, body cap and TLS; maxRedirects and maxRetries must be 0
+ * @param options? {Options} timeout, body cap and TLS; maxRedirects and maxRetries must be 0; left out, the defaults
  * @return {Stream} the open stream, `status` and `headers` set
  * @throws {Error} as `send`; kind "http" also for a positive maxRedirects or maxRetries
  * @example
@@ -2621,7 +2781,7 @@ export func openStream(
     url as string,
     headers as map of string to string,
     body as string,
-    options as Options) as Stream {
+    options? as Options) as Stream {
     def lim as Limits init singleLimits($options, "openStream");
     def u as Url init parseUrl($url);
     def payload as bytes init encoding.encode("utf-8", $body);
@@ -2630,9 +2790,23 @@ export func openStream(
         buildHead($method, $u, $headers, len($payload)));
     def conn as net.Conn init dial($u, $lim.tls, $lim.timeoutMs);
     errdefer net.close($conn);
-    writeIdle($conn, binary.concat($head, $payload), $lim.timeoutMs);
-    def h as Head init readHead($conn, $lim.timeoutMs);
-    return startStream($conn, $h, $method, $lim);
+    try {
+        writeIdle($conn, binary.concat($head, $payload), $lim.timeoutMs);
+    } catch (e) {
+        if ($e.kind != "net") {
+            throw $e;
+        }
+        # As in roundTrip: the server may have answered before it closed.
+        try {
+            return startStream($conn, readHead($conn, $lim.timeoutMs), $method, $lim);
+        } catch (e2) {
+            if (outranksWrite($e2.kind)) {
+                throw $e2;
+            }
+        }
+        throw $e;
+    }
+    return startStream($conn, readHead($conn, $lim.timeoutMs), $method, $lim);
 }
 
 # startStream parses a response head and sets up the body framing.
@@ -2927,7 +3101,7 @@ func writeFileBody(conn as net.Conn, path as string, size as int, timeoutMs as i
  * @param url {string} the absolute request URL
  * @param headers {map of string to string} request headers ({} for none; set your own Content-Type)
  * @param path {string} the file to send
- * @param options {Options} timeout, body cap and TLS; maxRedirects and maxRetries must be 0
+ * @param options? {Options} timeout, body cap and TLS; maxRedirects and maxRetries must be 0; left out, the defaults
  * @return {Response} the response
  * @throws {Error} as `send`; kind "http" also for a path that is not a regular file, a file that
  *   changed size while sent, or a positive maxRedirects or maxRetries
@@ -2937,7 +3111,7 @@ export func sendFile(
     url as string,
     headers as map of string to string,
     path as string,
-    options as Options) as Response {
+    options? as Options) as Response {
     def none as bytes;
     def parts as list of multipart.BodyPart init [multipart.BodyPart{data: $none, path: $path}];
     return sendParts($method, $url, $headers, $parts, $options);
@@ -2953,7 +3127,7 @@ export func sendFile(
  * @param url {string} the absolute request URL
  * @param headers {map of string to string} request headers ({} for none; set your own Content-Type)
  * @param parts {list of multipart.BodyPart} the body pieces, in order
- * @param options {Options} timeout, body cap and TLS; maxRedirects and maxRetries must be 0
+ * @param options? {Options} timeout, body cap and TLS; maxRedirects and maxRetries must be 0; left out, the defaults
  * @return {Response} the response
  * @throws {Error} as `sendFile`; kind "http" also for a part that sets both data and path
  * @example
@@ -2969,7 +3143,7 @@ export func sendParts(
     url as string,
     headers as map of string to string,
     parts as list of multipart.BodyPart,
-    options as Options) as Response {
+    options? as Options) as Response {
     def lim as Limits init singleLimits($options, "sendParts");
     def u as Url init parseUrl($url);
     def sizes as list of int init partSizes($parts);
@@ -2980,13 +3154,28 @@ export func sendParts(
     def head as bytes init encoding.encode("utf-8", buildHead($method, $u, $headers, $total));
     def conn as net.Conn init dial($u, $lim.tls, $lim.timeoutMs);
     defer net.close($conn);
-    writeIdle($conn, $head, $lim.timeoutMs);
-    for (def i in 0..len($parts)) {
-        if ($parts[$i].path == "") {
-            writeIdle($conn, $parts[$i].data, $lim.timeoutMs);
-        } else {
-            writeFileBody($conn, $parts[$i].path, $sizes[$i], $lim.timeoutMs);
+    try {
+        writeIdle($conn, $head, $lim.timeoutMs);
+        for (def i in 0..len($parts)) {
+            if ($parts[$i].path == "") {
+                writeIdle($conn, $parts[$i].data, $lim.timeoutMs);
+            } else {
+                writeFileBody($conn, $parts[$i].path, $sizes[$i], $lim.timeoutMs);
+            }
         }
+    } catch (e) {
+        if ($e.kind != "net") {
+            throw $e;
+        }
+        # As in roundTrip: the server may have answered before it closed.
+        try {
+            return textOf(responseOf(readReply($conn, $lim.timeoutMs, $lim.limit, $method)));
+        } catch (e2) {
+            if (outranksWrite($e2.kind)) {
+                throw $e2;
+            }
+        }
+        throw $e;
     }
     return textOf(responseOf(readReply($conn, $lim.timeoutMs, $lim.limit, $method)));
 }

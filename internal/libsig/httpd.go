@@ -31,6 +31,7 @@ timedOut(httpd.Request) bool -- Reports whether the server answered the request 
 requestValue(httpd.Request, string) string -- Returns the request-scoped note stored under the key, or "" if unset.
 setRequestValue(httpd.Request, string, string) null -- Stores a request-scoped note under the key; it is never sent to the client.
 setHeader(httpd.Request, string, string) null -- Sets a response header before respond; an invalid name or value is an error.
+removeHeader(httpd.Request, string) null -- Drops the response headers of that name (case-insensitive) set so far; none set is no error.
 etag(httpd.Request, string) bool -- Sets the ETag and returns true after answering 304 (or 412) when If-None-Match matches it, else false.
 respond(httpd.Request, int, string|bytes) null -- Sends the response with the final status (200 to 999) and the string or bytes body.
 serveFile(httpd.Request, string) null -- Answers the request with the file at the path, handling content type and range requests.

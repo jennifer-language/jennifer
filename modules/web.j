@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 # pragma-jennifer-capability: net
 
 /**
@@ -30,7 +30,8 @@
  * @module web
  * @note Handlers run concurrently: they read globals live, assigning one throws
  *   "runtime"; share state via `kv`, `session` or a channel. A throw is a
- *   logged 500.
+ *   logged 500. `path` is the matched route's form (`/admin/` reads
+ *   `/admin`); `httpd.path` is the path as sent.
  * @example
  * import "web.j" as web;
  *
@@ -114,15 +115,17 @@ export def struct App {
  * @field allowMethods {string} the `Access-Control-Allow-Methods` value ("" omits it)
  * @field allowHeaders {string} the `Access-Control-Allow-Headers` value ("" omits it)
  * @field allowCredentials {bool} add `Access-Control-Allow-Credentials: true`
- * @field maxAge {int} the `Access-Control-Max-Age` in seconds (0 omits it; a negative throws
- *   kind "web" from `web.cors` and `web.serveOn`)
+ * @field maxAge {int} deprecated, removed in 0.32.0: use `maxAgeSec`
+ * @field maxAgeSec {int} the `Access-Control-Max-Age` (0 omits it; a negative throws kind "web" from
+ *   `web.cors` and `web.serveOn`)
  */
 export def struct CorsOptions {
     allowOrigin as string,
     allowMethods as string,
     allowHeaders as string,
     allowCredentials as bool,
-    maxAge as int
+    maxAge as int init 0,
+    maxAgeSec as int init 0
 };
 
 /**
@@ -154,11 +157,12 @@ export def struct WebError {
 };
 
 # Match is the internal result of routing a request. Private: it never appears
-# in an exported signature.
+# in an exported signature. `pattern` is the matched route's.
 def struct Match {
     found as bool,
     handler as func,
-    params as map of string to string
+    params as map of string to string,
+    pattern as string
 };
 
 # --- registration ----------------------------------------------------------
@@ -185,6 +189,23 @@ export func new() as App {
     };
 }
 
+# routeSegs splits a route pattern for matching. A `:` or `*` with no name is
+# refused: it would capture nothing, and a `*` match one segment, not the rest.
+func routeSegs(pattern as string) {
+    def segs as list of string init splitPath($pattern);
+    for (def s in $segs) {
+        if ($s == ":" or $s == "*") {
+            throw WebError{
+                kind: "web",
+                message: "web: the route pattern \"{$pattern}\" has a \"{$s}\" without a name " +
+                    "(\":id\", \"*rest\")",
+                status: 500
+            };
+        }
+    }
+    return $segs;
+}
+
 /**
  * Register a handler for a method + pattern, returning a new App.
  * @param app {App} the router to extend
@@ -192,13 +213,15 @@ export func new() as App {
  * @param pattern {string} the route pattern, with optional `:param` segments
  * @param handler {func} the handler func value
  * @return {App} a new App with the route added
+ * @throws {WebError} kind "web", status 500, for a pattern with an unnamed `:` or `*` segment (the
+ *   other registrars too)
  */
 export func route(app as App, method as string, pattern as string, handler as func) as App {
     def r as Route init Route{
         method: $method,
         pattern: $pattern,
         handler: $handler,
-        segs: splitPath($pattern)
+        segs: routeSegs($pattern)
     };
     def out as App init $app;
     $out.routes[] = $r;
@@ -309,7 +332,7 @@ export func mount(app as App, prefix as string, sub as App) as App {
             method: $r.method,
             pattern: $full,
             handler: $r.handler,
-            segs: splitPath($full)
+            segs: routeSegs($full)
         };
         $out.routes[] = $mounted;
     }
@@ -442,12 +465,25 @@ export func method(ctx as Context) as string {
     return httpd.method($ctx.req);
 }
 
+# PATH_NOTE holds the path of the matched route when the request spelled its
+# trailing slash differently.
+def const PATH_NOTE as string init "web.path";
+
 /**
- * Return the request's URL path.
+ * Return the request's URL path. When a route without a `*wildcard` matched,
+ * it is written as that route's pattern writes it: a request for `/admin/`
+ * runs the `/admin` route, and its path reads `/admin`, so a middleware that
+ * compares paths sees the one that is served. Under a wildcard route, and
+ * when no route matched, it is the path as sent, which `httpd.path($ctx.req)`
+ * always gives.
  * @param ctx {Context} the request context
  * @return {string} the request path
  */
 export func path(ctx as Context) as string {
+    def noted as string init httpd.requestValue($ctx.req, PATH_NOTE);
+    if ($noted != "") {
+        return $noted;
+    }
     return httpd.path($ctx.req);
 }
 
@@ -682,13 +718,80 @@ export func param(ctx as Context, name as string) as string {
 }
 
 /**
- * Set a response header.
+ * Set a response header, replacing one of that name; `Set-Cookie` and `Vary`
+ * add to what is set (a `Vary` names every header the answer depends on, and
+ * the CORS policy and `sendGzip` name theirs).
  * @param ctx {Context} the request context
  * @param name {string} the header name
  * @param value {string} the header value
  */
 export func setHeader(ctx as Context, name as string, value as string) as null {
+    if (strings.lower($name) == "vary") {
+        addVary($ctx.req, $value);
+        return;
+    }
     httpd.setHeader($ctx.req, $name, $value);
+}
+
+# VARY_NOTE holds the Vary value set so far: httpd keeps the last one only.
+def const VARY_NOTE as string init "web.vary";
+
+# mergeVary joins two Vary values, naming each header once.
+func mergeVary(have as string, more as string) as string {
+    def names as list of string init [];
+    def seen as map of string to bool init {};
+    for (def piece in strings.split($have + "," + $more, ",")) {
+        def name as string init strings.trim($piece);
+        if ($name != "" and not maps.has($seen, strings.lower($name))) {
+            $seen[strings.lower($name)] = true;
+            $names[] = $name;
+        }
+    }
+    return strings.join($names, ", ");
+}
+
+# addVary adds the header names in `value` to the response's Vary.
+func addVary(req as httpd.Request, value as string) {
+    def merged as string init mergeVary(httpd.requestValue($req, VARY_NOTE), $value);
+    httpd.setHeader($req, "Vary", $merged);
+    httpd.setRequestValue($req, VARY_NOTE, $merged);
+}
+
+# BODY_HEADERS describe the body a handler was about to send, or how long to
+# keep it: wrong for the error answer sent in its place.
+def const BODY_HEADERS as list of string init [
+    "Accept-Ranges",
+    "Cache-Control",
+    "Content-Disposition",
+    "Content-Encoding",
+    "Content-Language",
+    "Content-Length",
+    "Content-Location",
+    "Content-Range",
+    "Content-Type",
+    "ETag",
+    "Expires",
+    "Last-Modified",
+    "Location"
+];
+
+/**
+ * Drop the response headers that describe a body (`Content-Type`,
+ * `Content-Encoding`, `Content-Length`, `Cache-Control`, `ETag`, `Location`, ...)
+ * and set `Cache-Control: no-store`, before answering with an error in place of
+ * the body they were set for. Cookies, `Vary`, the CORS headers and any other
+ * header stay. The safety net does this before its own error answers.
+ * @param ctx {Context} the request context
+ */
+export func resetForError(ctx as Context) as null {
+    dropBodyHeaders($ctx.req);
+}
+
+func dropBodyHeaders(req as httpd.Request) {
+    for (def name in BODY_HEADERS) {
+        httpd.removeHeader($req, $name);
+    }
+    httpd.setHeader($req, "Cache-Control", "no-store");
 }
 
 /**
@@ -779,15 +882,23 @@ export func serveDir(ctx as Context, root as string) as null {
     httpd.serveDir($ctx.req, $root);
 }
 
-# acceptsGzip reports whether an Accept-Encoding header names gzip. A simple
-# substring test (the `q=0` disable form is not parsed).
+# acceptsGzip reports whether an Accept-Encoding header accepts gzip: named
+# itself, or else covered by `*`, and not with a weight of 0 (RFC 9110 12.5.3).
 func acceptsGzip(accept as string) {
-    return strings.contains($accept, "gzip");
+    for (def coding in ['(?:x-)?gzip', '\*']) {
+        def m as regex.Match init regex.find(
+            '(?i)(?:^|,)[ \t]*' + $coding + '[ \t]*(;[^,]*)?(?:,|$)',
+            $accept);
+        if ($m.start >= 0) {
+            return not regex.matches('(?i);[ \t]*q[ \t]*=[ \t]*0(\.0*)?[ \t]*(;|$)', $m.groups[0]);
+        }
+    }
+    return false;
 }
 
 /**
  * Answer with a body, gzip-compressed when the client accepts it. Sets `Vary:
- * Accept-Encoding` always; if the request's `Accept-Encoding` names gzip, the
+ * Accept-Encoding` always; if the request's `Accept-Encoding` accepts gzip, the
  * body is compressed and sent with `Content-Encoding: gzip`, otherwise it is
  * sent as-is. Set the `Content-Type` yourself (via `web.setHeader`) before
  * calling. Worth it for large text / JSON / HTML; skip it for already-compressed
@@ -797,10 +908,12 @@ func acceptsGzip(accept as string) {
  * @param body {string} the response body
  */
 export func sendGzip(ctx as Context, status as int, body as string) as null {
-    httpd.setHeader($ctx.req, "Vary", "Accept-Encoding");
+    addVary($ctx.req, "Accept-Encoding");
     if (acceptsGzip(httpd.header($ctx.req, "Accept-Encoding"))) {
+        # Packed first: a failure here must not leave the header behind.
+        def packed as bytes init compress.pack("gzip", encoding.encode("utf-8", $body));
         httpd.setHeader($ctx.req, "Content-Encoding", "gzip");
-        httpd.respond($ctx.req, $status, compress.pack("gzip", encoding.encode("utf-8", $body)));
+        httpd.respond($ctx.req, $status, $packed);
         return;
     }
     httpd.respond($ctx.req, $status, $body);
@@ -813,19 +926,21 @@ export func sendGzip(ctx as Context, status as int, body as string) as null {
  * (no attributes); set the fields you need.
  * @field path {string} the Path attribute ("" omits it)
  * @field domain {string} the Domain attribute ("" omits it)
- * @field maxAge {int} the Max-Age in seconds; 0 omits it, a negative value expires the cookie now
+ * @field maxAge {int} deprecated, removed in 0.32.0: use `maxAgeSec`
  * @field httpOnly {bool} add HttpOnly (hide the cookie from JavaScript)
  * @field secure {bool} add Secure (send only over HTTPS)
  * @field sameSite {string} the SameSite attribute: "Lax", "Strict", "None", or "" to omit
  *   (any other value throws kind "web"; "None" requires `secure`)
+ * @field maxAgeSec {int} the Max-Age; 0 omits it, a negative value expires the cookie now
  */
 export def struct CookieOptions {
     path as string,
     domain as string,
-    maxAge as int,
+    maxAge as int init 0,
     httpOnly as bool,
     secure as bool,
-    sameSite as string
+    sameSite as string,
+    maxAgeSec as int init 0
 };
 
 # parseCookie finds `name` in a raw `Cookie` header ("k1=v1; k2=v2"), returning
@@ -841,7 +956,7 @@ func parseCookie(header as string, name as string) {
 }
 
 # formatSetCookie renders a Set-Cookie header value from name, value, and options.
-# rejectCookieInjection throws when a cookie name or value carries a character
+# rejectCookieInjection throws when a cookie value or attribute carries a character
 # that would break out of its field: a `;` / `,` injects extra attributes and a
 # CR/LF reaches the response header, so both are attribute/header-injection
 # vectors (RFC 6265 excludes these from cookie names and values anyway).
@@ -868,7 +983,14 @@ func secureCookies() {
 }
 
 func formatSetCookie(name as string, value as string, opts as CookieOptions) {
-    rejectCookieInjection($name, "name");
+    if (not regex.matches("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$", $name)) {
+        throw WebError{
+            kind: "web",
+            message: "web cookie name must be a token: letters, digits and !#$%&'*+-.^_`|~, " +
+                "at least one",
+            status: 500
+        };
+    }
     rejectCookieInjection($value, "value");
     def out as string init $name + "=" + $value;
     if (len($opts.path) > 0) {
@@ -879,8 +1001,9 @@ func formatSetCookie(name as string, value as string, opts as CookieOptions) {
         rejectCookieInjection($opts.domain, "domain");
         $out = $out + "; Domain=" + $opts.domain;
     }
-    if (not ($opts.maxAge == 0)) {
-        $out = $out + "; Max-Age={$opts.maxAge}";
+    def age as int init maxAgeOf($opts.maxAgeSec, $opts.maxAge);
+    if ($age != 0) {
+        $out = $out + "; Max-Age={$age}";
     }
     if ($opts.httpOnly) {
         $out = $out + "; HttpOnly";
@@ -925,15 +1048,17 @@ export func cookie(ctx as Context, name as string) as string {
 /**
  * Set a response cookie with the given attributes (a `Set-Cookie` header).
  * @param ctx {Context} the request context
- * @param name {string} the cookie name
+ * @param name {string} the cookie name, a token (no `=`, space or separator)
  * @param value {string} the cookie value
- * @param opts {CookieOptions} the cookie attributes (zero-value = a session cookie)
+ * @param opts? {CookieOptions} the cookie attributes; left out, a session cookie without any
+ * @throws {WebError} kind "web", status 500, for a name that is not a token, or a value or
+ *   attribute that would break out of its field
  */
 export func setCookie(
     ctx as Context,
     name as string,
     value as string,
-    opts as CookieOptions) as null {
+    opts? as CookieOptions) as null {
     httpd.setHeader($ctx.req, "Set-Cookie", formatSetCookie($name, $value, $opts));
 }
 
@@ -1027,7 +1152,7 @@ func pathSegments(p as string) as list of string {
 func matchMiss() {
     def empty as map of string to string init {};
     def noHandler as func;
-    return Match{found: false, handler: $noHandler, params: $empty};
+    return Match{found: false, handler: $noHandler, params: $empty, pattern: ""};
 }
 
 # matchPattern tries one route against the request's path segments. A `:name`
@@ -1069,7 +1194,26 @@ func matchPattern(r as Route, segs as list of string) {
     if (len($wildKey) > 0) {
         $params[$wildKey] = strings.join($segs[$fixed..], "/");
     }
-    return Match{found: true, handler: $r.handler, params: $params};
+    return Match{found: true, handler: $r.handler, params: $params, pattern: $r.pattern};
+}
+
+# servedPath is the request path `p` as the pattern of the route that matched
+# it writes it: with the pattern's trailing slash or without one. A wildcard
+# route takes any path below its prefix, a trailing slash included, so there
+# the path stays as sent.
+func servedPath(p as string, pattern as string) as string {
+    def slashed as bool init strings.endsWith($p, "/");
+    if ($slashed == strings.endsWith($pattern, "/")) {
+        return $p;
+    }
+    def segs as list of string init splitPath($pattern);
+    if (len($segs) == 0 or strings.startsWith($segs[len($segs) - 1], "*")) {
+        return $p;
+    }
+    if ($slashed) {
+        return $p[..len($p) - 1];
+    }
+    return $p + "/";
 }
 
 # matchRoute finds the first route matching method + path, capturing any `:param`
@@ -1135,15 +1279,26 @@ func runMiddleware(app as App, ctx as Context) {
     return true;
 }
 
-# ensureAnswered guarantees a request is answered exactly once: httpd.respond
-# errors on an already-answered request, which we swallow, so a handler that
-# forgot to respond still gets a response instead of hanging the connection.
+# ensureAnswered guarantees a request is answered exactly once: a handler that
+# failed, or forgot to respond, still gets a response instead of hanging the
+# connection, without the headers set for the body it did not send. One
+# answered meanwhile makes httpd throw, which we swallow.
 func ensureAnswered(req as httpd.Request, status as int, body as string) {
+    if (not httpd.isOpen($req)) {
+        return;
+    }
     try {
+        dropBodyHeaders($req);
         httpd.respond($req, $status, $body);
     } catch (err) { # lint-disable: L103
         # already answered - nothing to do.
     }
+}
+
+# logSafe is a request value for a log line: a decoded path may hold a line
+# break or an escape sequence, so control characters become "?".
+func logSafe(value as string) as string {
+    return regex.replace('[\x00-\x1f\x7f-\x9f]', $value, "?");
 }
 
 # dispatch runs the middleware chain then the handler, guaranteeing a response.
@@ -1154,7 +1309,7 @@ func ensureAnswered(req as httpd.Request, status as int, body as string) {
 func dispatch(app as App, handler as func, ctx as Context, req as httpd.Request) {
     # Read now: once the server answers a slow request itself, it is closed and
     # these accessors would throw.
-    def where as string init httpd.method($req) + " " + httpd.path($req);
+    def where as string init httpd.method($req) + " " + logSafe(httpd.path($req));
     try {
         def cont as bool init runMiddleware($app, $ctx);
         if ($cont) {
@@ -1407,7 +1562,9 @@ func csrfValid(secret as string, token as string) {
  * sign-out button) that mints its own token after the body, all get the *same*
  * token bound to the one CSRF cookie - every form on the page validates. (The
  * cookie carries a single value; a second, different token would replace it and
- * invalidate every form already rendered.)
+ * invalidate every form already rendered.) For the same reason a request that
+ * brings a valid CSRF cookie gets its token back, so a form open in another tab
+ * stays valid.
  * @param ctx {Context} the request context
  * @param secret {string} the app's CSRF secret (stable per deployment)
  * @return {string} the token to embed in the form / send as a header
@@ -1421,6 +1578,11 @@ export func csrfToken(ctx as Context, secret as string) as string {
     def existing as string init httpd.requestValue($ctx.req, "web.csrfToken");
     if (not ($existing == "")) {
         return $existing;
+    }
+    def held as string init cookie($ctx, csrfCookieName());
+    if ($held != "" and csrfValid($secret, $held)) {
+        httpd.setRequestValue($ctx.req, "web.csrfToken", $held);
+        return $held;
     }
     def rand as string init uuid.v4();
     def token as string init $rand + "." + csrfSign($secret, $rand);
@@ -1527,11 +1689,11 @@ export func etag(ctx as Context, tag as string) as bool {
  * @param app {App} the router to configure
  * @param opts {CorsOptions} the CORS policy
  * @return {App} a new App with the policy set
- * @throws {WebError} kind "web", status 500, for a negative `opts.maxAge`, or credentials
- *   with a wildcard origin
+ * @throws {WebError} kind "web", status 500, for a negative `opts.maxAgeSec`, a control character in a
+ *   value, or credentials with a wildcard origin
  */
 export func cors(app as App, opts as CorsOptions) as App {
-    checkCorsMaxAge($opts);
+    checkCors($opts);
     # A wildcard origin with credentials is forbidden by the Fetch spec and
     # every browser hard-rejects it; catch the misconfiguration at setup.
     if ($opts.allowCredentials and $opts.allowOrigin == "*") {
@@ -1547,14 +1709,40 @@ export func cors(app as App, opts as CorsOptions) as App {
     return $out;
 }
 
-# checkCorsMaxAge refuses a negative Access-Control-Max-Age: the header is
-# delta-seconds, and 0 already omits it.
-func checkCorsMaxAge(opts as CorsOptions) {
-    if ($opts.maxAge < 0) {
+# maxAgeOf is the lifetime an options struct sets, by `maxAgeSec` or by its
+# deprecated name `maxAge`; two different values are refused.
+func maxAgeOf(maxAgeSec as int, maxAge as int) as int {
+    if ($maxAgeSec == 0) {
+        return $maxAge;
+    }
+    if ($maxAge != 0 and $maxAge != $maxAgeSec) {
         throw WebError{
             kind: "web",
-            message: "web.cors: maxAge must be 0 (omit the header) or a positive number of " +
-                "seconds, got {$opts.maxAge}",
+            message: "web: maxAgeSec ({$maxAgeSec}) and maxAge ({$maxAge}) differ; set maxAgeSec",
+            status: 500
+        };
+    }
+    return $maxAgeSec;
+}
+
+# checkCors refuses a negative Access-Control-Max-Age (the header is
+# delta-seconds, and 0 already omits it) and a value no header can carry, which
+# would fail every request.
+func checkCors(opts as CorsOptions) {
+    def age as int init maxAgeOf($opts.maxAgeSec, $opts.maxAge);
+    if ($age < 0) {
+        throw WebError{
+            kind: "web",
+            message: "web.cors: maxAgeSec must be 0 (omit the header) or positive, got {$age}",
+            status: 500
+        };
+    }
+    if (regex.matches(
+        '[\x00-\x08\x0a-\x1f\x7f]',
+        $opts.allowOrigin + $opts.allowMethods + $opts.allowHeaders)) {
+        throw WebError{
+            kind: "web",
+            message: "web.cors: a header value contains a control character",
             status: 500
         };
     }
@@ -1572,7 +1760,7 @@ func checkApp(app as App) {
             status: 500
         };
     }
-    checkCorsMaxAge($app.cors);
+    checkCors($app.cors);
     return null;
 }
 
@@ -1587,7 +1775,7 @@ func applyCors(ctx as Context, opts as CorsOptions) {
     # A specific allow-origin makes the response vary by request Origin; tell
     # caches so they don't serve one origin's CORS response to another.
     if (not ($opts.allowOrigin == "*")) {
-        httpd.setHeader($ctx.req, "Vary", "Origin");
+        addVary($ctx.req, "Origin");
     }
     if (len($opts.allowMethods) > 0) {
         httpd.setHeader($ctx.req, "Access-Control-Allow-Methods", $opts.allowMethods);
@@ -1598,13 +1786,29 @@ func applyCors(ctx as Context, opts as CorsOptions) {
     if ($opts.allowCredentials) {
         httpd.setHeader($ctx.req, "Access-Control-Allow-Credentials", "true");
     }
-    if ($opts.maxAge > 0) {
-        httpd.setHeader($ctx.req, "Access-Control-Max-Age", convert.toString($opts.maxAge));
+    def age as int init maxAgeOf($opts.maxAgeSec, $opts.maxAge);
+    if ($age > 0) {
+        httpd.setHeader($ctx.req, "Access-Control-Max-Age", convert.toString($age));
     }
     return null;
 }
 
 # --- serving ----------------------------------------------------------------
+
+# loopFailed reports an error raised outside a handler (routing, the CORS
+# headers): to stderr, then to the onError hook.
+func loopFailed(app as App, err as Error) {
+    io.eprintf("web: request failed: %s\n", convert.toString($err));
+    if (not $app.hasOnError) {
+        return;
+    }
+    try {
+        def eh as func init $app.onError;
+        $eh($err);
+    } catch (reportErr) {
+        io.eprintf("web: onError handler failed: %s\n", convert.toString($reportErr));
+    }
+}
 
 # handleOne routes and answers a single accepted request. Any error it raises
 # is caught per-request in serveOn (turned into a 500), never ending the loop.
@@ -1621,6 +1825,12 @@ func handleOne(app as App, req as httpd.Request) {
         return;
     }
     def matched as Match init matchRoute($app, $m, $p);
+    if ($matched.found) {
+        def served as string init servedPath($p, $matched.pattern);
+        if ($served != $p) {
+            httpd.setRequestValue($req, PATH_NOTE, $served);
+        }
+    }
     def ctx as Context init Context{req: $req, params: $matched.params};
     if (corsEnabled($app)) {
         applyCors($ctx, $app.cors);
@@ -1650,7 +1860,8 @@ func handleOne(app as App, req as httpd.Request) {
  * `spawn`. `web.run` is the listen-and-serve convenience over it.
  * @param app {App} the router
  * @param srv {httpd.Server} the already-listening server handle
- * @throws {WebError} kind "web", status 500, for a negative `allocBudget` or `cors.maxAge`
+ * @throws {WebError} kind "web", status 500, for a negative `allocBudget` or `cors.maxAgeSec`, or a
+ *   control character in a CORS value
  */
 export func serveOn(app as App, srv as httpd.Server) as null {
     checkApp($app);
@@ -1680,6 +1891,13 @@ export func serveOn(app as App, srv as httpd.Server) as null {
                     }
                     handleOne($app, $req);
                 } catch (reqErr) {
+                    def report as Error init Error{kind: $reqErr.kind, message: $reqErr.message};
+                    try {
+                        $report = $reqErr; # keeps the position of a plain Error
+                    } catch (notError) { # lint-disable: L103
+                        # a module's error struct: its kind and message will do
+                    }
+                    loopFailed($app, $report);
                     ensureAnswered($req, 500, "500 internal server error\n");
                 }
             };

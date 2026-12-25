@@ -257,7 +257,7 @@ func testFormatSetCookieMinimal() {
 func testFormatSetCookieFull() {
     def o as CookieOptions;
     $o.path = "/";
-    $o.maxAge = 3600;
+    $o.maxAgeSec = 3600;
     $o.httpOnly = true;
     $o.sameSite = "Lax";
     testing.assertEqual(
@@ -267,7 +267,7 @@ func testFormatSetCookieFull() {
 
 func testFormatSetCookieExpire() {
     def o as CookieOptions;
-    $o.maxAge = -1;
+    $o.maxAgeSec = -1;
     $o.secure = true;
     testing.assertEqual(formatSetCookie("sid", "", $o), "sid=; Max-Age=-1; Secure");
 }
@@ -277,6 +277,29 @@ func testAcceptsGzip() {
     testing.assertTrue(acceptsGzip("gzip"));
     testing.assertFalse(acceptsGzip("deflate, br"));
     testing.assertFalse(acceptsGzip(""));
+    # weights, `*` and case
+    for (def yes in [
+        "GZIP",
+        "deflate , gzip;q=0.5",
+        "x-gzip",
+        "*",
+        "br;q=0, *;q=0.1",
+        "gzip;q=1.0"
+    ]) {
+        def took as bool init acceptsGzip($yes);
+        testing.assertEqual("{$yes}: {$took}", "{$yes}: true");
+    }
+    for (def no in [
+        "gzip;q=0",
+        "gzip ; Q=0.000, br",
+        "*;q=0",
+        "gzip;q=0, *",
+        "identity",
+        "notgzip"
+    ]) {
+        def refused as bool init acceptsGzip($no);
+        testing.assertEqual("{$no}: {$refused}", "{$no}: false");
+    }
 }
 
 func testCsrfValid() {
@@ -337,7 +360,7 @@ func testCorsRegisters() {
 func corsNegativeMaxAge() {
     def opts as CorsOptions;
     $opts.allowOrigin = "*";
-    $opts.maxAge = -1;
+    $opts.maxAgeSec = -1;
     cors(new(), $opts);
 }
 func serveNegativeField(app as App) {
@@ -353,7 +376,7 @@ func serveNegativeAllocBudget() {
 func serveNegativeCorsMaxAge() {
     def app as App init new();
     $app.cors.allowOrigin = "*";
-    $app.cors.maxAge = -60;
+    $app.cors.maxAgeSec = -60;
     serveNegativeField($app);
 }
 func testNegativeCorsMaxAgeAndBudgetThrow() {
@@ -376,7 +399,7 @@ func injectCookiePath() {
     def o as CookieOptions init CookieOptions{
         path: "/a\r\nSet-Cookie: evil=1",
         domain: "",
-        maxAge: 0,
+        maxAgeSec: 0,
         httpOnly: false,
         secure: false,
         sameSite: ""
@@ -387,7 +410,7 @@ func injectCookieDomain() {
     def o as CookieOptions init CookieOptions{
         path: "",
         domain: "x\r\nSet-Cookie: evil=1",
-        maxAge: 0,
+        maxAgeSec: 0,
         httpOnly: false,
         secure: false,
         sameSite: ""
@@ -404,7 +427,7 @@ func testCleanCookieAccepted() {
     def o as CookieOptions init CookieOptions{
         path: "/",
         domain: "example.com",
-        maxAge: 0,
+        maxAgeSec: 0,
         httpOnly: true,
         secure: true,
         sameSite: "Lax"
@@ -619,4 +642,220 @@ func testEmptySegmentRefused() {
     testing.assertEqual(statusFor($app, "//admin"), "400");
     testing.assertEqual(statusFor($app, "/open//x"), "400");
     testing.assertEqual(statusFor($app, "/open/x/"), "200");
+}
+
+# --- the served path, error answers, Vary ---
+
+# replyFor sends `GET target` with extra header lines through handleOne and
+# returns the whole answer, its bytes read as Latin-1.
+func replyFor(app as App, target as string, headers as string) {
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    def addr as string init httpd.address($srv);
+    def client as task of string init spawn {
+        def c as net.Conn init net.connect($addr);
+        defer net.close($c);
+        net.setIdleTimeout($c, 3000);
+        net.writeBytes(
+            $c,
+            encoding.encode(
+                "utf-8",
+                "GET " + $target + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n" + $headers +
+                    "\r\n"));
+        return encoding.decode("iso-8859-1", net.readAll($c));
+    };
+    def req as httpd.Request init httpd.accept($srv);
+    handleOne($app, $req);
+    def reply as string init task.wait($client);
+    httpd.shutdown($srv);
+    return $reply;
+}
+
+func gateExact(ctx as Context) {
+    if (path($ctx) == "/admin" or path($ctx) == "/list/") {
+        text($ctx, 403, "denied " + path($ctx));
+        return false;
+    }
+    return true;
+}
+
+func hPath(ctx as Context) {
+    text($ctx, 200, "path=" + path($ctx) + " raw=" + httpd.path($ctx.req));
+}
+
+# web.path names the route served, so a gate comparing it cannot be passed by
+# adding or leaving out a trailing slash.
+func testPathIsTheServedRoute() {
+    def app as App init before(new(), gateExact);
+    for (def pattern in ["/", "/admin", "/list/", "/user/:id", "/files/*rest"]) {
+        $app = get($app, $pattern, hPath);
+    }
+    $app = notFound($app, hPath);
+    testing.assertContains(replyFor($app, "/admin", ""), "denied /admin");
+    testing.assertContains(replyFor($app, "/admin/", ""), "denied /admin");
+    testing.assertContains(replyFor($app, "/list", ""), "denied /list/");
+    testing.assertContains(replyFor($app, "/list/", ""), "denied /list/");
+    testing.assertContains(replyFor($app, "/user/7/", ""), "path=/user/7 raw=/user/7/");
+    testing.assertContains(replyFor($app, "/", ""), "path=/ raw=/");
+    # under a wildcard, and where no route matched, the path stays as sent
+    testing.assertContains(replyFor($app, "/files/a/", ""), "path=/files/a/ raw=/files/a/");
+    testing.assertContains(replyFor($app, "/nope/", ""), "path=/nope/ raw=/nope/");
+}
+
+# hDies sets headers for a body it never sends.
+func hDies(ctx as Context) {
+    setHeader($ctx, "Cache-Control", "public, max-age=3600");
+    setHeader($ctx, "Content-Encoding", "gzip");
+    setHeader($ctx, "Content-Length", "99");
+    setHeader($ctx, "ETag", "\"v1\"");
+    setHeader($ctx, "X-Kept", "yes");
+    throw WebError{kind: "web", message: "gone", status: 404};
+}
+
+func hForgets(ctx as Context) {
+    setHeader($ctx, "Content-Encoding", "gzip");
+    setHeader($ctx, "Content-Length", "99");
+}
+
+# An error answer carries none of the headers set for the body it replaces.
+func testErrorAnswerDropsBodyHeaders() {
+    def app as App init get(get(new(), "/dies", hDies), "/forgets", hForgets);
+    def r as string init replyFor($app, "/dies", "");
+    testing.assertTrue(strings.startsWith($r, "HTTP/1.1 404 "));
+    testing.assertTrue(strings.endsWith($r, "404 gone\n"));
+    testing.assertContains($r, "Cache-Control: no-store\r\n");
+    testing.assertContains($r, "X-Kept: yes\r\n");
+    for (def gone in ["max-age", "Content-Encoding", "Content-Length: 99", "Etag"]) {
+        def sent as bool init strings.contains($r, $gone);
+        testing.assertEqual("{$gone} {$sent}", "{$gone} false");
+    }
+    $r = replyFor($app, "/forgets", "");
+    testing.assertTrue(strings.startsWith($r, "HTTP/1.1 500 "));
+    testing.assertFalse(strings.contains($r, "Content-Encoding"));
+}
+
+func hGzip(ctx as Context) {
+    setHeader($ctx, "Vary", "Cookie");
+    sendGzip($ctx, 200, "hello");
+}
+
+# Vary adds up over the CORS policy, the handler and sendGzip.
+func testVaryAddsUp() {
+    def c as CorsOptions;
+    $c.allowOrigin = "https://app.example";
+    def app as App init cors(get(new(), "/gz", hGzip), $c);
+    def r as string init replyFor($app, "/gz", "Accept-Encoding: gzip\r\n");
+    testing.assertContains($r, "Vary: Origin, Cookie, Accept-Encoding\r\n");
+    testing.assertContains($r, "Content-Encoding: gzip\r\n");
+    $r = replyFor($app, "/gz", "Accept-Encoding: gzip;q=0\r\n");
+    testing.assertTrue(strings.endsWith($r, "\r\n\r\nhello"));
+    testing.assertEqual(mergeVary("Origin", "origin, Cookie"), "Origin, Cookie");
+}
+
+func csrfPage(ctx as Context) {
+    text($ctx, 200, csrfToken($ctx, "s3cret") + "|" + csrfToken($ctx, "s3cret"));
+}
+
+# csrfReply is the token a page gets for a request with this CSRF cookie, and
+# whether a cookie was set.
+func csrfReply(app as App, held as string) {
+    def headers as string init "";
+    if ($held != "") {
+        $headers = "Cookie: __Host-csrf=" + $held + "\r\n";
+    }
+    def r as string init replyFor($app, "/form", $headers);
+    def tokens as list of string init strings.split(strings.split($r, "\r\n\r\n")[1], "|");
+    testing.assertEqual($tokens[0], $tokens[1]);
+    return [$tokens[0], convert.toString(strings.contains($r, "Set-Cookie:"))];
+}
+
+# A second tab keeps the first one's token valid; a cookie this app did not sign
+# is replaced.
+func testCsrfTokenKeepsAValidCookie() {
+    def app as App init get(new(), "/form", csrfPage);
+    def first as list of string init csrfReply($app, "");
+    testing.assertEqual($first[1], "true");
+    testing.assertEqual(csrfReply($app, $first[0]), [$first[0], "false"]);
+    def forged as list of string init csrfReply($app, "abc.def");
+    testing.assertEqual($forged[1], "true");
+    testing.assertTrue($forged[0] != "abc.def");
+}
+
+# --- registration and settings checks ---
+
+func unnamedWildcard() {
+    get(new(), "/files/*", hPath);
+}
+func unnamedParam() {
+    get(new(), "/user/:/x", hPath);
+}
+func unnamedMount() {
+    mount(new(), "/:", get(new(), "/x", hPath));
+}
+func testUnnamedSegmentsRefused() {
+    testing.assertThrows("unnamedWildcard", "web");
+    testing.assertThrows("unnamedParam", "web");
+    testing.assertThrows("unnamedMount", "web");
+}
+
+func cookieNamed(name as string) {
+    def o as CookieOptions;
+    return formatSetCookie($name, "v", $o);
+}
+func emptyCookieName() {
+    cookieNamed("");
+}
+func equalsCookieName() {
+    cookieNamed("a=b");
+}
+func testCookieNameIsAToken() {
+    testing.assertThrows("emptyCookieName", "web");
+    testing.assertThrows("equalsCookieName", "web");
+    testing.assertEqual(cookieNamed("__Host-a.b"), "__Host-a.b=v");
+}
+
+func corsLineBreak() {
+    def c as CorsOptions;
+    $c.allowOrigin = "https://a\nb";
+    cors(new(), $c);
+}
+func corsSetDirectly() {
+    def app as App init new();
+    $app.cors.allowHeaders = "X-A\r\nX-B";
+    checkApp($app);
+}
+func testCorsValuesAreChecked() {
+    testing.assertThrows("corsLineBreak", "web");
+    testing.assertThrows("corsSetDirectly", "web");
+}
+
+# An error outside a handler reaches the onError hook.
+func testLoopErrorsReachTheHook() {
+    def seen as channel of string init channel.make(1);
+    def app as App init onServerError(new(), func(e as Error) as null {
+        channel.send($seen, $e.kind + " " + $e.message);
+    });
+    loopFailed($app, Error{kind: "x", message: "routing broke"});
+    testing.assertEqual(channel.recvTimeout($seen, 1000), "x routing broke");
+}
+
+func testLogSafe() {
+    testing.assertEqual(
+        logSafe("/a\nFAKE\t" + convert.fromCodepoint(27) + "[31m\u0085é"),
+        "/a?FAKE??[31m?é");
+}
+
+# `maxAge`, deprecated for `maxAgeSec`, still sets the lifetime; two different
+# values are refused.
+func testDeprecatedMaxAge() {
+    testing.assertEqual(maxAgeOf(0, 0), 0);
+    testing.assertEqual(maxAgeOf(60, 0), 60);
+    testing.assertEqual(maxAgeOf(0, -1), -1);
+    testing.assertEqual(maxAgeOf(60, 60), 60);
+    testing.assertThrowsArgs("maxAgeOf", [60, 61], "web");
+    def cors as CorsOptions;
+    $cors.maxAge = -1;
+    testing.assertThrowsArgs("checkCors", [$cors], "web");
+    $cors.maxAge = 0;
+    $cors.maxAgeSec = -1;
+    testing.assertThrowsArgs("checkCors", [$cors], "web");
 }

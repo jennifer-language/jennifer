@@ -1605,6 +1605,60 @@ func TestSetHeaderRejectsInvalid(t *testing.T) {
 	}
 }
 
+// removeHeader drops every line of a name, whatever its case, and leaves the
+// other headers; after the answer it is kind "closed".
+func TestRemoveHeader(t *testing.T) {
+	ResetForTest()
+	srv, addr := startServer(t)
+	defer shutdownFn(noCtx, []Value{srv})
+
+	var late, bad error
+	done := make(chan struct{})
+	serveOnce(srv, func(req Value) {
+		defer close(done)
+		str := runtime.StringVal
+		for _, h := range [][2]string{
+			{"Content-Encoding", "gzip"}, {"content-encoding", "br"}, {"Content-Length", "99"},
+			{"Set-Cookie", "a=1"}, {"Set-Cookie", "b=2"}, {"X-Keep", "yes"},
+		} {
+			_, _ = setHeaderFn(noCtx, []Value{req, str(h[0]), str(h[1])})
+		}
+		_, _ = etagFn(noCtx, []Value{req, str("v1")})
+		for _, name := range []string{"CONTENT-ENCODING", "Content-Length", "Set-Cookie", "ETag", "X-Never-Set"} {
+			if _, err := removeHeaderFn(noCtx, []Value{req, str(name)}); err != nil {
+				t.Errorf("removeHeader %s: %v", name, err)
+			}
+		}
+		_, bad = removeHeaderFn(noCtx, []Value{req, str("X A")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(500), str("no")})
+		_, late = removeHeaderFn(noCtx, []Value{req, str("X-Keep")})
+	})
+
+	resp, err := http.Get("http://" + addr + "/")
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	defer resp.Body.Close()
+	<-done
+	for _, name := range []string{"Content-Encoding", "Set-Cookie", "ETag"} {
+		if v := resp.Header.Values(name); len(v) != 0 {
+			t.Errorf("%s still sent: %q", name, v)
+		}
+	}
+	if v := resp.Header.Get("X-Keep"); v != "yes" {
+		t.Errorf("X-Keep = %q", v)
+	}
+	if resp.StatusCode != 500 {
+		t.Errorf("status = %d", resp.StatusCode)
+	}
+	if bad == nil {
+		t.Error("an invalid name was accepted")
+	}
+	if k := thrownKind(t, late); k != "closed" {
+		t.Errorf("after the answer: kind %q (%v), want closed", k, late)
+	}
+}
+
 // httpd.etag rejects a tag that cannot sit inside the entity-tag quotes.
 func TestEtagRejectsInvalidTag(t *testing.T) {
 	ResetForTest()

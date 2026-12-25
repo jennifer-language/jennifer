@@ -987,3 +987,150 @@ func testNegativeTimeoutThrows() {
     testing.assertThrows("negativeTimeout", "webdav");
     testing.assertEqual(withTimeout(connect("https://cloud.example.com/dav"), 5).timeoutMs, 5);
 }
+
+# --- replies that report a failure beside the status line ---
+
+# multi is a multistatus of `inner`.
+func multi(inner as string) {
+    return '<d:multistatus xmlns:d="DAV:">' + $inner + '</d:multistatus>';
+}
+
+# listed is a response with a resource type; stated one with a status only.
+func listed(href as string, kind as string) {
+    return '<d:response><d:href>' + $href + '</d:href><d:propstat><d:prop><d:resourcetype>' +
+        $kind + '</d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>' +
+        '</d:response>';
+}
+func stated(href as string, status as string) {
+    return '<d:response><d:href>' + $href + '</d:href><d:status>HTTP/1.1 ' + $status +
+        '</d:status></d:response>';
+}
+
+# failure runs `op` and returns "<status> <member>" of the WebdavError it throws,
+# "" when it returns.
+func failure(op as func() as null) {
+    try {
+        $op();
+    } catch (e) {
+        if ($e.kind != ERROR_KIND) {
+            return $e.kind;
+        }
+        def w as WebdavError init $e;
+        return convert.toString($w.status) + " " + $w.member;
+    }
+    return "";
+}
+
+# A listing with a member the server could not report, or one it cut short, is
+# an error; a member that vanished is not.
+func testAnIncompleteListingIsAnError() {
+    def dir as string init listed("/d/", "<d:collection/>") + listed("/d/a", "");
+    def noAccess as string init '<d:response><d:href>/d/b</d:href><d:propstat><d:prop>' +
+        '<d:resourcetype/></d:prop><d:status>HTTP/1.1 403 Forbidden</d:status></d:propstat>' +
+        '</d:response>';
+    def f as Fake init fake([
+        reply(207, multi($dir + stated("/d/", "507 Insufficient Storage"))),
+        reply(207, multi($dir + stated("/d/b", "403 Forbidden"))),
+        reply(207, multi($dir + $noAccess)),
+        reply(207, multi($dir + stated("/d/b", "404 Not Found")))
+    ]);
+    def c as Client init connect($f.url);
+    testing.assertEqual(failure(func() as null {
+        readDir($c, "/d");
+    }), "507 /d/");
+    testing.assertEqual(failure(func() as null {
+        walk($c, "/d");
+    }), "403 /d/b");
+    testing.assertEqual(failure(func() as null {
+        readDir($c, "/d");
+    }), "403 /d/b");
+    testing.assertEqual(len(readDir($c, "/d")), 1);
+    finish($f);
+}
+
+func testProppatchReadsEveryStatus() {
+    def f as Fake init fake([
+        reply(207, multi(stated("/a", "423 Locked"))),
+        reply(207, "<html/>"),
+        reply(207, multi("")),
+        reply(207, multi("<d:response><d:href>/a</d:href></d:response>")),
+        reply(207, multi(stated("/a", "200 OK")))
+    ]);
+    def c as Client init connect($f.url);
+    def patch as func() as null init func() as null {
+        proppatch($c, "/a", {clark("urn:x", "fav"): "1"}, []);
+    };
+    for (def want in ["423 ", "0 ", "0 ", "0 ", ""]) {
+        testing.assertEqual(failure($patch), $want);
+    }
+    finish($f);
+}
+
+# A member the server did delete is not the one that failed.
+func testTheFailedMemberIsNotASuccess() {
+    def body as string init multi(stated("/d/ok", "200 OK") + stated("/d/x", "423 Locked"));
+    def f as Fake init fake([reply(207, $body), reply(207, $body)]);
+    def c as Client init connect($f.url);
+    testing.assertEqual(failure(func() as null {
+        delete($c, "/d");
+    }), "423 /d/x");
+    testing.assertEqual(failure(func() as null {
+        move($c, "/d", "/e", true);
+    }), "423 /d/x");
+    finish($f);
+}
+
+# An error page in another charset does not hide the status.
+func testAPageNotUtf8KeepsTheStatus() {
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    def t as task of null init spawn {
+        for (def status in [404, 201, 403, 207]) {
+            def req as httpd.Request init httpd.accept($srv);
+            httpd.respond($req, $status, encoding.encode("iso-8859-1", "<h1>für</h1>"));
+        }
+    };
+    def c as Client init connect("http://" + httpd.address($srv));
+    testing.assertFalse(exists($c, "/a"));
+    mkdir($c, "/new");
+    testing.assertEqual(failure(func() as null {
+        stat($c, "/a");
+    }), "403 ");
+    testing.assertEqual(failure(func() as null {
+        stat($c, "/a");
+    }), "207 ");
+    task.wait($t);
+    httpd.shutdown($srv);
+}
+
+func connectTo(url as string) {
+    connect($url);
+}
+func testConnectChecksTheWholeUrl() {
+    for (def bad in [
+        "https://h/%zz",
+        "https://h/%ff",
+        "https://h:99999/dav",
+        "https://h:8x/dav",
+        "https://[::1/dav"
+    ]) {
+        testing.assertThrowsArgs("connectTo", [$bad], "webdav");
+    }
+    testing.assertEqual(connect("https://[::1]:8443/a%20b/").basePath, "/a b");
+}
+
+# A header set twice in different case is sent once, the last value.
+func testHeadersReplaceAnyCase() {
+    def f as Fake init fake([reply(201, ""), reply(404, "")]);
+    def c as Client init withHeader(connect($f.url), "authorization", "old");
+    $c = withBasicAuth(withHeader($c, "content-type", "x/y"), "alice", "pw");
+    $c = withHeader(withHeader($c, "x-extra", "1"), "X-Extra", "2");
+    $c = withHeader($c, "depth", "9");
+    testing.assertEqual(len($c.headers), 4);
+    put($c, "/a.txt", encoding.encode("utf-8", "x"));
+    exists($c, "/a.txt");
+    def seen as list of Seen init finish($f);
+    testing.assertEqual($seen[0].headers["Content-Type"], "application/octet-stream");
+    testing.assertEqual($seen[0].headers["Authorization"], http.basic("alice", "pw"));
+    testing.assertEqual($seen[0].headers["X-Extra"], "2");
+    testing.assertEqual($seen[1].headers["Depth"], "0");
+}

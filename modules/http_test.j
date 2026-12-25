@@ -618,19 +618,31 @@ func dechunkHugeSize() {
 }
 
 func testResponseClosesConn() {
-    testing.assertEqual(responseClosesConn({"connection": "close"}, false), true);
-    testing.assertEqual(responseClosesConn({"content-length": "5"}, false), false);
-    testing.assertEqual(responseClosesConn({"transfer-encoding": "chunked"}, false), false);
+    testing.assertEqual(responseClosesConn({"connection": "close"}, false, "GET", 200), true);
+    testing.assertEqual(responseClosesConn({"content-length": "5"}, false, "GET", 200), false);
+    testing.assertEqual(
+        responseClosesConn({"transfer-encoding": "chunked"}, false, "GET", 200),
+        false);
     # no framing header at all -> body ran to EOF -> connection is closed
-    testing.assertEqual(responseClosesConn({}, false), true);
+    testing.assertEqual(responseClosesConn({}, false, "GET", 200), true);
     # an option list, and HTTP/1.0 (persistent only with keep-alive)
     testing.assertEqual(
-        responseClosesConn({"connection": "keep-alive, Close", "content-length": "5"}, false),
+        responseClosesConn(
+            {"connection": "keep-alive, Close", "content-length": "5"},
+            false,
+            "GET",
+            200),
         true);
-    testing.assertEqual(responseClosesConn({"content-length": "5"}, true), true);
+    testing.assertEqual(responseClosesConn({"content-length": "5"}, true, "GET", 200), true);
     testing.assertEqual(
-        responseClosesConn({"connection": "Keep-Alive", "content-length": "5"}, true),
+        responseClosesConn({"connection": "Keep-Alive", "content-length": "5"}, true, "GET", 200),
         false);
+    # no body, whatever the headers say: nothing runs to the close
+    testing.assertEqual(responseClosesConn({}, false, "DELETE", 204), false);
+    testing.assertEqual(responseClosesConn({}, false, "GET", 304), false);
+    testing.assertEqual(responseClosesConn({}, false, "HEAD", 200), false);
+    testing.assertEqual(responseClosesConn({"connection": "close"}, false, "DELETE", 204), true);
+    testing.assertEqual(responseClosesConn({}, false, "GET", 101), true);
 }
 
 # statusOf reads the code off a response head, with or without a reason phrase,
@@ -1025,14 +1037,14 @@ func digestRun(replies as list of list of string, password as string) {
         return digestServer($srv, $replies);
     };
     def url as string init "http://" + httpd.address($srv) + "/cam/snap?ch=1";
-    def r as Response init sendDigest(
+    def r as Response init sendDigestAuth(
         "GET",
         $url,
         {"Authorization": "Basic old"},
         "",
-        defaultOptions(),
         "admin",
-        $password);
+        $password,
+        defaultOptions());
     def seen as list of string init task.wait($t);
     httpd.shutdown($srv);
     def out as list of string init [$r.body, convert.toString($r.status)];
@@ -1478,6 +1490,7 @@ func staleExchange(method as string, headers as map of string to string, accepts
     def x as Exchange init exchange($s, "GET", "/a", {}, "");
     $s = $x.session;
     channel.recvTimeout($closed, 30000);
+    time.sleep(time.fromMilliseconds(IDLE_CHECK_MS + 10));
     def got as string init "";
     try {
         $x = exchange($s, $method, "/b", $headers, "");
@@ -1510,7 +1523,62 @@ func testExchangeResendsOnStaleKeepAlive() {
     testing.assertEqual(
         staleExchange("POST", {"Idempotency-Key": "k1"}, 2),
         "two GET /a HTTP/1.1,POST /b HTTP/1.1");
-    testing.assertEqual(staleExchange("POST", {}, 1), "net GET /a HTTP/1.1");
+    # Seen closed before anything was written, so a POST is safe there too.
+    testing.assertEqual(staleExchange("POST", {}, 2), "two GET /a HTTP/1.1,POST /b HTTP/1.1");
+}
+
+# serveDropped answers the first request of a connection and drops the second
+# after reading it; with `again`, a second connection gets one answer.
+func serveDropped(listener as net.Listener, again as bool) {
+    def seen as list of string init [];
+    def reply as bytes init encoding.encode(
+        "utf-8",
+        "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\ntwo");
+    def c as net.Conn init net.accept($listener);
+    $seen[] = requestLine($c);
+    net.writeBytes($c, $reply);
+    $seen[] = requestLine($c);
+    net.close($c);
+    if ($again) {
+        $c = net.accept($listener);
+        $seen[] = requestLine($c);
+        net.writeBytes($c, $reply);
+        net.close($c);
+    }
+    return $seen;
+}
+
+# requestLine reads one request and returns its method.
+func requestLine(c as net.Conn) {
+    return strings.split(encoding.decode("utf-8", readRequest($c)), " ")[0];
+}
+
+# droppedExchange is the outcome of a `method` request the server drops unanswered
+# on a reused connection, and the methods the server saw.
+func droppedExchange(method as string, again as bool) {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def addr as string init net.address($listener);
+    def server as task of list of string init spawn {
+        return serveDropped($listener, $again);
+    };
+    def s as Session init connect("http://" + $addr, defaultOptions());
+    $s = exchange($s, "GET", "/", {}, "").session;
+    def got as string init "";
+    try {
+        $got = exchange($s, $method, "/", {}, "").response.body;
+    } catch (e) {
+        $got = $e.kind;
+    }
+    def seen as list of string init task.wait($server);
+    net.close($listener);
+    return $got + " " + strings.join($seen, ",");
+}
+
+# A reused connection dropped after the request went out: the server may have
+# acted on it, so only an idempotent request is sent again.
+func testExchangeResendsAfterADrop() {
+    testing.assertEqual(droppedExchange("GET", true), "two GET,GET,GET");
+    testing.assertEqual(droppedExchange("POST", false), "net GET,POST");
 }
 
 # A fresh connection that closes without a reply is not retried: only a reused
@@ -1545,7 +1613,11 @@ func testExchangeFreshCloseNotRetried() {
 func readRequest(c as net.Conn) {
     def buf as bytes init net.readBytes($c, 4096);
     while (headerEnd($buf) < 0) {
-        $buf = binary.concat($buf, net.readBytes($c, 4096));
+        def more as bytes init net.readBytes($c, 4096);
+        if (len($more) == 0) {
+            throw Error{kind: "closed", message: "client closed before its request ended"};
+        }
+        $buf = binary.concat($buf, $more);
     }
     def hend as int init headerEnd($buf);
     def headers as map of string to string init parseHeaders(strings.split(
@@ -2445,12 +2517,12 @@ func jarMillis(n as int) as int {
 func testJarHeaderLinear() {
     def tries as list of string init [];
     while (len($tries) < 3) {
-        def small as int init jarMillis(5000);
-        def big as int init jarMillis(40000);
+        def small as int init jarMillis(375);
+        def big as int init jarMillis(3000);
         if ($big < 16 * $small + 100) {
             break;
         }
-        $tries[] = "5000 in {$small} ms, 40000 in {$big} ms";
+        $tries[] = "375 in {$small} ms, 3000 in {$big} ms";
     }
     testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
 }
@@ -2527,6 +2599,333 @@ func testHeadTerminatorSplitAcrossReads() {
         net.close($listener);
         testing.assertEqual($r.body, "ok");
     }
+}
+
+# ---- sessions: what a reused connection may carry ----
+
+# serveReplies answers the requests of one connection with `replies` in turn, then
+# reports whether the client closed it within 10 s.
+func serveReplies(c as net.Conn, replies as list of string) as bool {
+    defer net.close($c);
+    for (def r in $replies) {
+        readRequest($c);
+        net.writeBytes($c, encoding.encode("iso-8859-1", $r));
+    }
+    net.setReadDeadline($c, 10000);
+    try {
+        return len(net.readBytes($c, 1)) == 0;
+    } catch (e) {
+        return $e.kind == "net";
+    }
+}
+
+def const OK_REPLY as string init "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+
+# A session is closed on the caller's side and an exchange on it fails: the
+# connection it dialed is closed, since the caller cannot reach it.
+func testFailedExchangeLeavesNoConnection() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of bool init spawn {
+        net.close(net.accept($listener));
+        return serveReplies(
+            net.accept($listener),
+            ["HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nÿ"]);
+    };
+    def s as Session init connect("http://" + net.address($listener), defaultOptions());
+    close($s);
+    $s.open = false;
+    def got as string init "no error";
+    try {
+        exchange($s, "GET", "/", {}, "");
+    } catch (e) {
+        $got = $e.kind;
+    }
+    testing.assertEqual($got, "http");
+    testing.assertTrue(task.wait($server));
+    net.close($listener);
+    # A request that cannot be built opens none: nothing listens any more, so a
+    # dial would be "net".
+    try {
+        exchange($s, "GET", "/bad path", {}, "");
+    } catch (e) {
+        $got = $e.message;
+    }
+    testing.assertContains($got, "request target contains whitespace");
+}
+
+# Bytes after a framed body are no answer to the next request, whether they
+# came with it or later: the connection is dropped and the next one is new.
+func testSurplusBytesRetireTheConnection() {
+    def chunked as string init "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" +
+        "2\r\nok\r\n0\r\n\r\n";
+    def extra as string init "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nEVIL";
+    for (def first in [OK_REPLY, $chunked, "HTTP/1.1 204 No Content\r\n\r\n"]) {
+        def listener as net.Listener init net.listen("127.0.0.1:0");
+        def server as task of bool init spawn {
+            def dropped as bool init serveReplies(net.accept($listener), [$first + $extra]);
+            serveReplies(net.accept($listener), [OK_REPLY]);
+            return $dropped;
+        };
+        def s as Session init connect("http://" + net.address($listener), defaultOptions());
+        def x as Exchange init exchange($s, "GET", "/1", {}, "");
+        testing.assertFalse($x.session.open);
+        $x = exchange($x.session, "GET", "/2", {}, "");
+        testing.assertEqual($x.response.body, "ok");
+        testing.assertTrue($x.session.open);
+        close($x.session);
+        testing.assertTrue(task.wait($server));
+        net.close($listener);
+    }
+}
+
+func testLateSurplusRetiresTheConnection() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def go as channel of bool init channel.make(1);
+    def sent as channel of bool init channel.make(1);
+    def server as task of null init spawn {
+        def c as net.Conn init net.accept($listener);
+        readRequest($c);
+        net.writeBytes($c, encoding.encode("utf-8", OK_REPLY));
+        channel.recvTimeout($go, 10000);
+        net.writeBytes(
+            $c,
+            encoding.encode("utf-8", "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nEVIL"));
+        channel.send($sent, true);
+        serveReplies(net.accept($listener), [OK_REPLY]);
+        net.close($c);
+    };
+    def s as Session init connect("http://" + net.address($listener), defaultOptions());
+    def x as Exchange init exchange($s, "GET", "/1", {}, "");
+    testing.assertTrue($x.session.open);
+    channel.send($go, true);
+    channel.recvTimeout($sent, 10000);
+    time.sleep(time.fromMilliseconds(IDLE_CHECK_MS + 10));
+    # a POST too: nothing of it was sent on the old connection
+    $x = exchange($x.session, "POST", "/2", {}, "data");
+    testing.assertEqual($x.response.body, "ok");
+    close($x.session);
+    task.wait($server);
+    net.close($listener);
+}
+
+# Answers without a body keep the connection.
+func testBodilessAnswersKeepTheConnection() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of bool init spawn {
+        return serveReplies(
+            net.accept($listener),
+            [
+                "HTTP/1.1 204 No Content\r\n\r\n",
+                "HTTP/1.1 304 Not Modified\r\n\r\n",
+                "HTTP/1.1 200 OK\r\n\r\n",
+                OK_REPLY
+            ]);
+    };
+    def s as Session init connect("http://" + net.address($listener), defaultOptions());
+    for (def method in ["DELETE", "GET", "HEAD"]) {
+        $s = exchange($s, $method, "/", {}, "").session;
+        testing.assertTrue($s.open);
+    }
+    def x as Exchange init exchange($s, "GET", "/", {}, "");
+    testing.assertEqual($x.response.body, "ok");
+    close($x.session);
+    testing.assertTrue(task.wait($server));
+    net.close($listener);
+}
+
+# cookieExchange runs one exchange whose answer sets `n` cookies: the jar's size
+# or the error kind. The budget is that of the calling task.
+func cookieExchange(n as int) {
+    def head as list of string init ["HTTP/1.1 200 OK", "Content-Length: 0"];
+    for (def i in 0..$n) {
+        $head[] = "Set-Cookie: c{$i}=1; Path=/";
+    }
+    def reply as string init strings.join($head, "\r\n") + "\r\n\r\n";
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of bool init spawn {
+        return serveReplies(net.accept($listener), [$reply]);
+    };
+    def s as Session init connect("http://" + net.address($listener), defaultOptions());
+    def got as string init "";
+    try {
+        def x as Exchange init exchange($s, "GET", "/", {}, "");
+        $got = convert.toString(len($x.session.jar));
+    } catch (e) {
+        $got = $e.kind;
+    }
+    close($s);
+    task.wait($server);
+    net.close($listener);
+    return $got;
+}
+
+# The jar of a session grows without a copy per cookie, and holds at most 3000.
+func testExchangeManyCookies() {
+    def used as task of int init spawn {
+        task.setAllocBudget(4000000000);
+        testing.assertEqual(cookieExchange(3000), "3000");
+        return task.allocatedBytes();
+    };
+    def n as int init task.wait($used);
+    testing.assertEqual(
+        "{$n} bytes, under 20 MB: {$n < 20000000}",
+        "{$n} bytes, under 20 MB: true");
+    testing.assertEqual(cookieExchange(3001), "limit");
+}
+
+# ---- an answer sent before the whole request was read ----
+
+# serveEarly reads one request head and answers 413 without reading the body.
+func serveEarly(listener as net.Listener) as null {
+    def c as net.Conn init net.accept($listener);
+    net.readBytes($c, 4096);
+    net.writeBytes(
+        $c,
+        encoding.encode(
+            "utf-8",
+            "HTTP/1.1 413 Too Large\r\nConnection: close\r\nContent-Length: 3\r\n\r\nbig"));
+    net.close($c);
+    return;
+}
+
+func testEarlyAnswerIsReturned() {
+    def body as string init strings.replicate("x", 16000000);
+    def raw as bytes init encoding.encode("utf-8", $body);
+    def o as Options;
+    for (def how in ["send", "exchange", "stream", "parts"]) {
+        def listener as net.Listener init net.listen("127.0.0.1:0");
+        def url as string init "http://" + net.address($listener) + "/up";
+        def server as task of null init spawn {
+            serveEarly($listener);
+        };
+        def status as int init 0;
+        if ($how == "send") {
+            $status = send("POST", $url, {}, $body, $o).status;
+        } elseif ($how == "exchange") {
+            def x as Exchange init exchange(connect($url, $o), "POST", "/up", {}, $body);
+            testing.assertFalse($x.session.open);
+            $status = $x.response.status;
+        } elseif ($how == "stream") {
+            def st as Stream init openStream("POST", $url, {}, $body, $o);
+            closeStream($st);
+            $status = $st.status;
+        } else {
+            $status = sendParts(
+                "POST",
+                $url,
+                {},
+                [multipart.BodyPart{data: $raw, path: ""}],
+                $o).status;
+        }
+        task.wait($server);
+        net.close($listener);
+        testing.assertEqual("{$how} {$status}", "{$how} 413");
+    }
+}
+
+# ---- redirects, headers, Digest and Basic ----
+
+# redirected sends `method` to a server that answers with `first` and then,
+# when `then` is set, a second request with 200: the method seen then.
+func redirected(method as string, first as string) {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of list of string init spawn {
+        return serveSeq($listener, [$first, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"]);
+    };
+    def o as Options;
+    $o.maxRedirects = 1;
+    send($method, "http://" + net.address($listener) + "/", {}, "", $o);
+    def lines as list of string init task.wait($server);
+    net.close($listener);
+    return strings.split($lines[1], " ")[0];
+}
+
+func testSeeOtherKeepsHead() {
+    def see as string init "HTTP/1.1 303 See Other\r\nLocation: /ok\r\nContent-Length: 0\r\n\r\n";
+    testing.assertEqual(redirected("HEAD", $see), "HEAD");
+    testing.assertEqual(redirected("PUT", $see), "GET");
+}
+
+func badLocation() {
+    resolveLocation("http://127.0.0.1/a", "http://h:b/");
+}
+
+func testMalformedLocation() {
+    testing.assertThrows("badLocation", "http");
+}
+
+func dupHeader() {
+    buildHead(
+        "GET",
+        parseUrl("http://127.0.0.1/"),
+        {"authorization": "Bearer a", "Authorization": "Bearer b"},
+        0);
+}
+
+# A header is sent once: the verbs' content type replaces the caller's in any
+# case, and two keys differing only in case are refused.
+func testHeadersDifferingInCase() {
+    testing.assertEqual(
+        replaceHeader({"content-type": "a", "X": "1"}, "Content-Type", "b"),
+        {"X": "1", "Content-Type": "b"});
+    testing.assertThrows("dupHeader", "http");
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of string init spawn {
+        def c as net.Conn init net.accept($listener);
+        defer net.close($c);
+        def req as string init encoding.decode("utf-8", readRequest($c));
+        net.writeBytes($c, encoding.encode("utf-8", OK_REPLY));
+        return $req;
+    };
+    def url as string init "http://" + net.address($listener) + "/";
+    post($url, "application/json", "x", {"content-type": "text/plain"});
+    def req as string init strings.lower(task.wait($server));
+    net.close($listener);
+    testing.assertEqual(len(strings.split($req, "\r\ncontent-type:")), 2);
+    testing.assertContains($req, "\r\ncontent-type: application/json\r\n");
+}
+
+func longChallenge() {
+    pickDigest("Digest nonce=\"" + strings.replicate("\\a", 8200) + "\"");
+}
+
+func testDigestChallengeCap() {
+    testing.assertThrows("longChallenge", "limit");
+    def c as AuthChallenge init pickDigest("Digest nonce=\"a\\\"b\\\\c\", realm=\"r\"");
+    testing.assertEqual($c.params["nonce"], "a\"b\\c");
+    testing.assertEqual($c.params["realm"], "r");
+    # sendDigest reports it instead of returning the 401
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    def t as task of list of string init spawn {
+        return digestServer(
+            $srv,
+            [["401", "Digest nonce=\"" + strings.replicate("a", 17000) + "\"", ""]]);
+    };
+    def got as string init "";
+    try {
+        sendDigestAuth(
+            "GET",
+            "http://" + httpd.address($srv) + "/",
+            {},
+            "",
+            "u",
+            "p",
+            defaultOptions());
+    } catch (e) {
+        $got = $e.kind;
+    }
+    task.wait($t);
+    httpd.shutdown($srv);
+    testing.assertEqual($got, "limit");
+}
+
+func basicColon() {
+    basic("a:b", "c");
+}
+
+func testBasicRefusesAColonInTheUser() {
+    testing.assertThrows("basicColon", "http");
+    testing.assertEqual(basic("a", "b:c"), "Basic YTpiOmM=");
 }
 
 # timeBudget stretches a wall-clock upper bound by $JENNIFER_TEST_SLOWDOWN (a

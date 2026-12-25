@@ -315,8 +315,10 @@ func checkAsciiLabel(label as string) {
 
 # checkULabel validates a U-label's code points (RFC 5891 sections 4.2.3,
 # 5.4): no control, space or invisible format character, its ASCII part only
-# letters, digits and hyphens, no leading or trailing hyphen, no `--` in
-# positions 3-4, and no uppercase (a U-label is the lowercased form).
+# letters, digits and hyphens, no full stop of another script (toAscii reads
+# those as label separators, so the name would change), no leading or trailing
+# hyphen, no `--` in positions 3-4, and no uppercase (a U-label is the
+# lowercased form).
 func checkULabel(cps as list of int) {
     def n as int init len($cps);
     if ($n == 0) {
@@ -328,6 +330,9 @@ func checkULabel(cps as list of int) {
                 kind: "idna",
                 message: "idna: label contains a control, space or invisible character"
             };
+        }
+        if ($c == 0x3002 or $c == 0xFF0E or $c == 0xFF61) {
+            throw Error{kind: "idna", message: "idna: label contains a full stop"};
         }
         if ($c < 128 and not (($c >= 97 and $c <= 122) or ($c >= 48 and $c <= 57) or $c == 45)) {
             throw Error{

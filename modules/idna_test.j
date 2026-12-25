@@ -177,6 +177,29 @@ func testRejectsInvisibleCharacters() {
     testing.assertEqual(toUnicode("_dmarc.xn--mnchen-3ya.de"), "_dmarc.münchen.de");
 }
 
+# A full stop of another script inside a decoded label: toAscii reads it as a
+# separator, so the label would name another host.
+func testRejectsAnEncodedFullStop() {
+    for (def dot in [0x3002, 0xFF0E, 0xFF61]) {
+        def alabel as string init "xn--" + encodeLabel([97, $dot, 98]);
+        for (def side in ["unicode", "ascii"]) {
+            def got as string init "";
+            try {
+                if ($side == "unicode") {
+                    $got = toUnicode($alabel + ".com");
+                } else {
+                    $got = toAscii($alabel + ".com");
+                }
+            } catch (e) {
+                $got = $e.kind;
+            }
+            testing.assertEqual($got, "idna");
+        }
+    }
+    # as separators the three still work
+    testing.assertEqual(toAscii("a" + convert.fromCodepoint(0x3002) + "b.com"), "a.b.com");
+}
+
 # An empty label names nothing: only a single trailing root dot is allowed.
 func emptyDomain() {
     return toAscii("");

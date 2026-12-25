@@ -144,7 +144,7 @@ touches `httpd` directly:
 | Call | Returns | |
 | ---- | ------- | - |
 | `web.method($ctx)` | `string` | Request method. |
-| `web.path($ctx)` | `string` | Request path. |
+| `web.path($ctx)` | `string` | Request path, written as the matched route writes it: `/admin` for a request to `/admin/` served by the `/admin` route (see [Registering routes](#registering-routes)). |
 | `web.param($ctx, name)` | `string` | A captured `:param` (`""` if none). |
 | `web.query($ctx, name)` | `string` | A query-string parameter. |
 | `web.rawQuery($ctx)` | `string` | The whole query string as sent, no `?` (`""` if none): still encoded, repeats and order kept. For a redirect that must keep the query. |
@@ -156,12 +156,13 @@ touches `httpd` directly:
 | `web.multipartForm($ctx)` | `list of multipart.Part` | The `multipart/form-data` body (file uploads), parsed via the [`multipart`](multipart.md) module. Import `multipart.j` in the handler to name `multipart.Part` / use `multipart.isFile` / `multipart.text`. |
 | `web.remoteAddr($ctx)` | `string` | The client's `host:port`. |
 | `web.remoteHost($ctx)` | `string` | The client's host without the port (`2001:db8::1` for `[2001:db8::1]:5000`). Key per-client state on this: the port changes with every connection. Behind a reverse proxy it is the proxy. |
-| `web.setHeader($ctx, name, value)` | `null` | Set a response header (before responding). |
+| `web.setHeader($ctx, name, value)` | `null` | Set a response header (before responding), replacing one of that name. `Set-Cookie` and `Vary` add to what is set. |
+| `web.resetForError($ctx)` | `null` | Drop the headers that describe a body (`Content-*`, `Cache-Control`, `ETag`, `Expires`, `Last-Modified`, `Accept-Ranges`, `Location`) and set `Cache-Control: no-store`, before an error answer replaces that body. |
 | `web.respond($ctx, status, body)` | `null` | Send a response (body is a string). |
 | `web.text($ctx, status, body)` | `null` | Respond with `text/plain`. |
 | `web.html($ctx, status, body)` | `null` | Respond with `text/html`. |
 | `web.sendJson($ctx, status, doc)` | `null` | Respond with `application/json` from a `json.Value`. |
-| `web.sendGzip($ctx, status, body)` | `null` | Respond, gzip-compressed when the client accepts it. |
+| `web.sendGzip($ctx, status, body)` | `null` | Respond, gzip-compressed when the client accepts it (`Accept-Encoding` names `gzip` or `*`, not with `q=0`). |
 | `web.redirect($ctx, status, location)` | `null` | Redirect (301/302/303/307/308) with a `Location` header. |
 | `web.serveFile($ctx, path)` | `null` | Respond with a file from disk. |
 | `web.serveDir($ctx, root)` | `null` | Serve static files from a directory root (`httpd.serveDir`: dotfiles, unindexed directories and symlinks out of `root` are `404`). |
@@ -173,13 +174,15 @@ Pure HTTP-header work over `httpd`, no extra dependency:
 | Call | Returns | |
 | ---- | ------- | - |
 | `web.cookie($ctx, name)` | `string` | The request cookie's value (`""` if absent). |
-| `web.setCookie($ctx, name, value, opts)` | `null` | Emit a `Set-Cookie` response header. |
+| `web.setCookie($ctx, name, value, opts?)` | `null` | Emit a `Set-Cookie` response header. |
 
-`opts` is a `web.CookieOptions` - `path`, `domain`, `maxAge` (int seconds; `0`
+`opts` is a `web.CookieOptions` - `path`, `domain`, `maxAgeSec` (int; `0`
 omits the attribute, negative expires the cookie now), `httpOnly`, `secure`,
 `sameSite` (`"Lax"` / `"Strict"` / `"None"` / `""`; any other value, including
-another spelling, throws kind `web`, and `"None"` requires `secure`). A
-zero-value struct is a plain session cookie. Several `setCookie` calls emit
+another spelling, throws kind `web`, and `"None"` requires `secure`). Left
+out, it is a plain session cookie. `maxAge` is the deprecated name of
+`maxAgeSec`, removed in 0.32.0. The name must be a token (letters,
+digits and ``!#$%&'*+-.^_`|~``, so no `=` and not empty), else kind `web`. Several `setCookie` calls emit
 several `Set-Cookie` headers (they are not collapsed).
 
 ## Sessions
@@ -270,10 +273,22 @@ catch-all - a natural **SPA fallback**. Read either with `web.param($ctx, name)`
 
 The first matching route wins, so register specific routes **before** a wildcard
 (a greedy `/*path` registered first would swallow everything). A wildcard is only
-special as the last pattern segment. A request path with an empty segment
-(`//admin`, `/a//b`) is answered `400` before routing or any middleware runs,
-as `httpd` answers one with a `.` or `..` segment, so `web.path` is always the
-path the route matched. A path of more than 128 segments matches no route,
+special as the last pattern segment. A `:` or `*` without a name throws a
+`web.WebError` (500) at registration.
+
+A request path with an empty segment (`//admin`, `/a//b`) is answered `400`
+before routing or any middleware runs, as `httpd` answers one with a `.` or `..`
+segment. A trailing slash does not matter for matching: `/admin/` runs the
+`/admin` route, and `/list` a `/list/` one. `web.path` then gives the route's
+form, so a middleware that compares it with `"/admin"` covers both:
+
+| Matched | `web.path` | `httpd.path($ctx.req)` |
+|---|---|---|
+| a route without a wildcard | the path with the pattern's trailing slash, or without one | as sent |
+| a wildcard route | as sent, a trailing slash kept (the captured parameter drops it) | as sent |
+| no route (`web.notFound`) | as sent | as sent |
+
+A path of more than 128 segments matches no route,
 wildcards included, so it is a 404: routing runs before any handler or
 middleware, and the request line may be as long as the 64 KiB header cap.
 
@@ -310,7 +325,10 @@ $app = web.before($app, requireKey);
 ```
 
 Every request is answered exactly once: if a handler throws or forgets to
-respond, the framework sends a `500` so the connection never hangs.
+respond, the framework sends a `500` so the connection never hangs. An error
+answer drops the headers the handler set for its body (`Content-Encoding`,
+`Cache-Control`, `ETag`, ..., as `web.resetForError`) and is sent
+`Cache-Control: no-store`; cookies, `Vary`, CORS and other headers stay.
 
 ## Error handling
 
@@ -352,7 +370,9 @@ other). A module's own error struct that escapes a route (`web.WebError`,
 `message` fields) arrives as an `Error` with that kind and message, so a handler
 typed `as Error` sees it too; its extra fields are in the stderr line, and its
 `file` / `line` are empty. Any other thrown value arrives as it is. An error
-thrown by the error handler itself is caught and logged, never re-raised.
+thrown by the error handler itself is caught and logged, never re-raised. An
+error outside a handler (routing, the CORS headers) is answered `500`, logged and
+passed to the hook too.
 
 ## Reading form bodies
 
@@ -433,7 +453,7 @@ accept `__Host-` cookies there; Safari does not, so develop with
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `web.csrfToken($ctx, secret)` | `string` | Mint a token, set the `__Host-csrf` cookie (`csrf` in insecure dev mode), return it for the form / an `X-CSRF-Token` header. Idempotent per request. |
+| `web.csrfToken($ctx, secret)` | `string` | The token of the request's CSRF cookie when its signature verifies, else a new one, set in the `__Host-csrf` cookie (`csrf` in insecure dev mode). Put it in the form or an `X-CSRF-Token` header. Idempotent per request. |
 | `web.csrfCheck($ctx, secret)` | `bool` | True when the request carries a valid token. |
 
 `web.csrfToken` is **idempotent per request**: the token and its cookie are
@@ -442,7 +462,9 @@ returns the *same* token. A multi-form page can call `web.csrfToken` once per
 form, including in a loop or in page chrome (a header sign-out button): all
 forms carry one token bound to the one CSRF cookie, so all of them validate.
 (The cookie holds a single value; a second, different token would replace it
-and break every form already rendered.)
+and break every form already rendered.) A request that brings a valid CSRF cookie
+gets that token back and no new cookie, so a form open in another tab stays
+valid.
 
 Mint the token in the GET handler that renders a form; guard the unsafe methods
 with a middleware:
@@ -491,10 +513,12 @@ $app = web.cors($app, $opts);
 
 `opts` is a `web.CorsOptions` - `allowOrigin` (`"*"` or a specific origin; `""`
 leaves CORS off), `allowMethods`, `allowHeaders`, `allowCredentials` (bool), and
-`maxAge` (int seconds, `0` omits it; a negative throws kind `web`, from
-`web.cors` or, set on the App directly, from `web.serveOn` / `web.run`). A
+`maxAgeSec` (int, `0` omits it; a negative throws kind `web`, from
+`web.cors` or, set on the App directly, from `web.serveOn` / `web.run`, as does a
+control character in a value). A
 zero-value struct is CORS off, so
-`web.new()` starts with no policy.
+`web.new()` starts with no policy. `maxAge` is the deprecated name of
+`maxAgeSec`, removed in 0.32.0.
 
 ## Caching
 
@@ -531,8 +555,9 @@ a comma list, and a weak `W/` prefix is stripped before comparing (it wraps
 ### Compression
 
 `web.sendGzip($ctx, status, body)` answers with the body gzip-compressed when the
-client's `Accept-Encoding` names gzip, otherwise plain. It always sets `Vary:
-Accept-Encoding` (so caches don't cross the wires) and, when compressing,
+client's `Accept-Encoding` accepts gzip (`gzip` or `*`, without `q=0`), otherwise
+plain. It always adds `Accept-Encoding` to `Vary` (so caches don't cross the
+wires), next to the CORS policy's `Origin`, and, when compressing,
 `Content-Encoding: gzip`. Set the `Content-Type` yourself first. Worth it for
 large text / JSON / HTML; skip it for already-compressed payloads (images,
 archives).
