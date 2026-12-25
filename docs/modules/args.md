@@ -69,8 +69,10 @@ another or be shadowed: a name already used by a flag or positional, a short
 letter already taken, a short name longer than one character, and `--help` /
 `-h`, which are built in. A definition that could never match is refused too: a
 digit short flag (`-1` reads as a negative number), `positionalN` with `n`
-below 1, and a flag named `version` together with `args.version` (in either
-order).
+below 1, a flag named `version` together with `args.version` (in either order),
+a subcommand declared twice or named like an option, positionals beside
+subcommands in one parser (the first positional token is the subcommand word), a
+positional after a variadic one, and a required positional after an optional one.
 
 `required` and `choices` are post-modifiers on the last-added argument, applied
 right after the builder. A required list or count flag must be given at least
@@ -224,7 +226,8 @@ A subcommand is its own `Parser`. Global flags come **before** the subcommand
 word; everything after it is parsed by the subcommand's parser. The parent's
 flags still get their defaults, and its required flags are still enforced. The
 chosen name is read from `$r.command`, and the subcommand's values live in the
-same `Result` (a name both parsers declare shares one entry):
+same `Result`. A name both parsers declare shares one entry; when it is not
+given, the subcommand's default holds:
 
 ```jennifer
 use os;

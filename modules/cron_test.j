@@ -222,3 +222,19 @@ func testHelpers() {
     def s as Schedule init parse("0 0 * * *");
     testing.assertTrue(dayMatches($s, at("2026-03-14T00:00:00+00:00"))); # both day fields *
 }
+
+func stepOverMinutes() {
+    parse("*/60 * * * *");
+}
+func stepOverHours() {
+    parse("0 1/24 * * *");
+}
+func stepOverMonths() {
+    parse("0 0 1 1-6/13 *");
+}
+func testStepOverTheMaximum() {
+    testing.assertThrows("stepOverMinutes", "cron");
+    testing.assertThrows("stepOverHours", "cron");
+    testing.assertThrows("stepOverMonths", "cron");
+    testing.assertEqual(parse("*/59 */23 */31 */12 */7").minutes, [0, 59]);
+}

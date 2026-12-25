@@ -10,6 +10,7 @@
 # determinism. The sinks (stdout / stderr / file / syslog) are exercised in the
 # Go suite (TestLog). log.j already `use`s io / fs / net / json / strings /
 # convert / time / os, so the overlay only adds testing.
+use meta;
 use testing;
 
 func fixed() {
@@ -390,4 +391,35 @@ func testSyslogTimeMicroseconds() {
     def t as time.Time init time.fromIso("2026-01-02T03:04:05.123456789Z");
     def line as string init syslogLine(toSyslog("info", "h:514", "a"), "info", "m", none(), $t);
     testing.assertContains($line, " 2026-01-02T03:04:05.123457Z ");
+}
+
+# DEL and the C1 controls (U+009B is the one-character CSI) are legal in JSON
+# text; written raw they would reach a terminal.
+func testJsonEscapesHighControls() {
+    def out as string init renderJson(
+        "info",
+        "a\u009b31m\u007f\u0080é",
+        {"k\u009f": "\u009b2J"},
+        "t");
+    testing.assertContains($out, '"a\u009b31m\u007f\u0080é"');
+    testing.assertContains($out, '"k\u009f":"\u009b2J"');
+    testing.assertFalse(hasControl($out));
+    testing.assertEqual(json.asString(json.decode($out), "/msg"), "a\u009b31m\u007f\u0080é");
+}
+
+func testSyslogRecordFitsADatagram() {
+    testing.assertEqual(len(datagram(strings.replicate("x", 65507))), 65507);
+    for (def pad in ["", "a", "ab"]) {
+        def cut as bytes init datagram($pad + strings.replicate("€", 30000));
+        testing.assertTrue(len($cut) <= 65507 and len($cut) > 65500);
+        testing.assertTrue(strings.endsWith(encoding.decode("utf-8", $cut), "€ [cut]"));
+    }
+    if (not meta.hasCapability("net")) {
+        return null;
+    }
+    def sock as net.UDPSocket init net.listenUDP("127.0.0.1:0");
+    defer net.close($sock);
+    def lg as Logger init toSyslog("info", net.address($sock), "a");
+    error($lg, strings.replicate("x", 70000), {});
+    testing.assertEqual(len(net.recvFrom($sock, 65535).data), 65507);
 }

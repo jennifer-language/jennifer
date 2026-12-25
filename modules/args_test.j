@@ -239,9 +239,10 @@ func testVersion() {
 
 func testUsageContent() {
     def sub as Parser init parser("go", "run it");
-    def p as Parser init command(demo(), "go", "run it", $sub);
+    def p as Parser init positional(demo(), "target", "the target");
     $p = version($p, "9");
-    $p = positional($p, "target", "the target");
+    # no builder makes a parser with both; usage prints each list it finds
+    $p.commands[] = Command{name: "go", help: "run it", parser: $sub};
     def u as string init usage($p);
     testing.assertContains($u, "Options:");
     testing.assertContains($u, "--name");
@@ -259,7 +260,7 @@ func testUsageAlignsHelpColumn() {
     $p = positional($p, "src", "the source");
     $p = flag($p, "out", "o", "", "the output");
     $p = boolFlag($p, "quiet", "q", "");
-    $p = command($p, "go", "run it", parser("go", ""));
+    $p.commands[] = Command{name: "go", help: "run it", parser: parser("go", "")};
     testing.assertEqual(
         usage($p),
         "Usage: t [options] src <command>\n" +
@@ -280,11 +281,8 @@ func testUsageAlignsHelpColumn() {
 }
 
 func testUsageNargsForms() {
-    def p as Parser init positionalOpt(parser("t", ""), "a", "", "");
-    $p = positionalList1($p, "b", "");
-    def u as string init usage($p);
-    testing.assertContains($u, "[a]");
-    testing.assertContains($u, "b [b ...]");
+    testing.assertContains(usage(positionalOpt(parser("t", ""), "a", "", "")), "[a]");
+    testing.assertContains(usage(positionalList1(parser("t", ""), "b", "")), "b [b ...]");
 }
 
 # --- private helpers ---
@@ -676,4 +674,65 @@ func testParseLinearTime() {
         $tries[] = "1000 in {$small} ms, 8000 in {$big} ms";
     }
     testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
+}
+
+# --- definitions that could never match -----------------------------------
+
+func duplicateCommand() {
+    def p as Parser init command(parser("p", "p"), "s", "one", parser("s", "s"));
+    command($p, "s", "two", parser("s", "s"));
+}
+func emptyCommand() {
+    command(parser("p", "p"), "", "h", parser("s", "s"));
+}
+func optionCommand() {
+    command(parser("p", "p"), "--add", "h", parser("s", "s"));
+}
+func commandAfterPositional() {
+    command(positional(parser("p", "p"), "must", "h"), "s", "s", parser("s", "s"));
+}
+func positionalAfterCommand() {
+    positionalOpt(command(parser("p", "p"), "s", "s", parser("s", "s")), "x", "", "h");
+}
+func positionalAfterList() {
+    positional(positionalList(parser("p", "p"), "l", "h"), "must", "h");
+}
+func optionalAfterList1() {
+    positionalOpt(positionalList1(parser("p", "p"), "l", "h"), "x", "", "h");
+}
+func requiredAfterOptional() {
+    positional(positionalOpt(parser("p", "p"), "x", "d", "h"), "must", "h");
+}
+func countAfterOptional() {
+    positionalN(positionalOpt(parser("p", "p"), "x", "d", "h"), "two", 2, "h");
+}
+func testUnreachableDefinitionsAreRefused() {
+    testing.assertThrows("duplicateCommand", "args");
+    testing.assertThrows("emptyCommand", "args");
+    testing.assertThrows("optionCommand", "args");
+    testing.assertThrows("commandAfterPositional", "args");
+    testing.assertThrows("positionalAfterCommand", "args");
+    testing.assertThrows("positionalAfterList", "args");
+    testing.assertThrows("optionalAfterList1", "args");
+    testing.assertThrows("requiredAfterOptional", "args");
+    testing.assertThrows("countAfterOptional", "args");
+    # what stays allowed: optional and variadic positionals after required ones
+    def p as Parser init positional(parser("p", "p"), "a", "h");
+    $p = positionalOpt($p, "b", "B", "h");
+    $p = positionalOpt($p, "c", "C", "h");
+    $p = positionalList($p, "rest", "h");
+    def r as Result init parse($p, ["p", "1", "2", "3", "4"]);
+    testing.assertEqual([asString($r, "b"), asString($r, "c")], ["2", "3"]);
+    testing.assertEqual(asList($r, "rest"), ["4"]);
+}
+
+func testSubcommandDefaultWins() {
+    def sub as Parser init flag(parser("s", "s"), "out", "o", "subdef", "h");
+    def p as Parser init flag(parser("p", "p"), "out", "o", "parentdef", "h");
+    $p = command($p, "s", "s", $sub);
+    $p = command($p, "t", "t", parser("t", "t"));
+    testing.assertEqual(asString(parse($p, ["p", "s"]), "out"), "subdef");
+    testing.assertEqual(asString(parse($p, ["p", "t"]), "out"), "parentdef");
+    testing.assertEqual(asString(parse($p, ["p", "--out", "x", "s"]), "out"), "x");
+    testing.assertEqual(asString(parse($p, ["p", "-o", "x", "s", "-o", "y"]), "out"), "y");
 }

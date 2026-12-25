@@ -39,6 +39,14 @@ use strings;
  */
 export def const MAX_RECORD_BYTES as int init 16777216;
 
+/**
+ * The most fields a table built by `fromJson` may have, the header row and the
+ * empty fields of missing keys included (10,000,000). A larger one is a kind
+ * `"limit"` error: objects that share no keys make a table that grows with the
+ * square of their number.
+ */
+export def const MAX_JSON_FIELDS as int init 10000000;
+
 # fail throws a catchable csv error.
 func fail(msg as string) {
     throw Error{kind: "csv", message: "csv: " + $msg};
@@ -267,6 +275,17 @@ func checkNewKey(key as string, i as int, fixed as bool) {
     }
 }
 
+# checkFields refuses a table of `rows` rows and `cols` columns over
+# MAX_JSON_FIELDS.
+func checkFields(rows as int, cols as int) {
+    if ($cols > MAX_JSON_FIELDS // $rows) {
+        throw Error{
+            kind: "limit",
+            message: "csv: {$rows} rows of {$cols} columns are over {MAX_JSON_FIELDS} fields"
+        };
+    }
+}
+
 /**
  * A JSON list of objects as rows, the header first: one row per object, one
  * column per key. A string goes in as it is, a number or boolean as
@@ -282,7 +301,8 @@ func checkNewKey(key as string, i as int, fixed as bool) {
  * @throws {Error} kind `"csv"` when `v` is not a list of objects, a value is an
  *   object or a list, an object has a key the header does not name, a column
  *   name is empty, the header names a column twice, or the objects have no
- *   keys at all (no column to write)
+ *   keys at all (no column to write); kind `"limit"` when the table would have
+ *   more than `MAX_JSON_FIELDS` fields
  * @example
  * def rows as list of list of string init csv.fromJson(json.decode('[{"a": 1, "b": "x"}]'), []);
  */
@@ -306,6 +326,7 @@ export func fromJson(v as json.Value, header as list of string) as list of list 
     }
     def fixed as bool init len($header) > 0;
     def n as int init json.length($v);
+    checkFields($n + 1, len($cols));
     def rows as list of list of string init [[]]; # the header goes in at the end
     for (def i as int init 0; $i < $n; $i = $i + 1) {
         def obj as json.Value init json.get($v, "/{$i}");
@@ -317,6 +338,7 @@ export func fromJson(v as json.Value, header as list of string) as list of list 
         for (def key in json.keys($obj)) {
             if (not maps.has($index, $key)) {
                 checkNewKey($key, $i, $fixed);
+                checkFields($n + 1, len($cols) + 1);
                 $index[$key] = len($cols);
                 $cols[] = $key;
                 $ptrs[] = jsonPtr($key);
@@ -335,8 +357,9 @@ export func fromJson(v as json.Value, header as list of string) as list of list 
         return [];
     }
     for (def r as int init 1; $r < len($rows); $r = $r + 1) {
-        while (len($rows[$r]) < $width) {
-            $rows[$r][] = ""; # a key first seen in a later object
+        def missing as int init $width - len($rows[$r]);
+        if ($missing > 0) { # keys first seen in a later object
+            $rows[$r] = lists.concat($rows[$r], lists.replicate([""], $missing));
         }
     }
     $rows[0] = $cols;
@@ -553,6 +576,7 @@ def const S_RECORD as int init 1; # `text` holds the next record
 def const S_END as int init 2; # no record is left
 def const S_LIMIT as int init 3; # a record is over MAX_RECORD_BYTES
 def const S_FAIL as int init 4; # reading the file failed
+def const S_LOST as int init 5; # a call stopped inside a record; for good
 
 # The number of characters a reader takes from its file at a time, and the
 # size of the blocks parse cuts a text into.
@@ -1447,9 +1471,21 @@ func feedFile(file as fs.File, st as ReadState) as ReadState {
     return $st;
 }
 
+# loseState puts back a state that says the reader lost its place, for a call
+# that stops while it holds the state (a cancelled task): what it had read of
+# the file is gone, so no later record can be framed.
+func loseState(state as channel of ReadState) {
+    def st as ReadState init newState();
+    $st.status = S_LOST;
+    channel.send($state, $st);
+}
+
 # pullRecord runs the engine over the file until a record, the end, or a
 # failure.
 func pullRecord(file as fs.File, d as Dialect, st as ReadState) as ReadState {
+    if ($st.status == S_LOST) {
+        return $st;
+    }
     while (true) {
         $st = nextRecord($st, $d, MAX_RECORD_BYTES);
         if ($st.status != S_NEED) {
@@ -1465,7 +1501,8 @@ func pullRecord(file as fs.File, d as Dialect, st as ReadState) as ReadState {
 
 # throwFailure hands the state back and throws the failure it records. A read
 # error passes on as it came. A record over MAX_RECORD_BYTES stops the reader:
-# what follows it cannot be framed, so readerEof is true afterwards.
+# what follows it cannot be framed, so readerEof is true afterwards. A reader
+# that lost its place stays so.
 func throwFailure(reader as Reader, st as ReadState) {
     def kind as string init $st.failKind;
     def message as string init $st.failMessage;
@@ -1489,9 +1526,23 @@ func throwFailure(reader as Reader, st as ReadState) {
         $st.started = false;
         $st.eof = true;
     }
-    $st.status = S_NEED;
+    if ($st.status == S_LOST) {
+        $kind = "closed";
+        $message = "csv: the reader lost its place when a call on it was cancelled";
+    } else {
+        $st.status = S_NEED;
+    }
     channel.send($reader.state, $st);
     throw Error{kind: $kind, message: $message};
+}
+
+# pullState takes the reader's state and runs pullRecord on it. The caller puts
+# it back.
+func pullState(reader as Reader) as ReadState {
+    def st as ReadState init channel.recv($reader.state);
+    errdefer loseState($reader.state);
+    $st = pullRecord($reader.file, $reader.dialect, $st);
+    return $st;
 }
 
 /**
@@ -1502,18 +1553,18 @@ func throwFailure(reader as Reader, st as ReadState) {
  * `[]` once no record is left (guard the loop with `readerEof`). A malformed
  * record is consumed before its error is thrown, so a caller that catches it
  * can read on; a stray quote ends its record at the line break. A record over
- * `MAX_RECORD_BYTES` stops the reader.
+ * `MAX_RECORD_BYTES` stops the reader. A task cancelled inside a call loses the
+ * reader's place, and every later call throws `"closed"`.
  * @param reader {Reader} the reader
  * @return {list of string} the record's fields, or `[]` at the end
  * @throws {Error} kind `"csv"` on malformed quoting (with its line and column)
  *   or a record of a different width; kind `"limit"` on a record (or comment
- *   line) over `MAX_RECORD_BYTES`; a failed read's own kind (`"fs"`,
- *   `"closed"`, ...)
+ *   line) over `MAX_RECORD_BYTES`; kind `"closed"` once a cancelled call lost the
+ *   reader's place; a failed read's own kind (`"fs"`, `"closed"`, ...)
  */
 export func readRow(reader as Reader) as list of string {
-    def st as ReadState init channel.recv($reader.state);
-    $st = pullRecord($reader.file, $reader.dialect, $st);
-    if ($st.status == S_LIMIT or $st.status == S_FAIL) {
+    def st as ReadState init pullState($reader);
+    if ($st.status == S_LIMIT or $st.status == S_FAIL or $st.status == S_LOST) {
         throwFailure($reader, $st);
     }
     if ($st.status == S_END) {
@@ -1547,16 +1598,16 @@ export func readRow(reader as Reader) as list of string {
     return $fields;
 }
 
-/**
- * Whether the reader has no record left. Loop `while (not readerEof($r))`. It
- * reads ahead past comment lines to tell.
- * @param reader {Reader} the reader
- * @return {bool} true once the file is exhausted and every record returned
- * @throws {Error} kind `"limit"` on a comment line or record start over
- *   `MAX_RECORD_BYTES`; a failed read's own kind (`"fs"`, `"closed"`, ...)
- */
-export func readerEof(reader as Reader) as bool {
+# peekState takes the reader's state and reads ahead until it is clear whether
+# a record is left (`hasLine`); `status` is S_NEED unless that failed. The
+# caller puts it back.
+func peekState(reader as Reader) as ReadState {
     def st as ReadState init channel.recv($reader.state);
+    errdefer loseState($reader.state);
+    if ($st.status == S_LOST) {
+        return $st;
+    }
+    $st.status = S_NEED;
     def comment as string init $reader.dialect.comment;
     while (true) {
         if ($comment == "" and ($st.held or $st.pos < $st.size or len($st.partial) > 0)) {
@@ -1566,14 +1617,14 @@ export func readerEof(reader as Reader) as bool {
         if ($comment == "" and not $st.eof) {
             $st = feedFile($reader.file, $st);
             if ($st.status != S_NEED) {
-                throwFailure($reader, $st);
+                return $st;
             }
             continue;
         }
         $st = takeLine($st, MAX_RECORD_BYTES);
         if ($st.partBytes + $st.lineBytes > MAX_RECORD_BYTES) {
             $st.status = S_LIMIT;
-            throwFailure($reader, $st);
+            return $st;
         }
         if ($st.hasLine and $comment != "" and strings.startsWith($st.piece, $comment)) {
             $st.line = $st.line + 1;
@@ -1584,11 +1635,28 @@ export func readerEof(reader as Reader) as bool {
         }
         $st = feedFile($reader.file, $st);
         if ($st.status != S_NEED) {
-            throwFailure($reader, $st);
+            return $st;
         }
     }
+    return $st;
+}
+
+/**
+ * Whether the reader has no record left. Loop `while (not readerEof($r))`. It
+ * reads ahead past comment lines to tell.
+ * @param reader {Reader} the reader
+ * @return {bool} true once the file is exhausted and every record returned
+ * @throws {Error} kind `"limit"` on a comment line or record start over
+ *   `MAX_RECORD_BYTES`; kind `"closed"` once a cancelled call lost the
+ *   reader's place; a failed read's own kind (`"fs"`, `"closed"`, ...)
+ */
+export func readerEof(reader as Reader) as bool {
+    def st as ReadState init peekState($reader);
+    if ($st.status != S_NEED) {
+        throwFailure($reader, $st);
+    }
     def done as bool init not $st.hasLine;
-    if ($comment != "") {
+    if ($reader.dialect.comment != "") {
         $st.held = $st.hasLine; # readRow takes the line takeLine cut next
     }
     channel.send($reader.state, $st);

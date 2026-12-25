@@ -35,6 +35,7 @@
  */
 use encoding;
 use strings;
+use regex;
 use time;
 use convert;
 use lists;
@@ -51,7 +52,8 @@ include "ical_vcard_shared.inc.j";
  * @field message {string} what is wrong, prefixed `line N: ` when tied to a line
  * @field line {int} the 1-based physical line of `parse`'s input the fault is
  *     on (a folded line counts from its first physical line); 0 when the fault is
- *     not tied to a line (an `occurrences` rule, input with no `VCALENDAR`)
+ *     not tied to a line (an `occurrences` rule, a calendar `encode` refuses,
+ *     input with no `VCALENDAR`)
  * @example
  * import "ical.j" as ical;
  * use io;
@@ -84,13 +86,16 @@ export def struct Attendee {
 /**
  * An event alarm (`VALARM`).
  * @field action {string} the `ACTION` ("DISPLAY" / "AUDIO" / "EMAIL")
- * @field trigger {string} the `TRIGGER` value (e.g. `-PT15M` = 15 minutes before)
+ * @field trigger {string} the `TRIGGER` value: a duration (`-PT15M` = 15 minutes
+ *   before) or a UTC DATE-TIME (`20260701T090000Z`)
  * @field description {string} the `DESCRIPTION` (the reminder text; "" when unset)
+ * @field related {string} what a duration counts from: "START" (also ""), or "END"
  */
 export def struct Alarm {
     action as string,
     trigger as string,
-    description as string
+    description as string,
+    related as string init ""
 };
 
 /**
@@ -102,6 +107,7 @@ export def struct Alarm {
  * @field hasDue {bool} whether a `DUE` is set
  * @field description {string} the `DESCRIPTION` ("" when unset)
  * @field status {string} the `STATUS` (e.g. "NEEDS-ACTION" / "COMPLETED"; "" when unset)
+ * @field dueAllDay {bool} whether `DUE` is a date (`VALUE=DATE`), without a time
  */
 export def struct Todo {
     uid as string,
@@ -110,8 +116,15 @@ export def struct Todo {
     due as time.Time,
     hasDue as bool,
     description as string,
-    status as string
+    status as string,
+    dueAllDay as bool init false
 };
+
+/**
+ * The deepest nesting of components `parse` reads (`VCALENDAR` is level 1). RFC
+ * 5545 nests three; a deeper `BEGIN` is a kind `"limit"` error.
+ */
+export def const MAX_DEPTH as int init 64;
 
 /**
  * A calendar: a product identifier, its events, and its to-dos. `Calendar{}`
@@ -163,6 +176,19 @@ export def struct Event {
     attendees as list of Attendee,
     alarms as list of Alarm
 };
+
+# The frequencies of a recurrence rule, and the largest INTERVAL / COUNT read
+# or written.
+def const FREQUENCIES as list of string init [
+    "SECONDLY",
+    "MINUTELY",
+    "HOURLY",
+    "DAILY",
+    "WEEKLY",
+    "MONTHLY",
+    "YEARLY"
+];
+def const MAX_RULE_NUMBER as int init 999999999;
 
 # --- constructors (exported) ------------------------------------------------
 
@@ -245,7 +271,8 @@ export func add(cal as Calendar, ev as Event) as Calendar {
 
 /**
  * A copy of the event marked (or unmarked) as an all-day event. All-day
- * `DTSTART` / `DTEND` encode as `VALUE=DATE` (a bare `YYYYMMDD`).
+ * `DTSTART` / `DTEND` encode as `VALUE=DATE` (a bare `YYYYMMDD`): the date each
+ * time shows in its own offset.
  * @param ev {Event} the event
  * @param isAllDay {bool} whether the event is all-day
  * @return {Event} a fresh event with the all-day flag set
@@ -258,8 +285,10 @@ export func withAllDay(ev as Event, isAllDay as bool) as Event {
 /**
  * A copy of the event with its time-zone id (`TZID`) set, so `DTSTART` / `DTEND`
  * encode as local time in that zone (`DTSTART;TZID=America/New_York:...`) instead
- * of UTC. The named zone is preserved verbatim; add a matching `VTIMEZONE` for a
- * strict consumer.
+ * of UTC. The event's times are the zone's wall clock: each encodes as the clock
+ * it shows in its own offset (`13:00:00Z` and `13:00:00+02:00` both as 13:00).
+ * The named zone is preserved verbatim; add a matching `VTIMEZONE` for a strict
+ * consumer.
  * @param ev {Event} the event
  * @param tzid {string} the IANA time-zone name (e.g. "Europe/London"); "" restores UTC
  * @return {Event} a fresh event with the time zone set
@@ -284,12 +313,24 @@ export func recur(ev as Event, rrule as string) as Event {
 /**
  * Build a simple `RRULE` value from a frequency, interval, and count.
  * `INTERVAL` is omitted when 1 and `COUNT` when 0 (i.e. unbounded).
- * @param freq {string} the frequency ("DAILY" / "WEEKLY" / "MONTHLY" / "YEARLY")
+ * @param freq {string} the frequency ("SECONDLY" / "MINUTELY" / "HOURLY" / "DAILY" /
+ *     "WEEKLY" / "MONTHLY" / "YEARLY")
  * @param interval {int} the interval (every N periods; 1 = every period)
  * @param count {int} the number of occurrences (0 = unbounded)
  * @return {string} the RRULE value
+ * @throws {IcalError} kind "ical" for an unknown frequency, an interval below 1,
+ *     a negative count, or a number of more than nine digits
  */
 export func rule(freq as string, interval as int, count as int) as string {
+    if (not lists.contains(FREQUENCIES, strings.upper($freq))) {
+        throw icalError(0, "rule: \"{$freq}\" is not a frequency");
+    }
+    if ($interval < 1 or $interval > MAX_RULE_NUMBER) {
+        throw icalError(0, "rule: the interval must be 1 to {MAX_RULE_NUMBER}, got {$interval}");
+    }
+    if ($count < 0 or $count > MAX_RULE_NUMBER) {
+        throw icalError(0, "rule: the count must be 0 to {MAX_RULE_NUMBER}, got {$count}");
+    }
     def s as string init "FREQ=" + strings.upper($freq);
     if ($interval > 1) {
         $s = $s + ";INTERVAL={$interval}";
@@ -400,7 +441,8 @@ export func todo(uid as string, stamp as time.Time, summary as string) as Todo {
 }
 
 /**
- * A copy of the to-do with its `DUE` instant set.
+ * A copy of the to-do with its `DUE` instant set. For a due date without a time,
+ * set the field too: `$td.dueAllDay = true;`.
  * @param td {Todo} the to-do
  * @param due {time.Time} the due instant
  * @return {Todo} a fresh to-do with the due date set
@@ -408,6 +450,7 @@ export func todo(uid as string, stamp as time.Time, summary as string) as Todo {
 export func withDue(td as Todo, due as time.Time) as Todo {
     $td.due = $due;
     $td.hasDue = true;
+    $td.dueAllDay = false;
     return $td;
 }
 
@@ -481,18 +524,27 @@ func formatDateTime(t as time.Time) {
     return time.format($u, "%Y%m%dT%H%M%SZ");
 }
 
-# formatDate renders an instant as a bare iCalendar DATE (`YYYYMMDD`), for an
-# all-day value.
+# formatDate renders a time's date, as its own offset shows it, as a bare
+# iCalendar DATE (`YYYYMMDD`), for an all-day value.
 func formatDate(t as time.Time) {
-    return time.format(time.inZone($t, time.UTC), "%Y%m%d");
+    return time.format($t, "%Y%m%d");
 }
 
-# formatFloating renders an instant as a "floating" DATE-TIME (no `Z`), the wall
-# clock a `TZID` value carries. Because `time` models fixed-offset zones only
-# (no IANA / DST), a TZID event stores the wall-clock components as the instant's
-# UTC fields and pairs them with the zone name; this round-trips exactly.
+# formatFloating renders the wall clock a time shows in its own offset as a
+# "floating" DATE-TIME (no `Z`), the form a `TZID` value carries. `parse` stores a
+# TZID event's wall clock as a UTC time and pairs it with the zone name; this
+# round-trips exactly.
 func formatFloating(t as time.Time) {
-    return time.format(time.inZone($t, time.UTC), "%Y%m%dT%H%M%S");
+    return time.format($t, "%Y%m%dT%H%M%S");
+}
+
+# wallUtc is a time's own wall clock as a UTC time, the form the date
+# arithmetic of an all-day or zoned event works in.
+func wallUtc(t as time.Time) as time.Time {
+    if ($t.offset == 0) {
+        return $t;
+    }
+    return time.inZone(time.add($t, time.fromSeconds($t.offset)), time.UTC);
 }
 
 # emitDt renders a DTSTART / DTEND line for an event: `VALUE=DATE` for all-day, a
@@ -545,6 +597,60 @@ func attendeeName(a as Attendee) {
     return $s;
 }
 
+# failEncode refuses a value that cannot be written.
+func failEncode(message as string) {
+    throw icalError(0, $message);
+}
+
+# isUtcDateTime reports whether a value has the form of a UTC DATE-TIME.
+func isUtcDateTime(v as string) {
+    return len($v) == 16 and allDigits($v[..8]) and $v[8..9] == "T" and allDigits($v[9..15]) and
+        $v[15..] == "Z";
+}
+
+# triggerName builds the `TRIGGER` name section: `VALUE=DATE-TIME` for an
+# absolute time (the default type is a duration), RELATED when the alarm has one.
+func triggerName(al as Alarm) {
+    def related as string init strings.upper($al.related);
+    if (not lists.contains(["", "START", "END"], $related)) {
+        failEncode("TRIGGER: RELATED={$al.related} is not START or END");
+    }
+    if (isUtcDateTime($al.trigger)) {
+        if ($related != "") {
+            failEncode("TRIGGER: a DATE-TIME trigger cannot be RELATED={$related}");
+        }
+        return "TRIGGER;VALUE=DATE-TIME";
+    }
+    if ($related == "") {
+        return "TRIGGER";
+    }
+    return "TRIGGER;RELATED=" + $related;
+}
+
+# readTrigger checks a `TRIGGER` line against its parameters and returns its
+# RELATED value ("" when absent).
+func readTrigger(nameSection as string, value as string, line as int) {
+    def related as string init strings.upper(paramValue($nameSection, "RELATED"));
+    if (not lists.contains(["", "START", "END"], $related)) {
+        throw icalError($line, "TRIGGER: RELATED={$related} is not START or END");
+    }
+    match (strings.upper(paramValue($nameSection, "VALUE"))) {
+        when "", "DURATION" {
+        }
+        when "DATE-TIME" {
+            parseDt($value, false, $line, "TRIGGER");
+            if (not isUtcDateTime($value)) {
+                throw icalError($line, "TRIGGER: \"{$value}\" is not a UTC DATE-TIME");
+            }
+        }
+        else { throw icalError($line, "TRIGGER: VALUE is not DURATION or DATE-TIME"); }
+    }
+    if ($related != "" and isUtcDateTime($value)) {
+        throw icalError($line, "TRIGGER: a DATE-TIME cannot be RELATED={$related}");
+    }
+    return $related;
+}
+
 # encodeEvent renders one VEVENT (with recurrence / organizer / attendees /
 # alarms) as a fresh list of lines; `encode` appends them in place, so a
 # calendar with many events is not re-copied per event (O(E^2)).
@@ -580,7 +686,7 @@ func encodeEvent(ev as Event) {
     for (def al in $ev.alarms) {
         $lines[] = "BEGIN:VALARM";
         $lines[] = emitLine("ACTION", $al.action);
-        $lines[] = emitLine("TRIGGER", $al.trigger);
+        $lines[] = emitLine(triggerName($al), $al.trigger);
         if (not ($al.description == "")) {
             $lines[] = emitLine("DESCRIPTION", escapeText($al.description));
         }
@@ -597,7 +703,9 @@ func encodeTodo(td as Todo) {
     $lines[] = emitLine("UID", escapeText($td.uid));
     $lines[] = emitLine("DTSTAMP", formatDateTime($td.stamp));
     $lines[] = emitLine("SUMMARY", escapeText($td.summary));
-    if ($td.hasDue) {
+    if ($td.hasDue and $td.dueAllDay) {
+        $lines[] = emitLine("DUE;VALUE=DATE", formatDate($td.due));
+    } elseif ($td.hasDue) {
         $lines[] = emitLine("DUE", formatDateTime($td.due));
     }
     if (not ($td.status == "")) {
@@ -617,6 +725,9 @@ func encodeTodo(td as Todo) {
  * recurrence / organizer / attendees / alarms) are emitted only when set.
  * @param cal {Calendar} the calendar to encode
  * @return {string} the iCalendar text (CRLF-terminated)
+ * @throws {IcalError} kind "ical" for a control character other than tab (and a
+ *     line break in a text value), or an alarm whose `related` is not `START` or
+ *     `END` or is set on a DATE-TIME trigger
  */
 export func encode(cal as Calendar) as string {
     def lines as list of string init [];
@@ -803,6 +914,20 @@ func toBasis(t as time.Time, vb as string, eb as string) as time.Time {
     return instantToWall($instant, $eb[5..]);
 }
 
+# utcValue reads a DATE-TIME that is stored as an instant (DTSTAMP, DUE) from
+# basis `vb`: a wall clock in an IANA zone is converted to UTC, one in another
+# zone refused.
+func utcValue(v as string, vb as string, line as int, prop as string) as time.Time {
+    if ($vb == "DATE") {
+        throw icalError($line, "{$prop}: a DATE-TIME is needed, not a DATE");
+    }
+    def t as time.Time init parseDt($v, false, $line, $prop);
+    if (strings.startsWith($vb, "TZID=") and not time.hasZone($vb[5..])) {
+        throw icalError($line, "{$prop}: {$vb} is not an IANA time-zone name");
+    }
+    return toBasis($t, $vb, "UTC");
+}
+
 # addDates appends an RDATE / EXDATE line's instants to the event being read,
 # with the basis of each for finishEvent to check. The accumulator is updated
 # in place (`$ev = addDates($ev, ...)`): a concat per line re-copied the list,
@@ -938,6 +1063,7 @@ def struct EventAcc {
     durLine as int,
     stampStr as string,
     stampLine as int,
+    stampBasis as string,
     rrule as string,
     rruleLine as int,
     rdates as list of time.Time,
@@ -950,6 +1076,7 @@ def struct EventAcc {
     alarms as list of Alarm,
     alAction as string,
     alTrigger as string,
+    alRelated as string,
     alDesc as string
 };
 
@@ -961,9 +1088,10 @@ def struct TodoAcc {
     status as string,
     stampStr as string,
     stampLine as int,
+    stampBasis as string,
     dueStr as string,
     dueLine as int,
-    dueIsDate as bool
+    dueBasis as string
 };
 
 func newEventAcc() {
@@ -989,6 +1117,7 @@ func newEventAcc() {
         durLine: 0,
         stampStr: "",
         stampLine: 0,
+        stampBasis: "",
         rrule: "",
         rruleLine: 0,
         rdates: $ts,
@@ -1001,6 +1130,7 @@ func newEventAcc() {
         alarms: $am,
         alAction: "",
         alTrigger: "",
+        alRelated: "",
         alDesc: ""
     };
 }
@@ -1013,9 +1143,10 @@ func newTodoAcc() {
         status: "",
         stampStr: "",
         stampLine: 0,
+        stampBasis: "",
         dueStr: "",
         dueLine: 0,
-        dueIsDate: false
+        dueBasis: ""
     };
 }
 
@@ -1087,7 +1218,7 @@ func finishEvent(a as EventAcc) {
     $ev.description = $a.description;
     $ev.location = $a.location;
     if (not ($a.stampStr == "")) {
-        $ev.stamp = parseDt($a.stampStr, false, $a.stampLine, "DTSTAMP");
+        $ev.stamp = utcValue($a.stampStr, $a.stampBasis, $a.stampLine, "DTSTAMP");
     }
     $ev.allDay = $a.allDay;
     $ev.tzid = $a.tzid;
@@ -1107,14 +1238,19 @@ func finishEvent(a as EventAcc) {
 func finishTodo(a as TodoAcc) {
     def stamp as time.Time init time.utc();
     if (not ($a.stampStr == "")) {
-        $stamp = parseDt($a.stampStr, false, $a.stampLine, "DTSTAMP");
+        $stamp = utcValue($a.stampStr, $a.stampBasis, $a.stampLine, "DTSTAMP");
     }
     def td as Todo init todo($a.uid, $stamp, $a.summary);
     $td.description = $a.description;
     $td.status = $a.status;
     if (not ($a.dueStr == "")) {
-        $td.due = parseDt($a.dueStr, $a.dueIsDate, $a.dueLine, "DUE");
         $td.hasDue = true;
+        $td.dueAllDay = $a.dueBasis == "DATE";
+        if ($td.dueAllDay) {
+            $td.due = parseDt($a.dueStr, true, $a.dueLine, "DUE");
+        } else {
+            $td.due = utcValue($a.dueStr, $a.dueBasis, $a.dueLine, "DUE");
+        }
     }
     return $td;
 }
@@ -1165,6 +1301,12 @@ func checkBegin(stack as list of string, comp as string, line as int) {
     if ($comp == "") {
         throw icalError($line, "BEGIN without a component name");
     }
+    if ($depth >= MAX_DEPTH) {
+        throw Error{
+            kind: "limit",
+            message: "ical: line {$line}: components nest deeper than {MAX_DEPTH} levels"
+        };
+    }
     if ($depth == 0 and not ($comp == "VCALENDAR")) {
         throw icalError($line, "expected BEGIN:VCALENDAR, got BEGIN:{$comp}");
     }
@@ -1195,7 +1337,9 @@ func checkBegin(stack as list of string, comp as string, line as int) {
  *     malformed `DURATION`, `DTEND` together with `DURATION`, or an end before
  *     the start; and for input it cannot convert: a `DTEND` / `RDATE` /
  *     `EXDATE` in another zone than `DTSTART` (UTC against a `TZID`, or two
- *     `TZID`s)
+ *     `TZID`s), or a `DUE` / `DTSTAMP` with a `TZID`, when a name is no IANA zone;
+ *     a `VERSION` other than 2.0; a `VTODO` with neither `UID` nor `SUMMARY`
+ * @throws {Error} kind "limit" for components nested deeper than `MAX_DEPTH`
  */
 export func parse(text as string) as Calendar {
     def cal as Calendar;
@@ -1247,6 +1391,7 @@ export func parse(text as string) as Calendar {
                 $alarmSeen = {};
                 $ev.alAction = "";
                 $ev.alTrigger = "";
+                $ev.alRelated = "";
                 $ev.alDesc = "";
             }
             $stack[] = $comp;
@@ -1264,19 +1409,22 @@ export func parse(text as string) as Calendar {
                 def at as int init $stackLines[$depth - 1];
                 throw icalError($ln, "END:{$comp} does not close BEGIN:{$top} (line {$at})");
             }
+            def beginLine as int init $stackLines[$depth - 1];
             $stack = $stack[..$depth - 1];
             $stackLines = $stackLines[..$depth - 1];
             if ($depth == 3 and $stack[1] == "VEVENT" and $comp == "VALARM") {
                 $ev.alarms[] = Alarm{
                     action: $ev.alAction,
                     trigger: $ev.alTrigger,
-                    description: $ev.alDesc
+                    description: $ev.alDesc,
+                    related: $ev.alRelated
                 };
             } elseif ($depth == 2 and $comp == "VEVENT" and not ($ev.startStr == "")) {
                 $events[] = finishEvent($ev);
-            } elseif ($depth == 2 and $comp == "VTODO" and
-                not ($td.uid == "" and
-                $td.summary == "")) {
+            } elseif ($depth == 2 and $comp == "VTODO") {
+                if ($td.uid == "" and $td.summary == "") {
+                    throw icalError($beginLine, "VTODO has neither UID nor SUMMARY");
+                }
                 $todos[] = finishTodo($td);
             }
             continue;
@@ -1291,11 +1439,18 @@ export func parse(text as string) as Calendar {
         }
         if ($depth == 1 and $name == "PRODID") {
             $cal.prodid = checkedText($value, $ln, $name);
+        } elseif ($depth == 1 and $name == "VERSION") {
+            if ($value != "2.0") {
+                throw icalError($ln, "VERSION {$value} is not 2.0");
+            }
         } elseif ($depth == 3 and $top == "VALARM" and $stack[1] == "VEVENT") {
             $alarmSeen = once($alarmSeen, ALARM_ONCE, $name, $ln);
             match ($name) {
                 when "ACTION" { $ev.alAction = $value; }
-                when "TRIGGER" { $ev.alTrigger = $value; }
+                when "TRIGGER" {
+                    $ev.alTrigger = $value;
+                    $ev.alRelated = readTrigger($nameSection, $value, $ln);
+                }
                 when "DESCRIPTION" { $ev.alDesc = checkedText($value, $ln, $name); }
             }
         } elseif ($depth == 2 and $top == "VEVENT") {
@@ -1325,6 +1480,7 @@ export func parse(text as string) as Calendar {
                 when "DTSTAMP" {
                     $ev.stampStr = $value;
                     $ev.stampLine = $ln;
+                    $ev.stampBasis = valueBasis($nameSection, $value, $ln, $name);
                 }
                 when "RRULE" {
                     $ev.rrule = $value;
@@ -1350,11 +1506,12 @@ export func parse(text as string) as Calendar {
                 when "DTSTAMP" {
                     $td.stampStr = $value;
                     $td.stampLine = $ln;
+                    $td.stampBasis = valueBasis($nameSection, $value, $ln, $name);
                 }
                 when "DUE" {
                     $td.dueStr = $value;
                     $td.dueLine = $ln;
-                    $td.dueIsDate = isDateValue($nameSection);
+                    $td.dueBasis = valueBasis($nameSection, $value, $ln, $name);
                 }
             }
         }
@@ -1424,17 +1581,7 @@ func parseRule(ev as Event, expand as bool, line as int) {
         match ($key) {
             when "FREQ" {
                 $r.freq = strings.upper($v);
-                if (not lists.contains(
-                    [
-                        "SECONDLY",
-                        "MINUTELY",
-                        "HOURLY",
-                        "DAILY",
-                        "WEEKLY",
-                        "MONTHLY",
-                        "YEARLY"
-                    ],
-                    $r.freq)) {
+                if (not lists.contains(FREQUENCIES, $r.freq)) {
                     throw icalError($line, "RRULE: FREQ={$v} is not a frequency");
                 }
             }
@@ -1640,6 +1787,20 @@ func sortTimes(ts as list of time.Time) {
     return $cur;
 }
 
+# onWallClock puts the start and the extra and excluded dates of an all-day or
+# zoned event on one clock, wallUtc's, which is how such an event is written: the
+# expansion adds calendar months to them and compares them.
+func onWallClock(ev as Event) as Event {
+    $ev.start = wallUtc($ev.start);
+    for (def i in 0..len($ev.rdates)) {
+        $ev.rdates[$i] = wallUtc($ev.rdates[$i]);
+    }
+    for (def i in 0..len($ev.exdates)) {
+        $ev.exdates[$i] = wallUtc($ev.exdates[$i]);
+    }
+    return $ev;
+}
+
 /**
  * Expand an event's recurrence set into up to `max` occurrence instants, sorted
  * and without duplicates: `DTSTART`, the `RRULE` series from it (`FREQ`
@@ -1662,6 +1823,9 @@ export func occurrences(ev as Event, max as int) as list of time.Time {
     def out as list of time.Time init [];
     if ($max <= 0) {
         return $out;
+    }
+    if ($ev.allDay or $ev.tzid != "") {
+        $ev = onWallClock($ev);
     }
     def series as list of time.Time init [];
     def excluded as map of string to bool init exclusionSet($ev);

@@ -589,3 +589,17 @@ func testDirectoryRefusedWithoutHint() {
     }
     fs.removeAll($dir);
 }
+
+# A file with one name or value the environment cannot take sets nothing.
+func testLoadSetsAllOrNothing() {
+    def dir as string init fs.makeTempDir("", "envpart-");
+    defer fs.removeAll($dir);
+    def p as string init path.join($dir, ".env");
+    for (def bad in ["app.port=2", "DOTENV_NUL=a\u0000b"]) {
+        writeSecret($p, "DOTENV_PART=1\n" + $bad + "\n");
+        testing.assertThrowsArgs("load", [$p], "dotenv");
+        testing.assertFalse(os.hasEnv("DOTENV_PART"));
+        testing.assertThrowsArgs("loadCascade", [$dir, ""], "dotenv");
+        testing.assertFalse(os.hasEnv("DOTENV_PART"));
+    }
+}

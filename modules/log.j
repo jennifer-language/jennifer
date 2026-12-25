@@ -26,6 +26,7 @@
 use encoding;
 use io;
 use fs;
+use binary;
 use net;
 use json;
 use strings;
@@ -356,6 +357,21 @@ func renderLogfmt(
     return strings.join($parts, " ");
 }
 
+# escapeHighControls writes DEL and the C1 controls of a JSON text as \u00XX:
+# JSON may carry them as they are, but a terminal showing the log would act on
+# them. All of them stand inside strings, so the value stays the same.
+func escapeHighControls(text as string) {
+    if (not regex.matches('[\x7f-\x{9f}]', $text)) {
+        return $text;
+    }
+    def out as string init $text;
+    for (def cp in 127..160) {
+        def hex as string init io.sprintf("%d|base=16|pad=2|fill=0", $cp);
+        $out = strings.replace($out, convert.fromCodepoint($cp), "\\u00" + $hex);
+    }
+    return $out;
+}
+
 # renderJson: a JSON object `{"time":..,"level":..,"msg":..,<fields>}`.
 func renderJson(
     level as string,
@@ -372,7 +388,7 @@ func renderJson(
         # prefix it instead so the value survives without shadowing.
         $rec[prefixedKey($k)] = $fields[$k];
     }
-    return json.encode($rec);
+    return escapeHighControls(json.encode($rec));
 }
 
 # render produces one record line per the logger's format.
@@ -456,6 +472,25 @@ func syslogLine(
     return "<{$pri}>1 {$ts} {$host} {$app} - - - {$msg}";
 }
 
+# MAX_DATAGRAM is the most bytes one UDP datagram carries over IPv4 (65,535 less
+# the IP and UDP headers); CUT marks a record cut to fit.
+def const MAX_DATAGRAM as int init 65507;
+def const CUT as string init " [cut]";
+
+# datagram is a syslog line as UTF-8, cut at a character to fit one datagram: a
+# longer one could not be sent at all, and the record would be lost.
+func datagram(line as string) as bytes {
+    def raw as bytes init encoding.encode("utf-8", $line);
+    if (len($raw) <= MAX_DATAGRAM) {
+        return $raw;
+    }
+    def end as int init MAX_DATAGRAM - len(CUT);
+    while (($raw[$end] & 0xC0) == 0x80) { # inside a character
+        $end = $end - 1;
+    }
+    return binary.concat($raw[..$end], encoding.encode("utf-8", CUT));
+}
+
 # sendSyslog opens a fresh UDP socket per record. A persistent socket would need
 # mutable module state or a mutable handle on the value-semantic Logger, neither
 # of which the module model allows, so this is a documented cost: high-volume
@@ -464,7 +499,7 @@ func syslogLine(
 func sendSyslog(logger as Logger, line as string) {
     def sock as net.UDPSocket init net.listenUDP(":0");
     defer net.close($sock); # closed even when the send throws
-    net.sendTo($sock, $logger.target, encoding.encode("utf-8", $line));
+    net.sendTo($sock, $logger.target, datagram($line));
     return null;
 }
 

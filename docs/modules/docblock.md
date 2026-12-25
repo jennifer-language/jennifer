@@ -83,6 +83,10 @@ unambiguous.
 | `@author` / `@version` / `@license` | preamble | Module metadata. |
 | `@note text` | preamble | A short note on a trap or convention of a bundled module, printed after its names in JENNIFER.md's generated module index (continuation lines join with a space). Elsewhere it is a diagnostic. |
 
+The text of a tag runs up to the next tag: continuation lines join with a space
+(an `@example` keeps its lines). A `@param` without a `{type}` has an empty type
+and keeps its text as the description.
+
 The reference layout is **`jennifer fmt` output**: fmt preserves doc comments
 and normalises layout deterministically, so a comment reliably attaches to the
 construct that follows it.

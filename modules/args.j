@@ -182,8 +182,32 @@ func addArg(p as Parser, a as Arg) {
                 $a.name + ")");
         }
     }
+    if ($a.kind == "positional") {
+        checkPositional($p, $a);
+    }
     $p.args[] = $a;
     return $p;
+}
+
+# checkPositional refuses a positional whose values could never reach it: beside
+# subcommands the first positional token is the subcommand word, a variadic one
+# takes every value left, and an optional one takes the value a required one
+# after it needs.
+func checkPositional(p as Parser, a as Arg) {
+    if (len($p.commands) > 0) {
+        fail("positional " + $a.name + ": a parser with subcommands takes no positionals");
+    }
+    for (def b in $p.args) {
+        if ($b.kind != "positional") {
+            continue;
+        }
+        if ($b.nargs == "*" or $b.nargs == "+") {
+            fail("positional " + $a.name + " after " + $b.name + ", which takes every value left");
+        }
+        if ($b.nargs == "?" and $a.nargs != "?" and $a.nargs != "*") {
+            fail("required positional " + $a.name + " after the optional " + $b.name);
+        }
+    }
 }
 
 # looksLikeOption reports whether a separate token would be read as a flag (or
@@ -567,8 +591,22 @@ export func choices(p as Parser, allowed as list of string) as Parser {
  * @param help {string} the subcommand's one-line help
  * @param sub {Parser} the subcommand's own parser
  * @return {Parser} the updated parser
+ * @throws {Error} kind "args" when the parser already has that subcommand or
+ *   declares a positional, or the name is empty or reads as an option
  */
 export func command(p as Parser, name as string, help as string, sub as Parser) as Parser {
+    if ($name == "" or looksLikeOption($name)) {
+        fail("invalid subcommand name '" + $name + "'");
+    }
+    if (findCommand($p, $name) >= 0) {
+        fail("duplicate subcommand '" + $name + "'");
+    }
+    for (def a in $p.args) {
+        if ($a.kind == "positional") {
+            fail("subcommand " + $name + ": a parser with the positional " + $a.name +
+                " takes no subcommands");
+        }
+    }
     $p.commands[] = Command{name: $name, help: $help, parser: $sub};
     return $p;
 }
@@ -993,7 +1031,8 @@ func finalize(p as Parser, posQueue as list of string, r as Result) {
 }
 
 # finalizeFlags applies defaults to, and enforces required on, the flags of p
-# that were not supplied.
+# that were not supplied. The entry of a name a subcommand declares too keeps the
+# default the subcommand gave it.
 func finalizeFlags(p as Parser, r as Result) {
     def nr as Result init $r;
     for (def a in $p.args) {
@@ -1011,7 +1050,7 @@ func finalizeFlags(p as Parser, r as Result) {
             if (not maps.has($nr.lists, $a.name)) {
                 $nr.lists[$a.name] = [];
             }
-        } elseif ($a.hasDefault) {
+        } elseif ($a.hasDefault and not maps.has($nr.values, $a.name)) {
             $nr.values[$a.name] = $a.fallback;
         }
     }

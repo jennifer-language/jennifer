@@ -932,3 +932,125 @@ func testCalendarFieldDefaults() {
     testing.assertTrue($c == calendar());
     testing.assertTrue(strings.contains(encode($c), "PRODID:-//Jennifer//ical//EN\r\n"));
 }
+
+# --- due times, alarm triggers, offsets, rule input, strict structure --------
+
+func oneTodo(lines as string) as Todo {
+    return parse("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:t\r\n" + $lines +
+        "\r\nEND:VTODO\r\nEND:VCALENDAR\r\n").todos[0];
+}
+
+func wrapTodo(td as Todo) as string {
+    return encode(addTodo(emptyCalendar(), $td));
+}
+
+func testDueIsReadInItsZone() {
+    def td as Todo init oneTodo("DUE;TZID=America/New_York:20260701T170000");
+    testing.assertTrue(time.equal($td.due, at("2026-07-01T21:00:00Z")));
+    testing.assertFalse($td.dueAllDay);
+    testing.assertContains(wrapTodo($td), "DUE:20260701T210000Z\r\n");
+    testing.assertThrowsArgs("oneTodo", ["DUE;TZID=Nowhere/X:20260701T170000"], "ical");
+    testing.assertThrowsArgs("oneTodo", ["DUE;TZID=America/New_York:20260701T170000Z"], "ical");
+    def day as Todo init oneTodo("DUE;VALUE=DATE:20260701");
+    testing.assertTrue($day.dueAllDay);
+    testing.assertContains(wrapTodo($day), "DUE;VALUE=DATE:20260701\r\n");
+    testing.assertContains(
+        wrapTodo(withDue($day, at("2026-07-02T10:00:00+02:00"))),
+        "DUE:20260702T080000Z\r\n");
+}
+
+func alarmEvent(trigger as string) as Event {
+    return parse("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:e\r\n" +
+        "DTSTART:20260701T090000Z\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:d\r\n" +
+        $trigger + "\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n").events[0];
+}
+
+func encodeAlarm(trigger as string, related as string) as string {
+    def ev as Event init alarmEvent("TRIGGER:-PT5M");
+    $ev.alarms[0].trigger = $trigger;
+    $ev.alarms[0].related = $related;
+    return encode(add(emptyCalendar(), $ev));
+}
+
+func testAlarmTriggerRoundTrip() {
+    def ev as Event init alarmEvent("TRIGGER;RELATED=END:-PT5M");
+    testing.assertEqual($ev.alarms[0].related, "END");
+    testing.assertContains(encode(add(emptyCalendar(), $ev)), "TRIGGER;RELATED=END:-PT5M\r\n");
+    def abs as Event init alarmEvent("TRIGGER;VALUE=DATE-TIME:20260701T080000Z");
+    testing.assertContains(
+        encode(add(emptyCalendar(), $abs)),
+        "TRIGGER;VALUE=DATE-TIME:20260701T080000Z\r\n");
+    testing.assertContains(encodeAlarm("-PT5M", ""), "TRIGGER:-PT5M\r\n");
+    testing.assertThrowsArgs("encodeAlarm", ["-PT5M", "MIDDLE"], "ical");
+    testing.assertThrowsArgs("encodeAlarm", ["20260701T080000Z", "END"], "ical");
+    testing.assertThrowsArgs("alarmEvent", ["TRIGGER;RELATED=MIDDLE:-PT5M"], "ical");
+    testing.assertThrowsArgs("alarmEvent", ["TRIGGER;VALUE=DATE-TIME:20260701T080000"], "ical");
+}
+
+# An all-day date and a TZID wall clock are what the time shows, whatever its
+# offset.
+func testOwnOffsetDatesAndWallClocks() {
+    def s as time.Time init at("2024-06-20T00:00:00+02:00");
+    def day as Event init withAllDay(event("u", $s, at("2024-06-21T00:00:00+02:00"), "s"), true);
+    def text as string init encode(add(emptyCalendar(), $day));
+    testing.assertContains($text, "DTSTART;VALUE=DATE:20240620\r\n");
+    testing.assertContains($text, "DTEND;VALUE=DATE:20240621\r\n");
+    def ev as Event init withZone(event("u", $s, $s, "s"), "Europe/Berlin");
+    testing.assertContains(
+        encode(add(emptyCalendar(), $ev)),
+        "DTSTART;TZID=Europe/Berlin:20240620T000000\r\n");
+    testing.assertTrue(time.equal(instantOf($ev, $ev.start), $s));
+}
+
+# The expansion of such an event uses the same clock: May 31 has no June day.
+func testOccurrencesUseTheWallClock() {
+    def s as time.Time init at("2024-06-01T00:00:00+02:00");
+    def ev as Event init recur(withAllDay(event("u", $s, $s, "s"), true), rule("MONTHLY", 1, 3));
+    $ev = addExdate($ev, at("2024-07-01T00:00:00+02:00"));
+    def days as list of string init [];
+    for (def t in occurrences($ev, 5)) {
+        $days[] = formatDate($t);
+    }
+    testing.assertEqual($days, ["20240601", "20240801"]);
+}
+
+func testRuleRefusesBadInput() {
+    testing.assertThrowsArgs("rule", ["NOPE", 1, 0], "ical");
+    testing.assertThrowsArgs("rule", ["DAILY", 0, 0], "ical");
+    testing.assertThrowsArgs("rule", ["DAILY", -3, 0], "ical");
+    testing.assertThrowsArgs("rule", ["DAILY", 1, -5], "ical");
+    testing.assertThrowsArgs("rule", ["DAILY", 1000000000, 0], "ical");
+    testing.assertEqual(rule("DAILY", 3, 5), "FREQ=DAILY;INTERVAL=3;COUNT=5");
+}
+
+func testVersionAndNamelessTodoRefused() {
+    testing.assertEqual(
+        parseFault("BEGIN:VCALENDAR\r\nVERSION:1.0\r\nEND:VCALENDAR\r\n"),
+        "ical@2");
+    testing.assertEqual(
+        parseFault("BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nDUE:20260101T000000Z\r\n" +
+            "END:VTODO\r\nEND:VCALENDAR\r\n"),
+        "ical@2");
+}
+
+func nested(levels as int) {
+    parse("BEGIN:VCALENDAR\r\n" + strings.replicate("BEGIN:X\r\n", $levels - 1) +
+        strings.replicate("END:X\r\n", $levels - 1) + "END:VCALENDAR\r\n");
+}
+
+func testNestingLimit() {
+    nested(MAX_DEPTH);
+    testing.assertThrowsArgs("nested", [MAX_DEPTH + 1], "limit");
+}
+
+func encodeSummary(summary as string) {
+    encode(add(
+        emptyCalendar(),
+        event("u", at("2024-06-20T00:00:00Z"), at("2024-06-20T00:00:00Z"), $summary)));
+}
+
+func testEncodeRefusesControls() {
+    testing.assertThrowsArgs("encodeSummary", ["a\u0000b"], "ical");
+    testing.assertThrowsArgs("encodeSummary", ["a\u001bb"], "ical");
+    encodeSummary("a\tb\nc");
+}

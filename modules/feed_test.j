@@ -555,3 +555,60 @@ func testXmlDecoderCapStaysLimit() {
     testing.assertEqual(parseKind($doc), "limit");
     testing.assertEqual(kindKind($doc), "limit");
 }
+
+# --- text types and enclosure length ---------------------------------------
+
+func testAtomTextTypesRoundTrip() {
+    def atom as string init '<feed xmlns="http://www.w3.org/2005/Atom"><id>i</id>' +
+        '<title type="html">a &lt;b&gt;</title><link href="https://e"/>' +
+        '<updated>2026-01-01T00:00:00Z</updated><author><name>a</name></author>' +
+        '<entry><id>1</id><title type="text">t</title><updated>2026-01-01T00:00:00Z</updated>' +
+        '<summary type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><i>s</i></div></summary>' +
+        '<content type="html">&lt;p&gt;hi&lt;/p&gt;</content></entry>' +
+        '<entry><id>2</id><title>u</title><updated>2026-01-01T00:00:00Z</updated>' +
+        '<content type="text/markdown"># hi</content></entry></feed>';
+    def f as Feed init parse($atom);
+    testing.assertEqual($f.titleType, "html");
+    def types as list of string init [];
+    for (def e in $f.entries) {
+        $types[] = $e.titleType + "," + $e.summaryType + "," + $e.contentType;
+    }
+    testing.assertEqual($types, [",html,html", ",,text/markdown"]);
+    def out as string init build("atom", $f);
+    testing.assertContains($out, '<title type="html">a &lt;b&gt;</title>');
+    testing.assertContains($out, '<title>t</title>');
+    testing.assertContains($out, '<content type="html">&lt;p&gt;hi&lt;/p&gt;</content>');
+    testing.assertContains($out, '<content type="text/markdown"># hi</content>');
+    testing.assertEqual(parse($out).entries, $f.entries);
+}
+
+func buildTyped(field as string, type as string) {
+    def e as Entry init entryContent(entry("t", "https://e/1"), "x");
+    $e = entrySummary($e, "s");
+    if ($field == "content") {
+        $e.contentType = $type;
+    } else {
+        $e.summaryType = $type;
+    }
+    return build(
+        "atom",
+        add(feedAuthor(feedUpdated(feed("t", "https://e"), time.fromUnix(1)), "a"), $e));
+}
+func buildNegativeLength(format as string) {
+    def e as Entry init entryEnclosure(
+        entry("a", "https://e/1"),
+        "https://e/a.mp3",
+        -5,
+        "audio/mpeg");
+    return build(
+        $format,
+        add(feedAuthor(feedUpdated(feed("t", "https://e"), time.fromUnix(1)), "a"), $e));
+}
+func testBuildRefusesBadTypesAndLength() {
+    testing.assertThrowsArgs("buildTyped", ["content", "xhtml"], "feed");
+    testing.assertThrowsArgs("buildTyped", ["content", "application/xml"], "feed");
+    testing.assertThrowsArgs("buildTyped", ["content", "image/svg+xml"], "feed");
+    testing.assertThrowsArgs("buildTyped", ["summary", "text/markdown"], "feed");
+    testing.assertThrowsArgs("buildNegativeLength", ["rss"], "feed");
+    testing.assertThrowsArgs("buildNegativeLength", ["atom"], "feed");
+}

@@ -77,8 +77,9 @@ two-character `\n` DOT escape. DOT has no escape for the other control
 characters (a NUL ends a Graphviz string), so `render` throws
 `Error{kind: "dot"}` for an id, graph name or value holding one; a tab is kept
 as it is. Attribute names are written unquoted, so a name that is not a DOT
-identifier (`[A-Za-z_][A-Za-z0-9_]*`) is an `Error{kind: "dot"}`, from the
-setter, or from `render` for a map passed to `attributedNode` / `attributedEdge`.
+identifier (`[A-Za-z_][A-Za-z0-9_]*`) or is a DOT keyword in any case (`node`,
+`edge`, `graph`, `digraph`, `subgraph`, `strict`) is an `Error{kind: "dot"}`,
+from the setter, or from `render` for a map passed to `attributedNode` / `attributedEdge`.
 
 ## Types
 

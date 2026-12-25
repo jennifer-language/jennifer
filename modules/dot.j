@@ -180,7 +180,7 @@ export func attributedEdge(
  * @param key {string} the attribute name
  * @param value {string} the attribute value
  * @return {Graph} a copy with the attribute set
- * @throws {Error} kind "dot" if key is not a DOT identifier
+ * @throws {Error} kind "dot" if key is not a DOT identifier or is a DOT keyword
  */
 export func graphAttr(g as Graph, key as string, value as string) as Graph {
     $g.graphAttrs[checkKey($key)] = $value;
@@ -194,7 +194,7 @@ export func graphAttr(g as Graph, key as string, value as string) as Graph {
  * @param key {string} the attribute name
  * @param value {string} the attribute value
  * @return {Graph} a copy with the default set
- * @throws {Error} kind "dot" if key is not a DOT identifier
+ * @throws {Error} kind "dot" if key is not a DOT identifier or is a DOT keyword
  */
 export func nodeAttr(g as Graph, key as string, value as string) as Graph {
     $g.nodeAttrs[checkKey($key)] = $value;
@@ -208,7 +208,7 @@ export func nodeAttr(g as Graph, key as string, value as string) as Graph {
  * @param key {string} the attribute name
  * @param value {string} the attribute value
  * @return {Graph} a copy with the default set
- * @throws {Error} kind "dot" if key is not a DOT identifier
+ * @throws {Error} kind "dot" if key is not a DOT identifier or is a DOT keyword
  */
 export func edgeAttr(g as Graph, key as string, value as string) as Graph {
     $g.edgeAttrs[checkKey($key)] = $value;
@@ -217,11 +217,12 @@ export func edgeAttr(g as Graph, key as string, value as string) as Graph {
 
 # --- rendering -----------------------------------------------------
 
-# checkKey returns an attribute name unchanged if it is a DOT identifier, else
-# throws: a key is written unquoted, so `a="x"]; "evil" -> "b` would inject
-# statements into the graph.
+# checkKey returns an attribute name unchanged if it is a DOT identifier and not
+# a keyword (which DOT matches in any case), else throws: a key is written
+# unquoted, so `a="x"]; "evil" -> "b` would inject statements into the graph.
 func checkKey(key as string) {
-    if (not regex.matches('\A[A-Za-z_][A-Za-z0-9_]*\z', $key)) {
+    if (not regex.matches('\A[A-Za-z_][A-Za-z0-9_]*\z', $key) or
+        regex.matches('\A(?i:node|edge|graph|digraph|subgraph|strict)\z', $key)) {
         throw Error{kind: "dot", message: "dot: invalid attribute name '" + $key + "'"};
     }
     return $key;
@@ -257,7 +258,8 @@ func attrList(attrs as map of string to string) {
  * a `.dot` file or pipe to `dot`.
  * @param g {Graph} the graph to render
  * @return {string} the DOT source
- * @throws {Error} kind "dot" if an attribute name is not a DOT identifier, or
+ * @throws {Error} kind "dot" if an attribute name is not a DOT identifier or is
+ *   a DOT keyword, or
  *   an id, the graph name or a value holds a control character other than tab,
  *   LF and CR
  */

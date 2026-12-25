@@ -367,3 +367,88 @@ func testParseRejectsInvalidEscape() {
         parseFault("BEGIN:VCARD\r\nVERSION:2.1\r\nNOTE:C:\\temp\r\nEND:VCARD\r\n"),
         "ok");
 }
+
+# --- vCard 2.1 text, repeats, inline photos, raw values ----------------------
+
+func oneCard(version as string, body as string) as Card {
+    return parse(crlf("BEGIN:VCARD\n" + $body + "VERSION:" + $version + "\nFN:x\nEND:VCARD\n"))[0];
+}
+
+# 2.1 has only the escape `\;`, wherever VERSION stands in the card.
+func testVersion21KeepsBackslashes() {
+    def c as Card init oneCard(
+        "2.1",
+        'NOTE:C:\temp\new\;x' + "\n" + 'N:a\;b;c\d;e\' + "\n" + 'CATEGORIES:p\q,r' + "\n" +
+            'ORG:A\;B;Unit' + "\n" + 'ADR:;;S\n 1;L;;;' + "\n");
+    testing.assertEqual($c.note, 'C:\temp\new;x');
+    testing.assertEqual([$c.family, $c.given, $c.additional], ['a;b', 'c\d', 'e\']);
+    testing.assertEqual($c.categories, ['p\q', "r"]);
+    testing.assertEqual($c.organization, "A;B");
+    testing.assertEqual($c.addresses[0].street, 'S\n 1');
+    testing.assertEqual(parse(encode($c))[0].note, $c.note);
+}
+
+func testRepeatedProperties() {
+    def c as Card init oneCard(
+        "4.0",
+        "CATEGORIES:a,b\nCATEGORIES:c\nNICKNAME:Al,Bo\nNICKNAME:Cy\nNOTE:one\nNOTE:two\n" +
+            "TITLE:t1\nTITLE:t2\nURL:u1\nURL:u2\nORG:o1\nORG:o2\nPHOTO:p1\nPHOTO:p2\nFN:first\n");
+    testing.assertEqual($c.categories, ["a", "b", "c"]);
+    testing.assertEqual($c.nickname, "Al,Bo,Cy");
+    testing.assertEqual(
+        [$c.note, $c.title, $c.url, $c.organization, $c.photo, $c.formattedName],
+        ["one", "t1", "u1", "o1", "p1", "first"]);
+}
+
+func testUrlIsNotText() {
+    def c as Card init withUrl(card("x"), "https://e.org/a,b;c");
+    testing.assertContains(encode($c), "URL:https://e.org/a,b;c\r\n");
+    testing.assertEqual(parse(encode($c))[0].url, $c.url);
+    testing.assertEqual(oneCard("4.0", 'URL:https://e.org/a\,b\;c' + "\n").url, $c.url);
+}
+
+func encodeNote(note as string) {
+    encode(withNote(card("x"), $note));
+}
+func encodeUrl(url as string) {
+    encode(withUrl(card("x"), $url));
+}
+func encodePhoto(uri as string) {
+    encode(withPhoto(card("x"), $uri));
+}
+func encodeEmailType(type as string) {
+    encode(addEmailTyped(card("x"), "e", $type));
+}
+func testEncodeRefusesControls() {
+    testing.assertThrowsArgs("encodeNote", ["a\u0000b"], "vcard");
+    testing.assertThrowsArgs("encodeNote", ["a\u001bb"], "vcard");
+    testing.assertThrowsArgs("encodeNote", ["a\u007fb"], "vcard");
+    testing.assertThrowsArgs("encodeEmailType", ["a\u0007"], "vcard");
+    testing.assertThrowsArgs("encodeUrl", ["http://e/\r\nX:1"], "vcard");
+    testing.assertThrowsArgs("encodeUrl", ['http:\\e'], "vcard");
+    testing.assertThrowsArgs("encodePhoto", ["http://e/\nX:1"], "vcard");
+    testing.assertEqual(parse(encode(withNote(card("x"), "a\tb\nc")))[0].note, "a\tb\nc");
+}
+
+func testQuotedParameterList() {
+    testing.assertEqual(paramValue('TEL;TYPE="work","home"', "TYPE"), "work,home");
+    testing.assertEqual(paramValue('TEL;TYPE="a;b,c";PREF=1', "TYPE"), "a;b,c");
+    testing.assertEqual(paramValue('TEL;TYPE="a;b",c;PREF=1', "PREF"), "1");
+    testing.assertEqual(paramValue('TEL;TYPE=""', "TYPE"), "");
+}
+
+func testInlinePhotoBecomesDataUri() {
+    def jpeg as string init "data:image/jpeg;base64,/9j/4AAQ";
+    def c as Card init oneCard("3.0", "PHOTO;ENCODING=b;TYPE=JPEG:/9j/\n 4AAQ\n");
+    testing.assertEqual($c.photo, $jpeg);
+    testing.assertContains(encode($c), "PHOTO:" + $jpeg + "\r\n");
+    testing.assertEqual(oneCard("2.1", "PHOTO;JPEG;BASE64:/9j/4AAQ\n").photo, $jpeg);
+    testing.assertEqual(oneCard("2.1", "PHOTO;ENCODING=BASE64;JPEG:/9j/4AAQ\n").photo, $jpeg);
+    testing.assertEqual(
+        oneCard("3.0", "PHOTO;ENCODING=b:/9j/4AAQ\n").photo,
+        "data:application/octet-stream;base64,/9j/4AAQ");
+    testing.assertEqual(oneCard("3.0", "PHOTO;VALUE=uri:http://e/p.jpg\n").photo, "http://e/p.jpg");
+    testing.assertEqual(
+        parseFault(crlf("BEGIN:VCARD\nVERSION:3.0\nFN:x\nPHOTO;ENCODING=b:/9j*\nEND:VCARD\n")),
+        "vcard@4");
+}

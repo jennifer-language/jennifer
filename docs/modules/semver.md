@@ -186,7 +186,8 @@ An operand is a full SemVer version (prerelease and build included), a wildcard
 (`*`, `x`, `X`), or a partial / x-range of one to three parts: numbers without
 leading zeros (at most `9223372036854775806`), with wildcards only after them
 (`1.x`, `1.2.*`, but not `1.x.3`), and no prerelease or build on a partial
-(`1.2-rc` is invalid). An operator needs an operand. `satisfies`,
+(`1.2-rc` is invalid). An operator needs an operand, and every clause of an OR
+set a comparator (`^1 ||` and `||` are invalid; `""` alone is any release). `satisfies`,
 `maxSatisfying`, `minSatisfying` and `simplifyRange` throw a catchable `Error`
 (kind `"value"`) for a range `validRange` rejects (`>=1.2.3.4`, `01.2.3`,
 `^1.2.3-`, `>=1.2.3 <`); the range algebra below treats it as matching nothing.
@@ -209,7 +210,8 @@ semver.minSatisfying($tags, "^1.2.0");   # "1.2.0"
 without evaluating it. `semver.minVersion(range)` returns the lowest version
 that could satisfy a range (its floor), with no candidate list:
 `minVersion("^1.2.0")` is `"1.2.0"`, `minVersion(">1.2.3")` is `"1.2.4"`,
-`minVersion(">1.2.3-rc.1")` is `"1.2.3-rc.1.0"`, and `minVersion(">1.0.9223372036854775806")`
+`minVersion(">1.2.3-rc.1")` is `"1.2.3-rc.1.0"`, `minVersion(">1.2.3 <1.2.4-rc.5")`
+is `"1.2.4-0"`, and `minVersion(">1.0.9223372036854775806")`
 is `"1.1.0"`. It never throws: an invalid or empty range gives `""`. Where npm's
 `minVersion` returns `null` for a satisfiable `||` range, or a version above the
 lowest one, this returns the lowest satisfying version.

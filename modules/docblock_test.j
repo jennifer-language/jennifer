@@ -9,6 +9,7 @@
 # surface (parse) and its private helpers (declNames, cleanLine) by bare
 # identifier. docblock.j already `use`s regex / strings / lists, so the overlay
 # adds testing.
+use task;
 use testing;
 use time;
 
@@ -476,4 +477,56 @@ func testScanDocsSkipsPlainCode() {
         $tries[] = "scan {$own} ms, line walk {$walk} ms";
     }
     testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
+}
+
+func testConstTypeWithDigitOrSignature() {
+    def fd as FileDoc init parse(
+        "/** A. */\nexport def const X as p2.T init p2.v;\n" +
+            "/** B. */\ndef const F as func(int, string) as bool init f;\n");
+    testing.assertEqual(len($fd.consts), 2);
+    testing.assertEqual($fd.consts[0].type, "p2.T");
+    testing.assertEqual($fd.consts[1].type, "func(int, string) as bool");
+    testing.assertEqual(len($fd.diagnostics), 0);
+}
+
+func testWrappedTagsAndUntypedParam() {
+    def fd as FileDoc init parse(
+        "/**\n * Sum.\n * @param a no type\n *   given\n * @since 1.0,\n *   as a preview\n" +
+            " * @deprecated use other\n *   instead, removed in 9\n */\n" +
+            "export func f(a as int) as int \{\n\}\n");
+    testing.assertEqual($fd.funcs[0].deprecated, "use other instead, removed in 9");
+    testing.assertEqual($fd.funcs[0].since, "1.0, as a preview");
+    testing.assertEqual($fd.funcs[0].params[0].name, "a");
+    testing.assertEqual($fd.funcs[0].params[0].type, "");
+    testing.assertEqual($fd.funcs[0].params[0].description, "no type given");
+}
+
+# A struct longer than the window is read whole, multi-byte text included.
+func testStructFarPastTheWindow() {
+    def decl as list of string init [];
+    for (def i in 0..2000) {
+        $decl[] = "    # é€\n    f{$i} as int";
+    }
+    def fd as FileDoc init parse(
+        "/** S. */\ndef struct A \{\n" + strings.join($decl, ",\n") + "\n\};\n" +
+            "/** T. */\ndef struct B \{ x as int \};\n");
+    testing.assertEqual(len($fd.structs), 2);
+    testing.assertEqual(len($fd.diagnostics), 2001); # each field has no @field
+}
+
+# The work for many structs grows with the source, not with its square; the
+# allocation budget counts it without a clock.
+func manyStructs(tail as string) as int {
+    task.setAllocBudget(400000000);
+    def one as string init "/** S. */\ndef struct A \{\n    x as int\n" + $tail +
+        strings.replicate("# pad\n", 20);
+    return len(parse(strings.replicate($one, 600)).structs);
+}
+func testManyStructsLinear() {
+    for (def tail in ['};' + "\n", ""]) { # closed, and never closed
+        def t as task of int init spawn {
+            return manyStructs($tail);
+        };
+        testing.assertEqual(task.wait($t), 600);
+    }
 }

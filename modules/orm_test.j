@@ -539,8 +539,8 @@ func testDdlBuilders() {
     testing.assertEqual(
         createIndex($u, "idxName", ["last", "first"], false),
         "CREATE INDEX \"idxName\" ON \"users\" (\"last\", \"first\")");
-    testing.assertEqual(dropIndex("idxEmail", "users", $pg), "DROP INDEX \"idxEmail\"");
-    testing.assertEqual(dropIndex("idxEmail", "users", $my), "DROP INDEX `idxEmail` ON `users`");
+    testing.assertEqual(dropIndexOn("users", "idxEmail", $pg), "DROP INDEX \"idxEmail\"");
+    testing.assertEqual(dropIndexOn("users", "idxEmail", $my), "DROP INDEX `idxEmail` ON `users`");
     testing.assertEqual(
         addForeignKey("posts", "fkAuthor", "author_id", "authors", "id", $pg),
         "ALTER TABLE \"posts\" ADD CONSTRAINT \"fkAuthor\" FOREIGN KEY (\"author_id\") " +
@@ -3972,4 +3972,84 @@ func testLiveJoinKinds() {
     testing.assertEqual($caught, "orm");
     liveDrop($conn, $flags);
     liveDrop($conn, $labels);
+}
+
+# exists keeps what decides whether a row comes back, and drops an order it no
+# longer projects.
+func testExistsDistinctAliasAndLimit() {
+    def u as Query init from(usersSchema(Dialect.Postgres));
+    testing.assertEqual(
+        existsSql(offset(distinct(select($u, ["name"])), 5)).sql,
+        "SELECT DISTINCT \"name\" FROM \"users\" LIMIT 1 OFFSET 5");
+    testing.assertEqual(
+        existsSql(orderBy(distinct(select($u, ["name"])), "name", "asc")).sql,
+        "SELECT DISTINCT \"name\" FROM \"users\" ORDER BY \"name\" ASC LIMIT 1");
+    testing.assertEqual(
+        existsSql(orderBy(selectAs($u, "name", "nm"), "nm", "asc")).sql,
+        "SELECT 1 FROM \"users\" LIMIT 1");
+    testing.assertEqual(existsSql(limit($u, 0)).sql, "SELECT 1 FROM \"users\" LIMIT 0");
+    testing.assertEqual(toSql(limitOne(limit($u, 0))).sql, "SELECT * FROM \"users\" LIMIT 0");
+    # these need no change
+    testing.assertEqual(
+        existsSql(limit(distinct($u), 9)).sql,
+        "SELECT DISTINCT 1 FROM \"users\" LIMIT 1");
+    testing.assertEqual(
+        existsSql(orderBy($u, "name", "asc")).sql,
+        "SELECT 1 FROM \"users\" ORDER BY \"name\" ASC LIMIT 1");
+}
+
+func checksSchema(dialect as Dialect) as Schema {
+    def s as Schema init column(schema("events", "id", $dialect), "id", ColumnKind.Int);
+    $s = column($s, "at", ColumnKind.Time);
+    return column($s, "ok", ColumnKind.Bool);
+}
+
+func havingParamsOf(fn as string, col as string, value as string) as list of string {
+    def q as Query init groupBy(from(checksSchema(Dialect.Mysql)), ["id"]);
+    return toSql(orHaving(having($q, "COUNT", "*", ">", "1"), $fn, $col, ">", $value)).params;
+}
+
+func testHavingBindsByKind() {
+    testing.assertEqual(
+        havingParamsOf("MAX", "at", "2026-01-01T00:00:00Z"),
+        ["1", "2026-01-01 00:00:00.000000"]);
+    testing.assertEqual(havingParamsOf("MIN", "ok", "true"), ["1", "1"]);
+    testing.assertEqual(havingParamsOf("AVG", "id", "1.5"), ["1", "1.5"]);
+    testing.assertThrowsArgs("havingParamsOf", ["COUNT", "*", "1abc"], "orm");
+    testing.assertThrowsArgs("havingParamsOf", ["SUM", "id", ""], "orm");
+    testing.assertThrowsArgs("havingParamsOf", ["MAX", "id", "1abc"], "orm");
+}
+
+# A related key the server matched by its collation is refused, not left out.
+func keyMatch(dialect as Dialect, exact as bool, asked as list of string, got as list of string) {
+    def short as ColumnOptions;
+    $short.maxLength = 9;
+    def opts as ColumnOptions init $short;
+    $opts.exact = $exact;
+    def tags as Schema init column(
+        schema("tags", "code", $dialect),
+        "code",
+        ColumnKind.String,
+        $opts);
+    def posts as Schema init column(schema("posts", "id", $dialect), "id", ColumnKind.Int);
+    $posts = column($posts, "tag", ColumnKind.String, $short);
+    $posts = belongsTo($posts, "tag", $tags, "tag");
+    def rows as list of map of string to string init [];
+    for (def k in $got) {
+        $rows[] = {"code": $k};
+    }
+    def rel as Relation init findRelation($posts, "tag");
+    checkKeyMatch($posts, $rel, $asked, groupRows($rows, "code"));
+}
+
+func testLoadRefusesCollationMatch() {
+    testing.assertThrowsArgs("keyMatch", [Dialect.Mysql, false, ["ABC"], ["abc"]], "orm");
+    testing.assertThrowsArgs("keyMatch", [Dialect.Mysql, false, ["ABC", "abc"], ["abc"]], "orm");
+    keyMatch(Dialect.Mysql, true, ["ABC", "abc"], ["abc"]);
+    keyMatch(Dialect.Postgres, false, ["ABC", "abc"], ["abc"]);
+    keyMatch(Dialect.Mysql, false, ["abc", "gone"], ["abc"]);
+}
+
+func testDeprecatedDropIndex() {
+    testing.assertEqual(dropIndex("i", "t", Dialect.Mysql), dropIndexOn("t", "i", Dialect.Mysql));
 }

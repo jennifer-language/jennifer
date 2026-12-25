@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 
 /**
  * Web syndication feeds: build and parse both RSS 2.0 and Atom 1.0 through one
@@ -85,6 +85,10 @@ export def struct Enclosure {
  * @field author {string} the item author (RSS author / dc:creator, Atom author/name)
  * @field categories {list of string} the item's category tags
  * @field enclosure {Enclosure} an attached media file (empty url = none)
+ * @field titleType {string} what an Atom title holds: "" plain text, "html" markup
+ * @field summaryType {string} what an Atom summary holds, as titleType
+ * @field contentType {string} what an Atom content holds: "", "html" or a media
+ *   type (`text/markdown`)
  */
 export def struct Entry {
     title as string,
@@ -96,7 +100,10 @@ export def struct Entry {
     content as string,
     author as string,
     categories as list of string,
-    enclosure as Enclosure
+    enclosure as Enclosure,
+    titleType as string init "",
+    summaryType as string init "",
+    contentType as string init ""
 };
 
 /**
@@ -107,6 +114,7 @@ export def struct Entry {
  * @field entries {list of Entry} the feed items, in document order
  * @field author {string} the feed author (RSS managingEditor, Atom author/name)
  * @field categories {list of string} the feed's category tags
+ * @field titleType {string} what an Atom title holds: "" plain text, "html" markup
  */
 export def struct Feed {
     title as string,
@@ -114,7 +122,8 @@ export def struct Feed {
     updated as time.Time,
     entries as list of Entry,
     author as string,
-    categories as list of string
+    categories as list of string,
+    titleType as string init ""
 };
 
 # epoch is the "unset date" sentinel: a date equal to it is omitted on build.
@@ -273,7 +282,8 @@ export func entrySummary(e as Entry, s as string) as Entry {
     return $e;
 }
 /**
- * A copy of `e` with its full content set (Atom).
+ * A copy of `e` with its full content set (Atom). The text is plain unless the
+ * entry's `contentType` field says otherwise (`$e.contentType = "html";`).
  * @param e {Entry} the source entry
  * @param c {string} the content text
  * @return {Entry} the updated entry
@@ -482,6 +492,42 @@ func atomTextOf(node as xml.Value, path as string, ns as map of string to string
     return innerXml(xml.encode($kids[0]));
 }
 
+# typeOf is the type of the Atom text construct or content at `path` as an Entry
+# keeps it: "" for plain text (or none), "html" for markup - an xhtml one too,
+# whose text atomTextOf returns as markup - and a content's media type as it is.
+func typeOf(node as xml.Value, path as string, ns as map of string to string) {
+    if (not xml.has($node, $path, $ns)) {
+        return "";
+    }
+    def t as string init attrOr(xml.get($node, $path, $ns), "type");
+    if ($t == "text") {
+        return "";
+    }
+    if ($t == "xhtml") {
+        return "html";
+    }
+    return $t;
+}
+
+# typedEl builds an Atom text construct or content of the given type.
+func typedEl(tag as string, text as string, type as string) {
+    def node as xml.Value init el($tag, $text);
+    if ($type == "" or $type == "text") {
+        return $node;
+    }
+    if ($type != "html" and ($tag != "content" or not isTextMedia($type))) {
+        throw buildError("<" + $tag + "> cannot be written with the type " + shownValue($type));
+    }
+    return withAttr($node, "type", $type);
+}
+
+# isTextMedia reports whether a content of the media type is written as text
+# (RFC 4287 4.1.3.3): any but an XML one, whose content is elements.
+func isTextMedia(type as string) {
+    return regex.matches('^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$', $type) and
+        not regex.matches('(?i)[/+]xml$', $type);
+}
+
 # innerXml cuts the start and end tag off an encoded element, leaving its
 # content as written; a self-closing element has none. The start tag ends at
 # the first ">" outside a quoted attribute value.
@@ -596,6 +642,13 @@ func lengthOf(enc as xml.Value) {
     }
     return convert.toInt($s);
 }
+# lengthText is an enclosure's length for `build`, which parse reads back.
+func lengthText(enc as Enclosure) {
+    if ($enc.length < 0) {
+        throw buildError("the length of the enclosure " + shownValue($enc.url) + " is negative");
+    }
+    return convert.toString($enc.length);
+}
 # readEnclosureRss reads an RSS <enclosure url length type/> from an item.
 func readEnclosureRss(item as xml.Value, ns as map of string to string) {
     if (not xml.has($item, "enclosure", $ns)) {
@@ -632,9 +685,11 @@ func readEnclosureAtom(item as xml.Value, ns as map of string to string) {
  * @return {string} the feed document as XML text
  * @throws {Error} kind "feed" when `format` is not `"rss"` or `"atom"`, when
  *     a value holds a character XML does not allow (a C0 control other than tab
- *     / LF / CR, U+FFFE, U+FFFF), and for an Atom feed with no link, no date on
- *     it or any entry, an entry with neither id nor link or with neither link nor
- *     content, or no author on the feed and on some entry
+ *     / LF / CR, U+FFFE, U+FFFF), when an enclosure's length is negative, when a
+ *     type field holds a type Atom does not allow there or an XML media type,
+ *     and for an Atom feed with no link, no date on it or any entry, an entry
+ *     with neither id nor link or with neither link nor content, or no author on
+ *     the feed and on some entry
  */
 export func build(format as string, f as Feed) as string {
     if ($format == "rss") {
@@ -703,7 +758,7 @@ func buildRss(f as Feed) {
         }
         if (hasEnclosure($e)) {
             def enc as xml.Value init withAttr(xml.element("enclosure"), "url", $e.enclosure.url);
-            $enc = xml.setAttr($enc, "length", convert.toString($e.enclosure.length));
+            $enc = xml.setAttr($enc, "length", lengthText($e.enclosure));
             $enc = withAttr($enc, "type", $e.enclosure.type);
             $item = xml.append($item, $enc);
         }
@@ -766,7 +821,7 @@ func buildAtom(f as Feed) {
         "xmlns",
         "http://www.w3.org/2005/Atom");
     $root = xml.append($root, el("id", $f.link));
-    $root = xml.append($root, el("title", $f.title));
+    $root = xml.append($root, typedEl("title", $f.title, $f.titleType));
     $root = xml.append($root, withAttr(xml.element("link"), "href", $f.link));
     if (len($f.author) > 0) {
         $root = xml.append($root, atomAuthor($f.author));
@@ -784,7 +839,7 @@ func buildAtom(f as Feed) {
             $id = $e.link;
         }
         $item = xml.append($item, el("id", $id));
-        $item = xml.append($item, el("title", $e.title));
+        $item = xml.append($item, typedEl("title", $e.title, $e.titleType));
         if (len($e.link) > 0) {
             $item = xml.append($item, withAttr(xml.element("link"), "href", $e.link));
         }
@@ -810,15 +865,15 @@ func buildAtom(f as Feed) {
         }
         $item = xml.append($item, el("updated", time.iso($eu)));
         if (len($e.summary) > 0) {
-            $item = xml.append($item, el("summary", $e.summary));
+            $item = xml.append($item, typedEl("summary", $e.summary, $e.summaryType));
         }
         if (len($e.content) > 0) {
-            $item = xml.append($item, el("content", $e.content));
+            $item = xml.append($item, typedEl("content", $e.content, $e.contentType));
         }
         if (hasEnclosure($e)) {
             def enc as xml.Value init xml.setAttr(xml.element("link"), "rel", "enclosure");
             $enc = withAttr($enc, "href", $e.enclosure.url);
-            $enc = xml.setAttr($enc, "length", convert.toString($e.enclosure.length));
+            $enc = xml.setAttr($enc, "length", lengthText($e.enclosure));
             $enc = withAttr($enc, "type", $e.enclosure.type);
             $item = xml.append($item, $enc);
         }
@@ -949,7 +1004,10 @@ func parseAtom(root as xml.Value) {
             content: atomTextOf($it, "content", $ns),
             author: atomAuthorOf($it, $ns),
             categories: categoriesTerm($it, $ns),
-            enclosure: readEnclosureAtom($it, $ns)
+            enclosure: readEnclosureAtom($it, $ns),
+            titleType: typeOf($it, "title", $ns),
+            summaryType: typeOf($it, "summary", $ns),
+            contentType: typeOf($it, "content", $ns)
         };
         $es[] = $e;
     }
@@ -959,6 +1017,7 @@ func parseAtom(root as xml.Value) {
         updated: dateOf($root, "updated", $ns, false),
         entries: $es,
         author: atomAuthorOf($root, $ns),
-        categories: categoriesTerm($root, $ns)
+        categories: categoriesTerm($root, $ns),
+        titleType: typeOf($root, "title", $ns)
     };
 }

@@ -44,10 +44,14 @@ def struct ical.Event {
     alarms as list of Alarm               # VALARM
 };
 def struct ical.Attendee { address as string, cn as string, role as string };
-def struct ical.Alarm { action as string, trigger as string, description as string };
+def struct ical.Alarm {
+    action as string, trigger as string, description as string,
+    related as string init ""             # TRIGGER's RELATED: "" / "START" / "END"
+};
 def struct ical.Todo {
     uid as string, stamp as time.Time, summary as string,
-    due as time.Time, hasDue as bool, description as string, status as string
+    due as time.Time, hasDue as bool, description as string, status as string,
+    dueAllDay as bool init false          # DUE;VALUE=DATE, a date without a time
 };
 def struct ical.IcalError { kind as string, message as string, line as int };
 ```
@@ -64,7 +68,7 @@ def struct ical.IcalError { kind as string, message as string, line as int };
 | `ical.recur(ev, rrule)` | `Event` | set the `RRULE` (build one with `ical.rule(freq, interval, count)`) |
 | `ical.addRdate(ev, t)` / `addExdate(ev, t)` | `Event` | add an extra / excluded instant |
 | `ical.withOrganizer(ev, addr)` / `addAttendee(ev, ical.attendee(addr, cn, role))` | `Event` | set organizer / add an attendee |
-| `ical.addAlarm(ev, ical.alarm(action, trigger, description))` | `Event` | add a `VALARM` |
+| `ical.addAlarm(ev, ical.alarm(action, trigger, description))` | `Event` | add a `VALARM`; `trigger` is a duration (`-PT15M`, from the start, or the end with `related: "END"`) or a UTC DATE-TIME (`20260701T090000Z`) |
 | `ical.occurrences(ev, max)` | `list of time.Time` | expand the recurrence into up to `max` instants |
 | `ical.instantOf(ev, t)` | `time.Time` | the instant a time stored in a `TZID` event (its wall clock, or an occurrence) stands for, read in its zone with daylight saving; other events' times unchanged |
 | `ical.todo(uid, stamp, summary)` + `withDue` / `withStatus` / `describeTodo` | `Todo` | build a to-do |
@@ -109,6 +113,8 @@ instead of being skipped or repaired. Its `line` is the 1-based physical line
 the fault is on (a folded line counts from its first line), 0 when the fault is
 not tied to one; when `line` is set, the `message` starts `line N: `. It throws for:
 
+- a `VERSION` other than 2.0 (a missing one is accepted); a `VTODO` with neither
+  `UID` nor `SUMMARY`;
 - no `BEGIN:VCALENDAR` (empty or junk input), a property outside it, a line
   without a `:`;
 - an `END` that does not close the innermost open `BEGIN`, a `BEGIN` left
@@ -127,7 +133,17 @@ not tied to one; when `line` is set, the `message` starts `line N: `. It throws 
 - a `DTEND` / `RDATE` / `EXDATE` of another value type than `DTSTART`, or in
   another zone when a `TZID` is no IANA name (see
   [Dates and times](#dates-and-times)); a UTC value with a `TZID`;
+- a `DUE` / `DTSTAMP` in a `TZID` that is no IANA name; an alarm `TRIGGER` whose
+  `RELATED` is not `START` / `END`, or whose `VALUE=DATE-TIME` is not a UTC time;
 - a malformed `RRULE` (see [Recurrence](#recurrence)).
+
+Components nested deeper than `ical.MAX_DEPTH` (64) throw a generic `"limit"`
+error.
+
+`encode` throws an `IcalError` (line 0) for a control character other than tab (a
+line break in a text value is escaped) and for an alarm whose `related` is not
+`START` / `END` or is set on a DATE-TIME trigger; `rule` for an unknown frequency,
+an interval below 1 or a negative count.
 
 `occurrences` throws an `IcalError` (line 0) for a malformed or unsupported
 `RRULE`, for a series that runs past the representable time range, and for a
@@ -157,11 +173,12 @@ writes an event's dates in its own form:
 
 | Event | `DTSTART` / `DTEND` / `RDATE` / `EXDATE` written as |
 |---|---|
-| all-day (`withAllDay`) | `;VALUE=DATE:20240615` |
-| zoned (`withZone`) | `;TZID=Europe/Berlin:20240615T130000`, the wall clock |
+| all-day (`withAllDay`) | `;VALUE=DATE:20240615`, the date the time shows in its own offset |
+| zoned (`withZone`) | `;TZID=Europe/Berlin:20240615T130000`, the wall clock the time shows in its own offset |
 | otherwise | `:20240615T130000Z`, a non-UTC `time.Time` normalised to UTC |
 
-`DTSTAMP` and a to-do's `DUE` are always UTC. `parse` accepts the UTC `...Z`
+`DTSTAMP` and a to-do's `DUE` are written in UTC, a `DUE` with `dueAllDay` as a
+date; one read with a `TZID` is converted through `time`'s IANA zones. `parse` accepts the UTC `...Z`
 form and a floating `DATE-TIME` (no `Z`, read as UTC, or as the zoned event's
 wall clock); a bare `DATE` (`20240615`) needs the `VALUE=DATE` parameter, as RFC
 5545 requires.

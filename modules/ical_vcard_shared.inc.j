@@ -7,7 +7,9 @@
 # vCard): TEXT escaping (`\` `;` `,` and newline), 75-character line folding, and
 # the name / value split. This file is spliced into ical.j and vcard.j via
 # `include` and is not a standalone module: it declares no `use` of its own and
-# relies on the including module's `use strings;` and `use encoding;`.
+# relies on the including module's `use strings;`, `use encoding;`, `use regex;`
+# and `use convert;`, and on its `failEncode(message)`, which throws the
+# module's error for a value that cannot be written.
 
 # --- text escaping ----------------------------------------------------------
 
@@ -242,12 +244,40 @@ func caretDecode(v as string) {
     return strings.join($out, "");
 }
 
+# unquoteList strips the quotes of each value in a comma-separated parameter
+# value list; a comma inside quotes belongs to its value.
+func unquoteList(raw as string) {
+    if (not strings.contains($raw, "\"")) {
+        return $raw;
+    }
+    # The odd pieces between quotes are inside them.
+    def pieces as list of string init strings.split($raw, "\"");
+    def out as list of string init [];
+    def cur as string init "";
+    for (def i in 0..len($pieces)) {
+        def subs as list of string init [$pieces[$i]];
+        if ($i % 2 == 0) {
+            $subs = strings.split($pieces[$i], ",");
+        }
+        for (def k in 0..len($subs)) {
+            if ($k > 0) {
+                $out[] = $cur;
+                $cur = "";
+            }
+            $cur = $cur + $subs[$k];
+        }
+    }
+    $out[] = $cur;
+    return strings.join($out, ",");
+}
+
 # paramValue returns the value of the named parameter (case-insensitive name) in
 # a content line's name section (`EMAIL;TYPE=work;PREF=1` -> "work" for "TYPE"),
 # or "" when absent. A `;`-separated parameter list is walked honouring quotes; a
 # quoted value has its surrounding quotes stripped, then RFC 6868 caret escapes
 # are decoded. The name section is the
-# part before the value colon.
+# part before the value colon. A list of values (`TYPE="work","home"`) comes
+# back joined with commas, each without its quotes.
 func paramValue(nameSection as string, param as string) {
     def want as string init strings.upper($param);
     # Fast path: a name section that cannot hold the parameter (no `;`, or no
@@ -281,11 +311,7 @@ func paramValue(nameSection as string, param as string) {
                 }
                 $i = $i + 1;
             }
-            $val = strings.join($cs[$vs..$i], "");
-            if (len($val) >= 2 and strings.startsWith($val, "\"") and
-                strings.endsWith($val, "\"")) {
-                $val = $val[1..len($val) - 1];
-            }
+            $val = unquoteList(strings.join($cs[$vs..$i], ""));
         }
         if ($key == $want) {
             return caretDecode($val);
@@ -306,5 +332,11 @@ func emitLine(name as string, value as string) {
     # line never holds a bare CR / LF - only an injection attempt does.
     def line as string init strings.replace($name + ":" + $value, "\r", "");
     $line = strings.replace($line, "\n", "");
+    # Neither RFC allows another control character than tab in a content line.
+    def bad as regex.Match init regex.find('[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]', $line);
+    if ($bad.start >= 0) {
+        def cp as int init convert.toCodepoint($bad.text);
+        failEncode(propName($name) + " holds the control character {$cp}");
+    }
     return fold($line);
 }

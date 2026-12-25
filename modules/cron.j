@@ -146,6 +146,9 @@ func parseTerm(term as string, minv as int, maxv as int, field as string) {
         if ($step <= 0) {
             fail("step must be positive in " + $field + " field: " + $term);
         }
+        if ($step > $maxv) { # `*/60` minutes would only ever be minute 0
+            fail("step over {$maxv} in " + $field + " field: " + $term);
+        }
     }
     def start as int init $minv;
     def end as int init $maxv;
@@ -255,7 +258,8 @@ func parseNickname(spec as string) {
  * number works.
  * @param expr {string} `minute hour day-of-month month day-of-week`, or a `@macro`
  * @return {Schedule} the parsed schedule
- * @throws {Error} kind "cron" on the wrong field count or an out-of-range value
+ * @throws {Error} kind "cron" on the wrong field count, an out-of-range value or
+ *   a step over the field's maximum
  */
 export func parse(expr as string) as Schedule {
     def trimmed as string init strings.trim($expr);

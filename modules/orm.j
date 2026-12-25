@@ -1831,7 +1831,8 @@ func havingCond(fn as string, col as string, op as string, connector as string) 
  * @param fn {string} the aggregate function (COUNT / SUM / AVG / MIN / MAX)
  * @param col {string} the aggregated column (or `"*"`)
  * @param op {string} the operator
- * @param value {string} the value to bind
+ * @param value {string} the value: a number for COUNT / SUM / AVG, one of the
+ *     column's kind for MIN / MAX (checked when the query is rendered)
  * @return {Query} the extended query
  */
 export func having(
@@ -1851,7 +1852,8 @@ export func having(
  * @param fn {string} the aggregate function
  * @param col {string} the aggregated column (or `"*"`)
  * @param op {string} the operator
- * @param value {string} the value to bind
+ * @param value {string} the value: a number for COUNT / SUM / AVG, one of the
+ *     column's kind for MIN / MAX (checked when the query is rendered)
  * @return {Query} the extended query
  */
 export func orHaving(
@@ -2381,6 +2383,7 @@ func renderQuery(q as Query, projection as string, tail as bool) as Rendered {
         }
         $stmt = $stmt + " GROUP BY " + strings.join($gs, ", ");
     }
+    def allParams as list of string init $wh.params;
     if (len($q.havings) > 0) {
         # HAVING placeholders continue after the WHERE ones.
         def n as int init 1 + len($q.params);
@@ -2390,7 +2393,9 @@ func renderQuery(q as Query, projection as string, tail as bool) as Rendered {
             if ($i > 0) {
                 $hparts[] = " " + $h.connector + " ";
             }
-            $hparts[] = $h.func + "(" + qi($h.column, $d) + ") " + $h.op + " " + ph($d, $n);
+            def b as Bound init bindHaving($q, $h, $n, $q.havingParams[$i]);
+            $hparts[] = $h.func + "(" + qi($h.column, $d) + ") " + $h.op + " " + $b.ph;
+            $allParams[] = $b.value;
             $n = $n + 1;
         }
         $stmt = $stmt + " HAVING " + strings.join($hparts, "");
@@ -2412,11 +2417,21 @@ func renderQuery(q as Query, projection as string, tail as bool) as Rendered {
             $stmt = $stmt + " OFFSET {$q.offsetN}";
         }
     }
-    def allParams as list of string init $wh.params;
-    for (def p in $q.havingParams) {
-        $allParams[] = $p;
-    }
     return Rendered{sql: $stmt, params: $allParams};
+}
+
+# bindHaving is bindValue for a HAVING condition's value: MIN / MAX compare in
+# their column's kind, COUNT / SUM / AVG with a number. A column of a table joined
+# without a schema has no known kind; its value is bound as given.
+func bindHaving(q as Query, h as Having, n as int, value as string) as Bound {
+    if ($h.func == "MIN" or $h.func == "MAX") {
+        return bindValue(refKind($q, $h.column).kind, $q.dialect, $n, $value, $h.column);
+    }
+    if (not regex.matches(FLOAT_RE, $value)) {
+        fail("having " + $h.func + "(" + $h.column + "): its value is a number, got: \"" + $value +
+            "\"");
+    }
+    return Bound{ph: ph($q.dialect, $n), value: $value};
 }
 
 # hasAggregate reports whether the projection holds an aggregate (whose query
@@ -2430,14 +2445,40 @@ func hasAggregate(q as Query) as bool {
     return false;
 }
 
+# limitOne is q with its limit lowered to one row; a `limit(q, 0)` stays 0.
+func limitOne(q as Query) as Query {
+    if ($q.hasLimit and $q.limitN < 1) {
+        return $q;
+    }
+    return limit($q, 1);
+}
+
+# ordersByAlias reports whether an ORDER BY term names a projection's alias.
+func ordersByAlias(q as Query) as bool {
+    for (def o in $q.orders) {
+        for (def si in $q.selects) {
+            if ($si.alias != "" and $si.alias == $o.column) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 # existsSql is `exists`' statement: `SELECT 1 ... LIMIT 1`, which fetches no
-# column; a projection with an aggregate is kept, since replacing it would
-# change whether a row comes back.
+# column. A projection with an aggregate is kept, since replacing it would change
+# whether a row comes back, and so is a DISTINCT one with an OFFSET (which counts
+# its rows) or an ORDER BY (which must be in it). Where it is replaced, an ORDER
+# BY on one of its aliases goes too.
 func existsSql(q as Query) as Rendered {
-    def one as Query init limit($q, 1);
+    def one as Query init limitOne($q);
     validateQuery($one);
-    if (hasAggregate($one)) {
+    if (hasAggregate($one) or
+        ($one.distinctSelect and ($one.hasOffset or len($one.orders) > 0))) {
         return renderQuery($one, renderSelects($one), true);
+    }
+    if (ordersByAlias($one)) {
+        $one.orders = [];
     }
     return renderQuery($one, "1", true);
 }
@@ -2927,18 +2968,30 @@ export func createIndex(
 
 /**
  * The `DROP INDEX` DDL (Postgres drops by index name; MySQL needs the table).
- * @param name {string} the index name
  * @param table {string} the table the index is on
+ * @param name {string} the index name
  * @param dialect {Dialect} the SQL dialect
  * @return {string} the DROP INDEX statement
  */
-export func dropIndex(name as string, table as string, dialect as Dialect) as string {
+export func dropIndexOn(table as string, name as string, dialect as Dialect) as string {
     checkBare($name, "index name");
     checkTable($table, "table name");
     match ($dialect) {
         when Postgres { return "DROP INDEX " + qi($name, $dialect); }
         when Mysql { return "DROP INDEX " + qi($name, $dialect) + " ON " + qi($table, $dialect); }
     }
+}
+
+/**
+ * `dropIndexOn` with the index name first.
+ * @param name {string} the index name
+ * @param table {string} the table the index is on
+ * @param dialect {Dialect} the SQL dialect
+ * @return {string} the DROP INDEX statement
+ * @deprecated use `orm.dropIndexOn`; removed in 0.32.0
+ */
+export func dropIndex(name as string, table as string, dialect as Dialect) as string {
+    return dropIndexOn($table, $name, $dialect);
 }
 
 /**
@@ -3780,6 +3833,50 @@ func childIn(schema as Schema, rel as Relation, col as string, keys as list of s
     return whereIn(from(targetSchema($rel, $col, $schema.dialect)), $col, $keys);
 }
 
+# checkKeyMatch refuses fetched rows whose key the server found equal to a base
+# row's though the text differs (MySQL's default collation ignores case and
+# accents): the lookup by text would leave them out without a word.
+func checkKeyMatch(
+    schema as Schema,
+    rel as Relation,
+    keys as list of string,
+    grouped as map of string to list of map of string to string) {
+    def asked as map of string to bool init {};
+    for (def k in $keys) {
+        $asked[$k] = true;
+    }
+    def folded as map of string to string init {};
+    for (def k in maps.keys($grouped)) {
+        if (not maps.has($asked, $k)) {
+            failKeyMatch($rel, $k);
+        }
+        $folded[strings.lower($k)] = $k;
+    }
+    # Several base rows may spell one key differently, and only one of them finds
+    # it. A column that is `exact` tells the spellings apart itself, and the join
+    # table's collation is not known.
+    if ($schema.dialect != Dialect.Mysql or $rel.kind == RelationKind.ManyToMany) {
+        return;
+    }
+    def col as string init childKeyColumn($rel);
+    for (def c in $rel.targetColumns) {
+        if ($c.name == $col and ($c.exact or $c.kind != ColumnKind.String)) {
+            return;
+        }
+    }
+    for (def k in $keys) {
+        if (not maps.has($grouped, $k) and maps.has($folded, strings.lower($k))) {
+            failKeyMatch($rel, $k);
+        }
+    }
+}
+
+func failKeyMatch(rel as Relation, key as string) {
+    fail("load: relation \"" + $rel.name + "\": the database matches the key \"" + $key +
+        "\" with another spelling of it (its collation ignores case or accents); make the " +
+        "key columns ColumnOptions.exact, or store one spelling");
+}
+
 # loadRelation runs one relation's batched query and builds its parent-key
 # lookup; a many-to-many child row loses its PARENT_KEY column there.
 func loadRelation(
@@ -3798,6 +3895,7 @@ func loadRelation(
     def grouped as map of string to list of map of string to string init groupRows(
         $children,
         $childCol);
+    checkKeyMatch($schema, $rel, $keys, $grouped);
     if ($rel.kind == RelationKind.ManyToMany) {
         for (def k in maps.keys($grouped)) {
             def kids as list of map of string to string init [];
@@ -3835,8 +3933,9 @@ func plannedQueryCount(schema as Schema, q as Query, baseRows as list of map of 
  * @param schema {Schema} the base schema (declares the relations)
  * @param q {Query} the query, with relations marked by `orm.with`
  * @return {Result} the base rows plus the eager-loaded relations
- * @throws {Error} kind "orm" when the projection lacks a relation's key, or two result columns
- *   share a name
+ * @throws {Error} kind "orm" when the projection lacks a relation's key, two result columns
+ *   share a name, or a related row's key equals a base row's only by the database's
+ *   collation (`"ABC"` and `"abc"` on MySQL)
  */
 export func load(session as Session, schema as Schema, q as Query) as Result {
     def base as QueryRows init runQuery($session, $q);
@@ -4109,14 +4208,14 @@ export func save(
 # ---- finders ----
 
 /**
- * The first row a query matches (adds `LIMIT 1`), or an **empty map** when there
- * is none.
+ * The first row a query matches (adds `LIMIT 1`, unless its limit is 0), or an
+ * **empty map** when there is none.
  * @param session {Session} the session (`orm.session` or `orm.transaction`)
  * @param q {Query} the query
  * @return {map of string to string} the first row, or `{}` if none
  */
 export func first(session as Session, q as Query) as map of string to string {
-    def matched as list of map of string to string init all($session, limit($q, 1));
+    def matched as list of map of string to string init all($session, limitOne($q));
     if (len($matched) > 0) {
         return $matched[0];
     }
@@ -4126,7 +4225,9 @@ export func first(session as Session, q as Query) as map of string to string {
 
 /**
  * Whether a query matches any row: `SELECT 1 ... LIMIT 1`, fetching no column
- * (a projection with an aggregate is kept).
+ * (a projection with an aggregate, or a `distinct` one with an `offset` or
+ * `orderBy`, is kept). The query's `offset` counts, and one with `limit` 0 matches
+ * no row.
  * @param session {Session} the session (`orm.session` or `orm.transaction`)
  * @param q {Query} the query
  * @return {bool} true if at least one row matches

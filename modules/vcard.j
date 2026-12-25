@@ -30,6 +30,8 @@ use strings;
 use encoding;
 use lists;
 use maps;
+use regex;
+use convert;
 
 # The vCard / iCalendar content-line codec (TEXT escaping, 75-char folding, the
 # name / value split, `emit`) is shared with ical.j via this include.
@@ -41,7 +43,8 @@ include "ical_vcard_shared.inc.j";
  * @field kind {string} always `"vcard"`
  * @field message {string} what is wrong, prefixed `line N: `
  * @field line {int} the 1-based physical line of `parse`'s input the fault is on
- *     (a folded line counts from its first physical line)
+ *     (a folded line counts from its first physical line); 0 for a card `encode`
+ *     refuses
  */
 export def struct VcardError {
     kind as string,
@@ -440,11 +443,11 @@ func splitStructured(value as string) {
     return $parts;
 }
 
-# component returns the unescaped structured component at index i, or "" when the
-# value has too few components.
+# component returns the structured component at index i, or "" when the value has
+# too few components.
 func component(parts as list of string, i as int) {
     if ($i < len($parts)) {
-        return unescapeText($parts[$i]);
+        return $parts[$i];
     }
     return "";
 }
@@ -479,6 +482,29 @@ func splitCategories(value as string) {
 }
 
 # --- encode (exported) ------------------------------------------------------
+
+# failEncode refuses a value that cannot be written.
+func failEncode(message as string) {
+    throw vcardError(0, $message);
+}
+
+# rawValue returns a value written as it is (URL, PHOTO, BDAY are not TEXT), so
+# one that would not stay on its line is refused.
+func rawValue(v as string, prop as string) {
+    if (strings.contains($v, "\r") or strings.contains($v, "\n")) {
+        failEncode($prop + " holds a line break");
+    }
+    return $v;
+}
+
+# urlValue is rawValue for a URL, where parse still reads the backslash escapes
+# of a writer that wrote it as TEXT: a backslash is not part of any URI.
+func urlValue(v as string) {
+    if (strings.contains($v, "\\")) {
+        failEncode("URL holds a backslash, which no URI does");
+    }
+    return rawValue($v, "URL");
+}
 
 # typedProp appends a `;TYPE=<type>` parameter to a property name when the type
 # is set, leaving the bare name otherwise.
@@ -537,13 +563,13 @@ func encodeLines(c as Card) {
         $lines[] = emitLine(typedProp("ADR", $a.type), encodeAdr($a));
     }
     if (not ($c.bday == "")) {
-        $lines[] = emitLine("BDAY", $c.bday);
+        $lines[] = emitLine("BDAY", rawValue($c.bday, "BDAY"));
     }
     if (not ($c.url == "")) {
-        $lines[] = emitLine("URL", escapeText($c.url));
+        $lines[] = emitLine("URL", urlValue($c.url));
     }
     if (not ($c.photo == "")) {
-        $lines[] = emitLine("PHOTO", $c.photo);
+        $lines[] = emitLine("PHOTO", rawValue($c.photo, "PHOTO"));
     }
     if (len($c.categories) > 0) {
         $lines[] = emitLine("CATEGORIES", encodeCategories($c.categories));
@@ -560,6 +586,9 @@ func encodeLines(c as Card) {
  * optional fields are omitted.
  * @param c {Card} the card to encode
  * @return {string} the vCard text
+ * @throws {VcardError} kind "vcard" for a control character other than tab (and
+ *     a line break in a text value), a line break in the birthday, URL or photo, or
+ *     a backslash in the URL
  */
 export func encode(c as Card) as string {
     return strings.join(encodeLines($c), "\r\n") + "\r\n";
@@ -569,6 +598,7 @@ export func encode(c as Card) as string {
  * Render many cards to one vCard text (concatenated `VCARD`s).
  * @param cards {list of Card} the cards to encode
  * @return {string} the vCard text
+ * @throws {VcardError} kind "vcard" as `encode`
  */
 export func encodeAll(cards as list of Card) as string {
     def lines as list of string init [];
@@ -582,10 +612,14 @@ export func encodeAll(cards as list of Card) as string {
 
 # --- parse (exported) -------------------------------------------------------
 
-# vcardError builds the VcardError for a fault at a physical line, prefixing
-# the message with the line number.
+# vcardError builds the VcardError for a fault at a physical line (0 = not tied
+# to a line of input), prefixing the message with the line number.
 func vcardError(line as int, message as string) {
-    return VcardError{kind: "vcard", message: "line {$line}: {$message}", line: $line};
+    def m as string init $message;
+    if ($line > 0) {
+        $m = "line {$line}: {$message}";
+    }
+    return VcardError{kind: "vcard", message: $m, line: $line};
 }
 
 # stripGroup drops a property group prefix (`item1.EMAIL` -> `EMAIL`, RFC 6350
@@ -737,55 +771,177 @@ def const TEXT_PROPS as list of string init [
     "NOTE"
 ];
 
+# decodeText reads a text value: 3.0 and 4.0 have the backslash escapes of
+# unescapeText, 2.1 only `\;`, every other backslash being text (`C:\temp`).
+func decodeText(value as string, version as string) {
+    if ($version == "2.1") {
+        return strings.replace($value, "\\;", ";");
+    }
+    return unescapeText($value);
+}
+
+# textComponents splits a structured value (N, ORG, ADR) into its decoded
+# components.
+func textComponents(value as string, version as string) {
+    def out as list of string init [];
+    if ($version == "2.1") {
+        def pieces as list of string init strings.split($value, ";");
+        def cur as string init "";
+        for (def i in 0..len($pieces)) {
+            def piece as string init $pieces[$i];
+            if (strings.endsWith($piece, "\\") and $i + 1 < len($pieces)) {
+                $cur = $cur + $piece[..len($piece) - 1] + ";"; # `\;` is text
+                continue;
+            }
+            $out[] = $cur + $piece;
+            $cur = "";
+        }
+    } else {
+        for (def part in splitStructured($value)) {
+            $out[] = unescapeText($part);
+        }
+    }
+    return $out;
+}
+
+# textList splits a comma-separated text list (CATEGORIES) into its decoded
+# values.
+func textList(value as string, version as string) {
+    if ($version == "2.1") {
+        return strings.split(decodeText($value, $version), ",");
+    }
+    return splitCategories($value);
+}
+
+# firstSet is `now` unless it is still empty: of a repeated property the Card
+# has one field for, the first value is kept.
+func firstSet(now as string, value as string) {
+    if ($now == "") {
+        return $value;
+    }
+    return $now;
+}
+
+# photoUri is a PHOTO value as a URI. vCard 2.1 and 3.0 may carry the image
+# inline as base64 (`ENCODING=b` / `BASE64`, its format in TYPE), which becomes
+# the `data:` URI vCard 4.0 writes.
+func photoUri(nameSection as string, value as string, line as int) {
+    # 2.1 also writes parameter values bare: `PHOTO;JPEG;BASE64:...`.
+    def bare as list of string init strings.split(strings.upper($nameSection), ";");
+    def enc as string init strings.upper(paramValue($nameSection, "ENCODING"));
+    if (not ($enc == "B" or $enc == "BASE64" or lists.contains($bare, "BASE64"))) {
+        return $value;
+    }
+    def data as string init strings.replace(strings.replace($value, " ", ""), "\t", "");
+    try {
+        encoding.fromText("base64", $data);
+    } catch (e) {
+        if ($e.kind != "encoding") {
+            throw $e;
+        }
+        throw vcardError($line, "PHOTO: the inline image is not valid base64");
+    }
+    def format as string init strings.lower(paramValue($nameSection, "TYPE"));
+    for (def i in 1..len($bare)) {
+        if ($format == "" and $bare[$i] != "BASE64" and not strings.contains($bare[$i], "=")) {
+            $format = strings.lower($bare[$i]);
+        }
+    }
+    if ($format == "") {
+        return "data:application/octet-stream;base64," + $data;
+    }
+    if (not regex.matches('^[a-z0-9][a-z0-9.+-]*$', $format)) {
+        throw vcardError($line, "PHOTO: \"{$format}\" is not an image format");
+    }
+    return "data:image/" + $format + ";base64," + $data;
+}
+
 # applyProperty stores one property of a card being parsed into it; a
 # property the Card does not model is ignored.
-func applyProperty(c as Card, name as string, nameSection as string, value as string) {
+func applyProperty(
+    c as Card,
+    name as string,
+    nameSection as string,
+    value as string,
+    version as string,
+    line as int) {
     match ($name) {
-        when "FN" { $c.formattedName = unescapeText($value); }
+        when "FN" { $c.formattedName = firstSet($c.formattedName, decodeText($value, $version)); }
         when "N" {
-            def parts as list of string init splitStructured($value);
+            def parts as list of string init textComponents($value, $version);
             $c.family = component($parts, 0);
             $c.given = component($parts, 1);
             $c.additional = component($parts, 2);
             $c.prefixes = component($parts, 3);
             $c.suffixes = component($parts, 4);
         }
-        when "NICKNAME" { $c.nickname = unescapeText($value); }
+        when "NICKNAME" {
+            # The value is a comma-separated list, and so is the field's text.
+            def more as string init decodeText($value, $version);
+            if ($c.nickname != "" and $more != "") {
+                $more = $c.nickname + "," + $more;
+            }
+            $c.nickname = $more;
+        }
         when "ORG" {
             # ORG is itself structured (org;unit;...); take the first component.
-            $c.organization = component(splitStructured($value), 0);
+            $c.organization = firstSet(
+                $c.organization,
+                component(textComponents($value, $version), 0));
         }
-        when "TITLE" { $c.title = unescapeText($value); }
+        when "TITLE" { $c.title = firstSet($c.title, decodeText($value, $version)); }
         when "EMAIL" {
             $c.emails[] = Typed{
-                value: unescapeText($value),
+                value: decodeText($value, $version),
                 type: paramValue($nameSection, "TYPE")
             };
         }
         when "TEL" {
             $c.phones[] = Typed{
-                value: unescapeText($value),
+                value: decodeText($value, $version),
                 type: paramValue($nameSection, "TYPE")
             };
         }
         when "ADR" {
-            def parts as list of string init splitStructured($value);
-            def a as Address init addressTyped(
+            def parts as list of string init textComponents($value, $version);
+            $c.addresses[] = addressTyped(
                 component($parts, 2),
                 component($parts, 3),
                 component($parts, 4),
                 component($parts, 5),
                 component($parts, 6),
                 paramValue($nameSection, "TYPE"));
-            $c.addresses[] = $a;
         }
         when "BDAY" { $c.bday = $value; }
-        when "URL" { $c.url = unescapeText($value); }
-        when "PHOTO" { $c.photo = $value; }
-        when "CATEGORIES" { $c.categories = splitCategories($value); }
-        when "NOTE" { $c.note = unescapeText($value); }
+        when "URL" { $c.url = firstSet($c.url, decodeText($value, $version)); }
+        when "PHOTO" { $c.photo = firstSet($c.photo, photoUri($nameSection, $value, $line)); }
+        when "CATEGORIES" {
+            for (def tag in textList($value, $version)) {
+                $c.categories[] = $tag;
+            }
+        }
+        when "NOTE" { $c.note = firstSet($c.note, decodeText($value, $version)); }
     }
     return $c;
+}
+
+# cardVersion is the VERSION of the card whose first line is lines[from], ""
+# when it has none. 2.1 and 3.0 allow the property anywhere in the card, and it
+# decides how the ones before it read.
+func cardVersion(lines as list of ContentLine, from as int) {
+    for (def i in $from..len($lines)) {
+        def up as string init strings.upper($lines[$i].text);
+        if (strings.startsWith($up, "VERSION")) {
+            def colon as int init valueColon($up);
+            if ($colon > 0 and propName($up[..$colon]) == "VERSION") {
+                return $up[$colon + 1..];
+            }
+        }
+        if (strings.startsWith($up, "END:") or strings.startsWith($up, "BEGIN:")) {
+            return "";
+        }
+    }
+    return "";
 }
 
 /**
@@ -794,14 +950,18 @@ func applyProperty(c as Card, name as string, nameSection as string, value as st
  * (`item1.EMAIL` reads as `EMAIL`), decodes 2.1 quoted-printable values (with
  * their `CHARSET`), reads the `TYPE` parameter on `EMAIL` / `TEL` / `ADR` into
  * `Typed.type` (other `;KEY=VALUE` parameters are ignored), reads the
- * structured `N` / `ADR` values, and unescapes text values.
+ * structured `N` / `ADR` values, and unescapes text values (2.1 has only `\;`).
+ * An inline 2.1 / 3.0 photo becomes a `data:` URI. Repeated `CATEGORIES` and
+ * `NICKNAME` add up; of a repeated `FN`, `ORG`, `TITLE`, `URL`, `PHOTO` or `NOTE`
+ * the first is kept.
  * @param text {string} the vCard text
  * @return {list of Card} the parsed cards (empty when the text is blank)
  * @throws {VcardError} kind "vcard" for malformed input: text outside a
  *     `BEGIN:VCARD` ... `END:VCARD`, a card without `END:VCARD`, a nested
  *     `BEGIN`, a line without a `:`, an unknown `VERSION`, a repeated
  *     `VERSION` / `N` / `BDAY`, an invalid backslash escape in a 3.0 / 4.0 text
- *     value, a 3.0 / 4.0 card without `FN`, or a bad quoted-printable value
+ *     value, a 3.0 / 4.0 card without `FN`, a bad quoted-printable value, or an
+ *     inline photo that is not base64
  */
 export func parse(text as string) as list of Card {
     def cards as list of Card init [];
@@ -811,7 +971,10 @@ export func parse(text as string) as list of Card {
     def version as string init "";
     def cur as Card init card("");
     def seen as map of string to bool init {};
-    for (def cl in joinSoftBreaks(contentLines($text))) {
+    def lines as list of ContentLine init joinSoftBreaks(contentLines($text));
+    def at as int init 0;
+    for (def cl in $lines) {
+        $at = $at + 1;
         def line as string init $cl.text;
         def ln as int init $cl.line;
         if ($line == "") {
@@ -834,7 +997,7 @@ export func parse(text as string) as list of Card {
             $inCard = true;
             $beginLine = $ln;
             $hasFn = false;
-            $version = "";
+            $version = cardVersion($lines, $at);
             $seen = {};
             $cur = card("");
             continue;
@@ -863,7 +1026,6 @@ export func parse(text as string) as list of Card {
             if (not lists.contains(["2.1", "3.0", "4.0"], $value)) {
                 throw vcardError($ln, "VERSION {$value} is not 2.1, 3.0 or 4.0");
             }
-            $version = $value;
         }
         if ($name == "FN") {
             $hasFn = true;
@@ -876,7 +1038,7 @@ export func parse(text as string) as list of Card {
                 throw vcardError($ln, "{$name}: invalid escape \"{$esc}\"");
             }
         }
-        $cur = applyProperty($cur, $name, $nameSection, $value);
+        $cur = applyProperty($cur, $name, $nameSection, $value, $version, $ln);
     }
     if ($inCard) {
         throw vcardError($beginLine, "BEGIN:VCARD has no matching END:VCARD");

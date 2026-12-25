@@ -259,3 +259,15 @@ func testDecodeTrimIsCheap() {
     }
     testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
 }
+
+func testAppendFileEndsAnOpenLine() {
+    def path as string init fs.makeTempFile("", "jsonl-", ".jsonl");
+    defer fs.remove($path);
+    fs.writeString($path, '{"a":1}');
+    appendFile($path, []);
+    testing.assertEqual(fs.readString($path), '{"a":1}');
+    appendFile($path, [json.decode('{"b":2}')]);
+    appendFile($path, [json.decode("3")]);
+    testing.assertEqual(fs.readString($path), '{"a":1}' + "\n" + '{"b":2}' + "\n3\n");
+    testing.assertEqual(len(readFile($path)), 3);
+}

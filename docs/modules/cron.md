@@ -55,7 +55,9 @@ have leading zeros; one past the field's range throws kind `"cron"`):
 
 Each field accepts `*` (every value), a single number, an `a-b` range, an
 `a,b,c` list, and a `/n` step: on a wildcard (every `n`th value), a range
-(`a-b/n`), or a value (`a/n`, meaning `a` to the field maximum). Examples:
+(`a-b/n`), or a value (`a/n`, meaning `a` to the field maximum). A step over the
+field's maximum throws kind `"cron"`: `*/60` minutes would only ever be minute 0
+(write `0 * * * *`). Examples:
 
 | Expression | Fires |
 | ---------- | ----- |

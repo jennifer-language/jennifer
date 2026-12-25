@@ -111,7 +111,9 @@ syslog) message is escaped the same way, without quotes, unless it holds an
 is written `"hi user=root"` and cannot forge a field. A value can neither break
 a pair, forge a second record, nor send terminal escape sequences. In these two
 forms a field key loses any space, `=`, quote or control character (each
-becomes `_`); `json` keeps the key and escapes it as a JSON string.
+becomes `_`); `json` keeps the key and escapes it as a JSON string. The `json`
+form writes U+007F-U+009F as `\u00XX` too, so it is as safe to show in a
+terminal.
 
 A field named `time` / `level` / `msg`, or one whose name already starts with
 `field.`, is written with a `field.` prefix in every format (`time` as
@@ -133,7 +135,10 @@ alongside `time` / `level` / `msg`.
   `app` (or `-`), and the fields ride in the message as logfmt pairs. HOST and
   APP are header fields, so each character outside printable ASCII (a space
   included) becomes `_`, and they are cut to 255 and 48 characters; the
-  timestamp is rounded to the microsecond (TIME-SECFRAC has at most 6 digits). The
+  timestamp is rounded to the microsecond (TIME-SECFRAC has at most 6 digits). A
+  record over 65,507 bytes, the most a UDP datagram carries, is cut to that size
+  and ends in ` [cut]`; a server may cut or drop a shorter one (RFC 5424 asks
+  for 2,048 bytes). The
   syslog sink uses `net`, so it needs the default `jennifer` binary; on
   `jennifer-tiny` console and file logging work and the syslog sink throws the
   no-network error.

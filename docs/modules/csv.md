@@ -48,6 +48,7 @@ Runnable: [`examples/modules/csv_demo.j`](https://github.com/jennifer-language/j
 | `csv.writeRow(writer, fields)`    | `null`                           | Append one quoted-as-needed record terminated by CRLF. **Unsafe for spreadsheets.** |
 | `csv.writeRowSafe(writer, fields)` | `null`                          | Like `writeRow`, injection-neutralised as `formatSafe` is.                   |
 | `csv.MAX_RECORD_BYTES`            | `int`                            | 16777216: the largest record `readRow` frames, in UTF-8 bytes.              |
+| `csv.MAX_JSON_FIELDS`             | `int`                            | 10000000: the most fields (rows x columns, header included) `fromJson` builds. |
 | `csv.closeReader(reader)` / `closeWriter(writer)` | `null`         | Close the underlying file handle.                                            |
 
 ## Parsing (RFC 4180)
@@ -258,6 +259,9 @@ csv.closeWriter($w);
   framed, so `readerEof` is true and `readRow` returns `[]` afterwards.
   `parse` has no such cap: its input is already in memory.
 - A failed read (invalid UTF-8, a closed handle) passes on with its own kind.
+- A task cancelled inside `readRow` or `readerEof` can lose the reader's place
+  in the file. Every later call on any copy of the reader then throws
+  `"closed"`; open the file again to go on.
 - `writeRow` ends each record with `CRLF`, writes a lone empty field as `""`,
   and rejects a row with no fields or not as many as the first; nothing is
   written then. `writeRowSafe` writes the same record injection-neutralised;
@@ -322,6 +326,9 @@ io.printf("%s\n", json.encode($back));   # [{"name":"ada","zip":"007"}]
 | Values | a string as it is, a number or boolean as `json.encode` writes it, `null` or a missing key as an empty field | every value a string; nothing is guessed (`007` stays `"007"`, `true` stays `"true"`) |
 | No objects | `[header]` with a header, `[]` with `[]` (`format` writes `""`) | `[]` for no rows or a header alone |
 | Refused (kind `"csv"`) | `v` not a list of objects; an object or list as a value; a key the header does not name; an empty key or column name; a header naming a column twice; objects without any key (no column) | a header naming a column twice or with an empty name; a row of another width |
+
+A table over `csv.MAX_JSON_FIELDS` is kind `"limit"`, thrown before it is built:
+objects that share no keys give as many columns as rows.
 
 `json.encode` writes a number in its own form, not as the source text had it:
 `1e300` becomes `1e+300`; `1.0`, `-0.0` and an integer outside int64 keep their

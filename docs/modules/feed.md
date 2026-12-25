@@ -31,8 +31,8 @@ All three are value-semantic, so the builders return a fresh copy.
 
 | Struct | Fields |
 | ------ | ------ |
-| `feed.Feed` | `title as string`, `link as string`, `updated as time.Time`, `entries as list of Entry`, `author as string`, `categories as list of string` |
-| `feed.Entry` | `title as string`, `link as string`, `id as string`, `published as time.Time`, `updated as time.Time`, `summary as string`, `content as string`, `author as string`, `categories as list of string`, `enclosure as Enclosure` |
+| `feed.Feed` | `title as string`, `link as string`, `updated as time.Time`, `entries as list of Entry`, `author as string`, `categories as list of string`, `titleType as string` |
+| `feed.Entry` | `title as string`, `link as string`, `id as string`, `published as time.Time`, `updated as time.Time`, `summary as string`, `content as string`, `author as string`, `categories as list of string`, `enclosure as Enclosure`, `titleType` / `summaryType` / `contentType as string` |
 | `feed.Enclosure` | `url as string`, `length as int`, `type as string` |
 
 A field that maps to different names per format: `id` is RSS `guid` / Atom `id`;
@@ -44,6 +44,14 @@ attached media file (RSS `<enclosure>` / Atom `<link rel="enclosure">`), the
 podcast episode's audio. An **unset date is the Unix epoch** and is omitted when
 building (except Atom's required `<updated>`, see [Valid output](#valid-output));
 an **empty enclosure `url`** means no enclosure and is likewise omitted.
+
+The `...Type` fields are Atom's `type`: `""` for plain text (the default),
+`"html"` for markup, and in `contentType` also a media type other than an XML
+one (`text/markdown`). `parse` sets them (an `xhtml` construct is read as markup,
+so `"html"`) and `build` writes them, so an Atom feed keeps them on the way
+through; any other value is refused by `build`. To publish HTML, set the field:
+`$e.contentType = "html";`. RSS has no such attribute: `description` is written
+and read as it is, and a feed read from RSS has `""`.
 
 ## Building
 
@@ -121,7 +129,8 @@ own page link (Atom's alternate `<link>`) stays separate from the enclosure, so
 and `categories` round-trip on both the feed and each entry; on parse an RSS
 author falls back to `<dc:creator>` when the native `<author>` is absent. An
 enclosure without a `length` reads as `0` (unknown); a `length` that is not a
-non-negative integer (blank, negative, non-numeric) fails the parse.
+non-negative integer (blank, negative, non-numeric) fails the parse, and `build`
+refuses a negative one.
 
 ```jennifer
 import "feed.j" as feed;

@@ -28,6 +28,7 @@
 use strings;
 use convert;
 use lists;
+use maps;
 use regex;
 
 /**
@@ -794,7 +795,8 @@ func checkRange(range as string) {
  * evaluate it against any version. Each operand is a full SemVer version, a
  * wildcard, or a partial / x-range of one to three parts (numbers without
  * leading zeros, at most 9223372036854775806, and wildcards only after them:
- * `1.x` but not `1.x.3`); a prerelease or build needs all three numbers.
+ * `1.x` but not `1.x.3`); a prerelease or build needs all three numbers. Every
+ * clause of an OR set needs a comparator (`^1 ||` is not valid).
  * @param range {string} the range expression
  * @return {bool} true when the range is valid
  */
@@ -805,23 +807,21 @@ export func validRange(range as string) as bool {
     }
     for (def clause in strings.split($r, "||")) {
         def cl as string init strings.trim($clause);
-        if (not ($cl == "")) {
-            if (strings.contains($cl, " - ")) {
-                def idx as int init strings.indexOf($cl, " - ");
-                def a as string init strings.trim($cl[..$idx]);
-                def b as string init strings.trim($cl[$idx + 3..]);
-                if (not operandValid($a) or not operandValid($b)) {
+        if (strings.contains($cl, " - ")) {
+            def idx as int init strings.indexOf($cl, " - ");
+            def a as string init strings.trim($cl[..$idx]);
+            def b as string init strings.trim($cl[$idx + 3..]);
+            if (not operandValid($a) or not operandValid($b)) {
+                return false;
+            }
+        } else {
+            def comps as list of string init tokenize($cl);
+            if (len($comps) == 0) {
+                return false; # an empty clause: `^1 ||`
+            }
+            for (def c in $comps) {
+                if (not comparatorValid($c)) {
                     return false;
-                }
-            } else {
-                def comps as list of string init tokenize($cl);
-                if (len($comps) == 0) {
-                    return false;
-                }
-                for (def c in $comps) {
-                    if (not comparatorValid($c)) {
-                        return false;
-                    }
                 }
             }
         }
@@ -839,14 +839,14 @@ export func validRange(range as string) as bool {
  */
 export func maxSatisfying(versions as list of string, range as string) as string {
     checkRange($range);
-    def ivs as list of Interval init rangeToIntervals($range);
+    def cover as Cover init coverOf(rangeToIntervals($range));
     def chosen as string init "";
     def have as bool init false;
     def bestVer as Version;
     for (def ver in $versions) {
         def parsed as Version init parseOrNone($ver);
         if ($parsed.major >= 0) {
-            if (satisfiesVer($parsed, $ivs) and (not $have or compare($parsed, $bestVer) > 0)) {
+            if (coverHas($parsed, $cover) and (not $have or compare($parsed, $bestVer) > 0)) {
                 $bestVer = $parsed;
                 $chosen = $ver;
                 $have = true;
@@ -866,14 +866,14 @@ export func maxSatisfying(versions as list of string, range as string) as string
  */
 export func minSatisfying(versions as list of string, range as string) as string {
     checkRange($range);
-    def ivs as list of Interval init rangeToIntervals($range);
+    def cover as Cover init coverOf(rangeToIntervals($range));
     def chosen as string init "";
     def have as bool init false;
     def lowVer as Version;
     for (def ver in $versions) {
         def parsed as Version init parseOrNone($ver);
         if ($parsed.major >= 0) {
-            if (satisfiesVer($parsed, $ivs) and (not $have or compare($parsed, $lowVer) < 0)) {
+            if (coverHas($parsed, $cover) and (not $have or compare($parsed, $lowVer) < 0)) {
                 $lowVer = $parsed;
                 $chosen = $ver;
                 $have = true;
@@ -1136,7 +1136,8 @@ func comparatorInterval(c as string) {
     return boundEq($s);
 }
 
-# intersectIntervals ANDs two intervals (tighter lo, tighter hi, unioned pins).
+# intersectIntervals ANDs the bounds of two intervals (tighter lo, tighter hi);
+# the result has no pins.
 func intersectIntervals(a as Interval, b as Interval) {
     def lo as Version init $a.lo;
     def loIncl as bool init $a.loIncl;
@@ -1156,8 +1157,7 @@ func intersectIntervals(a as Interval, b as Interval) {
     } elseif ($ch == 0) {
         $hiIncl = $a.hiIncl and $b.hiIncl;
     }
-    def pins as list of string init lists.concat($a.pins, $b.pins);
-    return Interval{lo: $lo, loIncl: $loIncl, hi: $hi, hiIncl: $hiIncl, pins: $pins};
+    return span($lo, $loIncl, $hi, $hiIncl);
 }
 
 func intervalEmpty(iv as Interval) {
@@ -1171,22 +1171,44 @@ func intervalEmpty(iv as Interval) {
     return false;
 }
 
-# intervalHasRelease reports whether a release version lies in the interval.
-func intervalHasRelease(iv as Interval) {
-    if (intervalEmpty($iv)) {
-        return false;
-    }
+# belowHi reports whether v is within the interval's upper bound.
+func belowHi(v as Version, iv as Interval) {
+    def c as int init compare($v, $iv.hi);
+    return $c < 0 or ($c == 0 and $iv.hiIncl);
+}
+
+# firstRelease is the lowest release in an interval, infinity when it has none.
+func firstRelease(iv as Interval) {
     def cand as Version init $iv.lo;
     if (len($iv.lo.prerelease) > 0) {
         $cand = releaseCore($iv.lo);
     } elseif (not $iv.loIncl) {
         $cand = nextRelease($iv.lo);
     }
-    if (isInf($cand)) {
-        return false;
+    if (isInf($cand) or not belowHi($cand, $iv)) {
+        return infVersion();
     }
-    def hc as int init compare($cand, $iv.hi);
-    return $hc < 0 or ($iv.hiIncl and $hc == 0);
+    return $cand;
+}
+
+# firstPre is the lowest prerelease of the tuple t in an interval, infinity
+# when it has none. The version right after X.Y.Z-pre is X.Y.Z-pre.0.
+func firstPre(iv as Interval, t as string) {
+    def cand as Version init preMin($t);
+    def c as int init compare($iv.lo, $cand);
+    if ($c > 0 or ($c == 0 and not $iv.loIncl)) {
+        if ($iv.lo.prerelease == "" or tupleStr($iv.lo) != $t) {
+            return infVersion();
+        }
+        $cand = $iv.lo;
+        if (not $iv.loIncl) {
+            $cand.prerelease = $cand.prerelease + ".0";
+        }
+    }
+    if (not belowHi($cand, $iv)) {
+        return infVersion();
+    }
+    return $cand;
 }
 
 # clauseToInterval reduces one AND-clause to its interval. A hyphen range
@@ -1216,9 +1238,15 @@ func clauseToInterval(clause as string) {
         return Interval{lo: $lo, loIncl: true, hi: $hi, hiIncl: $hiIncl, pins: $pins};
     }
     def iv as Interval init fullInterval();
+    def pins as list of string init [];
     for (def c in tokenize($cl)) {
-        $iv = intersectIntervals($iv, comparatorInterval($c));
+        def ci as Interval init comparatorInterval($c);
+        for (def p in $ci.pins) {
+            $pins[] = $p;
+        }
+        $iv = intersectIntervals($iv, $ci);
     }
+    $iv.pins = $pins;
     return $iv;
 }
 
@@ -1230,18 +1258,25 @@ func rangeToIntervals(range as string) {
         return $out;
     }
     for (def clause in strings.split($r, "||")) {
-        def cl as string init strings.trim($clause);
-        if (not ($cl == "")) {
-            def iv as Interval init clauseToInterval($cl);
-            if (not intervalEmpty($iv)) {
-                $out[] = $iv;
-            }
+        def iv as Interval init clauseToInterval($clause);
+        if (not intervalEmpty($iv)) {
+            $out[] = $iv;
         }
     }
     return $out;
 }
 
-# --- interval cover (private, for subset) --------------------------
+# --- interval cover (private) --------------------------------------
+# The union of many intervals as a sorted list of disjoint ones, which a binary
+# search or one walk answers from: comparing every clause with every version, or
+# with every clause of another range, would take the product of their numbers.
+
+# Cover is a range as covers: `all` of its clauses, and per pinned tuple `pre`
+# of the clauses that pin it.
+def struct Cover {
+    all as list of Interval,
+    pre as map of string to list of Interval
+};
 
 func loCovers(m as Interval, iv as Interval) {
     def c as int init compare($m.lo, $iv.lo);
@@ -1263,26 +1298,24 @@ func hiCovers(m as Interval, iv as Interval) {
     }
     return false;
 }
-func insertByLo(sorted as list of Interval, iv as Interval) {
-    def out as list of Interval init [];
-    def placed as bool init false;
-    for (def w in $sorted) {
-        if (not $placed and compare($iv.lo, $w.lo) < 0) {
-            $out[] = $iv;
-            $placed = true;
-        }
-        $out[] = $w;
+# compareLo orders intervals by lower bound, an inclusive one before an
+# exclusive one of the same version.
+func compareLo(a as Interval, b as Interval) as int {
+    def c as int init compare($a.lo, $b.lo);
+    if ($c != 0 or $a.loIncl == $b.loIncl) {
+        return $c;
     }
-    if (not $placed) {
-        $out[] = $iv;
+    if ($a.loIncl) {
+        return -1;
     }
-    return $out;
+    return 1;
 }
+
 # mergeCover folds intervals into a sorted, disjoint cover (touching bounds merge).
 func mergeCover(ivs as list of Interval) {
-    def sorted as list of Interval init [];
-    for (def iv in $ivs) {
-        $sorted = insertByLo($sorted, $iv);
+    def sorted as list of Interval init $ivs;
+    if (len($sorted) > 1) {
+        $sorted = lists.sortWith($sorted, compareLo);
     }
     def merged as list of Interval init [];
     def have as bool init false;
@@ -1320,13 +1353,114 @@ func mergeCover(ivs as list of Interval) {
     }
     return $merged;
 }
+
+# coveredByCover reports whether one interval of a merged cover holds the whole
+# target: only the last one that starts at or before it can.
 func coveredByCover(target as Interval, cover as list of Interval) {
-    for (def m in $cover) {
-        if (loCovers($m, $target) and hiCovers($m, $target)) {
+    def lo as int init 0;
+    def hi as int init len($cover);
+    while ($lo < $hi) {
+        def mid as int init ($lo + $hi) // 2;
+        if (loCovers($cover[$mid], $target)) {
+            $lo = $mid + 1;
+        } else {
+            $hi = $mid;
+        }
+    }
+    return $lo > 0 and hiCovers($cover[$lo - 1], $target);
+}
+
+# coverOf builds the covers of a range's intervals.
+func coverOf(ivs as list of Interval) as Cover {
+    def all as list of Interval init [];
+    def pre as map of string to list of Interval init {};
+    for (def iv in $ivs) {
+        def bare as Interval init span($iv.lo, $iv.loIncl, $iv.hi, $iv.hiIncl);
+        $all[] = $bare;
+        for (def t in $iv.pins) {
+            if (not maps.has($pre, $t)) {
+                $pre[$t] = [];
+            }
+            $pre[$t][] = $bare;
+        }
+    }
+    for (def t in maps.keys($pre)) {
+        $pre[$t] = mergeCover($pre[$t]);
+    }
+    return Cover{all: mergeCover($all), pre: $pre};
+}
+
+# coverHas is satisfiesVer for a range reduced to its covers.
+func coverHas(v as Version, cover as Cover) {
+    if (len($v.prerelease) == 0) {
+        return holdsVersion($cover.all, $v);
+    }
+    def t as string init tupleStr($v);
+    return maps.has($cover.pre, $t) and holdsVersion($cover.pre[$t], $v);
+}
+
+# holdsVersion reports whether an interval of a merged cover holds v.
+func holdsVersion(cover as list of Interval, v as Version) {
+    def lo as int init 0;
+    def hi as int init len($cover);
+    while ($lo < $hi) {
+        def mid as int init ($lo + $hi) // 2;
+        def c as int init compare($cover[$mid].lo, $v);
+        if ($c < 0 or ($c == 0 and $cover[$mid].loIncl)) {
+            $lo = $mid + 1;
+        } else {
+            $hi = $mid;
+        }
+    }
+    return $lo > 0 and belowHi($v, $cover[$lo - 1]);
+}
+
+# coversMeet reports whether two merged covers overlap, in one walk over both.
+func coversMeet(a as list of Interval, b as list of Interval) {
+    def i as int init 0;
+    def j as int init 0;
+    while ($i < len($a) and $j < len($b)) {
+        if (not intervalEmpty(intersectIntervals($a[$i], $b[$j]))) {
             return true;
+        }
+        if (hiCovers($a[$i], $b[$j])) {
+            $j = $j + 1;
+        } else {
+            $i = $i + 1;
         }
     }
     return false;
+}
+
+# releaseSpans are the intervals that hold a release, each from its first one.
+func releaseSpans(ivs as list of Interval) {
+    def out as list of Interval init [];
+    for (def iv in $ivs) {
+        def first as Version init firstRelease($iv);
+        if (not isInf($first)) {
+            $out[] = span($first, true, $iv.hi, $iv.hiIncl);
+        }
+    }
+    return $out;
+}
+
+# preSpans are, per pinned tuple, the parts of the intervals that hold its
+# prereleases, each from its first one.
+func preSpans(ivs as list of Interval) {
+    def out as map of string to list of Interval init {};
+    for (def iv in $ivs) {
+        for (def t in $iv.pins) {
+            def first as Version init firstPre($iv, $t);
+            if (not isInf($first)) {
+                if (not maps.has($out, $t)) {
+                    $out[$t] = [];
+                }
+                def below as Interval init span($first, true, releaseCore($first), false);
+                $out[$t][] = intersectIntervals($below, span($first, true, $iv.hi, $iv.hiIncl));
+            }
+        }
+    }
+    return $out;
 }
 
 # --- range algebra (exported) --------------------------------------
@@ -1335,7 +1469,8 @@ func coveredByCover(target as Interval, cover as list of Interval) {
  * The lowest version that could satisfy a range (its floor), or "" when the
  * range is empty or invalid. Prerelease-precise: `minVersion(">=1.2.3-rc.1")` is
  * "1.2.3-rc.1", `minVersion("^1.2.0")` is "1.2.0", `minVersion(">1.2.3")` is
- * "1.2.4", `minVersion(">1.2.3-rc.1")` is "1.2.3-rc.1.0". Never throws.
+ * "1.2.4", `minVersion(">1.2.3-rc.1")` is "1.2.3-rc.1.0",
+ * `minVersion(">1.2.3 <1.2.4-rc.5")` is "1.2.4-0". Never throws.
  * @param range {string} the range expression
  * @return {string} the lowest satisfying version, or ""
  */
@@ -1347,38 +1482,15 @@ export func minVersion(range as string) as string {
     def have as bool init false;
     def floor as Version;
     for (def iv in $ivs) {
-        def cand as Version init $iv.lo;
-        def pinned as bool init lists.contains($iv.pins, tupleStr($iv.lo));
-        if (len($iv.lo.prerelease) > 0) {
-            if (not $pinned) {
-                # no prerelease at lo's tuple is in range: its release is next
-                $cand = releaseCore($iv.lo);
-            } elseif (not $iv.loIncl) {
-                # the version right after X.Y.Z-pre is X.Y.Z-pre.0
-                $cand = Version{
-                    major: $iv.lo.major,
-                    minor: $iv.lo.minor,
-                    patch: $iv.lo.patch,
-                    prerelease: $iv.lo.prerelease + ".0",
-                    build: ""
-                };
+        def cands as list of Version init [firstRelease($iv)];
+        for (def t in $iv.pins) {
+            $cands[] = firstPre($iv, $t);
+        }
+        for (def cand in $cands) {
+            if (not isInf($cand) and (not $have or compare($cand, $floor) < 0)) {
+                $floor = $cand;
+                $have = true;
             }
-        } elseif (not $iv.loIncl) {
-            $cand = nextRelease($iv.lo);
-        }
-        # Only take a candidate that actually lies within the interval's upper
-        # bound: for a release-empty interval (`>1.2.3 <1.2.4`) the bumped patch
-        # candidate can overshoot hi, and this interval then contributes no floor.
-        def withinHi as bool init not isInf($cand);
-        def cmpHi as int init compare($cand, $iv.hi);
-        if ($iv.hiIncl) {
-            $withinHi = $withinHi and $cmpHi <= 0;
-        } else {
-            $withinHi = $withinHi and $cmpHi < 0;
-        }
-        if ($withinHi and (not $have or compare($cand, $floor) < 0)) {
-            $floor = $cand;
-            $have = true;
         }
     }
     if (not $have) {
@@ -1402,25 +1514,14 @@ export func intersects(rangeA as string, rangeB as string) as bool {
     }
     def ia as list of Interval init rangeToIntervals($rangeA);
     def ib as list of Interval init rangeToIntervals($rangeB);
-    for (def a in $ia) {
-        for (def b in $ib) {
-            def iv as Interval init intersectIntervals($a, $b);
-            if (not intervalEmpty($iv)) {
-                if (intervalHasRelease($iv)) {
-                    return true;
-                }
-                # An interval whose only content is prereleases above lo (e.g.
-                # `>1.2.3 <1.2.4-rc.5`) pins those at the NEXT tuple, not lo's:
-                # `1.2.4-rc.x` has tuple 1.2.4, not 1.2.3. Check both.
-                def tLo as string init tupleStr($iv.lo);
-                def tNext as string init tupleStr(nextRelease($iv.lo));
-                if (lists.contains($a.pins, $tLo) and lists.contains($b.pins, $tLo)) {
-                    return true;
-                }
-                if (lists.contains($a.pins, $tNext) and lists.contains($b.pins, $tNext)) {
-                    return true;
-                }
-            }
+    if (coversMeet(mergeCover(releaseSpans($ia)), mergeCover(releaseSpans($ib)))) {
+        return true;
+    }
+    def pa as map of string to list of Interval init preSpans($ia);
+    def pb as map of string to list of Interval init preSpans($ib);
+    for (def t in maps.keys($pa)) {
+        if (maps.has($pb, $t) and coversMeet(mergeCover($pa[$t]), mergeCover($pb[$t]))) {
+            return true;
         }
     }
     return false;
@@ -1443,29 +1544,17 @@ export func subset(inner as string, outer as string) as bool {
         return true;
     }
     def outerIvs as list of Interval init rangeToIntervals($outer);
-    def cover as list of Interval init mergeCover($outerIvs);
-    def none as list of string init [];
+    def cover as Cover init coverOf($outerIvs);
     for (def s in $innerIvs) {
-        if (not coveredByCover($s, $cover)) {
+        if (not coveredByCover($s, $cover.all)) {
             return false;
         }
         for (def t in $s.pins) {
-            def tcover as list of Interval init [];
-            for (def o in $outerIvs) {
-                if (lists.contains($o.pins, $t)) {
-                    $tcover[] = $o;
-                }
-            }
-            def preSpan as Interval init Interval{
-                lo: preMin($t),
-                loIncl: true,
-                hi: releaseCore(parse($t)),
-                hiIncl: false,
-                pins: $none
-            };
+            def preSpan as Interval init span(preMin($t), true, releaseCore(parse($t)), false);
             def sPre as Interval init intersectIntervals($s, $preSpan);
             if (not intervalEmpty($sPre)) {
-                if (not coveredByCover($sPre, mergeCover($tcover))) {
+                if (not maps.has($cover.pre, $t) or
+                    not coveredByCover($sPre, $cover.pre[$t])) {
                     return false;
                 }
             }
@@ -1562,7 +1651,7 @@ export func outside(version as string, range as string) as bool {
  */
 export func simplifyRange(versions as list of string, range as string) as string {
     checkRange($range);
-    def ivs as list of Interval init rangeToIntervals($range);
+    def cover as Cover init coverOf(rangeToIntervals($range));
     def all as list of Version init [];
     for (def v in $versions) {
         if (isValid($v)) {
@@ -1576,14 +1665,14 @@ export func simplifyRange(versions as list of string, range as string) as string
     def i as int init 0;
     def n as int init len($sorted);
     while ($i < $n) {
-        if (satisfiesVer($sorted[$i], $ivs)) {
+        if (coverHas($sorted[$i], $cover)) {
             def startS as string init toString($sorted[$i]);
             def endS as string init $startS;
             $matched = $matched + 1;
             if (isPrerelease($sorted[$i])) {
                 $anyPre = true;
             }
-            while ($i + 1 < $n and satisfiesVer($sorted[$i + 1], $ivs)) {
+            while ($i + 1 < $n and coverHas($sorted[$i + 1], $cover)) {
                 $i = $i + 1;
                 $endS = toString($sorted[$i]);
                 $matched = $matched + 1;
@@ -1619,12 +1708,12 @@ export func simplifyRange(versions as list of string, range as string) as string
     # Verify the candidate selects exactly the versions the original range did;
     # otherwise fall back to an explicit OR of the matched versions (which
     # always reproduces the set exactly, prereleases included).
-    if (sameMatchSet($sorted, rangeToIntervals($candidate), $ivs)) {
+    if (sameMatchSet($sorted, coverOf(rangeToIntervals($candidate)), $cover)) {
         return $candidate;
     }
     def pins as list of string init [];
     for (def v in $sorted) {
-        if (satisfiesVer($v, $ivs)) {
+        if (coverHas($v, $cover)) {
             $pins[] = toString($v);
         }
     }
@@ -1633,12 +1722,9 @@ export func simplifyRange(versions as list of string, range as string) as string
 
 # sameMatchSet reports whether `candidate` and `orig` accept exactly the same
 # subset of `sorted`.
-func sameMatchSet(
-    sorted as list of Version,
-    candidate as list of Interval,
-    orig as list of Interval) {
+func sameMatchSet(sorted as list of Version, candidate as Cover, orig as Cover) {
     for (def v in $sorted) {
-        if (not (satisfiesVer($v, $candidate) == satisfiesVer($v, $orig))) {
+        if (not (coverHas($v, $candidate) == coverHas($v, $orig))) {
             return false;
         }
     }

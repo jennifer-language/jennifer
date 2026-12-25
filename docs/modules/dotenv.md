@@ -28,7 +28,7 @@ Runnable: [`examples/modules/dotenv_demo.j`](https://github.com/jennifer-languag
 | ---- | ------- | ----- |
 | `dotenv.parse(text)` | `map of string to string` | Parse `.env` text; touches nothing else. |
 | `dotenv.read(path, opts?)` | `map of string to string` | Read and parse one file. |
-| `dotenv.load(path, opts?)` | `map of string to string` | Read, parse, and `os.setEnv` each variable (**unconditional override**); returns the map. A key that is not a valid environment name (`[A-Za-z_][A-Za-z0-9_]*`) is a `dotenv` error. |
+| `dotenv.load(path, opts?)` | `map of string to string` | Read, parse, and `os.setEnv` each variable (**unconditional override**); returns the map. A key that is not a valid environment name (`[A-Za-z_][A-Za-z0-9_]*`) or a value holding a NUL is a `dotenv` error, and nothing is set. |
 
 `load` overwrites whatever is already in the environment. For a layered,
 real-env-wins load, use the cascade loaders below.

@@ -111,14 +111,35 @@ export func writeFile(path as string, records as list of json.Value) as null {
     fs.writeString($path, encode($records));
 }
 
+# endsMidLine reports whether a file has text after its last line feed.
+func endsMidLine(path as string) as bool {
+    if (not fs.exists($path)) {
+        return false;
+    }
+    def size as int init fs.stat($path).size;
+    if ($size == 0) {
+        return false;
+    }
+    def f as fs.File init fs.open($path, "read");
+    defer fs.close($f);
+    fs.seek($f, $size - 1);
+    return fs.readBytes($f, 1)[0] != 10;
+}
+
 /**
  * Encode records and append them to a file (created if missing) - the common
- * JSONL pattern of adding rows to a growing log.
+ * JSONL pattern of adding rows to a growing log. A last line without its line
+ * feed is ended first, so the first new record gets a line of its own; the
+ * file must be readable to check that.
  * @param path {string} the file path
  * @param records {list of json.Value} the records to append
  */
 export func appendFile(path as string, records as list of json.Value) as null {
-    fs.appendString($path, encode($records));
+    def text as string init encode($records);
+    if ($text != "" and endsMidLine($path)) {
+        $text = "\n" + $text;
+    }
+    fs.appendString($path, $text);
 }
 
 # --- streaming reader (exported) --------------------------------------------
@@ -237,7 +258,8 @@ export func readValue(reader as Reader) as json.Value {
 /**
  * A streaming JSONL writer over an open `fs.File`. Each `writeValue` call appends
  * one compact JSON value terminated by a newline, so a growing log is written
- * without building the whole text in memory.
+ * without building the whole text in memory. It does not look at what the file
+ * already holds: a handle opened to append must be at the start of a line.
  * @field file {fs.File} the underlying open write/append-mode file handle
  */
 export def struct Writer {

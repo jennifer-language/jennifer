@@ -127,3 +127,15 @@ func testAttributeNamesValidated() {
         render(attributedNode(digraph("g"), "a", {"label": "x\r\ny"})),
         "label=\"x\\ny\"");
 }
+
+func keywordGraphKey() {
+    return graphAttr(digraph("g"), "node", "x");
+}
+func keywordAnyCase() {
+    return render(attributedNode(digraph("g"), "a", {"SubGraph": "x"}));
+}
+func testAttributeNameKeywordRefused() {
+    testing.assertThrows("keywordGraphKey", "dot");
+    testing.assertThrows("keywordAnyCase", "dot");
+    testing.assertContains(render(graphAttr(digraph("g"), "nodesep", "1")), "nodesep=\"1\";");
+}

@@ -8,6 +8,8 @@
 # The overlay splices csv.j in front of this file, so the tests reach its
 # private helpers (needsQuoteQ, quoteFieldQ, sanitizeField, lineBreaks) by bare
 # identifier as well as its exported surface.
+use convert;
+use task;
 use testing;
 
 func testParseBasic() {
@@ -1076,4 +1078,94 @@ func testWriteRowSafe() {
     def rows as list of list of string init [["=SUM(A1)", "-5", "a,b"], ["@x", "\tt", "ok"]];
     testing.assertEqual(fs.readString($path), formatSafe($rows) + "\r\n");
     testing.assertThrows("writeSafeFormulaQuote", "csv");
+}
+
+# --- table size cap -----------------------------------------------------
+
+# Objects that share no keys: the table has the square of their number.
+func fromJsonSparse() {
+    def parts as list of string init [];
+    for (def i in 0..3200) {
+        $parts[] = '{"k' + convert.toString($i) + '":1}';
+    }
+    fromJson(json.decode("[" + strings.join($parts, ",") + "]"), []);
+}
+func fromJsonWideHeader() {
+    def header as list of string init [];
+    for (def i in 0..2001) {
+        $header[] = "c{$i}";
+    }
+    fromJson(json.decode("[" + strings.replicate('{},', 4999) + '{}]'), $header);
+}
+func testFromJsonFieldCap() {
+    testing.assertThrows("fromJsonSparse", "limit");
+    testing.assertThrows("fromJsonWideHeader", "limit");
+    testing.assertEqual(
+        fromJson(json.decode('[{"a":1},{"b":2,"c":3}]'), []),
+        [["a", "b", "c"], ["1", "", ""], ["", "2", "3"]]);
+}
+
+# --- cancelled calls ------------------------------------------------------
+
+# afterCancel waits for the task's cancellation, so the next loop the task runs
+# throws "cancelled".
+func afterCancel() {
+    try {
+        def turns as int init 0;
+        while ($turns >= 0) {
+            $turns = $turns + 1;
+        }
+    } catch (e) {
+        return $e.kind;
+    }
+}
+# readKind runs a reader call in a task of its own with a time limit, so a
+# reader left without its state fails the test instead of hanging it.
+func readKind(r as Reader, eof as bool) as string {
+    def t as task of string init spawn {
+        try {
+            if ($eof) {
+                readerEof($r);
+            } else {
+                readRow($r);
+            }
+        } catch (e) {
+            return $e.kind;
+        }
+        return "";
+    };
+    return task.waitTimeout($t, 10000);
+}
+func cancelledReader(path as string, eof as bool) as Reader {
+    def d as Dialect init dialect(",");
+    $d.comment = "#";
+    def r as Reader init reader(fs.open($path, "read"), $d);
+    def t as task of string init spawn {
+        afterCancel();
+        if ($eof) {
+            readerEof($r);
+        } else {
+            readRow($r);
+        }
+        return "";
+    };
+    task.cancel($t);
+    try {
+        task.wait($t);
+    } catch (e) {
+        testing.assertEqual($e.kind, "cancelled");
+    }
+    return $r;
+}
+func testCancelledReadLeavesNoReaderHanging() {
+    def path as string init fs.makeTempFile("", "csv-", ".csv");
+    defer fs.remove($path);
+    fs.writeString($path, "a,b\n1,2\n");
+    for (def eof in [false, true]) {
+        def r as Reader init cancelledReader($path, $eof);
+        testing.assertEqual(readKind($r, false), "closed");
+        testing.assertEqual(readKind($r, true), "closed");
+        testing.assertEqual(readKind($r, false), "closed");
+        closeReader($r);
+    }
 }

@@ -36,7 +36,7 @@ build `Card` and `Address` values with the builder functions.
 | `addresses` | `list of Address` | `ADR` (0..n) |
 | `url` | `string` | `URL` |
 | `bday` | `string` | `BDAY` |
-| `photo` | `string` | `PHOTO` URI |
+| `photo` | `string` | `PHOTO` URI (`http:`, `data:`) |
 | `categories` | `list of string` | `CATEGORIES` tags |
 | `note` | `string` | `NOTE` |
 
@@ -66,7 +66,7 @@ mutates its argument, so you thread them:
 | `vcard.addAddress(c, address)` | `Card` | append an `ADR` |
 | `vcard.withBday(c, bday)` / `withPhoto(c, uri)` | `Card` | set `BDAY` / `PHOTO` |
 | `vcard.addCategory(c, tag)` | `Card` | append a `CATEGORIES` tag |
-| `vcard.withUrl(c, url)` | `Card` | set the `URL` |
+| `vcard.withUrl(c, url)` | `Card` | set the `URL`, written as it is |
 | `vcard.withNote(c, note)` | `Card` | set the `NOTE` |
 
 ```jennifer
@@ -89,8 +89,8 @@ $c = vcard.addAddress($c, vcard.address("1 Navy Way", "Arlington", "VA", "22202"
 
 `parse(encode(card))` round-trips the data. `parse` always returns a **list** (a
 vCard file may hold many cards; empty text, or only empty lines, holds none). `encode` writes
-`VERSION:4.0`, escapes text values, folds long lines, and omits empty optional
-fields. `parse` reads vCard 2.1, 3.0 and 4.0: it unfolds folded lines, strips a
+`VERSION:4.0`, escapes text values (`URL`, `PHOTO` and `BDAY` are written as they are), folds
+long lines, and omits empty optional fields. `parse` reads vCard 2.1, 3.0 and 4.0: it unfolds folded lines, strips a
 property group prefix (`item1.EMAIL` reads as `EMAIL`), decodes 2.1
 quoted-printable values (`ENCODING=QUOTED-PRINTABLE` or a bare
 `QUOTED-PRINTABLE`, soft line breaks included) in their `CHARSET` (UTF-8 when
@@ -98,6 +98,14 @@ unset; otherwise an [`encoding`](../libraries/encoding.md) codec such as
 `ISO-8859-1` or `windows-1252`), reads the `TYPE` parameter on `EMAIL` / `TEL` /
 `ADR` (e.g. `EMAIL;TYPE=work` -> `Typed.type` "work") and ignores every other
 property parameter, reads the structured `N` / `ADR` values, and unescapes text.
+
+| Input | Read as |
+| ----- | ------- |
+| 2.1 text | only `\;` is an escape; any other backslash is text (`C:\temp`) |
+| `CATEGORIES`, `NICKNAME` on several lines | all of them, nicknames joined with `,` |
+| several `FN`, `ORG`, `TITLE`, `URL`, `PHOTO` or `NOTE` | the first that is not empty |
+| `TYPE="work","home"` | `work,home` |
+| a 2.1 / 3.0 inline photo (`ENCODING=b` / `BASE64`, format in `TYPE`) | a `data:image/jpeg;base64,...` URI, as 4.0 writes it (`application/octet-stream` without a `TYPE`) |
 
 ## Errors
 
@@ -112,7 +120,13 @@ backslash in a 3.0 / 4.0 text value (`FN`, `N`, `NICKNAME`, `ORG`, `TITLE`,
 `EMAIL`, `TEL`, `ADR`, `URL`, `CATEGORIES`, `NOTE`) that is not one of `\\`
 `\;` `\,` `\n` `\N` (2.1 has no such escapes and is not checked), a 3.0 / 4.0 card
 (or one without `VERSION`) that has no `FN`, and a quoted-printable value with a
-bad `=XX` escape, an unknown `CHARSET`, or bytes invalid in it.
+bad `=XX` escape, an unknown `CHARSET`, or bytes invalid in it. An inline photo
+that is not base64, or whose `TYPE` is no image format, throws too.
+
+`encode` throws the same struct with `line` 0, and no `line N: ` in the message,
+for a value vCard cannot hold: a control character other than tab (a line break in
+a text value is escaped), a line break in `bday`, `url` or `photo`, or a backslash
+in `url`.
 
 ```jennifer
 import "vcard.j" as vcard;

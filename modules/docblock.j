@@ -279,6 +279,23 @@ def struct Parsed {
     isModule as bool
 };
 
+# WINDOW is the number of bytes after a doc comment its construct is looked for
+# in.
+def const WINDOW as int init 4096;
+
+# windowEnd is the end of the window of `size` bytes from `from`, backed off a
+# trailing continuation byte (0x80..0xBF) so it does not split a UTF-8 sequence.
+func windowEnd(b as bytes, from as int, size as int) as int {
+    def end as int init $from + $size;
+    if ($end >= len($b)) {
+        return len($b);
+    }
+    while ($end > $from and ($b[$end] & 0xC0) == 0x80) {
+        $end = $end - 1;
+    }
+    return $end;
+}
+
 # ===== the entry point =====
 
 /**
@@ -309,6 +326,9 @@ export func parse(source as string) as FileDoc {
     def enums as list of EnumDoc init [];
     def consts as list of ConstDoc init [];
     def diags as list of Diagnostic init [];
+    # Set once a struct had no closing brace up to the end of the source: that is
+    # read once, not again for every struct after it.
+    def unclosed as bool init false;
 
     for (def raw in $raws) {
         def p as Parsed init parseBody($raw.body);
@@ -325,20 +345,8 @@ export func parse(source as string) as FileDoc {
             # Match against a bounded window past the doc comment, not the whole
             # remaining source: a per-block `substring(... len(source))` copy is
             # O(doc-count * file-size). The window clears any construct's head; a
-            # struct whose fields run past it reads them from the rest of the
-            # source below.
-            def tailEnd as int init $raw.after + 4096;
-            if ($tailEnd > len($sb)) {
-                $tailEnd = len($sb);
-            }
-            # A fixed byte window can land in the middle of a multi-byte UTF-8
-            # sequence; back the cut off any trailing continuation byte
-            # (0x80..0xBF) so the slice ends on a rune boundary and the strict
-            # stringFromBytes below never sees a split rune.
-            while ($tailEnd > $raw.after and $tailEnd < len($sb) and
-                $sb[$tailEnd] >= 128 and $sb[$tailEnd] < 192) {
-                $tailEnd = $tailEnd - 1;
-            }
+            # struct whose fields run past it reads them from wider ones below.
+            def tailEnd as int init windowEnd($sb, $raw.after, WINDOW);
             def window as bytes init $sb[$raw.after..$tailEnd];
             def rawTail as string init encoding.decode("utf-8", $window);
             def tail as string init strings.trimLeft($rawTail);
@@ -360,7 +368,7 @@ export func parse(source as string) as FileDoc {
                 $tail);
             def cm as regex.Match init regex.find(
                 "^(export\\s+)?def\\s+const\\s+([A-Z][A-Z0-9]*(?:_[A-Z][A-Z0-9]*)*)\\s+as\\s+([A-" +
-                    "Za-z][A-Za-z. ]*?)\\s+init",
+                    "Za-z][A-Za-z0-9., ()?]*?)\\s+init",
                 $tail);
             # An enum's variants (which may carry `{ ... }` payloads) are not
             # tag-documented, so we only match the name - no field cross-check.
@@ -382,15 +390,18 @@ export func parse(source as string) as FileDoc {
                     $diags[] = $d;
                 }
             } elseif (not ($sm.start == -1)) {
-                def body as string init $tail[$sm.end..len($tail)];
-                if ($tailEnd < len($sb)) {
-                    # A struct can run past the window: read its fields from the
-                    # rest of the source (fieldParts stops at its closing brace).
-                    def rest as string init strings.trimLeft(
-                        encoding.decode("utf-8", $sb[$raw.after..len($sb)]));
-                    $body = $rest[$sm.end..len($rest)];
+                def found as Fields init fieldParts($tail[$sm.end..]);
+                def size as int init WINDOW;
+                while (not $found.closed and not $unclosed and $tailEnd < len($sb)) {
+                    # The struct runs past the window: read it from a wider one.
+                    $size = $size * 4;
+                    $tailEnd = windowEnd($sb, $raw.after, $size);
+                    def wide as string init strings.trimLeft(
+                        encoding.decode("utf-8", $sb[$raw.after..$tailEnd]));
+                    $found = fieldParts($wide[$sm.end..]);
                 }
-                def fields as list of string init fieldParts($body);
+                $unclosed = $unclosed or not $found.closed;
+                def fields as list of string init $found.parts;
                 $structs[] = buildStruct($p, $sm.groups[1], not ($sm.groups[0] == ""), $fields);
                 for (def d in crossCheck(
                     "field",
@@ -810,15 +821,17 @@ func parseBody(body as string) {
                         $i = $j;
                     }
                     when "since" {
-                        $since = $rest;
-                        $i = $i + 1;
+                        def tb as TagBody init tagBody($lines, $rest, $i + 1, $cnt);
+                        $since = $tb.text;
+                        $i = $tb.next;
                     }
                     when "deprecated" {
-                        $deprecated = $rest;
-                        if ($rest == "") {
+                        def tb as TagBody init tagBody($lines, $rest, $i + 1, $cnt);
+                        $deprecated = $tb.text;
+                        if ($tb.text == "") {
                             $deprecated = "deprecated";
                         }
-                        $i = $i + 1;
+                        $i = $tb.next;
                     }
                     when "see" {
                         def tb as TagBody init tagBody($lines, $rest, $i + 1, $cnt);
@@ -834,16 +847,19 @@ func parseBody(body as string) {
                         $i = $i + 1;
                     }
                     when "author" {
-                        $author = $rest;
-                        $i = $i + 1;
+                        def tb as TagBody init tagBody($lines, $rest, $i + 1, $cnt);
+                        $author = $tb.text;
+                        $i = $tb.next;
                     }
                     when "version" {
-                        $version = $rest;
-                        $i = $i + 1;
+                        def tb as TagBody init tagBody($lines, $rest, $i + 1, $cnt);
+                        $version = $tb.text;
+                        $i = $tb.next;
                     }
                     when "license" {
-                        $license = $rest;
-                        $i = $i + 1;
+                        def tb as TagBody init tagBody($lines, $rest, $i + 1, $cnt);
+                        $license = $tb.text;
+                        $i = $tb.next;
                     }
                     when "note" {
                         def tb as TagBody init tagBody($lines, $rest, $i + 1, $cnt);
@@ -906,18 +922,19 @@ func isTag(line as string) {
 }
 
 # parseParam parses `name {type} desc`, or `name? {type} desc` for an optional
-# parameter.
+# parameter. Without a `{type}` the type stays empty and the text is kept.
 func parseParam(rest as string) {
     def m as regex.Match init regex.find(
         '^([A-Za-z][A-Za-z0-9]*)(\??)\s+\{([^}]*)\}\s*(.*)$',
         $rest);
     if ($m.start == -1) {
+        def word as string init firstWord($rest);
         return ParamDoc{
-            name: bareName(firstWord($rest)),
+            name: bareName($word),
             type: "",
-            description: "",
+            description: strings.trim(strings.trim($rest)[len($word)..]),
             default: "",
-            optional: strings.endsWith(firstWord($rest), "?")
+            optional: strings.endsWith($word, "?")
         };
     }
     return ParamDoc{
@@ -985,13 +1002,21 @@ func stripComments(sig as string) as string {
     return regex.replace('#[^\n]*|/\*(?s:.)*?\*/', $sig, " ");
 }
 
+# Fields is a struct body's field declarations; `closed` is false when the
+# source ended before the closing brace.
+def struct Fields {
+    parts as list of string,
+    closed as bool
+};
+
 # fieldParts splits a struct body, the source after its `{`, into its field
 # declarations up to the closing `}` ("level as int init 6"), comments
 # dropped. A default may hold brackets, braces, strings and commas of its own
 # (`init ["a", "b"]`, `init Inner{name: "}"}`), so only a comma or brace
 # outside all of them counts.
-func fieldParts(body as string) as list of string {
+func fieldParts(body as string) as Fields {
     def out as list of string init [];
+    def closed as bool init false;
     def chars as list of string init strings.chars($body);
     def cur as list of string init [];
     def depth as int init 0;
@@ -1025,6 +1050,7 @@ func fieldParts(body as string) as list of string {
             $depth = $depth + 1;
         } elseif ($c == ")" or $c == "]" or $c == '}') {
             if ($depth == 0) {
+                $closed = true;
                 break;
             }
             $depth = $depth - 1;
@@ -1041,7 +1067,7 @@ func fieldParts(body as string) as list of string {
     if ($last != "") {
         $out[] = $last;
     }
-    return $out;
+    return Fields{parts: $out, closed: $closed};
 }
 
 # stringEnd is the index just past the string literal opening at chars[k]

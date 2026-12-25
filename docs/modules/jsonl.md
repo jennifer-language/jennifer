@@ -46,7 +46,9 @@ list encodes to `""`; `decode("")` is the empty list.
 | `jsonl.appendFile(path, records)` | `null` | encode and append (file created if missing) |
 
 `appendFile` adds rows to a growing log or event stream without rewriting the
-file.
+file. When the last line has no line feed, it writes one first, so the new
+records start on a line of their own (the file must be readable for that check).
+A `writer` over an append-mode handle does not check.
 
 ## Streaming large files
 

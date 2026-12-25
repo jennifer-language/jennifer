@@ -487,6 +487,27 @@ export func read(path as string, opts? as Options) as map of string to string {
     return parse(readEnvFile($path, $opts));
 }
 
+# checkEnv refuses a map os.setEnv would not take in full, before anything is
+# set: a key that is no environment name, or a value holding a NUL.
+func checkEnv(vars as map of string to string, who as string) {
+    for (def key in $vars) {
+        if (not validEnvName($key)) {
+            throw Error{
+                kind: "dotenv",
+                message: "dotenv.{$who}: invalid environment variable name (must be " +
+                    "letters/digits/`_`, not starting with a digit): " +
+                    $key
+            };
+        }
+        if (strings.contains($vars[$key], "\0")) {
+            throw Error{
+                kind: "dotenv",
+                message: "dotenv.{$who}: the value of " + $key + " holds a NUL character"
+            };
+        }
+    }
+}
+
 /**
  * Read a `.env` file and set each variable in the process environment (via
  * `os.setEnv`, **unconditional override**), returning the parsed map. This is the
@@ -495,19 +516,13 @@ export func read(path as string, opts? as Options) as map of string to string {
  * @param path {string} the file path
  * @param opts? {Options} `allowInsecureFiles` reads a file others could read
  * @return {map of string to string} the variables that were set
- * @throws {Error} on a filesystem error, or an invalid variable name
+ * @throws {Error} on a filesystem error, or an invalid variable name or value (kind
+ *   "dotenv"); nothing is set then
  */
 export func load(path as string, opts? as Options) as map of string to string {
     def vars as map of string to string init read($path, $opts);
+    checkEnv($vars, "load");
     for (def key in $vars) {
-        if (not validEnvName($key)) {
-            throw Error{
-                kind: "dotenv",
-                message: "dotenv.load: invalid environment variable name (must be " +
-                    "letters/digits/`_`, not starting with a digit): " +
-                    $key
-            };
-        }
         os.setEnv($key, $vars[$key]);
     }
     return $vars;
@@ -606,15 +621,8 @@ export func loadCascade(
     profile as string,
     opts? as Options) as map of string to string {
     def m as map of string to string init readCascade($dir, $profile, $opts);
+    checkEnv($m, "loadCascade");
     for (def key in $m) {
-        if (not validEnvName($key)) {
-            throw Error{
-                kind: "dotenv",
-                message: "dotenv.loadCascade: invalid environment variable name (must be " +
-                    "letters/digits/`_`, not starting with a digit): " +
-                    $key
-            };
-        }
         if (not os.hasEnv($key)) {
             os.setEnv($key, $m[$key]);
         }

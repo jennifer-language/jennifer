@@ -127,7 +127,7 @@ spells it. A `table.col` reference quotes each part.
 | Table | letters, digits, `_`; may be schema-qualified (`app.users`) |
 | A column in a query (`where`, `join`, `select`, ...) | bare, `table.col`, or `schema.table.col` for a schema-qualified table; a result column carries its last part (`authors.id` comes back as `id`) |
 | Column, primary key, relation key, alias, conflict column | bare: no `.` (`users.id` as a column name throws `"orm"`) |
-| Index and constraint names | bare; quoted like the rest, so `createIndex` and `dropIndex` agree |
+| Index and constraint names | bare; quoted like the rest, so `createIndex` and `dropIndexOn` agree |
 | Every name, each part of a qualified one | at most 63 characters (PostgreSQL truncates a longer name, MySQL keeps 64) |
 
 A Postgres table created by an earlier `orm.createTable` from a mixed-case
@@ -169,7 +169,8 @@ A foreign key's `onDelete` / `onUpdate` is `""` (the server's default), `"cascad
 `addForeignKey` for a constraint `dropForeignKey` can name.
 
 A `DEFAULT` value can never inject DDL: an `Int` / `Float` default is validated
-numeric; a `Bool` default accepts `true`/`false`/`1`/`0`; a `String` default is a
+numeric; a `Bool` default is
+`"true"` or `"false"`; a `String` default is a
 quoted, escaped SQL literal (a backslash or control character is rejected); a
 `Time` default is an ISO 8601 UTC value; a `Bytes` default is base64, rendered as
 a hex literal.
@@ -206,7 +207,7 @@ dialect.
 | `orm.dropColumn(table, name, dialect)` | `ALTER TABLE ... DROP COLUMN name` |
 | `orm.renameColumn(table, fromName, toName, dialect)` | `ALTER TABLE ... RENAME COLUMN fromName TO toName` |
 | `orm.createIndex(schema, name, columns, isUnique)` | `CREATE [UNIQUE] INDEX name ON table (...)`; each column must be the schema's, and on MySQL they form one key (the rules above) |
-| `orm.dropIndex(name, table, dialect)` | `DROP INDEX name [ON table]` (dialect-spelled) |
+| `orm.dropIndexOn(table, name, dialect)` | `DROP INDEX name [ON table]` (dialect-spelled). `orm.dropIndex(name, table, dialect)` is deprecated, removed in 0.32.0 |
 | `orm.addForeignKey(table, name, column, refTable, refColumn, dialect, opts?)` | `ALTER TABLE ... ADD CONSTRAINT name FOREIGN KEY ... REFERENCES ...`; `opts` is `orm.ForeignKeyOptions{onDelete, onUpdate}` |
 | `orm.dropForeignKey(table, name, dialect)` | `ALTER TABLE ... DROP CONSTRAINT/FOREIGN KEY name` |
 
@@ -262,7 +263,7 @@ Like the [`json`](../libraries/json.md) write surface, each step returns a fresh
 | `orm.page(query, pageNum, pageSize)` | `Query` | 1-based `LIMIT` / `OFFSET` sugar (page 1 starts at offset 0); `pageSize` 1 to 10000 (over it throws `"limit"`); a page whose offset passes the largest `int` throws `"orm"`. |
 | `orm.join` / `orm.leftJoin` / `orm.rightJoin` `(query, table, leftCol, rightCol, opts?)` | `Query` | An `INNER` / `LEFT` / `RIGHT JOIN` on `leftCol = rightCol`; `orm.JoinOptions{pairs}` adds more `left = right` pairs, AND-joined, and `schema` the joined table's schema, whose kinds convert `where` values on its columns and read its result columns (another table's or dialect's throws `"orm"`). |
 | `orm.groupBy(query, cols)` | `Query` | Add a `GROUP BY`. |
-| `orm.having(query, fn, col, op, value)` / `orm.orHaving` | `Query` | A `HAVING fn(col) op value` condition over an aggregate. |
+| `orm.having(query, fn, col, op, value)` / `orm.orHaving` | `Query` | A `HAVING fn(col) op value` condition over an aggregate. The value of `COUNT` / `SUM` / `AVG` is a number, that of `MIN` / `MAX` takes its column's kind, as in `where`; anything else throws `"orm"` when the query is rendered. A column of a table joined without a schema binds as given. |
 | `orm.orderBy(query, col, dir)` | `Query` | Add an `ORDER BY` term (`"asc"` / `"desc"`). |
 | `orm.limit(query, n)` / `orm.offset(query, n)` | `Query` | Add `LIMIT` / `OFFSET`; a negative `n` throws kind `orm`. |
 | `orm.toSql(query)` | `Rendered` | Render to parameterized SQL: `Rendered{sql, params}`. Over 60,000 bound values throws `"limit"`. |
@@ -375,7 +376,7 @@ query per row.
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
 | `orm.with(query, relationName)` | `Query` | Mark a relation to eager-load (ignored by `toSql`; consumed by `load`). A relation the query's schema does not declare (when `from` ran), or one marked twice, throws `"orm"` here. |
-| `orm.load(session, schema, query)` | `Result` | Run the base query + one batched query per marked relation. A projection without a marked relation's key column, or two result columns of one name, throws `"orm"`. |
+| `orm.load(session, schema, query)` | `Result` | Run the base query + one batched query per marked relation. A projection without a marked relation's key column, two result columns of one name, or a related row whose key equals a base row's only by the database's collation (`"ABC"` and `"abc"` on MySQL; make string keys `exact`), throws `"orm"`. |
 | `orm.rows(result)` | `list of map of string to string` | The base rows. |
 | `orm.related(result, row, name)` | `list of map of string to string` | A row's children for a has-many / many-to-many (empty list if none, or if the row's key is `NULL`). |
 | `orm.relatedOne(result, row, name)` | `map of string to string` | A row's single related row for a belongs-to / has-one, or `{}` if none. |
@@ -494,8 +495,8 @@ Everyday read helpers over a `Session` and a query:
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `orm.first(session, query)` | `map of string to string` | The first matching row (adds `LIMIT 1`), or `{}` if none. |
-| `orm.exists(session, query)` | `bool` | Whether any row matches: `SELECT 1 ... LIMIT 1`, fetching no column (a projection with an aggregate is kept). |
+| `orm.first(session, query)` | `map of string to string` | The first matching row (adds `LIMIT 1`; a `limit` of 0 stays), or `{}` if none. |
+| `orm.exists(session, query)` | `bool` | Whether any row matches: `SELECT 1 ... LIMIT 1`, fetching no column (a projection with an aggregate, or a `distinct` one with an `offset` or `orderBy`, is kept). `offset` counts; a `limit` of 0 matches no row. |
 | `orm.countRows(session, query)` | `int` | The rows the query matches: `SELECT COUNT(*)` without its `orderBy` / `limit` / `offset`; a grouped or distinct query counts its groups or distinct rows (as a derived table); one over a join needs a projection (`select` / `selectAs`), its `SELECT *` throws `"orm"` (MySQL refuses the derived table's repeated column names). |
 | `orm.findBy(session, schema, col, value)` | `map of string to string` | The first row where `col = value`, or `{}`. |
 | `orm.pluck(session, query, col)` | `list of string` | One column's value for each matching row; a qualified `col` (`authors.id`) matches the result column `id`. A `NULL` in that column throws `"orm"` (filter with `whereNotNull`). |

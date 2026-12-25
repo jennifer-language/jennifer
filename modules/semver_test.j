@@ -8,6 +8,7 @@
 # The overlay splices semver.j in first, so these tests reach its private
 # helpers (isNum, sign, compareStr, compareIdent) by bare identifier as well
 # as its exported surface.
+use task;
 use testing;
 use meta;
 use time;
@@ -663,4 +664,62 @@ func testSortMatchesCompare() {
     }
     testing.assertEqual(toString($out[0]), "0.0.0-0");
     testing.assertEqual(toString($out[len($out) - 1]), "9223372036854775806.0.0");
+}
+
+func satisfiesEmptyClause() {
+    satisfies("1.0.0", "^1 ||");
+}
+func testEmptyClauseIsInvalid() {
+    for (def r in ["||", "^1 ||", "|| ^1", "^1 || || ^2", "^1 || ,"]) {
+        testing.assertFalse(validRange($r));
+        testing.assertEqual(minVersion($r), "");
+        testing.assertFalse(intersects($r, "*"));
+    }
+    testing.assertTrue(validRange(""));
+    testing.assertTrue(satisfies("5.0.0", ""));
+    testing.assertThrows("satisfiesEmptyClause", "value");
+}
+
+func testMinVersionPrereleaseFloor() {
+    testing.assertEqual(minVersion(">1.2.3 <1.2.4-rc.5"), "1.2.4-0");
+    testing.assertTrue(satisfies("1.2.4-0", ">1.2.3 <1.2.4-rc.5"));
+    testing.assertEqual(minVersion(">1.2.3-rc.1 <1.2.3-rc.1.0"), "");
+    testing.assertEqual(minVersion(">1.2.3 <1.2.4-0"), "");
+    testing.assertFalse(intersects(">1.2.3 <1.2.4-0", "<1.2.4-0"));
+    testing.assertEqual(minVersion(">=1.0.0 <2.0.0-rc.1"), "1.0.0");
+}
+
+func testSubsetEqualLowerBounds() {
+    testing.assertTrue(subset("1.0.0", ">1.0.0 || >=1.0.0"));
+    testing.assertTrue(subset(">=1.0.0", ">1.0.0 || 1.0.0"));
+    testing.assertFalse(subset("1.0.0", ">1.0.0 || >=1.0.1"));
+}
+
+# Ranges of many clauses: the work must not grow with the product of the clause
+# numbers. The allocation budget counts it without a clock.
+func manyClauses() as int {
+    task.setAllocBudget(250000000);
+    def even as list of string init [];
+    def odd as list of string init [];
+    def versions as list of string init [];
+    for (def i in 0..500) {
+        $even[] = "{$i}.0.0-rc.1 - {$i}.0.0";
+        $odd[] = "{$i}.1.0-rc.1 - {$i}.1.0";
+        $versions[] = "{$i}.0.0-rc.2";
+    }
+    def a as string init strings.join($even, "||");
+    def b as string init strings.join($odd, "||");
+    testing.assertFalse(intersects($a, $b));
+    testing.assertTrue(intersects($a, $b + "||499.0.0-rc.1 - 499.0.0-rc.2"));
+    testing.assertTrue(subset($a, $a));
+    testing.assertFalse(subset($a, $b));
+    testing.assertEqual(maxSatisfying($versions, $a), "499.0.0-rc.2");
+    testing.assertEqual(minSatisfying($versions, $a), "0.0.0-rc.2");
+    return task.allocatedBytes();
+}
+func testManyClauses() {
+    def t as task of int init spawn {
+        return manyClauses();
+    };
+    testing.assertTrue(task.wait($t) < 250000000);
 }
