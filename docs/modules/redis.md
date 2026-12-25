@@ -35,13 +35,14 @@ A session is stateful: `connect`, issue commands, `quit`.
 
 | Call / type                          | Notes                                                                 |
 | ------------------------------------ | --------------------------------------------------------------------- |
-| `redis.Options`                      | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"redis"` before connecting), `security`, `user`, `password`, `db`, `allowInsecureAuth` (default `false`). |
+| `redis.Options`                      | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"redis"` before connecting), `security`, `user`, `password`, `db`, `allowInsecureAuth` (default `false`), `maxPending`, `maxPendingBytes` (see [Pub/Sub](#pubsub)). |
 | `redis.Session`                      | A live session over one connection (from `connect`).                  |
 | `redis.Reply`                        | A parsed reply: `kind`, `str`, `num`, `items` (see below).            |
 | `redis.Message`                      | A pushed pub/sub message: `kind`, `channel`, `pattern`, `payload`.    |
 | `redis.ScanResult`                   | One `scan` page: `cursor` (`int`), `keys` (`list of string`).         |
 | `redis.connect(opts)`                | Open a session; `AUTH` when `password` set, `SELECT` when `db > 0` (negative throws `"redis"`). |
 | `redis.command(session, args)`       | Send any command (`list of string`); returns the raw `Reply`.         |
+| `redis.commandBytes(session, args)`  | `command` for values that need not be UTF-8: the reply's values as `list of bytes` (a nil reply is `[]`, a nil element empty `bytes`; an array inside an array throws `"redis"`). |
 | `redis.get(session, key)`            | `GET` - the string value, or `""` when the key is missing.            |
 | `redis.set(session, key, value)`     | `SET`.                                                                 |
 | `redis.getBytes(session, key)`       | `GET` returning raw `bytes` (byte-exact; empty when missing) - for a binary value. |
@@ -53,7 +54,7 @@ A session is stateful: `connect`, issue commands, `quit`.
 | `redis.keys(session, pattern)`       | `KEYS` - `list of string` matching a glob (production-unsafe; see below). |
 | `redis.scan(session, cursor, pattern, count)` | `SCAN` - one `ScanResult` page (the production-safe walk).    |
 | `redis.ping(session)`                | `PING` - the server's `"PONG"`.                                       |
-| `redis.quit(session)`                | `QUIT` and close.                                                     |
+| `redis.quit(session)`                | `QUIT` and close; does nothing on a closed session.                   |
 | `redis.kvStore(session)`             | the session as a [`kvstore.Store`](kvstore.md) (`SET EX` / `GET` / `DEL` / `EXPIRE` or `PERSIST` / `SET NX EX` + `INCR`), the distributed backend for `session` and `ratelimit`; not on a subscribed session. |
 | `redis.subscribe(session, channels)` | `SUBSCRIBE` to a `list of string` of channels; returns once the server confirmed it. |
 | `redis.psubscribe(session, patterns)`| `PSUBSCRIBE` to a `list of string` of glob patterns; returns once confirmed. |
@@ -77,8 +78,9 @@ skips `AUTH`; `db` `0` (the server's default database) skips `SELECT`, and a
 negative `db` throws `"redis"` before connecting. When a `user` is set alongside
 `password`, `AUTH user password` (ACL) is sent; otherwise `AUTH password`. AUTH
 sends the password as it is, so a non-empty `password` over `.None` is refused
-(kind `"redis"`, before connecting) unless `allowInsecureAuth` is `true`; use
-`.Tls`, or set the opt-in for a server on localhost or a trusted network.
+(kind `"redis"`, before connecting) unless `host` is a loopback host
+(`localhost`, `127.0.0.0/8`, `::1`) or `allowInsecureAuth` is `true`; use
+`.Tls`, or set the opt-in for a server on a trusted network.
 
 ## The generic `command` and `Reply`
 
@@ -124,12 +126,12 @@ A failure that is no error reply has `code` `""`: a reply that breaks RESP2
 framing (a bad integer or length, a length below `-1`, a bulk string not ending
 in CRLF, a RESP3 or unknown type byte such as `HELLO 3` provokes), and a value
 the string verbs cannot decode as UTF-8. Otherwise a network failure is the
-underlying `net` error, a reply over 64 MiB kind `"limit"`, and a server that
-closes the connection kind `"closed"`.
+underlying `net` error, a reply over a [limit](#timeouts-and-limits) kind
+`"limit"`, and a server that closes the connection kind `"closed"`.
 
 A failed read leaves the rest of its reply on the wire, where the next command
-would read it as its own. So a timeout, a malformed reply, the cap or a peer
-close **closes the session**: every later call on it (and on its copies and its
+would read it as its own. So a timeout (of a read or a write), a cancelled task,
+a malformed reply, a limit or a peer close **closes the session**: every later call on it (and on its copies and its
 `kvStore`) throws kind `"closed"`; connect again. A non-UTF-8 value is read
 whole first, so it throws without closing. A `receiveMessage` that times out
 before any byte of a push arrived leaves the subscribed session open.
@@ -160,6 +162,15 @@ in order). So a message published after `subscribe` returns is delivered, and
 none from a channel arrives after `unsubscribe` from it returns. A message that
 arrives while one of them waits (the connection was already subscribed) is
 kept, and `receiveMessage` returns it next, in the order the server sent it.
+The queue is capped by two `Options` fields; one message more throws kind
+`"limit"` and closes the session, whose queued messages can still be received:
+
+| `Options` field | Default (`0`) | |
+| --------------- | ------------- | - |
+| `maxPending` | `redis.MAX_PENDING`, 65,536 messages | `math.MAX_INT` lifts it; the queue then stops at 262,144 messages (the channel ceiling) |
+| `maxPendingBytes` | `redis.MAX_PENDING_BYTES`, 67,108,864 bytes (64 MiB) of payload | `math.MAX_INT` is unlimited |
+
+A negative value makes `connect` throw kind `"redis"` before it dials.
 
 A `Message` has `kind` (`"message"` for a channel push, `"pmessage"` for a
 pattern push), `channel`, `pattern` (`""` for a plain message), and `payload`.
@@ -307,16 +318,23 @@ in CI without a Redis install.
 ## Timeouts and limits
 
 The initial connect is bounded by a connection-establishment timeout, so a slow
-or unreachable server fails the dial instead of blocking. A single reply is
-also capped at **64 MiB**: a malicious or compromised server that
-declares an enormous bulk-string length (or never terminates a reply) fails with
-a catchable error of kind `"limit"` rather than growing the read buffer without
-bound; a declared length over the cap fails as soon as its header is read. A
-reply is read in time linear in its size (a 16 MiB value in tens of
-milliseconds).
+or unreachable server fails the dial instead of blocking. A single reply over
+one of these limits is kind `"limit"`, thrown as soon as the header that
+declares it is read, so a hostile server cannot make the program allocate
+without bound:
 
-Every read carries an idle timeout (default 30 s) so a hung server fails with a
-catchable error instead of blocking the caller. `connect` sets
+| One reply | Limit |
+| --------- | ----- |
+| Size | 64 MiB |
+| Values, those in nested arrays and the arrays included | 1,048,576 |
+| Arrays inside arrays | 32 deep |
+
+A reply is read in time linear in its size (a 16 MiB value in tens of
+milliseconds). Read a larger collection in parts (`LRANGE` with bounds, `HSCAN`,
+`SSCAN`).
+
+Every read, and every 64 KiB written, carries an idle timeout (default 30 s) so
+a hung server fails with a catchable error instead of blocking the caller. `connect` sets
 `Session.timeoutMs` (milliseconds); lower it for a tighter bound. `0` is the
 default, `math.MAX_INT` no deadline, and a negative value throws `"redis"`
 before the command is sent:

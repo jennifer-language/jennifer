@@ -28,6 +28,9 @@
  *     clientName: "me", user: "u", pass: "p", allowInsecureAuth: false};
  */
 
+use regex;
+use strings;
+
 /**
  * A connection's transport security mode.
  * - `None` - plaintext (no encryption).
@@ -54,6 +57,26 @@ export func encrypted(s as Security) as bool {
         when Tls { return true; }
         when Starttls { return true; }
     }
+}
+
+/**
+ * Whether a connection's host is this machine, where credentials in clear text
+ * never cross a network: `localhost`, 127.0.0.0/8 or `::1` (with or without
+ * brackets). Any other name is false, also one that resolves to a loopback
+ * address. The client modules exempt such a host from their "refuse to send
+ * credentials over plaintext" guard.
+ * @param host {string} the host, without a port
+ * @return {bool} true for a loopback host
+ * @example
+ * transport.isLoopback("127.0.0.1");   # true
+ * transport.isLoopback("192.0.2.7");   # false
+ */
+export func isLoopback(host as string) as bool {
+    def h as string init strings.lower($host);
+    if ($h == "localhost" or $h == "::1" or $h == "[::1]") {
+        return true;
+    }
+    return regex.matches('^127(\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}$', $h);
 }
 
 # --- received-data cap (shared across the wire-client modules) ----------------

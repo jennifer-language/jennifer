@@ -187,7 +187,7 @@ func TestAmqpQuorumQueue(t *testing.T) {
 	prog := fmt.Sprintf(`use testing;
 import %q as amqp;
 def opts as amqp.Options init amqp.withPort(amqp.options("127.0.0.1", "guest", "guest"), %d);
-def c as amqp.Conn init amqp.connect(amqp.withInsecureAuth($opts));
+def c as amqp.Conn init amqp.connect(amqp.withAllowInsecureAuth($opts));
 def qi as amqp.QueueInfo init amqp.declareQuorumQueue($c, "critical");
 testing.assertEqual($qi.name, "critical");
 amqp.close($c);`, amqpMod, addr.Port)
@@ -312,7 +312,7 @@ use convert;
 use encoding;
 import %q as amqp;
 def opts as amqp.Options init amqp.withPort(amqp.options("127.0.0.1", "guest", "guest"), %d);
-def c as amqp.Conn init amqp.connect(amqp.withInsecureAuth($opts));
+def c as amqp.Conn init amqp.connect(amqp.withAllowInsecureAuth($opts));
 
 def tag as string init amqp.consume($c, "events", false);
 testing.assertEqual($tag, "ctag-1");
@@ -393,7 +393,7 @@ func TestAmqpConfirmAndBind(t *testing.T) {
 	prog := fmt.Sprintf(`use testing;
 import %q as amqp;
 def opts as amqp.Options init amqp.withPort(amqp.options("127.0.0.1", "guest", "guest"), %d);
-def c as amqp.Conn init amqp.connect(amqp.withInsecureAuth($opts));
+def c as amqp.Conn init amqp.connect(amqp.withAllowInsecureAuth($opts));
 
 amqp.declareExchange($c, "events", "topic");
 amqp.bindQueue($c, "jobs", "events", "job.#");
@@ -434,7 +434,7 @@ use convert;
 use encoding;
 import %q as amqp;
 def opts as amqp.Options init amqp.withPort(amqp.options("127.0.0.1", "guest", "guest"), %d);
-def c as amqp.Conn init amqp.connect(amqp.withInsecureAuth($opts));
+def c as amqp.Conn init amqp.connect(amqp.withAllowInsecureAuth($opts));
 
 def qi as amqp.QueueInfo init amqp.declareQueue($c, "jobs", true);
 testing.assertEqual($qi.name, "jobs");
@@ -512,7 +512,7 @@ func TestAmqpBrokerCloseAndShortStrLimit(t *testing.T) {
 use strings;
 import %q as amqp;
 def opts as amqp.Options init amqp.withPort(amqp.options("127.0.0.1", "guest", "guest"), %d);
-def c as amqp.Conn init amqp.connect(amqp.withInsecureAuth($opts));
+def c as amqp.Conn init amqp.connect(amqp.withAllowInsecureAuth($opts));
 def msg as string init "";
 try {
     amqp.declareQueue($c, strings.replicate("q", 256), true);

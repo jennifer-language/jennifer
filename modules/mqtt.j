@@ -34,7 +34,7 @@
  * @example
  * import "transport.j" as transport;
  * def c as mqtt.Client init mqtt.connect(mqtt.Options{
- *     host: "127.0.0.1", port: 1883, clientId: "demo", keepalive: 30,
+ *     host: "127.0.0.1", port: 1883, clientId: "demo", keepaliveSec: 30,
  *     security: transport.Security.None, username: "", password: ""});
  * $c = mqtt.subscribe($c, "sensors/temp");
  * mqtt.publish($c, "sensors/temp", "21.5");
@@ -47,6 +47,8 @@ use binary;
 use strings;
 use lists;
 use channel;
+use time;
+use math;
 import "./transport.j" as transport;
 
 # --- types ------------------------------------------------------------------
@@ -72,11 +74,13 @@ export def struct Will {
  * @field host {string} the broker host
  * @field port {int} the broker port, 1-65535 (1883 plaintext, 8883 TLS by convention); no default
  * @field clientId {string} the client identifier the broker sees
- * @field keepalive {int} the keepalive interval in seconds, 0 (off) to 65535 (checked at connect)
+ * @field keepalive {int} deprecated, removed in 0.32.0: use `keepaliveSec`
+ * @field keepaliveSec {int} the keepalive interval, 0 (off) to 65535 (checked at connect)
  * @field security {transport.Security} `transport.Security.None` (plaintext) or `.Tls` (mqtts);
  *     `.Starttls` is rejected (MQTT has no in-band upgrade)
  * @field username {string} the CONNECT username ("" to omit)
- * @field password {string} the CONNECT password ("" to omit)
+ * @field password {string} the CONNECT password ("" to omit); without a username it throws kind
+ *     "mqtt" at connect (MQTT 3.1.1 allows no such CONNECT)
  * @field will {Will} the Last-Will registered in the CONNECT (the zero value, topic "", registers
  *     none)
  * @field resumeSession {bool} true asks the broker to resume the persistent session keyed by
@@ -87,14 +91,15 @@ export def struct Will {
  * @field maxPendingBytes {int} the most payload bytes queued while a call waits for an ack: 0 is
  *     the default `MAX_PENDING_BYTES` (64 MiB), `math.MAX_INT` is unlimited; negative throws kind
  *     "mqtt"
- * @field allowInsecureAuth {bool} send `username` / `password` over `.None` anyway (default
- *     false: credentials over plaintext are refused)
+ * @field allowInsecureAuth {bool} send `username` / `password` over `.None` to a host that is not
+ *     loopback anyway (default false: credentials over plaintext are refused)
  */
 export def struct Options {
     host as string,
     port as int,
     clientId as string,
-    keepalive as int,
+    keepalive as int init 0,
+    keepaliveSec as int init 0,
     security as transport.Security,
     username as string,
     password as string,
@@ -128,7 +133,7 @@ export def struct Subscription {
  * @field will {Will} the Last-Will registered in the CONNECT ("" topic = none)
  * @field cleanSession {bool} the clean-session flag (false resumes the session)
  * @field subs {list of Subscription} the tracked subscriptions for reconnect
- * @field pending {channel of Message} messages that arrived while `publishQos1` or `subscribe`
+ * @field pending {channel of Message} messages that arrived while a QoS 1 publish or `subscribe`
  *     waited for an ack; `receive` / `poll` return them first
  * @field pendingBytes {channel of int} one value: the payload bytes queued on `pending`
  * @field packetId {channel of int} one value: the last packet identifier used
@@ -310,14 +315,34 @@ func noWill() {
     return Will{topic: "", payload: emptyBytes(), qos: 0, retain: false};
 }
 
+# keepaliveOf is the keepalive interval in seconds, by `keepaliveSec` or by its
+# deprecated name `keepalive`; two different values are refused.
+func keepaliveOf(opts as Options) as int {
+    if ($opts.keepaliveSec == 0) {
+        return $opts.keepalive;
+    }
+    if ($opts.keepalive != 0 and $opts.keepalive != $opts.keepaliveSec) {
+        throw mqttError(
+            "mqtt: Options.keepaliveSec ({$opts.keepaliveSec}) and keepalive ({$opts.keepalive}) " +
+                "differ; set keepaliveSec");
+    }
+    return $opts.keepaliveSec;
+}
+
 # buildConnectFull builds the CONNECT packet (type 1) for the given options,
 # Last-Will, and clean-session flag. A `will` with an empty topic sets no will
 # flags; `cleanSession` false asks the broker to resume a persistent session.
 func buildConnectFull(opts as Options, will as Will, cleanSession as bool) {
     # Both go into fixed-width fields: a keepalive over 16 bits would be sent
     # truncated, a will QoS of 3 makes a malformed CONNECT.
-    if ($opts.keepalive < 0 or $opts.keepalive > 65535) {
-        throw mqttError("mqtt: keepalive must be 0 to 65535 seconds, got {$opts.keepalive}");
+    def keepalive as int init keepaliveOf($opts);
+    if ($keepalive < 0 or $keepalive > 65535) {
+        throw mqttError("mqtt: keepaliveSec must be 0 to 65535, got {$keepalive}");
+    }
+    # MQTT 3.1.1 (MQTT-3.1.2-22): no password flag without the user name flag. A
+    # broker drops such a CONNECT without a reason.
+    if (len($opts.password) > 0 and len($opts.username) == 0) {
+        throw mqttError("mqtt: a password needs a username");
     }
     if ($will.qos < 0 or $will.qos > 2) {
         throw mqttError("mqtt: will QoS must be 0, 1 or 2, got {$will.qos}");
@@ -344,8 +369,8 @@ func buildConnectFull(opts as Options, will as Will, cleanSession as bool) {
         $flags = $flags | 0x40;
     }
     $vh[] = $flags;
-    $vh[] = ($opts.keepalive >> 8) & 0xff;
-    $vh[] = $opts.keepalive & 0xff;
+    $vh[] = (keepaliveOf($opts) >> 8) & 0xff;
+    $vh[] = keepaliveOf($opts) & 0xff;
     def pl as bytes;
     $pl = putString($pl, $opts.clientId);
     if ($hasWill) {
@@ -532,12 +557,21 @@ func readRemLen(conn as net.Conn) {
 }
 
 # readPacketBody reads the remaining length and body for an already-consumed
-# fixed-header byte and returns the decoded Packet.
+# fixed-header byte and returns the decoded Packet. The packet has started, so
+# the caller's own wait no longer counts (its read deadline is cleared); instead
+# a stall of HANDSHAKE_TIMEOUT_MS inside the packet fails.
 func readPacketBody(conn as net.Conn, hb as int) {
+    return readPacketRest($conn, $hb, HANDSHAKE_TIMEOUT_MS);
+}
+
+# readPacketRest is readPacketBody with the idle timeout given.
+func readPacketRest(conn as net.Conn, hb as int, idleMs as int) {
     def typ as int init ($hb >> 4) & 0x0f;
     def flags as int init $hb & 0x0f;
     def body as bytes;
     try {
+        net.setReadDeadline($conn, 0);
+        net.setIdleTimeout($conn, $idleMs);
         def rem as int init readRemLen($conn);
         # The remaining length is broker-declared: cap it before driving readN, so a
         # hostile / desynced broker cannot force an unbounded read.
@@ -545,6 +579,7 @@ func readPacketBody(conn as net.Conn, hb as int) {
         if ($rem > 0) {
             $body = readN($conn, $rem);
         }
+        net.setIdleTimeout($conn, 0);
     } catch (e) {
         # The fixed-header byte is consumed: whatever failed (a stall, a cap, a
         # malformed length), the stream is out of step and cannot be resumed.
@@ -555,7 +590,7 @@ func readPacketBody(conn as net.Conn, hb as int) {
 }
 
 /**
- * The default number of messages queued on a Client while `publishQos1` /
+ * The default number of messages queued on a Client while a QoS 1 publish /
  * `subscribe` wait for their ack (a broker flooding the wait would otherwise
  * grow the queue without bound). `Options.maxPending` changes it.
  */
@@ -660,17 +695,36 @@ func takePending(client as Client) {
 func ackIfQos1(client as Client, pkt as Packet) {
     def pid as int init publishPacketId($pkt);
     if ($pid >= 0) {
-        net.writeBytes($client.conn, buildPuback($pid));
+        writePacket($client.conn, buildPuback($pid), HANDSHAKE_TIMEOUT_MS);
     }
     return null;
 }
 
-# The handshake read timeout (ms), so a broker that accepts but never sends the
-# CONNACK / SUBACK fails instead of blocking forever. Cleared after the ack so
-# `poll` / `receive` keep managing their own deadlines.
+# How long (ms) a broker may take for the CONNACK / SUBACK and to take a packet
+# written to it, and may stall inside a packet it has started, so a hung one
+# fails instead of blocking forever.
 def const HANDSHAKE_TIMEOUT_MS as int init 30000;
 
-# QoS-1 PUBACK wait. publishQos1 is synchronous (one message in flight, as it
+# WRITE_UNIT is the part of a packet that gets one timeout of its own on a
+# write: a packet of n bytes has 1 + n // WRITE_UNIT timeouts.
+def const WRITE_UNIT as int init 1048576;
+
+# writePacket sends one control packet. It is one write, so packets from two
+# tasks (a `receive` loop's PUBACK beside a publish) never interleave; the
+# deadline grows with the size instead. A failed write may have sent part of the
+# packet, so it closes the connection.
+func writePacket(conn as net.Conn, packet as bytes, timeoutMs as int) {
+    try {
+        net.setWriteDeadline($conn, $timeoutMs * (1 + len($packet) // WRITE_UNIT));
+        net.writeBytes($conn, $packet);
+        net.setWriteDeadline($conn, 0);
+    } catch (e) {
+        net.close($conn);
+        throw $e;
+    }
+}
+
+# QoS-1 PUBACK wait. publishAcked is synchronous (one message in flight, as it
 # blocks for the PUBACK); each publish takes the next packet identifier
 # (nextPacketId), so a late PUBACK of an earlier one never acknowledges it, and
 # an unacknowledged send is retried as a DUP with the same identifier up to
@@ -695,19 +749,21 @@ func connectOptions(tls as bool) {
  * @param opts {Options} the connection settings
  * @return {Client} the open client
  * @throws {MqttError} kind "mqtt" when the broker refuses the connection, or on
- *     a negative `maxPending` / `maxPendingBytes`, a `port` outside 1-65535, or a `username` /
- *     `password` over `.None` without `allowInsecureAuth` (before connecting)
+ *     a negative `maxPending` / `maxPendingBytes`, a `port` outside 1-65535, a `password`
+ *     without a `username`, or credentials over `.None` to a host that is not loopback without
+ *     `allowInsecureAuth` (before connecting)
  */
 export func connect(opts as Options) as Client {
     def maxMessages as int init pendingCap("maxPending", $opts.maxPending, MAX_PENDING);
     pendingCap("maxPendingBytes", $opts.maxPendingBytes, MAX_PENDING_BYTES);
     def cleanSession as bool init not $opts.resumeSession;
-    def hello as bytes init buildConnect($opts); # checks keepalive and will before dialing
+    def hello as bytes init buildConnect($opts); # checks its fields before dialing
     if ($opts.port < 1 or $opts.port > 65535) {
         throw mqttError("mqtt: port must be 1-65535, got {$opts.port}");
     }
     if ((len($opts.username) > 0 or len($opts.password) > 0) and
         not transport.encrypted($opts.security) and
+        not transport.isLoopback($opts.host) and
         not $opts.allowInsecureAuth) {
         throw mqttError("mqtt: refusing to send CONNECT credentials over an unencrypted " +
             "connection (security None); use Tls, or set allowInsecureAuth to force");
@@ -725,11 +781,10 @@ export func connect(opts as Options) as Client {
     # A refused / malformed CONNACK must not leak the socket; on success the
     # caller owns the open client.
     errdefer net.close($conn);
-    net.writeBytes($conn, $hello);
+    writePacket($conn, $hello, HANDSHAKE_TIMEOUT_MS);
     net.setReadDeadline($conn, HANDSHAKE_TIMEOUT_MS);
     def h as bytes init readN($conn, 1);
     def pkt as Packet init readPacketBody($conn, $h[0]);
-    net.setReadDeadline($conn, 0);
     if (not ($pkt.typ == 2)) {
         throw mqttError("mqtt: expected CONNACK, got packet type {$pkt.typ}");
     }
@@ -828,73 +883,115 @@ func closeQuietly(conn as net.Conn) {
 }
 
 /**
- * Publish a raw byte payload to a topic at QoS 0 (fire and forget).
+ * How `publish` / `publishBytes` send a message. The zero value is QoS 0, not
+ * retained.
+ * @field retain {bool} the broker stores the message and delivers it to every future subscriber
+ *     of the topic; an empty payload with it set clears the stored one
+ * @field qos {int} 0 (fire and forget) or 1 (at least once); another value throws kind "mqtt"
+ */
+export def struct PublishOptions {
+    retain as bool init false,
+    qos as int init 0
+};
+
+/**
+ * Publish a raw byte payload to a topic.
+ *
+ * With `qos: 1` the call blocks until the matching PUBACK. The PUBLISH carries a
+ * packet identifier; an unacknowledged send is retried as a DUP (the
+ * duplicate-delivery flag set) up to a fixed number of attempts, so
+ * at-least-once delivery is honored across a slow or flapping link. Each publish
+ * takes the Client's next packet identifier (1 to 65535, wrapping), so a late
+ * PUBACK of an earlier publish is skipped, never taken for this one's. A
+ * duplicate the broker already delivered is de-duplicated by the packet id on
+ * its side. A PUBLISH that arrives during the wait is acknowledged and queued
+ * for the next `receive` / `poll`.
  * @param client {Client} the open client
  * @param topic {string} the topic to publish to
  * @param payload {bytes} the message bytes
+ * @param opts? {PublishOptions} retain flag and QoS; left out, QoS 0 and not retained
+ * @throws {MqttError} kind "mqtt" for a `qos` other than 0 or 1, or when no PUBACK arrives within
+ *   the retry budget
  */
-export func publishBytes(client as Client, topic as string, payload as bytes) as null {
-    net.writeBytes($client.conn, buildPublish($topic, $payload, 0, 0, false, false));
+export func publishBytes(
+    client as Client,
+    topic as string,
+    payload as bytes,
+    opts? as PublishOptions) as null {
+    if ($opts.qos != 0 and $opts.qos != 1) {
+        throw mqttError("mqtt: PublishOptions.qos must be 0 or 1, got {$opts.qos}");
+    }
+    if ($opts.qos == 1) {
+        publishAcked($client, $topic, $payload, $opts.retain);
+        return;
+    }
+    def packet as bytes init buildPublish($topic, $payload, 0, 0, false, $opts.retain);
+    writePacket($client.conn, $packet, HANDSHAKE_TIMEOUT_MS);
     return;
 }
 
 /**
- * Publish a text message to a topic at QoS 0 (UTF-8 encoded).
+ * Publish a text message to a topic (UTF-8 encoded), as `publishBytes`.
  * @param client {Client} the open client
  * @param topic {string} the topic to publish to
  * @param message {string} the message text
+ * @param opts? {PublishOptions} retain flag and QoS; left out, QoS 0 and not retained
+ * @throws {MqttError} as `publishBytes`
  */
-export func publish(client as Client, topic as string, message as string) as null {
-    publishBytes($client, $topic, encoding.encode("utf-8", $message));
+export func publish(
+    client as Client,
+    topic as string,
+    message as string,
+    opts? as PublishOptions) as null {
+    publishBytes($client, $topic, encoding.encode("utf-8", $message), $opts);
     return;
 }
 
 /**
- * Publish a raw byte payload at QoS 0 with an explicit retain flag. A retained
- * message is stored by the broker and delivered to every future subscriber of
- * the topic; publishing an empty payload with retain true clears it.
+ * Publish a raw byte payload at QoS 0 with a retain flag.
  * @param c {Client} the open client
  * @param topic {string} the topic to publish to
  * @param msg {bytes} the message bytes
  * @param retain {bool} whether the broker retains the message
+ * @deprecated use `mqtt.publishBytes`; removed in 0.32.0
  */
 export func publishBytesRetain(c as Client, topic as string, msg as bytes, retain as bool) as null {
-    net.writeBytes($c.conn, buildPublish($topic, $msg, 0, 0, false, $retain));
+    publishBytes($c, $topic, $msg, PublishOptions{retain: $retain, qos: 0});
     return;
 }
 
 /**
- * Publish a text message at QoS 0 with an explicit retain flag (UTF-8 encoded).
+ * Publish a text message at QoS 0 with a retain flag (UTF-8 encoded).
  * @param c {Client} the open client
  * @param topic {string} the topic to publish to
  * @param text {string} the message text
  * @param retain {bool} whether the broker retains the message
+ * @deprecated use `mqtt.publish`; removed in 0.32.0
  */
 export func publishRetain(c as Client, topic as string, text as string, retain as bool) as null {
-    publishBytesRetain($c, $topic, encoding.encode("utf-8", $text), $retain);
+    publish($c, $topic, $text, PublishOptions{retain: $retain, qos: 0});
     return;
 }
 
 /**
- * Publish a raw byte payload at QoS 1 (at-least-once) and block until the
- * matching PUBACK. The PUBLISH carries a packet identifier; an unacknowledged
- * send is retried as a DUP (the duplicate-delivery flag set) up to a fixed
- * number of attempts, so at-least-once delivery is honored across a slow or
- * flapping link. Each publish takes the Client's next packet identifier
- * (1 to 65535, wrapping), so a late PUBACK of an earlier publish is skipped,
- * never taken for this one's. A duplicate the broker already delivered is
- * de-duplicated by the packet id on its side.
- * A PUBLISH that arrives during the wait is acknowledged and queued for the
- * next `receive` / `poll`.
+ * Publish a raw byte payload at QoS 1 and wait for the PUBACK.
  * @param c {Client} the open client
  * @param topic {string} the topic to publish to
  * @param payload {bytes} the message bytes
  * @param retain {bool} whether the broker retains the message
- * @throws {MqttError} kind "mqtt" when no PUBACK arrives within the retry budget
+ * @throws {MqttError} as `publishBytes`
+ * @deprecated use `mqtt.publishBytes`; removed in 0.32.0
  */
 export func publishQos1(c as Client, topic as string, payload as bytes, retain as bool) as null {
+    publishBytes($c, $topic, $payload, PublishOptions{retain: $retain, qos: 1});
+    return;
+}
+
+# publishAcked sends one QoS 1 PUBLISH and waits for its PUBACK (publishBytes).
+func publishAcked(c as Client, topic as string, payload as bytes, retain as bool) as null {
     def pid as int init nextPacketId($c);
-    net.writeBytes($c.conn, buildPublish($topic, $payload, 1, $pid, false, $retain));
+    def packet as bytes init buildPublish($topic, $payload, 1, $pid, false, $retain);
+    writePacket($c.conn, $packet, HANDSHAKE_TIMEOUT_MS);
     def attempt as int init 1;
     while ($attempt <= PUBACK_RETRIES) {
         if (awaitPuback($c, $pid, PUBACK_TIMEOUT_MS)) {
@@ -903,25 +1000,32 @@ export func publishQos1(c as Client, topic as string, payload as bytes, retain a
         $attempt = $attempt + 1;
         if ($attempt <= PUBACK_RETRIES) {
             # Re-send as a duplicate (DUP set) with the same packet id.
-            net.writeBytes($c.conn, buildPublish($topic, $payload, 1, $pid, true, $retain));
+            $packet = buildPublish($topic, $payload, 1, $pid, true, $retain);
+            writePacket($c.conn, $packet, HANDSHAKE_TIMEOUT_MS);
         }
     }
     throw mqttError("mqtt: no PUBACK for packet id {$pid} after {PUBACK_RETRIES} attempts");
 }
 
 # awaitPuback waits up to timeoutMs for the PUBACK matching pid, returning true
-# on a match and false when the deadline passes before the next packet starts.
+# on a match and false when the wait is over before the next packet starts. A
+# packet that has started is read whole (readPacketBody), also past the wait.
 # A PUBACK for another identifier (the late ack of an earlier publish) is
 # skipped. An incoming PUBLISH seen while waiting is acknowledged and queued for
 # the next receive / poll; other control packets (a PINGRESP) are consumed. A
 # timeout inside a packet is fatal (readPacketBody closed the connection) and
 # propagates, as do the other errors.
 func awaitPuback(client as Client, pid as int, timeoutMs as int) {
-    net.setReadDeadline($client.conn, $timeoutMs);
+    def start as time.Time init time.now();
     defer clearDeadline($client.conn);
     def waiting as bool init true;
     def matched as bool init false;
     while ($waiting) {
+        def left as int init $timeoutMs - time.milliseconds(time.sub(time.now(), $start));
+        if ($left <= 0) {
+            return false;
+        }
+        net.setReadDeadline($client.conn, $left);
         def h as bytes;
         try {
             $h = readN($client.conn, 1);
@@ -986,11 +1090,14 @@ func subscribeAt(client as Client, topic as string, qos as int) {
     def pl as bytes;
     $pl = putString($pl, $topic);
     $pl[] = $qos & 0x03;
-    net.writeBytes($client.conn, frame(0x82, $vh, $pl));
-    net.setReadDeadline($client.conn, HANDSHAKE_TIMEOUT_MS);
+    writePacket($client.conn, frame(0x82, $vh, $pl), HANDSHAKE_TIMEOUT_MS);
     def pkt as Packet;
     def waiting as bool init true;
+    def start as time.Time init time.now();
     while ($waiting) {
+        def left as int init HANDSHAKE_TIMEOUT_MS -
+            time.milliseconds(time.sub(time.now(), $start));
+        net.setReadDeadline($client.conn, math.max($left, 1));
         def h as bytes init readN($client.conn, 1);
         $pkt = readPacketBody($client.conn, $h[0]);
         if ($pkt.typ == 9) {
@@ -1002,7 +1109,6 @@ func subscribeAt(client as Client, topic as string, qos as int) {
             throw mqttError("mqtt: expected SUBACK, got packet type {$pkt.typ}");
         }
     }
-    net.setReadDeadline($client.conn, 0);
     def granted as int init parseSubackQos($pkt);
     if (not ($granted == 0x80) and ($granted < 0 or $granted > $qos)) {
         throw mqttError("mqtt: the broker granted QoS {$granted} for topic {$topic}, " +
@@ -1023,9 +1129,11 @@ func subscribeAt(client as Client, topic as string, qos as int) {
 
 /**
  * Block until the next application message arrives, returning it. A message
- * queued while `publishQos1` / `subscribe` waited for an ack comes first. A
+ * queued while a QoS 1 publish / `subscribe` waited for an ack comes first. A
  * QoS-1 PUBLISH is acknowledged with a PUBACK before it is returned.
- * Non-PUBLISH control packets (e.g. a PINGRESP) are consumed and skipped.
+ * Non-PUBLISH control packets (e.g. a PINGRESP) are consumed and skipped. The
+ * wait has no limit, but a broker that stalls for 30 s inside a packet
+ * throws kind "timeout", which closes the connection.
  * @param client {Client} the open client
  * @return {Message} the next received message
  */
@@ -1041,8 +1149,8 @@ export func receive(client as Client) as Message {
         def h as bytes init readN($client.conn, 1);
         def pkt as Packet init readPacketBody($client.conn, $h[0]);
         if ($pkt.typ == 3) {
+            $msg = parsePublish($pkt); # a malformed one is not acknowledged
             ackIfQos1($client, $pkt);
-            $msg = parsePublish($pkt);
             $waiting = false;
         }
     }
@@ -1053,7 +1161,7 @@ export func receive(client as Client) as Message {
  * Poll for a message, waiting up to timeoutMs milliseconds. Returns a list of
  * zero or one Message: empty when nothing arrived in the window (the caller can
  * then `ping` and loop), one Message when a PUBLISH was received. A message
- * queued while `publishQos1` / `subscribe` waited for an ack is returned first,
+ * queued while a QoS 1 publish / `subscribe` waited for an ack is returned first,
  * without reading the socket. A QoS-1
  * PUBLISH is acknowledged with a PUBACK before it is returned. Non-PUBLISH
  * control packets are consumed and reported as an empty poll.
@@ -1092,15 +1200,10 @@ export func poll(client as Client, timeoutMs as int) as list of Message {
     if (not $gotByte) {
         return $out;
     }
-    # Keep a read deadline active while reading the body: a broker that sends the
-    # fixed-header byte then stalls must not hang poll forever (the body read would
-    # block with no deadline). Cleared once the whole packet is in.
-    net.setReadDeadline($client.conn, HANDSHAKE_TIMEOUT_MS);
     def pkt as Packet init readPacketBody($client.conn, $hb);
-    net.setReadDeadline($client.conn, 0);
     if ($pkt.typ == 3) {
+        $out[] = parsePublish($pkt); # a malformed one is not acknowledged
         ackIfQos1($client, $pkt);
-        $out[] = parsePublish($pkt);
     }
     return $out;
 }
@@ -1114,22 +1217,36 @@ export func ping(client as Client) as null {
     def f as bytes;
     $f[] = 0xc0;
     $f[] = 0x00;
-    net.writeBytes($client.conn, $f);
+    writePacket($client.conn, $f, HANDSHAKE_TIMEOUT_MS);
     return;
 }
 
+# isClosed reports whether this side has closed the connection.
+func isClosed(conn as net.Conn) as bool {
+    try {
+        net.setReadDeadline($conn, 0);
+        return false;
+    } catch (e) {
+        return $e.kind == "closed";
+    }
+}
+
 /**
- * Send DISCONNECT and close the connection.
+ * Send DISCONNECT and close the connection. On a client already closed (by an
+ * earlier `disconnect`, or by a failure) it does nothing.
  * @param client {Client} the open client
  */
 export func disconnect(client as Client) as null {
+    if (isClosed($client.conn)) {
+        return;
+    }
     # The socket is shut even when the DISCONNECT write throws (a dead broker
     # must not leak the fd).
     defer net.close($client.conn);
     def f as bytes;
     $f[] = 0xe0;
     $f[] = 0x00;
-    net.writeBytes($client.conn, $f);
+    writePacket($client.conn, $f, HANDSHAKE_TIMEOUT_MS);
     return;
 }
 

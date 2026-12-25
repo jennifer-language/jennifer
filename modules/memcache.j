@@ -35,6 +35,7 @@ use strings;
 use convert;
 use time;
 use math;
+use regex;
 import "./kvstore.j" as kvstore;
 
 /**
@@ -63,12 +64,17 @@ def const MAX_LINE_BYTES as int init 65536;
 def const MAX_RELATIVE_EXPTIME as int init 2592000;
 # READ_CHUNK is the most one socket read takes.
 def const READ_CHUNK as int init 4096;
+# WRITE_CHUNK is the most bytes one write sends under one deadline.
+def const WRITE_CHUNK as int init 65536;
+# INCR_ATTEMPTS is how often incrWindow starts over when the counter expires or
+# is evicted between two of its commands.
+def const INCR_ATTEMPTS as int init 5;
 
 /**
  * An open memcached connection.
  * @field conn {net.Conn} the underlying socket
- * @field timeoutMs {int} per-read idle timeout in milliseconds (0 = the 30000 default;
- *   `math.MAX_INT` = no deadline; negative throws "memcache")
+ * @field timeoutMs {int} idle timeout of each read and each 64 KiB written, in milliseconds
+ *   (0 = the 30000 default; `math.MAX_INT` = no deadline; negative throws "memcache")
  */
 export def struct Session {
     conn as net.Conn,
@@ -112,9 +118,27 @@ def struct RawItem {
 # --- wire helpers (private) ----------------------------------------
 
 func writeCmd(session as Session, text as string) {
-    # A bad timeoutMs throws before the command is on the wire.
-    netTimeout($session.timeoutMs);
-    net.writeBytes($session.conn, encoding.encode("utf-8", $text));
+    writeAll($session, encoding.encode("utf-8", $text));
+}
+
+# writeAll sends `data` in WRITE_CHUNK pieces, each under a write deadline of the
+# session's timeout, so a server that stops reading throws kind "timeout"
+# instead of blocking without limit. A failed write may have sent part of a
+# command, so it closes the connection.
+func writeAll(session as Session, data as bytes) {
+    # A bad timeoutMs throws before anything is on the wire.
+    def timeoutMs as int init netTimeout($session.timeoutMs);
+    def n as int init len($data);
+    try {
+        for (def i as int init 0; $i < $n; $i = $i + WRITE_CHUNK) {
+            net.setWriteDeadline($session.conn, $timeoutMs);
+            net.writeBytes($session.conn, $data[$i..math.min($i + WRITE_CHUNK, $n)]);
+        }
+        net.setWriteDeadline($session.conn, 0);
+    } catch (e) {
+        net.close($session.conn);
+        throw $e;
+    }
 }
 
 # netTimeout turns a Session.timeoutMs into net's deadline (0 = none): 0 is
@@ -402,10 +426,7 @@ func storeBytes(
     def sent as int init exptimeNow($exptime);
     def header as string init "{$verb} {$key} 0 {$sent} {$n}{$extra}";
     def crlf as bytes init encoding.encode("utf-8", "\r\n");
-    netTimeout($session.timeoutMs);
-    net.writeBytes(
-        $session.conn,
-        binary.join([encoding.encode("utf-8", $header + "\r\n"), $value, $crlf]));
+    writeAll($session, binary.join([encoding.encode("utf-8", $header + "\r\n"), $value, $crlf]));
     def resp as Line init recvLine($session, emptyBytes());
     checkError($resp.text);
     return $resp.text;
@@ -516,16 +537,16 @@ export func connect(opts as Options) as Session {
 }
 
 /**
- * Store `value` at `key` with an `exptime`-second TTL, replacing any existing
+ * Store `value` at `key` with an `ttlSec`-second TTL, replacing any existing
  * value.
  * @param session {Session} the open session
  * @param key {string} the key to write
  * @param value {string} the value to store
- * @param exptime {int} the TTL in seconds (0 = never expire, until evicted)
+ * @param ttlSec {int} the TTL in seconds (0 = never expire, until evicted)
  * @throws {MemcacheError} kind "memcache" on a non-STORED reply
  */
-export func set(session as Session, key as string, value as string, exptime as int) as null {
-    def r as string init store($session, "set", $key, $value, $exptime);
+export func set(session as Session, key as string, value as string, ttlSec as int) as null {
+    def r as string init store($session, "set", $key, $value, $ttlSec);
     if (not ($r == "STORED")) {
         fail($r);
     }
@@ -539,11 +560,11 @@ export func set(session as Session, key as string, value as string, exptime as i
  * @param session {Session} the open session
  * @param key {string} the key to write
  * @param value {bytes} the raw value to store
- * @param exptime {int} the TTL in seconds (0 = never expire, until evicted)
+ * @param ttlSec {int} the TTL in seconds (0 = never expire, until evicted)
  * @throws {MemcacheError} kind "memcache" on a non-STORED reply
  */
-export func setBytes(session as Session, key as string, value as bytes, exptime as int) as null {
-    def r as string init storeBytes($session, "set", $key, $value, $exptime, "");
+export func setBytes(session as Session, key as string, value as bytes, ttlSec as int) as null {
+    def r as string init storeBytes($session, "set", $key, $value, $ttlSec, "");
     if (not ($r == "STORED")) {
         fail($r);
     }
@@ -555,12 +576,12 @@ export func setBytes(session as Session, key as string, value as bytes, exptime 
  * @param session {Session} the open session
  * @param key {string} the key to write
  * @param value {string} the value to store
- * @param exptime {int} the TTL in seconds (0 = never expire, until evicted)
+ * @param ttlSec {int} the TTL in seconds (0 = never expire, until evicted)
  * @return {bool} whether it was stored (false when the key already exists)
  * @throws {MemcacheError} kind "memcache" on an unexpected reply
  */
-export func add(session as Session, key as string, value as string, exptime as int) as bool {
-    def r as string init store($session, "add", $key, $value, $exptime);
+export func add(session as Session, key as string, value as string, ttlSec as int) as bool {
+    def r as string init store($session, "add", $key, $value, $ttlSec);
     match ($r) {
         when "STORED" { return true; }
         when "NOT_STORED" { return false; }
@@ -601,13 +622,17 @@ export func getBytes(session as Session, key as string) as bytes {
 /**
  * Fetch several keys in one round-trip (multi-key `get`) as a `map of string to
  * string`; a missing / expired key is simply absent from the map, so `maps.has`
- * distinguishes it. Cheaper than N separate `get`s.
+ * distinguishes it. Cheaper than N separate `get`s. No keys is an empty map,
+ * without a request.
  * @param session {Session} the open session
  * @param keys {list of string} the keys to read
  * @return {map of string to string} the found key -> value pairs
  */
 export func getMulti(session as Session, keys as list of string) as map of string to string {
     def out as map of string to string init {};
+    if (len($keys) == 0) {
+        return $out;
+    }
     for (def item in fetchValues($session, "get", $keys, false)) {
         $out[$item.key] = textOf($item.value);
     }
@@ -640,7 +665,7 @@ export func gets(session as Session, key as string) as Item {
  * @param session {Session} the open session
  * @param key {string} the key to write
  * @param value {string} the new value
- * @param exptime {int} the TTL in seconds (0 = never expire, until evicted)
+ * @param ttlSec {int} the TTL in seconds (0 = never expire, until evicted)
  * @param casId {int} the CAS token from a prior `gets`
  * @return {string} "stored", "exists", or "not_found"
  * @throws {MemcacheError} kind "memcache" on an unexpected reply
@@ -649,14 +674,14 @@ export func cas(
     session as Session,
     key as string,
     value as string,
-    exptime as int,
+    ttlSec as int,
     casId as int) as string {
     def r as string init storeBytes(
         $session,
         "cas",
         $key,
         encoding.encode("utf-8", $value),
-        $exptime,
+        $ttlSec,
         " {$casId}");
     match ($r) {
         when "STORED" { return "stored"; }
@@ -686,16 +711,16 @@ export func delete(session as Session, key as string) as bool {
 }
 
 /**
- * Re-arm `key`'s expiry to `exptime` seconds.
+ * Re-arm `key`'s expiry to `ttlSec` seconds.
  * @param session {Session} the open session
  * @param key {string} the key to re-arm
- * @param exptime {int} the new TTL in seconds (0 = never expire, until evicted)
+ * @param ttlSec {int} the new TTL in seconds (0 = never expire, until evicted)
  * @return {bool} whether the key existed
  * @throws {MemcacheError} kind "memcache" on an unexpected reply
  */
-export func touch(session as Session, key as string, exptime as int) as bool {
+export func touch(session as Session, key as string, ttlSec as int) as bool {
     checkKey($key);
-    def sent as int init exptimeNow($exptime);
+    def sent as int init exptimeNow($ttlSec);
     writeCmd($session, "touch {$key} {$sent}\r\n");
     def r as Line init recvLine($session, emptyBytes());
     checkError($r.text);
@@ -706,8 +731,15 @@ export func touch(session as Session, key as string, exptime as int) as bool {
     }
 }
 
+# isCounter reports whether a reply is a memcached counter: an unsigned 64-bit
+# decimal, so 1 to 20 digits.
+func isCounter(text as string) as bool {
+    return len($text) <= 20 and regex.matches('^[0-9]+$', $text);
+}
+
 # counter runs incr / decr and returns the new value, or -1 when the key is
-# absent (memcached will not create it).
+# absent (memcached will not create it). A value over 2^63 - 1 does not fit an
+# int; the reply was read whole, so the session stays usable.
 func counter(session as Session, verb as string, key as string, delta as int) {
     checkKey($key);
     writeCmd($session, "{$verb} {$key} {$delta}\r\n");
@@ -717,6 +749,9 @@ func counter(session as Session, verb as string, key as string, delta as int) {
         return -1;
     }
     def n as int init decimal($r.text);
+    if ($n < 0 and isCounter($r.text)) {
+        fail("memcache: the counter is now " + $r.text + ", over the int range (2^63 - 1)");
+    }
     if ($n < 0) {
         outOfStep($session, "expected a counter value, got: " + $r.text);
     }
@@ -729,6 +764,7 @@ func counter(session as Session, verb as string, key as string, delta as int) {
  * @param key {string} the counter key
  * @param delta {int} the amount to add
  * @return {int} the new value, or -1 when the key is absent
+ * @throws {MemcacheError} kind "memcache" on an error reply, or a new value over 2^63 - 1
  */
 export func incr(session as Session, key as string, delta as int) as int {
     return counter($session, "incr", $key, $delta);
@@ -740,20 +776,35 @@ export func incr(session as Session, key as string, delta as int) as int {
  * @param key {string} the counter key
  * @param delta {int} the amount to subtract
  * @return {int} the new value, or -1 when the key is absent
+ * @throws {MemcacheError} kind "memcache" on an error reply, or a new value over 2^63 - 1
  */
 export func decr(session as Session, key as string, delta as int) as int {
     return counter($session, "decr", $key, $delta);
 }
 
 /**
- * End the session and close the connection.
+ * End the session and close the connection. On a session already closed (by an
+ * earlier `quit`, or by a failure) it does nothing.
  * @param session {Session} the open session
  */
 export func quit(session as Session) as null {
+    if (isClosed($session.conn)) {
+        return;
+    }
     # The socket is shut even when the quit write throws (a dead server must
     # not leak the fd).
     defer net.close($session.conn);
     writeCmd($session, "quit\r\n");
+}
+
+# isClosed reports whether this side has closed the connection.
+func isClosed(conn as net.Conn) as bool {
+    try {
+        net.setReadDeadline($conn, 0);
+        return false;
+    } catch (e) {
+        return $e.kind == "closed";
+    }
 }
 
 # --- kvstore backend ----------------------------------------------------------
@@ -801,15 +852,19 @@ func kvTouch(b as kvstore.Backend, key as string, ttlSec as int) {
 }
 
 # kvIncrWindow: incr does not create a key, so incr-else-add arms the window
-# TTL; a lost add race means another client created it, so incr again.
+# TTL; a lost add race means another client created it, so incr again. That
+# counter can be gone by then (expired, evicted): start over, a few times.
 func kvIncrWindow(b as kvstore.Backend, key as string, ttlSec as int) {
     def session as Session init kvSession($b);
-    def n as int init incr($session, $key, 1);
-    if ($n == -1) {
+    for (def attempt in 0..INCR_ATTEMPTS) {
+        def n as int init incr($session, $key, 1);
+        if ($n >= 0) {
+            return $n;
+        }
         if (add($session, $key, "1", $ttlSec)) {
             return 1;
         }
-        return incr($session, $key, 1);
     }
-    return $n;
+    fail("memcache: the counter " + $key + " kept disappearing between incr and add");
+    return 0;
 }

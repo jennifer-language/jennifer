@@ -317,6 +317,17 @@ func testStreamCutAndCaps() {
         0,
         $o);
     testing.assertEqual($many.kind, "limit");
+    # the cap counts bytes: 18,000,000 bytes in 9,000,000 characters
+    def wide as string init strings.replicate("é", 4500000);
+    def bytesOver as Run init run(
+        [
+            SSE_HEAD + chunk("data: " + $wide + "\n"),
+            chunk("data: " + $wide + "\n\n"),
+            "0\r\n\r\n"
+        ],
+        0,
+        $o);
+    testing.assertEqual($bytesOver.kind, "limit");
     def small as http.Options;
     $small.maxBytes = 20;
     testing.assertEqual(

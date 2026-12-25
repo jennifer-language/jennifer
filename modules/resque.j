@@ -13,7 +13,8 @@
  * positional arguments; the class string is resolved on the worker's side.
  * Built on the `redis` module, so it needs the default `jennifer` binary.
  * @module resque
- * @note `reserve` returns an empty `class` once drained.
+ * @note `reserve` returns an empty `class` once drained; a malformed job is a
+ *   `"resque"` error, already popped, with the payload's start.
  * @example
  * import "resque.j" as resque;
  * import "redis.j" as redis;
@@ -28,6 +29,7 @@ use math;
 use strings;
 use convert;
 use json;
+use encoding;
 use time;
 import "./redis.j" as redis;
 
@@ -88,17 +90,39 @@ func encodePayload(class as string, args as list of string) {
 }
 
 # argAt reads one `args` element as a string, whatever JSON type it holds (so a
-# job enqueued elsewhere with an int / bool arg still reserves cleanly).
+# job enqueued elsewhere with an int / bool arg still reserves cleanly). An
+# integer keeps its digits, also one past the int range.
 func argAt(node as json.Value, i as int) {
     def ptr as string init "/args/{$i}";
     def t as string init json.typeOf($node, $ptr);
     match ($t) {
         when "string" { return json.asString($node, $ptr); }
-        when "int" { return convert.toString(json.asInt($node, $ptr)); }
         when "float" { return convert.toString(json.asFloat($node, $ptr)); }
         when "bool" { return convert.toString(json.asBool($node, $ptr)); }
         else { return json.encode(json.get($node, $ptr)); }
     }
+}
+
+# malformedJob is the error of a popped envelope that is no job, with the first
+# 200 characters of it.
+func malformedJob(queue as string, shown as string) as Error {
+    def head as string init $shown;
+    if (len($head) > 200) {
+        $head = $head[..200] + "...";
+    }
+    return Error{kind: "resque", message: "resque: malformed job on queue {$queue}: {$head}"};
+}
+
+# decodeRaw is decodeJob for a payload as it came off the queue, which need not
+# be UTF-8 text (JSON is): one that is not is malformed, shown in hex.
+func decodeRaw(queue as string, raw as bytes) {
+    def text as string init "";
+    try {
+        $text = encoding.decode("utf-8", $raw);
+    } catch (e) {
+        throw malformedJob($queue, "not UTF-8, in hex: " + encoding.toText("hex", $raw));
+    }
+    return decodeJob($queue, $text);
 }
 
 # decodeJob parses a reserved envelope into a Job tagged with its origin queue.
@@ -109,7 +133,8 @@ func decodeJob(queue as string, raw as string) {
     def node as json.Value;
     try {
         $node = json.decode($raw);
-        if (json.typeOf($node, "/class") != "string" or json.typeOf($node, "/args") != "list") {
+        if (json.typeOf($node, "/class") != "string" or json.typeOf($node, "/args") != "list" or
+            json.asString($node, "/class") == "") {
             throw Error{kind: "resque", message: "no class / args"};
         }
     } catch (e) {
@@ -117,14 +142,7 @@ func decodeJob(queue as string, raw as string) {
         if ($e.kind == "limit") {
             throw $e;
         }
-        def head as string init $raw;
-        if (len($head) > 200) {
-            $head = $head[..200] + "...";
-        }
-        throw Error{
-            kind: "resque",
-            message: "resque: malformed job on queue " + $queue + ": " + $head
-        };
+        throw malformedJob($queue, $raw);
     }
     def args as list of string init [];
     def n as int init json.length($node, "/args");
@@ -156,15 +174,19 @@ func checkReplies(replies as list of redis.Reply) {
  * Schedule a job: register the queue, then push the envelope onto it.
  * @param session {redis.Session} the open Redis session
  * @param queue {string} the queue name to push onto
- * @param class {string} the worker class the job names
+ * @param class {string} the worker class the job names, not empty
  * @param args {list of string} the job's positional arguments
- * @throws {redis.RedisError} kind "redis" on a server error reply
+ * @throws {redis.RedisError} kind "redis" on a server error reply; kind "resque" (an `Error`) for
+ *   an empty `class`, which `reserve` could not tell from a drained queue
  */
 export func enqueue(
     session as redis.Session,
     queue as string,
     class as string,
     args as list of string) as null {
+    if ($class == "") {
+        throw Error{kind: "resque", message: "resque.enqueue: class must not be empty"};
+    }
     # Register the queue and push the envelope in one round trip - Ruby-resque
     # pipelines the same SADD + RPUSH, and order is preserved on the single
     # connection (SADD executes before RPUSH). checkReplies keeps the fail-loud
@@ -184,12 +206,14 @@ export func enqueue(
  * @param session {redis.Session} the open Redis session
  * @param queues {list of string} the queue names to check, in priority order
  * @return {Job} the reserved job, or an empty `Job` (`class` "") when all drained
+ * @throws {Error} kind "resque" for a payload that is no job (not UTF-8 or JSON, no or an empty
+ *   `class`, no `args`); it has left the queue, and the message shows its start
  */
 export func reserve(session as redis.Session, queues as list of string) as Job {
     for (def queue in $queues) {
-        def r as redis.Reply init redis.command($session, ["LPOP", queueKey($queue)]);
-        if ($r.kind == "string") {
-            return decodeJob($queue, $r.str);
+        def r as list of bytes init redis.commandBytes($session, ["LPOP", queueKey($queue)]);
+        if (len($r) > 0) {
+            return decodeRaw($queue, $r[0]);
         }
     }
     return Job{queue: "", class: "", args: []};
@@ -205,6 +229,7 @@ export func reserve(session as redis.Session, queues as list of string) as Job {
  * @param queues {list of string} the queue names to watch, in priority order
  * @param timeoutSec {int} seconds to block; 0 blocks until a job arrives
  * @return {Job} the reserved job, or an empty `Job` (`class` "") on timeout
+ * @throws {Error} kind "resque" for a payload that is no job, as `reserve`
  */
 export func reserveBlocking(
     session as redis.Session,
@@ -231,9 +256,9 @@ export func reserveBlocking(
     } else {
         $session.timeoutMs = math.MAX_INT;
     }
-    def r as redis.Reply init redis.command($session, $args);
-    if ($r.kind == "array" and len($r.items) >= 2) {
-        return decodeJob(queueFromKey($r.items[0].str), $r.items[1].str);
+    def r as list of bytes init redis.commandBytes($session, $args);
+    if (len($r) >= 2) {
+        return decodeRaw(queueFromKey(encoding.decode("utf-8", $r[0])), $r[1]);
     }
     return Job{queue: "", class: "", args: []};
 }

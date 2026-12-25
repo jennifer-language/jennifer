@@ -273,8 +273,9 @@ holder. A lock file that cannot be created at all - a missing directory, a read-
 user - has no holder to wait for, so `lock` / `update` fail **at once** with the
 create's own error (`cannot create the lock file ...: permission denied`) instead
 of reporting contention after the wait (a dangling symbolic link left at the
-lock path is named as such). `unlock` checks and removes in one step, so it never
-removes a lock that a stale-break handed to someone else. `flatdb.lock` /
+lock path is named as such). `unlock` never removes a lock that a stale-break
+handed to someone else: it leaves a lock file with another holder where it is,
+and checks its own again as it removes it. `flatdb.lock` /
 `flatdb.unlock` are the raw primitives for a multi-step transaction, but prefer `update`, which releases on
 every exit path.
 
@@ -431,6 +432,12 @@ For a spreadsheet, [`csv.fromJson`](csv.md#json-records) turns a list of
 objects into rows.
 
 ## Atomic save, in detail
+
+A store path that is a symbolic link is written through: `save`, `saveAs` and
+`update` replace the file it leads to and keep the link. The temp file, `.bak`
+and the lock files are named after that file, so writers that open the store by
+the link and by its own name exclude each other. `DB.path` stays the path given
+to `open`. A chain of more than 40 links (a loop) throws kind `"flatdb"`.
 
 `save` creates a uniquely named sibling `path + ".tmp." + uuid` (empty, already
 carrying the target's permissions - `0600` for a new store), writes the encoded

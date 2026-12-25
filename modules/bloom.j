@@ -179,7 +179,11 @@ export func optimal(n as int, fpr as float) as Filter {
         fail("fpr must be in (0, 1)");
     }
     def lnFpr as float init math.ln($fpr);
-    def m as int init math.ceil((-($n * $lnFpr)) / (LN2 * LN2));
+    def bits as float init (-($n * $lnFpr)) / (LN2 * LN2);
+    if ($bits > MAX_SIZE) {
+        failLimit("{$n} elements at that rate need more than the maximum of {MAX_SIZE} bits");
+    }
+    def m as int init math.ceil($bits);
     if ($m < 1) {
         $m = 1;
     }
@@ -292,11 +296,12 @@ export func union(a as Filter, b as Filter) as Filter {
 }
 
 /**
- * Alias for `union`.
+ * The old name of `union`.
  * @param a {Filter} the first filter
  * @param b {Filter} the second filter
  * @return {Filter} a filter holding the members of both
  * @throws {Error} kind "bloom" if the two filters differ in size or k
+ * @deprecated use `bloom.union`; removed in 0.32.0
  */
 export func merge(a as Filter, b as Filter) as Filter {
     return union($a, $b);

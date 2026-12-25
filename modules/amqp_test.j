@@ -85,7 +85,8 @@ func testReadLongLongRefusesTheTopBit() {
         readLongLong(fromHex("ffffffffffffffff"), 0);
     } catch (e) {
         $failed = true;
-        testing.assertContains($e.message, "exceeds the int range");
+        testing.assertEqual($e.kind, "amqp");
+        testing.assertContains($e.message, "over 2^63 - 1");
     }
     testing.assertTrue($failed);
 }
@@ -571,7 +572,7 @@ func testBadCredentialsAreAccessRefused() {
     def addr as string init net.address($listener);
     def port as int init convert.toInt($addr[strings.lastIndexOf($addr, ":") + 1..len($addr)]);
     try {
-        connect(withInsecureAuth(withPort(options("127.0.0.1", "guest", "wrong"), $port)));
+        connect(withAllowInsecureAuth(withPort(options("127.0.0.1", "guest", "wrong"), $port)));
         throw Error{kind: "missed", message: "a refused login"};
     } catch (err) {
         testing.assertEqual($err.kind, "amqp");
@@ -743,7 +744,7 @@ func testAPendingConfirmIsNamed() {
         readMethod($conn, 5000, 0);
         writeMethod($conn, 1, CLS_BASIC, B_ACK, confirmArgs(1));
         net.setReadDeadline($conn, 5000);
-        net.readN($conn, 1);
+        testing.assertEqual(len(net.readBytes($conn, 1)), 0); # the client closed
         net.close($conn);
     };
     def c as Conn init newConn(net.connect(net.address($listener)), 0);
@@ -754,9 +755,7 @@ func testAPendingConfirmIsNamed() {
         testing.assertEqual($err.kind, "amqp");
         testing.assertContains($err.message, "call waitConfirm once per publish");
     }
-    net.writeBytes($c.socket, encoding.encode("utf-8", "x"));
     task.wait($server);
-    net.close($c.socket);
     net.close($listener);
 }
 
@@ -985,10 +984,11 @@ func testOptionsFieldDefaults() {
 }
 
 # Credentials over Security.None are refused before dialling unless
-# allowInsecureAuth (withInsecureAuth); port 1 on loopback refuses the dial, so
-# a "net" error shows the check let the call through.
+# allowInsecureAuth (withAllowInsecureAuth) or a loopback host; port 1 on
+# loopback refuses the dial, so a "net" error shows the check let the call
+# through (the IPv4-mapped host is no loopback name to the check).
 func testInsecureAuthRefused() {
-    def o as Options init withPort(options("127.0.0.1", "guest", "guest"), 1);
+    def o as Options init withPort(options("[::ffff:127.0.0.1]", "guest", "guest"), 1);
     try {
         connect($o);
         throw Error{kind: "missed", message: "plaintext PLAIN credentials"};
@@ -996,7 +996,160 @@ func testInsecureAuthRefused() {
         testing.assertEqual($e.kind, "amqp");
         testing.assertContains($e.message, "refusing to send PLAIN credentials");
     }
-    testing.assertThrowsArgs("connect", [withInsecureAuth($o)], "net");
-    testing.assertTrue(withInsecureAuth($o).allowInsecureAuth);
+    testing.assertThrowsArgs("connect", [withAllowInsecureAuth($o)], "net");
+    testing.assertTrue(withAllowInsecureAuth($o).allowInsecureAuth);
     testing.assertTrue(not $o.allowInsecureAuth);
+    def local as Options init withPort(options("127.0.0.1", "guest", "guest"), 1);
+    testing.assertThrowsArgs("connect", [$local], "net");
+}
+
+# writeGetOk writes a Get-Ok for a message of `queue` with delivery tag `tag`
+# (its 8 bytes in hex) and the body "body of <queue>".
+func writeGetOk(conn as net.Conn, queue as string, tag as string) {
+    def args as bytes init putOctet(fromHex($tag), 0);
+    $args = putLong(putShortStr(putShortStr($args, ""), $queue), 0);
+    writeMethod($conn, 1, CLS_BASIC, B_GETOK, $args);
+    writeContent($conn, encoding.encode("utf-8", "body of " + $queue));
+}
+
+# getKind is the error kind of a `get`, or "" and the body when it succeeds.
+func getKind(c as Conn, queue as string) as string {
+    try {
+        def m as Message init get($c, $queue, true);
+        return " " + encoding.decode("utf-8", $m.body);
+    } catch (e) {
+        return $e.kind;
+    }
+}
+
+# A get cancelled while its reply is on the way closes the connection: the next
+# get throws "closed" instead of returning the first queue's message. `close`
+# then does nothing.
+func testACancelledCallClosesTheConnection() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def asked as channel of int init channel.make(1);
+    def go as channel of int init channel.make(1);
+    def server as task of null init spawn {
+        def conn as net.Conn init net.accept($listener);
+        readMethod($conn, 5000, 0);
+        channel.send($asked, 1);
+        channel.recv($go);
+        try {
+            writeGetOk($conn, "q1", "0000000000000001");
+        } catch (e) { # lint-disable: L103
+            # the client has closed
+        }
+        net.close($conn);
+    };
+    def c as Conn init newConn(net.connect(net.address($listener)), 0);
+    def first as task of string init spawn {
+        return getKind($c, "q1");
+    };
+    channel.recv($asked);
+    task.cancel($first);
+    testing.assertEqual(task.wait($first), "cancelled");
+    channel.send($go, 1);
+    testing.assertEqual(getKind($c, "q2"), "closed");
+    close($c);
+    close($c);
+    task.wait($server);
+    net.close($listener);
+}
+
+# A receiveDelivery cancelled before any byte of a delivery leaves the
+# connection open and in step.
+func testACancelledIdleWaitKeepsTheConnection() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        def conn as net.Conn init net.accept($listener);
+        readMethod($conn, 5000, 0);
+        writeGetOk($conn, "q", "0000000000000001");
+        net.setReadDeadline($conn, 5000);
+        net.readBytes($conn, 1);
+        net.close($conn);
+    };
+    def c as Conn init newConn(net.connect(net.address($listener)), 0);
+    def waiting as task of string init spawn {
+        try {
+            receiveDelivery($c);
+        } catch (e) {
+            return $e.kind;
+        }
+        return "";
+    };
+    task.cancel($waiting);
+    testing.assertEqual(task.wait($waiting), "cancelled");
+    testing.assertEqual(getKind($c, "q"), " body of q");
+    net.close($c.socket);
+    task.wait($server);
+    net.close($listener);
+}
+
+# A Get-Ok whose delivery tag does not fit an int is an AmqpError, and its
+# unread body closes the connection.
+func testAHugeDeliveryTagClosesTheConnection() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        def conn as net.Conn init net.accept($listener);
+        readMethod($conn, 5000, 0);
+        writeGetOk($conn, "q", "ffffffffffffffff");
+        net.close($conn);
+    };
+    def c as Conn init newConn(net.connect(net.address($listener)), 0);
+    testing.assertEqual(getKind($c, "q"), "amqp");
+    task.wait($server);
+    testing.assertEqual(getKind($c, "q"), "closed");
+    net.close($listener);
+}
+
+# A property over 255 bytes is refused before Basic.Publish goes out and before
+# the publish is counted: the connection stays in step.
+func testABadPropertySendsNothing() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of string init spawn {
+        def conn as net.Conn init net.accept($listener);
+        serveConfirmSelect($conn);
+        def m as Method init readMethod($conn, 5000, 0);
+        writeGetOk($conn, "q", "0000000000000001");
+        net.close($conn);
+        return "{$m.classId}.{$m.methodId}";
+    };
+    def c as Conn init newConn(net.connect(net.address($listener)), 0);
+    confirmSelect($c);
+    def long as string init strings.replicate("x", 256);
+    def props as Properties;
+    $props.correlationId = $long;
+    try {
+        publish($c, "", "q", emptyBytes(), $props);
+        throw Error{kind: "missed", message: "a property over 255 bytes"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "amqp");
+    }
+    try {
+        waitConfirm($c);
+        throw Error{kind: "missed", message: "a publish that was never sent"};
+    } catch (e) {
+        testing.assertContains($e.message, "no publish awaiting a confirm");
+    }
+    testing.assertEqual(getKind($c, "q"), " body of q");
+    testing.assertEqual(task.wait($server), "60.70");
+    net.close($c.socket);
+    net.close($listener);
+}
+
+# A write to a peer that stops reading throws "timeout" and closes the
+# connection, since part of a frame may be out.
+func testAWriteToAStalledPeerTimesOut() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def conn as net.Conn init net.connect(net.address($listener));
+    def peer as net.Conn init net.accept($listener);
+    try {
+        writeAll($conn, binary.make(33554432), 100);
+        throw Error{kind: "missed", message: "a stalled write"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "timeout");
+    }
+    testing.assertTrue(isClosed($conn));
+    net.close($peer);
+    net.close($listener);
 }

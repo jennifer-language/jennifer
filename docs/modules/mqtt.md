@@ -22,7 +22,7 @@ import "mqtt.j" as mqtt;
 import "transport.j" as transport;
 
 def c as mqtt.Client init mqtt.connect(mqtt.Options{host: "127.0.0.1",
-    port: 1883, clientId: "demo", keepalive: 30,
+    port: 1883, clientId: "demo", keepaliveSec: 30,
     security: transport.Security.None, username: "", password: ""});
 $c = mqtt.subscribe($c, "sensors/temp");
 mqtt.publish($c, "sensors/temp", "21.5");
@@ -45,7 +45,7 @@ A client is stateful: `connect`, subscribe / publish / receive, `disconnect`.
 
 | Call / type                          | Notes                                                                 |
 | ------------------------------------ | --------------------------------------------------------------------- |
-| `mqtt.Options`                       | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"mqtt"` before connecting), `clientId`, `keepalive` (seconds, 0 to 65535), `security`, `username`, `password`, `will`, `resumeSession`, `maxPending`, `maxPendingBytes`, `allowInsecureAuth` (default `false`). |
+| `mqtt.Options`                       | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"mqtt"` before connecting), `clientId`, `keepaliveSec` (0 to 65535; `keepalive` is its deprecated name, removed in 0.32.0), `security`, `username`, `password`, `will`, `resumeSession`, `maxPending`, `maxPendingBytes`, `allowInsecureAuth` (default `false`). |
 | `mqtt.Will`                          | A Last-Will: `topic` (`""` disables it), `payload` (bytes), `qos`, `retain`. |
 | `mqtt.Subscription`                  | A tracked subscription: `topic`, `qos` (the granted QoS).             |
 | `mqtt.Client`                        | A live connection (from `connect`), carrying the settings and tracked subscriptions `reconnect` needs, and the queue of messages that arrived during an ack wait. |
@@ -54,29 +54,30 @@ A client is stateful: `connect`, subscribe / publish / receive, `disconnect`.
 | `mqtt.reconnect(client)`             | Re-dial, re-CONNECT with the stored settings, re-subscribe the tracked routes; returns a fresh `Client`. |
 | `mqtt.subscribe(client, topic)`      | Subscribe at QoS 0, wait for the SUBACK, track it; returns an updated `Client`. |
 | `mqtt.subscribeQos1(client, topic)`  | Subscribe requesting QoS 1 (parses the granted QoS), track it; returns an updated `Client`. |
-| `mqtt.publish(client, topic, message)` | Publish a UTF-8 text message at QoS 0 (fire and forget).            |
-| `mqtt.publishBytes(client, topic, payload)` | Publish a raw `bytes` payload at QoS 0.                        |
-| `mqtt.publishRetain(client, topic, message, retain)` | Publish text at QoS 0 with an explicit retain flag.  |
-| `mqtt.publishBytesRetain(client, topic, payload, retain)` | Publish `bytes` at QoS 0 with a retain flag.    |
-| `mqtt.publishQos1(client, topic, payload, retain)` | Publish `bytes` at QoS 1 and block for the matching PUBACK. |
+| `mqtt.publish(client, topic, message, opts?)` | Publish a UTF-8 text message, at QoS 0 (fire and forget) unless `opts` says otherwise. |
+| `mqtt.publishBytes(client, topic, payload, opts?)` | Publish a raw `bytes` payload. |
+| `mqtt.PublishOptions` | `qos` 0 (default) or 1 (block for the matching PUBACK; another value is an `MqttError`), `retain` (default false). |
+| `mqtt.publishRetain`, `mqtt.publishBytesRetain`, `mqtt.publishQos1` | Deprecated for `publish` / `publishBytes` with `PublishOptions`, removed in 0.32.0. |
 | `mqtt.receive(client)`               | Return the oldest queued message, else block until the next one arrives; returns a `Message` (PUBACKs a QoS-1 PUBLISH first). |
 | `mqtt.poll(client, timeoutMs)`       | Return the oldest queued message, else poll up to `timeoutMs` ms (0: only a packet already there; negative is an `MqttError`); returns a `list of Message` of length 0 or 1 (PUBACKs a QoS-1 PUBLISH first). |
 | `mqtt.ping(client)`                  | Send a PINGREQ keepalive (fire and forget).                            |
-| `mqtt.disconnect(client)`            | Send DISCONNECT and close.                                             |
+| `mqtt.disconnect(client)`            | Send DISCONNECT and close; does nothing on a closed connection.        |
 
 `Options.security` is a [`transport.Security`](transport.md): `.None` (plaintext,
 port 1883) or `.Tls` (implicit TLS, `mqtts`, port 8883); `.Starttls` is rejected
 (MQTT has no in-band upgrade). Needs `import "transport.j" as transport;`.
 `username` / `password` `""` omit the CONNECT credentials. CONNECT carries them
 as they are, so a non-empty `username` or `password` over `.None` is refused
-(kind `"mqtt"`, before connecting) unless `allowInsecureAuth` is `true`. A non-empty
+(kind `"mqtt"`, before connecting) unless `host` is a loopback host (`localhost`,
+`127.0.0.0/8`, `::1`) or `allowInsecureAuth` is `true`. A `password` without a
+`username` is refused as well (MQTT 3.1.1 does not allow it). A non-empty
 `clientId` identifies the session to the broker. The zero `will` and
 `resumeSession` (below) give a clean session with no Last-Will;
 `maxPending` / `maxPendingBytes` set the queue caps (below).
 
 ## QoS 1: the PUBACK handshake
 
-`publishQos1(client, topic, payload, retain)` sends a PUBLISH with QoS 1 and a
+`publish` / `publishBytes` with `PublishOptions{qos: 1}` sends a PUBLISH with a
 packet identifier, then blocks until the broker returns the matching **PUBACK**
 (at-least-once delivery). If no PUBACK arrives within the wait window the
 message is re-sent with the **DUP** (duplicate-delivery) flag set and the same
@@ -92,22 +93,21 @@ and records the QoS it **granted** (parsed from the SUBACK - a broker may
 downgrade to QoS 0, or reject with `0x80`; a grant above the QoS asked for is
 an `MqttError`). When a QoS-1 PUBLISH then arrives,
 `receive` / `poll` send its PUBACK **before** returning the `Message`, so the
-broker considers it delivered. QoS 0 is unchanged: `publish` / `publishBytes`
-are fire-and-forget, and a QoS-0 PUBLISH is returned without any acknowledgement.
+broker considers it delivered. At QoS 0 a publish is fire-and-forget, and a QoS-0 PUBLISH is returned without any acknowledgement.
 
 ```jennifer
 $c = mqtt.subscribeQos1($c, "commands/#");
-mqtt.publishQos1($c, "commands/reboot",
-    encoding.encode("utf-8", "now"), false); # blocks for the PUBACK
+mqtt.publish($c, "commands/reboot", "now",
+    mqtt.PublishOptions{qos: 1});                    # blocks for the PUBACK
 def m as mqtt.Message init mqtt.receive($c);         # the queued message
 ```
 
 ### Messages that arrive during an ack wait
 
 A broker does not hold back traffic while the client waits for an ack: the
-message `publishQos1` sends to a topic the client subscribes to (as above), or
+message a QoS 1 publish sends to a topic the client subscribes to (as above), or
 any message on an earlier subscription, can arrive before the PUBACK or SUBACK.
-`publishQos1`, `subscribe` and `subscribeQos1` acknowledge such a PUBLISH
+A QoS 1 publish, `subscribe` and `subscribeQos1` acknowledge such a PUBLISH
 (QoS 1) and queue it on the `Client`; the next `receive` / `poll` returns the
 queued messages first, in arrival order, before reading the socket. The queue is
 shared by every copy of the `Client` (like the socket), so it does not matter
@@ -127,8 +127,7 @@ Any positive value is the cap. A negative value makes `connect` throw an
 
 ## Retained messages and the Last-Will
 
-Any publish takes a **retain** flag: `publishRetain` / `publishBytesRetain` at
-QoS 0 and `publishQos1` at QoS 1. A retained message is stored by the broker and
+Any publish takes a **retain** flag, `PublishOptions{retain: true}`. A retained message is stored by the broker and
 delivered to every future subscriber of the topic at subscribe time; publishing
 an **empty** payload with `retain: true` clears the retained message.
 
@@ -141,7 +140,8 @@ $opts.will = mqtt.Will{topic: "clients/demo/status",
     payload: encoding.encode("utf-8", "offline"), qos: 1, retain: true};
 $opts.resumeSession = true;                                       # persistent session
 def c as mqtt.Client init mqtt.connect($opts);
-mqtt.publishRetain($c, "clients/demo/status", "online", true);   # clear on clean exit
+mqtt.publish($c, "clients/demo/status", "online",
+    mqtt.PublishOptions{retain: true});                           # clear on clean exit
 ```
 
 ## Reconnect and session resumption
@@ -204,15 +204,15 @@ CONNACK return code as `connackCode` (1 unacceptable protocol version, 2
 identifier rejected, 3 server unavailable, 4 bad user name or password, 5 not
 authorized) and named in the message, or does not answer with a CONNACK;
 `subscribe` / `subscribeQos1` throw when the SUBACK reports failure (`0x80`),
-with the subscription's `topic`; `publishQos1` throws when no PUBACK arrives
+with the subscription's `topic`; a QoS 1 publish throws when no PUBACK arrives
 within the retry budget. The generic kinds are not `MqttError`s: a connection
 that closes mid-packet is kind `"closed"` (`connection closed after N of M bytes`), a packet over the receive
 cap `"limit"`, a stalled read `"timeout"` and a socket failure a `net.NetError`
 (kind `"net"`). A failure after a packet's first byte (a stall, a close, a
 cap, a malformed length) leaves the stream out of step, so the client also
 closes the connection; later calls on it fail instead of misreading the rest
-of that packet. Reconnect with `mqtt.reconnect`. `connect` refuses a
-`keepalive` outside 0 to 65535 and a `will.qos` outside 0 to 2 before it dials,
+of that packet. A failed write closes it too. Reconnect with `mqtt.reconnect`. `connect` refuses a
+`keepaliveSec` outside 0 to 65535 and a `will.qos` outside 0 to 2 before it dials,
 and a PUBLISH topic that is not UTF-8 is an `MqttError`. A `poll` whose
 deadline elapses is not an error; it returns an empty list.
 
@@ -239,7 +239,7 @@ clean-session flags), the QoS-1 PUBLISH builder (packet id + DUP / retain
 flags), the PUBACK build / parse, the packet-id extraction, and the SUBACK
 granted-QoS parse - is unit-tested in the overlay (`modules/mqtt_test.j`),
 which also runs small spawned brokers for the messages that arrive during an ack
-wait (queued by `subscribe` and `publishQos1`, kept by `reconnect`). The
+wait (queued by `subscribe` and a QoS 1 publish, kept by `reconnect`). The
 networked connect / subscribe / publish / receive / poll round-trip (QoS 0 and
 QoS 1, retained, will, reconnect) is covered end to end by an in-process
 MQTT-broker fake in the Go test suite (`TestMqttPubSub`), so it runs in CI
@@ -254,7 +254,7 @@ MQTT 3.1.1 with QoS 0 and QoS 1. Not implemented:
   QoS 2; one that does anyway (or grants QoS 2) gets an `MqttError` instead of
   a PUBACK, which QoS 2 does not use. The will may still ask for QoS 2: the
   broker publishes it, not the client.
-- **Multiple in-flight QoS-1 messages.** `publishQos1` is synchronous (one
+- **Multiple in-flight QoS-1 messages.** A QoS 1 publish is synchronous (one
   message in flight); there is no pipelined sender with a packet-id window.
 - **MQTT 5 properties.**
 
@@ -264,8 +264,10 @@ MQTT 3.1.1 with QoS 0 and QoS 1. Not implemented:
 | ----- | ----- |
 | Dial (TCP or TLS) | 30 s |
 | CONNECT and SUBSCRIBE handshakes (waiting for CONNACK / SUBACK) | 30 s |
-| `publishQos1` PUBACK wait | 5 s per attempt, 5 attempts, then `MqttError` |
+| QoS 1 publish, PUBACK wait | 5 s per attempt, 5 attempts, then `MqttError` |
 | `poll(client, ms)` | `ms` (0 waits at most 1 ms); `receive` blocks until a message arrives |
+| The rest of a packet once its first byte is in | 30 s without a byte, then kind `"timeout"` |
+| Writing a packet | 30 s, plus 30 s for each full MiB, then kind `"timeout"` |
 | One packet | 64 MiB (the remaining-length varint is peer-declared), else kind `"limit"` |
 | Messages queued during one ack wait | `opts.maxPending` (default 1000, at most 262,144) and `opts.maxPendingBytes` of payload (default 64 MiB), else kind `"limit"` |
 

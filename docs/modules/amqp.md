@@ -12,21 +12,27 @@ built by hand from `bytes` and the bitwise operators. Needs the default
 | Broker `Connection.Close` / `Channel.Close` (refused login, no such queue, ...) | `AmqpError` with `scope` `"connection"` / `"channel"`, `replyCode`, `replyText`, and the `classId` / `methodId` of the refused method |
 | Mandatory message returned by the broker | `AmqpError` with `scope` `"return"` (see [Mandatory publishing](#mandatory-publishing)) |
 | Socket failure (refused, reset) | `net.NetError`, kind `"net"` |
-| Stalled read | kind `"timeout"` |
+| Stalled read or write | kind `"timeout"` |
 | Broker-declared frame over 64 MiB, or over the frame-max negotiated in Connection.Tune | kind `"limit"` |
 | A `publishMandatory` beyond 65536 awaiting `waitConfirm` (confirm mode) | kind `"limit"`, thrown before anything is sent |
 | Broker drops the connection mid-frame | kind `"closed"` (`connection closed after N of M bytes`) |
 
 A broker error carries its reply code and text in the message too:
 `amqp: broker closed the channel: 404 NOT_FOUND - no queue 'jobs'`. The
-`AmqpError` fields not listed for a row are empty or 0. After a broker `Close`
-the connection is unusable; open a new one.
+`AmqpError` fields not listed for a row are empty or 0.
+
+A failure in the middle of an exchange leaves the rest of it on the wire, where
+the next call would read it as its own reply. So a timeout, a cancelled task, a
+protocol error, a cap and a broker `Close` **close the connection**: every later
+call on it throws kind `"closed"`; connect again. It stays open after a
+returned mandatory message, an argument refused before anything is sent, and a
+`receiveDelivery` cancelled while no delivery had started.
 
 ```jennifer
 import "amqp.j" as amqp;
 
-# A local broker over plaintext: the credentials need the opt-in.
-def c as amqp.Conn init amqp.connect(amqp.withInsecureAuth(amqp.options("localhost", "guest", "guest")));
+# A broker on localhost; a remote one needs security: transport.Security.Tls.
+def c as amqp.Conn init amqp.connect(amqp.options("localhost", "guest", "guest"));
 amqp.declareQueue($c, "jobs", true);
 amqp.publishText($c, "", "jobs", "hello");
 
@@ -75,7 +81,8 @@ try {
 
 The dial has a 30 s timeout, and every read has a 30 s idle timeout (a
 `timeout` error) except `receiveDelivery`'s wait for the next push, so a broker
-that stalls mid-reply fails instead of hanging the program. Queue, exchange,
+that stalls mid-reply fails instead of hanging the program. A write to a broker
+that takes no data for 30 s times out too. Queue, exchange,
 routing-key and consumer-tag names are AMQP short strings: over 255 bytes is an
 error, raised before anything is sent.
 
@@ -95,17 +102,18 @@ default) or `.Tls` (AMQPS - TLS on connect, verifying the broker certificate);
 `.Starttls` is rejected (AMQP has no in-band upgrade). `amqp.options(...)` defaults it to
 `.None`; set it to `transport.Security.Tls` on the returned `Options` so credentials do not cross
 the wire in the clear. SASL PLAIN sends the password as it is, so `connect` refuses a non-empty
-`user` or `password` over `.None` (kind `"amqp"`, before connecting) unless `allowInsecureAuth`
-is set (`amqp.withInsecureAuth(o)`), e.g. for a broker on localhost.
+`user` or `password` over `.None` (kind `"amqp"`, before connecting) unless `host` is
+a loopback host (`localhost`, `127.0.0.0/8`, `::1`) or `allowInsecureAuth`
+is set (`amqp.withAllowInsecureAuth(o)`), e.g. for a broker on a trusted network.
 
 | Call | Returns | |
 | ---- | ------- | - |
 | `amqp.options(host, user, password)` | `Options` | defaults: port 5672, vhost "/", security `transport.Security.None` |
 | `amqp.withPort(o, port)` | `Options` | copy with a different port |
 | `amqp.withVhost(o, vhost)` | `Options` | copy with a different virtual host |
-| `amqp.withInsecureAuth(o)` | `Options` | copy with `allowInsecureAuth` set |
+| `amqp.withAllowInsecureAuth(o)` | `Options` | copy with `allowInsecureAuth` set |
 | `amqp.connect(opts)` | `Conn` | connect and open a channel |
-| `amqp.close(c)` | | `Connection.Close` and shut the socket |
+| `amqp.close(c)` | | `Connection.Close` and shut the socket; does nothing on a closed connection |
 
 `close` reads up to the broker's `Close-Ok`, discarding what the broker sent
 before it saw the `Close`: publisher confirms nobody waited for, returned
@@ -120,7 +128,7 @@ their queue). Any other method in their place is still a protocol error.
 | `amqp.declareQuorumQueue(c, name)` | `QueueInfo` | declare a quorum queue (`x-queue-type=quorum`); always durable, name required |
 | `amqp.publish(c, exchange, routingKey, body, props?)` | | publish a `bytes` body, with message properties when given; `publishWith` is a deprecated alias, removed in 0.32.0 |
 | `amqp.publishText(c, exchange, routingKey, text)` | | publish a UTF-8 string |
-| `amqp.publishMandatory(c, exchange, routingKey, body, props)` | | publish with the mandatory flag: an unroutable message comes back (use in confirm mode) |
+| `amqp.publishMandatory(c, exchange, routingKey, body, props?)` | | publish with the mandatory flag: an unroutable message comes back (use in confirm mode) |
 
 `declareQueue` returns `QueueInfo{name, messageCount, consumerCount}`.
 `declareQuorumQueue` declares a **quorum queue** (Raft-replicated, always
@@ -345,7 +353,7 @@ method 50 (a returned mandatory message: ...)`).
 | ---- | ------- | - |
 | `amqp.confirmSelect(c)` | | enable publisher confirms on the channel |
 | `amqp.waitConfirm(c)` | `bool` | block for the next confirm (`true` ack / `false` nack); throws a returned mandatory message |
-| `amqp.publishMandatory(c, exchange, routingKey, body, props)` | | publish that the broker returns when no queue takes it |
+| `amqp.publishMandatory(c, exchange, routingKey, body, props?)` | | publish that the broker returns when no queue takes it |
 
 ## Scope
 

@@ -59,7 +59,8 @@ logout), so an ID known before the change is worthless after it.
 - **IDs are UUID v4** from the [`crypto`](../libraries/crypto.md) crypto-grade
   random source (122 unguessable bits), so an ID is safe to hand a client as the
   session's bearer token. An ID arriving from a client cookie is **validated** (1
-  to 250 chars, `[A-Za-z0-9-]` only; kind `session` otherwise) before it reaches
+  to 245 chars, `[A-Za-z0-9-]` only; kind `session` otherwise; with the `sess:`
+  prefix that fills memcached's 250-byte key) before it reaches
   a store key, so it cannot inject a backend command.
 - **Values are stored base64-wrapped JSON**, so any UTF-8 (or structured) value
   round-trips exactly, and the store only ever holds ASCII.

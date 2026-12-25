@@ -20,6 +20,8 @@
  * Client-to-server frames are masked (required by the spec); server frames are
  * not. Needs the default `jennifer` binary (`net`); a protocol error throws
  * `Error{kind: "websocket"}`, a connection dropped mid-frame kind `"closed"`.
+ * After any failure but a `receive` that timed out before a message started,
+ * the connection is closed.
  * A server-side upgrade
  * is out of scope (it needs an `httpd` connection-hijack hook).
  * @module websocket
@@ -465,7 +467,12 @@ func encodeFrame(opcode as int, payload as bytes) {
 # readFrame reads and decodes one server frame off the socket; a server frame
 # is never masked.
 func readFrame(socket as net.Conn) {
-    def h as bytes init readN($socket, 2);
+    return readFrameAfter($socket, readN($socket, 1));
+}
+
+# readFrameAfter reads the rest of a frame whose first byte is in hand.
+func readFrameAfter(socket as net.Conn, first as bytes) {
+    def h as bytes init binary.concat($first, readN($socket, 1));
     # RSV1-3 belong to an extension (RSV1 is compression), and none was
     # negotiated: a frame with one set cannot be read correctly.
     if (($h[0] & 0x70) != 0) {
@@ -603,11 +610,18 @@ func netTimeout(ms as int) as int {
     return $ms;
 }
 
-# sendFrame writes one masked frame, bounded by the connection timeout.
+# sendFrame writes one masked frame, bounded by the connection timeout. A failed
+# write may have sent part of the frame, so it closes the connection.
 func sendFrame(c as Conn, opcode as int, payload as bytes) {
-    net.setWriteDeadline($c.socket, netTimeout($c.timeoutMs));
-    net.writeBytes($c.socket, encodeFrame($opcode, $payload));
-    net.setWriteDeadline($c.socket, 0);
+    def timeoutMs as int init netTimeout($c.timeoutMs);
+    try {
+        net.setWriteDeadline($c.socket, $timeoutMs);
+        net.writeBytes($c.socket, encodeFrame($opcode, $payload));
+        net.setWriteDeadline($c.socket, 0);
+    } catch (e) {
+        net.close($c.socket);
+        throw $e;
+    }
 }
 
 /**
@@ -656,13 +670,51 @@ func fragmentGuard(c as Conn, frames as int) as null {
 /**
  * Receive the next message. Pings are answered with pongs and skipped;
  * fragmented text / binary messages are reassembled. A close frame is returned
- * as kind "close".
+ * as kind "close". The connection timeout bounds the whole call. A timeout (or
+ * a cancelled task) before the first byte of a message leaves the connection
+ * open, so `receive` may be called again; any other failure closes it (RFC 6455
+ * section 7.1.7), since the rest of the frame would be read as frames of its
+ * own.
  * @param c {Conn} the connection
  * @return {Message} the next message
- * @throws {Error} kind "websocket" on a protocol error, "closed" for a connection dropped mid-frame
+ * @throws {Error} kind "websocket" on a protocol error, "limit" for a message over 64 MiB or 65,536
+ *   fragments, "timeout" when no whole message arrives in time, "closed" for a connection dropped
+ *   mid-frame or already closed
  */
 export func receive(c as Conn) as Message {
     net.setReadDeadline($c.socket, netTimeout($c.timeoutMs));
+    def m as Message;
+    while ($m.kind == "") {
+        def first as bytes init firstByte($c.socket);
+        try {
+            $m = receiveAfter($c, $first);
+        } catch (e) {
+            net.close($c.socket);
+            throw $e;
+        }
+    }
+    return $m;
+}
+
+# firstByte reads the first byte of a frame with no message begun. A timeout or
+# a cancelled task there leaves the stream in step and the connection open; any
+# other failure closes it.
+func firstByte(socket as net.Conn) as bytes {
+    try {
+        return readN($socket, 1);
+    } catch (e) {
+        if ($e.kind == "timeout" or $e.kind == "cancelled") {
+            net.setReadDeadline($socket, 0);
+        } else {
+            net.close($socket);
+        }
+        throw $e;
+    }
+}
+
+# receiveAfter reads the message whose first byte is in hand. A ping with no
+# message begun is answered and comes back as a Message of kind "".
+func receiveAfter(c as Conn, first as bytes) as Message {
     # Data fragments collect in a list and join once (binary.join, a native Go
     # copy) when the message completes; accLen tracks the reassembled size.
     # Every FRAGMENT_BATCH fragments are joined into one entry of `fragments`,
@@ -681,10 +733,14 @@ export func receive(c as Conn) as Message {
     def done as bool init false;
     def control as Message;
     def isControl as bool init false;
+    def f as Frame init readFrameAfter($c.socket, $first);
     repeat {
-        def f as Frame init readFrame($c.socket);
         if ($f.opcode == OP_PING) {
             sendFrame($c, OP_PONG, $f.payload);
+            if (not $started) {
+                # back to waiting for a message, with nothing of one read
+                return Message{kind: "", text: "", data: $f.payload};
+            }
         } elseif ($f.opcode == OP_PONG) {
             # A pong interleaved in a fragmented message is ignored so
             # reassembly continues; only a standalone pong surfaces as a
@@ -743,6 +799,9 @@ export func receive(c as Conn) as Message {
                 $done = true;
             }
         }
+        if (not $done) {
+            $f = readFrame($c.socket);
+        }
     } until ($done);
     net.setReadDeadline($c.socket, 0);
     if ($isControl) {
@@ -762,11 +821,25 @@ export func receive(c as Conn) as Message {
     return Message{kind: "binary", text: "", data: $acc};
 }
 
+# isClosed reports whether this side has closed the socket.
+func isClosed(socket as net.Conn) as bool {
+    try {
+        net.setReadDeadline($socket, 0);
+        return false;
+    } catch (e) {
+        return $e.kind == "closed";
+    }
+}
+
 /**
- * Send a close frame and shut the connection.
+ * Send a close frame and shut the connection. On a connection already closed (by
+ * an earlier `close`, or by a failure) it does nothing.
  * @param c {Conn} the connection
  */
 export func close(c as Conn) as null {
+    if (isClosed($c.socket)) {
+        return;
+    }
     # The socket is shut even when the close-frame write throws (a dead peer
     # must not leak the fd).
     defer net.close($c.socket);

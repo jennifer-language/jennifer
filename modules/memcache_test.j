@@ -12,6 +12,7 @@
 # framing that a protocol depends on is what the overlay pins.
 use encoding;
 use testing;
+use lists;
 use task;
 use time;
 use strings;
@@ -415,5 +416,82 @@ func testKvStoreNegativeTimeoutThrows() {
     testing.assertThrowsArgs("kvSetWithTimeout", [$conn, -1], "memcache");
     net.close($conn);
     task.wait($server);
+    net.close($listener);
+}
+
+# scripted runs a session against a serveEach server and returns what `run`
+# made of it: its value, or the error kind.
+func scripted(replies as list of string, run as func(Session) as string) as string {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        serveEach($listener, $replies);
+    };
+    def s as Session init Session{conn: net.connect(net.address($listener)), timeoutMs: 2000};
+    def out as string init "";
+    try {
+        $out = $run($s);
+    } catch (e) {
+        $out = $e.kind;
+    }
+    quit($s);
+    quit($s);
+    task.wait($server);
+    net.close($listener);
+    return $out;
+}
+
+# No keys is an empty map, with no request sent: the reply there goes to the
+# get after it.
+func multiThenGet(s as Session) as string {
+    def none as list of string init [];
+    return "{len(getMulti($s, $none))} " + get($s, "k");
+}
+func testGetMultiOfNothing() {
+    testing.assertEqual(scripted(["VALUE k 0 1\r\nv\r\nEND\r\n"], multiThenGet), "0 v");
+}
+
+# A counter past the int range is an error, and the session goes on: the reply
+# was read whole.
+func bigCounterThenIncr(s as Session) as string {
+    try {
+        incr($s, "k", 1);
+        return "no error";
+    } catch (e) {
+        testing.assertEqual($e.kind, "memcache");
+        testing.assertContains($e.message, "18446744073709551615");
+    }
+    return "{incr($s, "k", 1)}"; # lint-disable: L204
+}
+func testACounterPastTheIntRange() {
+    testing.assertEqual(scripted(["18446744073709551615\r\n", "3\r\n"], bigCounterThenIncr), "3");
+}
+
+# incrWindow starts over when the counter is gone after a lost add, and gives up
+# with an error, never -1.
+func windowHit(s as Session) as string {
+    return convert.toString(kvstore.incrWindow(kvStore($s), "k", 60));
+}
+func testIncrWindowNeverReturnsAbsent() {
+    def lost as list of string init ["NOT_FOUND\r\n", "NOT_STORED\r\n"];
+    testing.assertEqual(
+        scripted(lists.concat($lost, ["NOT_FOUND\r\n", "STORED\r\n"]), windowHit),
+        "1");
+    testing.assertEqual(scripted(lists.concat($lost, ["4\r\n"]), windowHit), "4");
+    def always as list of string init [];
+    for (def i in 0..INCR_ATTEMPTS) {
+        $always = lists.concat($always, $lost);
+    }
+    testing.assertEqual(scripted($always, windowHit), "memcache");
+}
+
+# A server that stops reading times a write out, and the connection, with part
+# of a command out, is closed.
+func testAWriteToAStalledServerTimesOut() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def s as Session init Session{conn: net.connect(net.address($listener)), timeoutMs: 100};
+    def srv as net.Conn init net.accept($listener);
+    testing.assertThrowsArgs("setBytes", [$s, "k", binary.make(33554432), 0], "timeout");
+    testing.assertThrowsArgs("get", [$s, "k"], "closed");
+    net.close($srv);
     net.close($listener);
 }

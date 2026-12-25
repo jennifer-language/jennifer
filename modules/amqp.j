@@ -11,7 +11,10 @@
  * `receiveDelivery` (prefetch with `qos`).
  *
  * One channel (1), heartbeats disabled. Every read has a 30 s idle timeout
- * except the wait for the next delivery. Do not issue other calls on a `Conn`
+ * except the wait for the next delivery, and a write to a broker that stops
+ * reading fails after 30 s. A failure that leaves a reply unread (a timeout, a
+ * protocol error, a broker `Close`) closes the connection: later calls throw
+ * kind `"closed"`, and `close` does nothing. Do not issue other calls on a `Conn`
  * while a consumer is active: a delivery arriving in place of a reply is a
  * protocol error. A protocol error or a broker `Close` throws an
  * `amqp.AmqpError` (kind `"amqp"`); a broker `Close` carries its `replyCode`
@@ -27,7 +30,7 @@
  * @example
  * import "amqp.j" as amqp;
  * def o as amqp.Options init amqp.options("localhost", "guest", "guest");
- * def c as amqp.Conn init amqp.connect(amqp.withInsecureAuth($o)); # plaintext, local broker
+ * def c as amqp.Conn init amqp.connect($o); # plaintext to a loopback host
  * amqp.declareQueue($c, "jobs", true);
  * amqp.publishText($c, "", "jobs", "hello");
  * def m as amqp.Message init amqp.get($c, "jobs", false);
@@ -39,6 +42,7 @@ use net;
 use binary;
 use maps;
 use channel;
+use math;
 import "./transport.j" as transport;
 
 # Frame types and the frame-end sentinel.
@@ -63,6 +67,11 @@ def const CONNECT_TIMEOUT_MS as int init 30000;
 # The idle timeout (ms) of every read except the wait for a pushed delivery: a
 # broker that stops mid-reply (or a non-AMQP server) fails instead of hanging.
 def const READ_TIMEOUT_MS as int init 30000;
+
+# WRITE_CHUNK is the most bytes one write sends under one deadline of
+# WRITE_TIMEOUT_MS: a broker that stops reading fails, a slow transfer goes on.
+def const WRITE_CHUNK as int init 65536;
+def const WRITE_TIMEOUT_MS as int init 30000;
 
 # The publishMandatory publishes awaiting waitConfirm are kept in chunks of
 # MANDATORY_CHUNK entries, the full ones on a channel of MANDATORY_CHUNKS, so
@@ -155,8 +164,8 @@ def const DELIVERY_PERSISTENT as int init 2;
  * @field security {transport.Security} `transport.Security.None` (plaintext AMQP, the default) or
  *   `.Tls` (AMQPS - TLS on connect, verifying the broker certificate); `.Starttls` is rejected
  *   (AMQP has no in-band upgrade)
- * @field allowInsecureAuth {bool} send the SASL PLAIN credentials over `.None` anyway (default
- *   false: a `user` or `password` over plaintext is refused)
+ * @field allowInsecureAuth {bool} send the SASL PLAIN credentials over `.None` to a host that is
+ *   not loopback anyway (default false: a `user` or `password` over plaintext is refused)
  */
 export def struct Options {
     host as string,
@@ -447,7 +456,8 @@ func emptyBytes() {
 
 /**
  * Default options for a broker: port 5672, vhost "/", security None (plaintext, so connect
- * refuses the credentials unless `withInsecureAuth` or `.Tls` is set).
+ * refuses the credentials for a host that is not loopback unless
+ * `withAllowInsecureAuth` or `.Tls` is set).
  * @param host {string} the broker host
  * @param user {string} the username
  * @param password {string} the password
@@ -488,11 +498,12 @@ export func withVhost(o as Options, vhost as string) as Options {
 
 /**
  * Copy options with `allowInsecureAuth` set: the credentials then go over a
- * plaintext (`.None`) connection, e.g. to a broker on localhost.
+ * plaintext (`.None`) connection to any host, readable on the network. A
+ * loopback host needs no opt-in.
  * @param o {Options} the options
  * @return {Options} a fresh options
  */
-export func withInsecureAuth(o as Options) as Options {
+export func withAllowInsecureAuth(o as Options) as Options {
     def out as Options init $o;
     $out.allowInsecureAuth = true; # lint-disable: L124
     return $out;
@@ -599,9 +610,12 @@ func readLong(buf as bytes, off as int) as int {
 }
 
 # readLongLong reads an unsigned 64-bit field (body size, delivery tag). A
-# value above 2^63 - 1 throws instead of wrapping to a negative int.
+# value above 2^63 - 1 does not fit an int and is an AmqpError.
 func readLongLong(buf as bytes, off as int) as int {
     need($buf, $off, 8);
+    if ($buf[$off] > 127) {
+        fail("64-bit field at offset {$off} is over 2^63 - 1");
+    }
     return binary.readUint("be", $buf, $off, 8);
 }
 
@@ -858,6 +872,24 @@ func readN(socket as net.Conn, n as int, idleMs as int) {
     return net.readN($socket, $n);
 }
 
+# writeAll sends `data` in WRITE_CHUNK pieces, each under a write deadline, so
+# a broker that stops reading throws kind "timeout" instead of blocking without
+# limit. A failed write may have sent part of a frame, so it closes the
+# connection.
+func writeAll(socket as net.Conn, data as bytes, timeoutMs as int) {
+    def n as int init len($data);
+    try {
+        for (def i as int init 0; $i < $n; $i = $i + WRITE_CHUNK) {
+            net.setWriteDeadline($socket, $timeoutMs);
+            net.writeBytes($socket, $data[$i..math.min($i + WRITE_CHUNK, $n)]);
+        }
+        net.setWriteDeadline($socket, 0);
+    } catch (e) {
+        net.close($socket);
+        throw $e;
+    }
+}
+
 # writeFrame writes one framed unit (type + channel + size + payload + 0xCE).
 func writeFrame(socket as net.Conn, ftype as int, channel as int, payload as bytes) {
     def f as bytes;
@@ -866,7 +898,7 @@ func writeFrame(socket as net.Conn, ftype as int, channel as int, payload as byt
     $f = putLong($f, len($payload));
     $f = appendBytes($f, $payload);
     $f = putOctet($f, FRAME_END);
-    net.writeBytes($socket, $f);
+    writeAll($socket, $f, WRITE_TIMEOUT_MS);
 }
 
 # writeMethod writes a method frame (class + method + args).
@@ -886,8 +918,30 @@ func writeMethod(
 # readFrame reads one framed unit off the socket. waitMs bounds the wait for its
 # first byte (0 = none, for a pushed delivery); the rest of the frame always
 # reads under READ_TIMEOUT_MS. `frameMax` is the negotiated frame-max (0: none).
+#
+# A failure closes the connection: what was not read would be taken for the next
+# call's reply. Only a task cancelled while it waited for a delivery (waitMs 0),
+# with no byte of one read, leaves it open and in step.
 func readFrame(socket as net.Conn, waitMs as int, frameMax as int) {
-    def first as bytes init readN($socket, 1, $waitMs);
+    def first as bytes;
+    try {
+        $first = readN($socket, 1, $waitMs);
+    } catch (e) {
+        if ($waitMs > 0 or $e.kind != "cancelled") {
+            net.close($socket);
+        }
+        throw $e;
+    }
+    try {
+        return readFrameAfter($socket, $first, $frameMax);
+    } catch (e) {
+        net.close($socket);
+        throw $e;
+    }
+}
+
+# readFrameAfter reads the rest of a frame whose first byte is in hand.
+func readFrameAfter(socket as net.Conn, first as bytes, frameMax as int) {
     def h as bytes init binary.concat($first, readN($socket, 6, READ_TIMEOUT_MS));
     def ftype as int init $h[0];
     def channel as int init readShort($h, 1);
@@ -907,8 +961,19 @@ func readFrame(socket as net.Conn, waitMs as int, frameMax as int) {
 # readMethod reads a method frame and splits out its class / method / args. A
 # broker Connection.Close or Channel.Close (the way a broker reports an error:
 # access refused, queue not found, ...) is thrown with its reply code and text.
+# Any failure closes the connection.
 func readMethod(socket as net.Conn, waitMs as int, frameMax as int) {
     def f as Frame init readFrame($socket, $waitMs, $frameMax);
+    try {
+        return methodOf($f);
+    } catch (e) {
+        net.close($socket);
+        throw $e;
+    }
+}
+
+# methodOf is readMethod's decoder.
+func methodOf(f as Frame) {
     if (not ($f.ftype == FRAME_METHOD)) {
         fail("expected a method frame, got frame type {$f.ftype}");
     }
@@ -956,7 +1021,8 @@ func brokerClosed(classId as int, args as bytes) {
     throw $err;
 }
 
-# expectMethod reads a method frame and asserts its class / method.
+# expectMethod reads a method frame and asserts its class / method. Another
+# method is out of step (the reply is still on its way): the connection closes.
 func expectMethod(
     socket as net.Conn,
     frameMax as int,
@@ -965,6 +1031,7 @@ func expectMethod(
     what as string) {
     def m as Method init readMethod($socket, READ_TIMEOUT_MS, $frameMax);
     if (not ($m.classId == $classId and $m.methodId == $methodId)) {
+        net.close($socket);
         fail("expected " + $what + ", got class {$m.classId} method {$m.methodId}" +
             pendingHint($m));
     }
@@ -985,8 +1052,18 @@ func pendingHint(m as Method) {
 
 # readMessageBody reads a content-header frame (for the body size) and the
 # following body frame(s), assembling the whole body. Shared by get (Basic.Get-Ok)
-# and receiveDelivery (Basic.Deliver).
+# and receiveDelivery (Basic.Deliver). A failure closes the connection.
 func readMessageBody(c as Conn) {
+    try {
+        return assembleBody($c);
+    } catch (e) {
+        net.close($c.socket);
+        throw $e;
+    }
+}
+
+# assembleBody is readMessageBody's reader.
+func assembleBody(c as Conn) {
     def hf as Frame init readFrame($c.socket, READ_TIMEOUT_MS, $c.frameMax);
     if (not ($hf.ftype == FRAME_HEADER) or len($hf.payload) < 12) {
         fail("expected a content-header frame");
@@ -1078,7 +1155,7 @@ func handshake(socket as net.Conn, opts as Options) {
     $hdr = putOctet($hdr, 0);
     $hdr = putOctet($hdr, 9);
     $hdr = putOctet($hdr, 1);
-    net.writeBytes($socket, $hdr);
+    writeAll($socket, $hdr, WRITE_TIMEOUT_MS);
 
     # Connection.Start (we ignore the server properties / mechanisms).
     expectMethod($socket, 0, CLS_CONNECTION, CONN_START, "Connection.Start");
@@ -1139,6 +1216,7 @@ func dial(opts as Options) {
     }
     if ((len($opts.user) > 0 or len($opts.password) > 0) and
         not transport.encrypted($opts.security) and
+        not transport.isLoopback($opts.host) and
         not $opts.allowInsecureAuth) {
         fail("refusing to send PLAIN credentials over an unencrypted connection (security None); " +
             "use Tls, or set allowInsecureAuth to force");
@@ -1158,8 +1236,8 @@ func dial(opts as Options) {
  * @param opts {Options} the connection options
  * @return {Conn} the open connection
  * @throws {AmqpError} kind "amqp" on a handshake failure, or before connecting on a `port`
- *   outside 1-65535, an empty `vhost`, `.Starttls`, or credentials over `.None` without
- *   `allowInsecureAuth`
+ *   outside 1-65535, an empty `vhost`, `.Starttls`, or credentials over `.None` to a host that is
+ *   not loopback without `allowInsecureAuth`
  */
 export func connect(opts as Options) as Conn {
     def socket as net.Conn init dial($opts);
@@ -1314,7 +1392,7 @@ export func publishWith(
  * @param exchange {string} the exchange name ("" for the default)
  * @param routingKey {string} the routing key
  * @param body {bytes} the message body
- * @param props {Properties} the message properties
+ * @param props? {Properties} the message properties
  * @throws {AmqpError} kind "amqp" on failure
  */
 export func publishMandatory(
@@ -1322,7 +1400,7 @@ export func publishMandatory(
     exchange as string,
     routingKey as string,
     body as bytes,
-    props as Properties) as null {
+    props? as Properties) as null {
     publishImpl($c, $exchange, $routingKey, $body, $props, true);
 }
 
@@ -1334,7 +1412,9 @@ func publishImpl(
     body as bytes,
     props as Properties,
     mandatory as bool) {
+    # Everything that can be refused is encoded before a byte is written.
     def args as bytes init encodeBasicPublish($exchange, $routingKey, $mandatory);
+    def propBytes as bytes init encodeProperties($props);
     # The confirm state is held across the write, so delivery tags follow the
     # order publishes reach the wire.
     def st as ConfirmState init channel.recv($c.confirms);
@@ -1350,7 +1430,7 @@ func publishImpl(
     }
     try {
         writeMethod($c.socket, $c.channel, CLS_BASIC, B_PUBLISH, $args);
-        writeContentAndBody($c, $body, encodeProperties($props));
+        writeContentAndBody($c, $body, $propBytes);
     } catch (e) {
         channel.send($c.confirms, $st);
         throw $e;
@@ -1375,7 +1455,8 @@ export func publishText(c as Conn, exchange as string, key as string, text as st
  * publish is confirmed by the broker; call waitConfirm once per publish to block
  * for that confirmation. A skipped waitConfirm leaves its confirm unread: the
  * next waitConfirm returns that older confirm, and any other call that reads a
- * reply (declare, get, consume, ...) fails on it; only `close` discards it.
+ * reply (declare, get, consume, ...) fails on it, which closes the connection;
+ * only `close` discards it.
  * Publishing a batch first and then calling waitConfirm once per publish works
  * too. Idempotent.
  * @param c {Conn} the connection
@@ -1455,8 +1536,8 @@ func confirmed(st as ConfirmState, tag as int) {
 
 # confirmStep reads one frame waitConfirm waits through - a Basic.Ack /
 # Basic.Nack, or a Basic.Return with its content - and records it. On a
-# failure it puts the state back on `c.confirms` before throwing; nothing that
-# can fail runs after the state starts to change.
+# failure it closes the connection and puts the state back on `c.confirms`
+# before throwing; nothing that can fail runs after the state starts to change.
 func confirmStep(c as Conn, st as ConfirmState) as ConfirmState {
     def m as Method;
     def isReturn as bool init false;
@@ -1485,6 +1566,7 @@ func confirmStep(c as Conn, st as ConfirmState) as ConfirmState {
                 "{$m.classId} method {$m.methodId}");
         }
     } catch (e) {
+        net.close($c.socket);
         channel.send($c.confirms, $st);
         throw $e;
     }
@@ -1535,8 +1617,8 @@ func noteConfirm(st as ConfirmState, tag as int, multiple as bool, ok as bool) a
 # for: the oldest unconfirmed one to the same exchange and routing key. The
 # broker returns a message before it confirms it, and returns in publish
 # order, so the entries ahead of the match can no longer be returned and leave
-# the FIFO with it. A Return that matches no entry is a protocol error; the
-# FIFO it emptied goes back on `c.confirms` before it throws.
+# the FIFO with it. A Return that matches no entry is a protocol error: the
+# connection closes, and the FIFO it emptied goes back on `c.confirms`.
 func matchReturn( # lint-disable: L205
     c as Conn,
     st as ConfirmState,
@@ -1555,6 +1637,7 @@ func matchReturn( # lint-disable: L205
         }
         $st = fillFront($st);
     }
+    net.close($c.socket);
     channel.send($c.confirms, $st);
     fail("Basic.Return for exchange '{$exchange}' routing key '{$routingKey}' matches no " +
         "unconfirmed publishMandatory");
@@ -1593,6 +1676,18 @@ export func get(c as Conn, queue as string, autoAck as bool) as Message {
     writeMethod($c.socket, $c.channel, CLS_BASIC, B_GET, $args);
 
     def m as Method init readMethod($c.socket, READ_TIMEOUT_MS, $c.frameMax);
+    try {
+        return messageFrom($c, $m);
+    } catch (e) {
+        # the message body may still be on the wire
+        net.close($c.socket);
+        throw $e;
+    }
+}
+
+# messageFrom decodes the reply `m` to Basic.Get, reading the content that
+# follows a Get-Ok.
+func messageFrom(c as Conn, m as Method) as Message {
     if ($m.classId == CLS_BASIC and $m.methodId == B_GETEMPTY) {
         return Message{
             empty: true,
@@ -1695,6 +1790,8 @@ export func consume(c as Conn, queue as string, autoAck as bool) as string {
  * frame(s)) and return it as a Delivery. Only valid after consume. This is the
  * cooperative receive loop: there is no callback - the app calls receiveDelivery
  * repeatedly, typically from inside its own `spawn`, and acts on each Delivery.
+ * A task cancelled while it waits leaves the connection open; any failure once a
+ * delivery has started arriving closes it.
  * @param c {Conn} the connection
  * @return {Delivery} the next delivered message
  * @throws {AmqpError} kind "amqp" on a non-delivery frame or a dropped connection
@@ -1702,10 +1799,16 @@ export func consume(c as Conn, queue as string, autoAck as bool) as string {
 export func receiveDelivery(c as Conn) as Delivery {
     def m as Method init readMethod($c.socket, 0, $c.frameMax);
     if (not ($m.classId == CLS_BASIC and $m.methodId == B_DELIVER)) {
+        net.close($c.socket);
         fail("expected Basic.Deliver, got class {$m.classId} method {$m.methodId}");
     }
     def body as bytes init readMessageBody($c);
-    return deliveryFrom($m.args, $body);
+    try {
+        return deliveryFrom($m.args, $body);
+    } catch (e) {
+        net.close($c.socket);
+        throw $e;
+    }
 }
 
 /**
@@ -1721,15 +1824,30 @@ export func cancelConsume(c as Conn, consumerTag as string) as null {
     expectMethod($c.socket, $c.frameMax, CLS_BASIC, B_CANCELOK, "Basic.Cancel-Ok");
 }
 
+# isClosed reports whether this side has closed the socket.
+func isClosed(socket as net.Conn) as bool {
+    try {
+        net.setReadDeadline($socket, 0);
+        return false;
+    } catch (e) {
+        return $e.kind == "closed";
+    }
+}
+
 /**
  * Close the connection cleanly (Connection.Close) and shut the socket. Frames
  * the broker sent before it saw the Close are read and discarded on the way to
  * Close-Ok: publisher confirms nobody waited for, returned messages, and
  * deliveries to a consumer still active. Any other method is a protocol error.
+ * On a connection already closed (by an earlier `close`, or by a failure) it
+ * does nothing.
  * @param c {Conn} the connection
  * @throws {AmqpError} kind "amqp" on an unexpected reply
  */
 export func close(c as Conn) as null {
+    if (isClosed($c.socket)) {
+        return;
+    }
     # The socket is shut even when the polite Connection.Close dialogue throws
     # (a dead broker must not leak the fd).
     defer net.close($c.socket);

@@ -298,7 +298,7 @@ func scan(stream as Stream, max as int) {
         def f as Field init fieldOf($line);
         if ($f.name == "data") {
             $s.data[] = $f.value;
-            $s.dataBytes = $s.dataBytes + len($f.value) + 1;
+            $s.dataBytes = $s.dataBytes + len(encoding.encode("utf-8", $f.value)) + 1;
         } elseif ($f.name == "event") {
             $s.eventType = $f.value;
         } elseif ($f.name == "id" and not strings.contains($f.value, "\0")) {
@@ -440,7 +440,8 @@ func refuse(source as http.Stream) {
  * @param url {string} the absolute request URL
  * @param headers {map of string to string} request headers ({} for none)
  * @param body {string} the request body ("" for none)
- * @param options {http.Options} timeout, body cap and TLS; maxRedirects and maxRetries must be 0
+ * @param options? {http.Options} timeout, body cap and TLS; maxRedirects and maxRetries must be 0;
+ *   left out, the defaults
  * @return {Stream} the open stream
  * @throws {SseError} kind "sse" for a status other than 200 (with its status, headers and
  *   at most the first 64 KiB of its body) or another Content-Type; errors of
@@ -451,7 +452,7 @@ export func open(
     url as string,
     headers as map of string to string,
     body as string,
-    options as http.Options) as Stream {
+    options? as http.Options) as Stream {
     def h as map of string to string init {};
     for (def k in $headers) {
         if (strings.lower($k) != "accept") {

@@ -31,9 +31,9 @@ Runnable: [`examples/modules/memcache_demo.j`](https://github.com/jennifer-langu
 ## Surface
 
 A session is stateful: `connect`, issue commands, `quit`. Every store carries
-an `exptime` in **seconds** (`0` = never expire, until evicted). memcached reads
+a TTL in **seconds**, `ttlSec` (`0` = never expire, until evicted). memcached reads
 an exptime over 30 days (2,592,000 s) as a Unix time, so the module sends a
-longer TTL as the current Unix time plus the TTL; `exptime` is always a TTL,
+longer TTL as the current Unix time plus the TTL; `ttlSec` is always a TTL,
 never an absolute time.
 
 | Call / type                                  | Notes                                                              |
@@ -41,19 +41,19 @@ never an absolute time.
 | `memcache.Options`                           | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"memcache"` before connecting). Plaintext: the text protocol has no auth / TLS. |
 | `memcache.Session`                           | A live session over one connection (from `connect`): `conn`, `timeoutMs`. |
 | `memcache.connect(opts)`                     | Open a session.                                                    |
-| `memcache.set(session, key, value, exptime)` | Store `value` (replacing any existing), TTL `exptime` seconds.     |
-| `memcache.setBytes(session, key, value, exptime)` | Store a raw `bytes` value byte-for-byte (binary counterpart to `set`). |
-| `memcache.add(session, key, value, exptime)` | Store only if the key is **absent**; returns whether it stored.    |
+| `memcache.set(session, key, value, ttlSec)` | Store `value` (replacing any existing), TTL `ttlSec` seconds.     |
+| `memcache.setBytes(session, key, value, ttlSec)` | Store a raw `bytes` value byte-for-byte (binary counterpart to `set`). |
+| `memcache.add(session, key, value, ttlSec)` | Store only if the key is **absent**; returns whether it stored.    |
 | `memcache.get(session, key)`                 | The string value, or `""` when the key is absent / expired.        |
 | `memcache.getBytes(session, key)`            | The raw `bytes` value (byte-exact; empty when absent) - for a binary value. |
 | `memcache.getMulti(session, keys)`           | Fetch several keys in one round-trip -> `map of string to string` (missing keys absent). |
 | `memcache.gets(session, key)`                | Read with a CAS token -> `memcache.Item` (`value`, `cas`, `found`), for a check-and-set. |
-| `memcache.cas(session, key, value, exptime, casId)` | Store only if the CAS token still matches -> `"stored"` / `"exists"` / `"not_found"`. |
+| `memcache.cas(session, key, value, ttlSec, casId)` | Store only if the CAS token still matches -> `"stored"` / `"exists"` / `"not_found"`. |
 | `memcache.delete(session, key)`              | Remove the key; returns whether it existed.                        |
 | `memcache.incr(session, key, delta)`         | Atomically add `delta`; the new value, or `-1` if the key is absent. |
 | `memcache.decr(session, key, delta)`         | Atomically subtract `delta` (not below 0); `-1` if absent.         |
-| `memcache.touch(session, key, exptime)`      | Re-arm the key's expiry; returns whether it existed.               |
-| `memcache.quit(session)`                     | End the session and close.                                         |
+| `memcache.touch(session, key, ttlSec)`      | Re-arm the key's expiry; returns whether it existed.               |
+| `memcache.quit(session)`                     | End the session and close; does nothing on a closed session.       |
 | `memcache.kvStore(session)`                  | The session as a [`kvstore.Store`](kvstore.md), the distributed backend for `session` and `ratelimit`. |
 
 ## `add`, `incr`, and the primitives caches are built from
@@ -93,11 +93,13 @@ Replies are read strictly: a `get` / `gets` reply is `VALUE <key> <flags>
 asked for, in request order, each value followed by CRLF, and an exact `END`
 line. Anything else, a counter reply that is no number, or a line that is no
 UTF-8 is a `MemcacheError` (`reply` and `text` empty), as is a value the
-string verbs cannot decode as UTF-8.
+string verbs cannot decode as UTF-8. memcached counts to 2^64 - 1: a new counter
+value over 2^63 - 1 does not fit an `int` and is a `MemcacheError` naming it.
+The counter has changed, and the session stays open.
 
 A failed read leaves the rest of its reply on the wire, where the next command
-would read it as its own. So a timeout, a malformed reply, the cap or a peer
-close **closes the session**: every later call on it (and on its `kvStore`)
+would read it as its own. So a timeout (of a read or a write), a malformed
+reply, the cap or a peer close **closes the session**: every later call on it (and on its `kvStore`)
 throws kind `"closed"`; connect again. A non-UTF-8 value is read whole first,
 so it throws without closing.
 
@@ -122,7 +124,8 @@ def r as string init memcache.cas($mc, "counter", $next, 0, $it.cas);
 ```
 
 `getMulti(session, keys)` fetches several keys in one round-trip as a `map of
-string to string`, with missing keys absent (test with `maps.has`).
+string to string`, with missing keys absent (test with `maps.has`). An empty key list returns an
+empty map without a request.
 
 ## Out of scope
 
@@ -134,8 +137,8 @@ string to string`, with missing keys absent (test with `maps.has`).
 
 ## Timeouts
 
-Every read carries an idle timeout (default 30 s), so a hung server fails with a
-catchable error instead of blocking the caller. `connect` sets
+Every read, and every 64 KiB written, carries an idle timeout (default 30 s), so
+a hung server fails with a catchable error instead of blocking the caller. `connect` sets
 `Session.timeoutMs` (milliseconds); lower it for a tighter bound. `0` is the
 default, `math.MAX_INT` no deadline, and a negative value throws
 `"memcache"` before the command is sent:

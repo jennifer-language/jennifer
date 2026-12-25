@@ -39,16 +39,23 @@ import "./kvstore.j" as kvstore;
 # The key namespace for sessions in the store.
 def const PREFIX as string init "sess:";
 
+# MAX_ID is the longest session id: with PREFIX it fills memcached's 250-byte
+# key.
+def const MAX_ID as int init 245;
+
 # --- helpers (private) ---------------------------------------------
 
 # checkId rejects a session id that could break out of the store key and inject
 # backend protocol commands. Session ids arrive from a client cookie, so an id
 # with a space, CR, LF, or any character outside `[A-Za-z0-9-]` (or longer than
-# the 250-byte key limit) is refused before it reaches the wire.
+# MAX_ID) is refused before it reaches the wire.
 func checkId(id as string) {
     def n as int init len($id);
-    if ($n == 0 or $n > 250) {
-        throw Error{kind: "session", message: "invalid session id: must be 1 to 250 characters"};
+    if ($n == 0 or $n > MAX_ID) {
+        throw Error{
+            kind: "session",
+            message: "invalid session id: must be 1 to {MAX_ID} characters"
+        };
     }
     if (not regex.matches('^[A-Za-z0-9-]+$', $id)) {
         throw Error{

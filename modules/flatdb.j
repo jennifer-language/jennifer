@@ -447,6 +447,34 @@ func encodeFor(data as json.Value, opts as SaveOptions) {
     return json.encode($data);
 }
 
+# LINK_HOPS is the longest chain of symbolic links storeFile follows.
+def const LINK_HOPS as int init 40;
+
+# storeFile is the file behind `path`: `path` itself, or what it leads to when
+# it is a symbolic link (also a dangling one). A save renames over that file, so
+# the link stays, and the lock files are named after it, so writers using the
+# link and the file's own name exclude each other.
+func storeFile(path as string) as string {
+    def file as string init $path;
+    for (def hop in 0..LINK_HOPS) {
+        def target as string init "";
+        try {
+            $target = fs.readlink($file);
+        } catch (e) { # lint-disable: L103
+            return $file; # no link
+        }
+        if (path.isAbs($target)) {
+            $file = $target;
+        } else {
+            $file = path.join(path.dir($file), $target);
+        }
+    }
+    throw Error{
+        kind: "flatdb",
+        message: "flatdb: " + $path + " leads through over {LINK_HOPS} symbolic links"
+    };
+}
+
 # writeAtomic writes `text` and replaces `path` crash-atomically: it stages a
 # sibling temp file (stageAtomic) and renames it over the target, so a reader ever
 # sees the whole old file or the whole new one, never a torn write; an interrupted
@@ -524,6 +552,10 @@ func removeQuietly(path as string) {
  * (`skipDirSync`, for a VirtualBox shared folder). The backup is exactly the
  * content the conflict check saw, written before the store is replaced; a
  * first save, with no previous file, writes none.
+ *
+ * A path that is a symbolic link is written through: the file it leads to is
+ * replaced and the link stays, with the backup and the lock files beside that
+ * file.
  * @param db {DB} the store to persist
  * @param opts? {SaveOptions} how to write; left out, compact JSON, no backup
  * @return {DB} a fresh DB bound to the written file (its version is the new file's)
@@ -571,46 +603,47 @@ func saveChecked(db as DB, opts as SaveOptions) as DB {
     }
     # Read once: the same text is both what the conflict check vouches for and
     # what the backup keeps.
-    def exists as bool init isRegular($db.path);
+    def file as string init storeFile($db.path);
+    def exists as bool init isRegular($file);
     def previous as string init "";
     if ($exists) {
-        $previous = fs.readString($db.path);
+        $previous = fs.readString($file);
     }
     checkUnchanged($db, $exists, $previous);
-    def mode as int init modeFor($db.path);
+    def mode as int init modeFor($file);
     # The slow part (encoding, writing, fsync) happens before the save lock is
     # taken, so the lock is held only for a read, a hash and the renames.
     def bak as string init "";
     if ($opts.backup and $exists) {
         # The store's mode, not an older backup's: a store tightened to 0600
         # must not leave its previous content readable under a wider one.
-        $bak = stageAtomic($db.path + ".bak", $previous, $mode);
+        $bak = stageAtomic($file + ".bak", $previous, $mode);
     }
     errdefer removeStaged($bak);
     def text as string init encodeFor($db.data, $opts);
-    def tmp as string init stageAtomic($db.path, $text, $mode);
+    def tmp as string init stageAtomic($file, $text, $mode);
     errdefer removeStaged($tmp);
     # Checked again now that the write is ready, under the save lock: no other
     # save can replace the file between this check and the rename, so a writer
     # that got there first is always caught, never overwritten.
     def held as Lock init acquire(
-        $db.path + ".savelock",
+        $file + ".savelock",
         SAVE_LOCK_WAIT_MS,
         SAVE_STALE_SECONDS,
         "flatdb.save");
     defer unlock($held);
-    def nowExists as bool init isRegular($db.path);
+    def nowExists as bool init isRegular($file);
     def now as string init "";
     if ($nowExists) {
-        $now = fs.readString($db.path);
+        $now = fs.readString($file);
     }
     checkUnchanged($db, $nowExists, $now);
     if (len($bak) > 0) {
-        fs.rename($bak, $db.path + ".bak");
+        fs.rename($bak, $file + ".bak");
     }
-    fs.rename($tmp, $db.path);
+    fs.rename($tmp, $file);
     # The renames are durable once the directory holding the names is synced.
-    syncDirOf($db.path, $opts.skipDirSync);
+    syncDirOf($file, $opts.skipDirSync);
     return DB{path: $db.path, data: $db.data, version: tokenOf($text)};
 }
 
@@ -651,10 +684,10 @@ func removeStaged(path as string) {
  * snapshot or a new version). Which store is "current" for the next `save` is
  * whichever handle you keep - reassign (`$db = flatdb.saveAs($db, path);`) to
  * make the new file current, or hold both to keep the original too. Same
- * crash-atomic temp+rename as `save`. `SaveOptions` asks for indented JSON
- * (`pretty`) and no directory fsync (`skipDirSync`). `backup` is not used:
- * `saveAs` writes a new copy, not the store's next version, so `backup: true`
- * throws.
+ * crash-atomic temp+rename as `save`, through a symbolic link too.
+ * `SaveOptions` asks for indented JSON (`pretty`) and no directory fsync
+ * (`skipDirSync`). `backup` is not used: `saveAs` writes a new copy, not the
+ * store's next version, so `backup: true` throws.
  * @param db {DB} the store whose data to write
  * @param path {string} the destination file path
  * @param opts? {SaveOptions} how to write; left out, compact JSON
@@ -675,7 +708,8 @@ export func saveAs(db as DB, path as string, opts? as SaveOptions) as DB {
     }
     def text as string init encodeFor($db.data, $opts);
     try {
-        writeAtomic($path, $text, modeFor($path), $opts.skipDirSync);
+        def file as string init storeFile($path);
+        writeAtomic($file, $text, modeFor($file), $opts.skipDirSync);
     } catch (e) {
         throw asFlatdb("flatdb.saveAs", $e);
     }
@@ -740,12 +774,21 @@ func isStale(path as string, holder as string, maxAge as int) {
     return time.unix(time.now()) - $stamp > $maxAge;
 }
 
-# removeIfHolder removes the file at path only if it still holds `expected`. The
-# file is first renamed to a unique scratch name (so two removers can never both
-# act on one file), then the moved content is checked: if a different holder had
-# replaced it in the meantime, it is put back with an exclusive create rather
-# than deleted. Returns whether the expected holder was removed.
+# removeIfHolder removes the file at path only if it still holds `expected`. One
+# that holds something else is not touched: moving it aside, even for a moment,
+# would let a waiter take a lock that is held. The file is then renamed to a
+# unique scratch name (so two removers can never both act on one file) and the
+# moved content checked again: if a different holder had replaced it since the
+# read, it is put back with an exclusive create rather than deleted. Returns
+# whether the expected holder was removed.
 func removeIfHolder(path as string, expected as string) {
+    try {
+        if (fs.readString($path) != $expected) {
+            return false;
+        }
+    } catch (err) { # lint-disable: L103
+        return false; # already gone
+    }
     def scratch as string init $path + ".stale." + uuid.v4();
     try {
         fs.rename($path, $scratch);
@@ -915,7 +958,7 @@ func createWithoutHolder(lockPath as string, holder as string, who as string) {
  */
 export func lock(dbPath as string, o? as Options) as Lock {
     checkOptions("lock", $o, false, true);
-    return acquire($dbPath + ".lock", waitOf($o), LOCK_STALE_SECONDS, "flatdb.lock");
+    return acquire(storeFile($dbPath) + ".lock", waitOf($o), LOCK_STALE_SECONDS, "flatdb.lock");
 }
 
 /**
@@ -984,9 +1027,9 @@ func acquire(lockPath as string, waitMs as int, staleSeconds as int, who as stri
  * @return {null}
  */
 export func unlock(lk as Lock) as null {
-    # Check-and-remove in one step (rename aside, then compare): a read followed
-    # by a remove would delete a lock that a stale-break handed to another writer
-    # in between.
+    # Check, then remove in one step (rename aside, compare again): a read
+    # followed by a remove would delete a lock that a stale-break handed to
+    # another writer in between.
     removeIfHolder($lk.path, $lk.holder);
 }
 
@@ -1017,7 +1060,11 @@ export func unlock(lk as Lock) as null {
  */
 export func update(path as string, transform as func, o? as Options) as DB {
     checkOptions("update", $o, true, true);
-    def lk as Lock init acquire($path + ".lock", waitOf($o), LOCK_STALE_SECONDS, "flatdb.lock");
+    def lk as Lock init acquire(
+        storeFile($path) + ".lock",
+        waitOf($o),
+        LOCK_STALE_SECONDS,
+        "flatdb.lock");
     defer unlock($lk);
     def db as DB init openCapped($path, $o.maxBytes);
     def edited as DB init $transform($db);

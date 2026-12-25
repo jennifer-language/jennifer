@@ -9,6 +9,25 @@
 # variants are reachable by bare name.
 use testing;
 
+func testIsLoopback() {
+    for (def host in ["localhost", "LocalHost", "127.0.0.1", "127.255.0.9", "::1", "[::1]"]) {
+        testing.assertTrue(isLoopback($host));
+    }
+    for (def host in [
+        "",
+        "192.0.2.7",
+        "127.0.0.1.example.com",
+        "127.0.0.256",
+        "localhost.example",
+        "10.0.0.1",
+        "0.0.0.0",
+        "[::ffff:127.0.0.1]",
+        "128.0.0.1"
+    ]) {
+        testing.assertFalse(isLoopback($host));
+    }
+}
+
 func testEncrypted() {
     testing.assertFalse(encrypted(Security.None));
     testing.assertTrue(encrypted(Security.Tls));

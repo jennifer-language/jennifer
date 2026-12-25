@@ -4,7 +4,7 @@ Import with `import "transport.j" as transport;`. The connection **security
 mode** shared by the socket clients `smtp`, `pop`, `imap`, `ldap`, `redis`,
 `amqp` and `mqtt`: one typed value instead of a string `security` field per
 module, so a typo is a compile-time error, not a silent plaintext downgrade.
-Pure `.j` (an enum, two helpers and a constant); runs on **both** binaries.
+Pure `.j` (an enum, three helpers and a constant); runs on **both** binaries.
 
 ```jennifer
 import "transport.j" as transport;
@@ -34,14 +34,17 @@ Only the protocols with an in-band upgrade command accept `Starttls`: `smtp`,
 `Security.Starttls` with a catchable `Error` instead of falling back to
 plaintext; use `Security.Tls` for the TLS-on-connect port.
 
-## Helper
+## Helpers
 
 | Call | Returns | |
 | ---- | ------- | - |
 | `transport.encrypted(s)` | `bool` | `true` for `Tls` / `Starttls`, `false` for `None` |
+| `transport.isLoopback(host)` | `bool` | `true` for `localhost`, `127.0.0.0/8` and `::1` (also `[::1]`); no name is resolved |
 
 `smtp`, `pop`, `imap` and `ldap` use `encrypted` to refuse sending credentials over a `None`
-connection unless `allowInsecureAuth` is set.
+connection unless `allowInsecureAuth` is set. `smtp`, `pop`, `imap`, `ldap`,
+`redis`, `amqp`, `mqtt` and `zmq` exempt a host that `isLoopback` accepts, where
+nothing crosses a network.
 
 ## Received-data cap
 

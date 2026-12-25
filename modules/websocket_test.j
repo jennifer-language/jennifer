@@ -587,3 +587,66 @@ func testConnTimeoutFollowsTheCapRule() {
     testing.assertEqual(netTimeout(250), 250);
     testing.assertThrows("negativeConnTimeout", "websocket");
 }
+
+# pair is a client Conn with a 50 ms timeout and its server's socket.
+def struct Pair {
+    client as Conn,
+    server as net.Conn
+};
+func pair() as Pair {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def socket as net.Conn init net.connect(net.address($listener));
+    def server as net.Conn init net.accept($listener);
+    net.close($listener);
+    return Pair{client: Conn{socket: $socket, timeoutMs: 50, protocol: ""}, server: $server};
+}
+
+# A timeout before a message starts keeps the connection, also behind a ping
+# (which is answered): the next receive gets the next message.
+func testAnIdleTimeoutKeepsTheConnection() {
+    def p as Pair init pair();
+    testing.assertThrowsArgs("receive", [$p.client], "timeout");
+    net.writeBytes($p.server, serverFrame(0x89, encoding.encode("utf-8", "hi")));
+    testing.assertThrowsArgs("receive", [$p.client], "timeout");
+    net.writeBytes($p.server, serverFrame(0x81, encoding.encode("utf-8", "next")));
+    testing.assertEqual(receive($p.client).text, "next");
+    testing.assertEqual(net.readN($p.server, 2)[0], 0x8a);
+    close($p.client);
+    close($p.client);
+    net.close($p.server);
+}
+
+# A failure once a message has started closes the connection: the rest of the
+# payload (here a whole frame) never comes back as a message.
+func testAFailureInsideAMessageClosesTheConnection() {
+    def forged as bytes init serverFrame(0x81, encoding.encode("utf-8", "admin"));
+    def overCap as bytes init encoding.fromText("hex", "817f0000000004000001");
+    def stalled as bytes init encoding.fromText("hex", "811b"); # 27 bytes, 7 come
+    def between as bytes init serverFrame(0x01, encoding.encode("utf-8", "part"));
+    def badPayload as bytes init serverFrame(0x81, encoding.fromText("hex", "ff"));
+    def cases as map of string to bytes init {
+        "limit": binary.concat($overCap, $forged),
+        "timeout": binary.concat($stalled, $forged),
+        "websocket": binary.concat($badPayload, $forged)
+    };
+    for (def kind in $cases) {
+        def p as Pair init pair();
+        net.writeBytes($p.server, $cases[$kind]);
+        testing.assertThrowsArgs("receive", [$p.client], $kind);
+        testing.assertThrowsArgs("receive", [$p.client], "closed");
+        net.close($p.server);
+    }
+    def q as Pair init pair();
+    net.writeBytes($q.server, $between);
+    testing.assertThrowsArgs("receive", [$q.client], "timeout");
+    testing.assertThrowsArgs("receive", [$q.client], "closed");
+    net.close($q.server);
+}
+
+# A failed write closes the connection, since part of the frame may be out.
+func testAWriteToAStalledPeerTimesOut() {
+    def p as Pair init pair();
+    testing.assertThrowsArgs("sendBytes", [$p.client, binary.make(33554432)], "timeout");
+    testing.assertThrowsArgs("send", [$p.client, "x"], "closed");
+    net.close($p.server);
+}

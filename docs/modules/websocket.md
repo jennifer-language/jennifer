@@ -91,7 +91,7 @@ compressed frames.
 | `websocket.sendBytes(c, data)` | | send a binary message |
 | `websocket.ping(c)` | | send a ping |
 | `websocket.receive(c)` | `Message` | read the next message |
-| `websocket.close(c)` | | send a close frame and shut the socket |
+| `websocket.close(c)` | | send a close frame and shut the socket; does nothing on a closed connection |
 
 Outgoing frames are masked with a fresh key (as the spec requires) and
 length-encoded in the 7-bit, 16-bit, or 64-bit form. `receive` returns a
@@ -107,6 +107,10 @@ length-encoded in the 7-bit, 16-bit, or 64-bit form. `receive` returns a
 **fragmented** message (continuation frames) into one `Message`. A **close**
 frame surfaces as `kind == "close"`: stop reading and `close` the connection.
 Each `receive` is bounded by the connection's `timeoutMs`; a timeout throws. A
+timeout before a message has started leaves the connection open, so `receive`
+can be called again. Any other failure of `receive`, a timeout inside a message
+included, and a failed send **close the connection**, since the rest of the
+message would be read as frames of its own: later calls throw kind `"closed"`. A
 frame or reassembled message over 64 MiB, or a message in more than 65,536
 fragments, throws kind `"limit"`. What RFC 6455
 tells a client to refuse throws `Error{kind: "websocket"}`: a masked server

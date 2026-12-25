@@ -37,7 +37,7 @@ own.
 | Call / type                                  | Notes                                                             |
 | -------------------------------------------- | ----------------------------------------------------------------- |
 | `resque.Job`                                 | A reserved job: `queue`, `class`, `args` (`list of string`).      |
-| `resque.enqueue(session, queue, class, args)` | Register `queue` and push a job (`class` + string `args`) onto it, in one pipelined round trip (SADD + RPUSH, as Ruby-resque does). |
+| `resque.enqueue(session, queue, class, args)` | Register `queue` and push a job (`class` + string `args`) onto it, in one pipelined round trip (SADD + RPUSH, as Ruby-resque does). An empty `class` throws kind `"resque"`. |
 | `resque.reserve(session, queues)`            | Pop the next job from the first non-empty queue (priority order), non-blocking; an empty `Job` when all are drained. |
 | `resque.reserveBlocking(session, queues, timeoutSec)` | Like `reserve`, but **blocks** on the queues (Redis `BLPOP`) until one has work or `timeoutSec` elapses (0 = block forever); an empty `Job` on timeout. |
 | `resque.queueLength(session, queue)`         | Pending jobs on one queue.                                        |
@@ -47,10 +47,11 @@ own.
 
 `args` is a `list of string` - it maps to Ruby-resque's *positional* arguments
 (`perform(a, b)`). A job enqueued elsewhere with a numeric or boolean arg still
-reserves cleanly (each arg is read back as its string form). A malformed
-envelope (no `class` string or `args` list, or invalid JSON) is already popped
+reserves cleanly (each arg is read back as its string form, an integer of any
+size with all its digits). A malformed envelope (no or an empty `class` string,
+no `args` list, invalid JSON, or not UTF-8) is already popped
 when `reserve` / `reserveBlocking` reads it; they throw `Error{kind: "resque"}`
-with the start of the payload, so a worker can log it and continue. A server
+with the start of the payload (in hex when it is not UTF-8), so a worker can log it and continue. A server
 error reply is the `redis.RedisError` (kind `"redis"`, its `code` kept) on
 every call, the pipelined `enqueue` and `size` included.
 

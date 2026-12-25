@@ -49,8 +49,13 @@ import "./kvstore.j" as kvstore;
  * @field password {string} the AUTH password; "" skips AUTH
  * @field db {int} the database to SELECT (0, the server's default database, skips SELECT;
  *   negative throws "redis")
- * @field allowInsecureAuth {bool} send AUTH over `transport.Security.None` anyway (default false:
- *   a `password` over plaintext is refused)
+ * @field allowInsecureAuth {bool} send AUTH over `transport.Security.None` to a host that is not
+ *   loopback anyway (default false: a `password` over plaintext is refused)
+ * @field maxPending {int} the most messages queued while a (un)subscribe waits for its
+ *   confirmation: 0 is the default `MAX_PENDING` (65,536), `math.MAX_INT` lifts it (the queue then
+ *   stops at 262,144 messages, the channel ceiling); negative throws kind "redis"
+ * @field maxPendingBytes {int} the most payload bytes queued then: 0 is the default
+ *   `MAX_PENDING_BYTES` (64 MiB), `math.MAX_INT` is unlimited; negative throws kind "redis"
  */
 export def struct Options {
     host as string,
@@ -59,11 +64,29 @@ export def struct Options {
     user as string,
     password as string,
     db as int,
-    allowInsecureAuth as bool init false
+    allowInsecureAuth as bool init false,
+    maxPending as int init 0,
+    maxPendingBytes as int init 0
 };
 
-# The default per-read idle timeout (ms), so a hung server fails instead of
-# blocking forever. `Session.timeoutMs` 0 means it; `math.MAX_INT` is no deadline.
+/**
+ * The default number of messages queued on a session while a `subscribe` /
+ * `unsubscribe` waits for its confirmation. `Options.maxPending` changes it.
+ */
+export def const MAX_PENDING as int init 65536;
+/**
+ * The default number of payload bytes queued then. `Options.maxPendingBytes`
+ * changes it.
+ */
+export def const MAX_PENDING_BYTES as int init 67108864;
+
+# PENDING_CHANNEL_MAX is the most messages the queue's channel can buffer (the
+# smaller of the two builds' channel.make ceilings).
+def const PENDING_CHANNEL_MAX as int init 262144;
+
+# The default idle timeout (ms) of each read and each WRITE_CHUNK written, so a
+# hung server fails instead of blocking forever. `Session.timeoutMs` 0 means it;
+# `math.MAX_INT` is no deadline.
 def const DEFAULT_TIMEOUT_MS as int init 30000;
 
 # MAX_REPLY_BYTES caps a single accumulated reply. A malicious / compromised
@@ -72,7 +95,18 @@ def const DEFAULT_TIMEOUT_MS as int init 30000;
 # with a catchable error instead.
 def const MAX_REPLY_BYTES as int init 67108864;
 
-# capReply throws when an accumulated reply has grown past the cap.
+# MAX_REPLY_VALUES caps the values of one reply, nested arrays included: an
+# element takes 4 bytes on the wire and a few hundred in memory, so the byte cap
+# alone does not bound a reply.
+def const MAX_REPLY_VALUES as int init 1048576;
+
+# MAX_REPLY_DEPTH caps how deep a reply's arrays nest (RESP2 replies nest a few
+# levels): a completed array is copied into its parent, once per level.
+def const MAX_REPLY_DEPTH as int init 32;
+
+# WRITE_CHUNK is the most bytes one write sends under one deadline.
+def const WRITE_CHUNK as int init 65536;
+
 /**
  * A failed Redis command. Every error of kind `"redis"` is one, so its fields
  * are safe to read once the kind matches.
@@ -129,6 +163,7 @@ export func errorOf(reply as Reply) as RedisError {
     return replyError($reply.str);
 }
 
+# capReply throws when a reply of `n` bytes is past the cap.
 func capReply(n as int) {
     if ($n > MAX_REPLY_BYTES) {
         throw Error{
@@ -159,18 +194,24 @@ export def struct Message {
 # shares it, and so whoever holds it is the one reader of the socket: the bytes
 # read past the last reply, the pushed messages read while waiting for a
 # (un)subscribe to be confirmed (in arrival order, for `receiveMessage`), and
-# the barrier tokens read on behalf of another waiter.
+# the barrier tokens read on behalf of another waiter. The queue is a channel,
+# so handing the state on does not copy it; it starts with no room to speak of
+# and gets its `maxPending` slots with the first message it has to hold.
+# `queuedBytes` counts the payloads on it.
 def struct PubSub {
     buf as bytes,
-    queue as list of Message,
+    queue as channel of Message,
+    queuedBytes as int,
+    maxPending as int,
+    maxPendingBytes as int,
     tokens as list of string
 };
 
 /**
  * An open Redis connection. Build it with `connect`.
  * @field conn {net.Conn} the underlying socket
- * @field timeoutMs {int} per-read idle timeout in milliseconds (0 = the 30000 default;
- *   `math.MAX_INT` = no deadline; negative throws "redis")
+ * @field timeoutMs {int} idle timeout of each read and each 64 KiB written, in milliseconds
+ *   (0 = the 30000 default; `math.MAX_INT` = no deadline; negative throws "redis")
  * @field pubsub {channel of PubSub} the shared pub/sub read state (internal)
  */
 export def struct Session {
@@ -282,6 +323,14 @@ func respLength(text as string) as int {
     if ($n < -1) {
         throw malformed("negative length {$n}");
     }
+    return $n;
+}
+
+# bulkLength is the respLength of a bulk string, capped before anything is
+# added to it.
+func bulkLength(text as string) as int {
+    def n as int init respLength($text);
+    capReply($n);
     return $n;
 }
 
@@ -436,7 +485,7 @@ func readBulkReplyRaw(conn as net.Conn, timeoutMs as int) as BulkRead {
 
     # '$' bulk string: framed by a byte count, so the payload (which may itself
     # contain CRLF) is read by count, not by scanning.
-    def n as int init respLength($header);
+    def n as int init bulkLength($header);
     if ($n == -1) {
         return BulkRead{data: emptyBytes(), isError: false, text: ""}; # nil
     }
@@ -455,6 +504,24 @@ func readBulkReplyRaw(conn as net.Conn, timeoutMs as int) as BulkRead {
         throw malformed("a bulk string does not end in CRLF");
     }
     return BulkRead{data: $have[0..$n], isError: false, text: ""};
+}
+
+# writeAll sends `data` in WRITE_CHUNK pieces, each under a write deadline of
+# `timeoutMs` (0 = none), so a server that stops reading throws kind "timeout"
+# instead of blocking without limit. A failed write may have sent part of a
+# command, so it closes the connection.
+func writeAll(conn as net.Conn, data as bytes, timeoutMs as int) {
+    def n as int init len($data);
+    try {
+        for (def i as int init 0; $i < $n; $i = $i + WRITE_CHUNK) {
+            net.setWriteDeadline($conn, $timeoutMs);
+            net.writeBytes($conn, $data[$i..math.min($i + WRITE_CHUNK, $n)]);
+        }
+        net.setWriteDeadline($conn, 0);
+    } catch (e) {
+        net.close($conn);
+        throw $e;
+    }
 }
 
 # readExact reads exactly `n` bytes in one native call; `timeoutMs` is the idle
@@ -554,8 +621,9 @@ func readOneValue(conn as net.Conn, pending as bytes, timeoutMs as int) as ReadV
 }
 
 # decodeBulk is the bulk string at `buf[after..after + n]`, its CRLF checked.
-# A payload that is no UTF-8 comes back as "" with `num` 1, which `readValue`
-# counts into its `bad` report; no other string Reply has a non-zero `num`.
+# A payload that is no UTF-8 comes back in hex with `num` 1, which `readValue`
+# counts into its `bad` report and `bulkBytes` reads back; no other string Reply
+# has a non-zero `num`.
 func decodeBulk(buf as bytes, after as int, n as int) as Reply {
     if ($buf[$after + $n..$after + $n + 2] != CRLF) {
         throw malformed("a bulk string does not end in CRLF");
@@ -563,7 +631,8 @@ func decodeBulk(buf as bytes, after as int, n as int) as Reply {
     try {
         return replyStr("string", encoding.decode("utf-8", $buf[$after..$after + $n]));
     } catch (e) {
-        return Reply{kind: "string", str: "", num: 1, items: []};
+        def raw as bytes init $buf[$after..$after + $n];
+        return Reply{kind: "string", str: encoding.toText("hex", $raw), num: 1, items: []};
     }
 }
 
@@ -588,8 +657,10 @@ func readValue(conn as net.Conn, pending as bytes, timeoutMs as int) as ReadValu
     def arrBase as list of int init [];
     def arrRemain as list of int init [];
     def asp as int init 0;
+    def values as int init 1;
     def result as Reply;
     def haveResult as bool init false;
+    def wholeArray as bool init false;
     def badCount as int init 0;
     def fresh as bool init false;
     while (not $haveResult) {
@@ -616,6 +687,13 @@ func readValue(conn as net.Conn, pending as bytes, timeoutMs as int) as ReadValu
                 $v = replyArray([]);
                 $haveV = true;
             } else {
+                if ($count > MAX_REPLY_VALUES - $values) {
+                    throw replyLimit("has over {MAX_REPLY_VALUES} values");
+                }
+                if ($asp >= MAX_REPLY_DEPTH) {
+                    throw replyLimit("nests over {MAX_REPLY_DEPTH} arrays deep");
+                }
+                $values = $values + $count;
                 if ($asp < len($arrBase)) {
                     $arrBase[$asp] = $outLen;
                     $arrRemain[$asp] = $count;
@@ -626,7 +704,7 @@ func readValue(conn as net.Conn, pending as bytes, timeoutMs as int) as ReadValu
                 $asp = $asp + 1;
             }
         } elseif ($typ == 36) { # '$' bulk string
-            def n as int init respLength($payload);
+            def n as int init bulkLength($payload);
             if ($n == -1) {
                 $pos = $after;
                 $v = replyNil();
@@ -681,16 +759,16 @@ func readValue(conn as net.Conn, pending as bytes, timeoutMs as int) as ReadValu
                     $outLen = $outLen + 1;
                     $arrRemain[$asp - 1] = $arrRemain[$asp - 1] - 1;
                     if ($arrRemain[$asp - 1] == 0) {
-                        def base as int init $arrBase[$asp - 1];
-                        def items as list of Reply init [];
-                        def k as int init $base;
-                        while ($k < $outLen) {
-                            $items[] = $output[$k];
-                            $k = $k + 1;
+                        if ($asp == 1) {
+                            # the reply itself: `output` becomes its items below
+                            $wholeArray = true;
+                            $haveResult = true;
+                            break;
                         }
+                        def base as int init $arrBase[$asp - 1];
+                        $cur = replyArray($output[$base..$outLen]);
                         $outLen = $base;
                         $asp = $asp - 1;
-                        $cur = replyArray($items);
                         $settling = true;
                     }
                 }
@@ -701,7 +779,23 @@ func readValue(conn as net.Conn, pending as bytes, timeoutMs as int) as ReadValu
     if ($badCount > 0) {
         $bad = "redis: a reply value is not UTF-8 text; read binary values with getBytes";
     }
+    if ($wholeArray) {
+        if ($outLen < len($output)) {
+            $output = $output[..$outLen]; # drop what nested arrays left behind
+        }
+        # The last use of `output`: moved into the reply, not copied.
+        return ReadValue{
+            reply: Reply{kind: "array", str: "", num: 0, items: $output},
+            rest: $buf[$pos..],
+            bad: $bad
+        };
+    }
     return ReadValue{reply: $result, rest: $buf[$pos..], bad: $bad};
+}
+
+# replyLimit is the error of a reply past MAX_REPLY_VALUES or MAX_REPLY_DEPTH.
+func replyLimit(what as string) as Error {
+    return Error{kind: "limit", message: "redis: a reply " + $what};
 }
 
 # READ_CHUNK is the most one socket read takes while looking for a header line.
@@ -753,17 +847,21 @@ func refillReply(conn as net.Conn, buf as bytes, timeoutMs as int, used as int, 
 # read closes the connection, a timeout included: the reply is still on its
 # way, and the next command would read it as its own.
 func readReply(conn as net.Conn, timeoutMs as int) as Reply {
-    def rv as ReadValue;
-    try {
-        $rv = readOneValue($conn, emptyBytes(), $timeoutMs);
-    } catch (e) {
-        net.close($conn);
-        throw $e;
-    }
+    def rv as ReadValue init readRawReply($conn, $timeoutMs);
     if ($rv.bad != "") {
         throw redisError($rv.bad);
     }
     return $rv.reply;
+}
+
+# readRawReply is readReply before the check for values that are no UTF-8.
+func readRawReply(conn as net.Conn, timeoutMs as int) as ReadValue {
+    try {
+        return readOneValue($conn, emptyBytes(), $timeoutMs);
+    } catch (e) {
+        net.close($conn);
+        throw $e;
+    }
 }
 
 # readReplies reads exactly `count` complete replies, threading any bytes read
@@ -841,7 +939,7 @@ func dial(opts as Options) {
  */
 export func command(session as Session, args as list of string) as Reply {
     def timeoutMs as int init netTimeout($session.timeoutMs);
-    net.writeBytes($session.conn, encoding.encode("utf-8", encodeCommand($args)));
+    writeAll($session.conn, encoding.encode("utf-8", encodeCommand($args)), $timeoutMs);
     def reply as Reply init readReply($session.conn, $timeoutMs);
     if ($reply.kind == "error") {
         throw replyError($reply.str);
@@ -850,18 +948,68 @@ export func command(session as Session, args as list of string) as Reply {
 }
 
 /**
+ * Send one command and return its reply's bulk strings as raw `bytes`: the
+ * counterpart of `command` for values that need not be UTF-8 text (`LPOP`,
+ * `HGET`, `MGET`, `BLPOP`, ...). A string or integer reply is a list of one, an
+ * array one entry per element (a nil element is empty bytes), a nil reply the
+ * empty list.
+ * @param session {Session} the open session
+ * @param args {list of string} the command name and its arguments
+ * @return {list of bytes} the reply's values
+ * @throws {RedisError} kind "redis" on a `-ERR` reply, or an array inside an array
+ */
+export func commandBytes(session as Session, args as list of string) as list of bytes {
+    def timeoutMs as int init netTimeout($session.timeoutMs);
+    writeAll($session.conn, encoding.encode("utf-8", encodeCommand($args)), $timeoutMs);
+    def reply as Reply init readRawReply($session.conn, $timeoutMs).reply;
+    def out as list of bytes init [];
+    match ($reply.kind) {
+        when "error" { throw replyError($reply.str); }
+        when "nil" { return $out; }
+        when "array" {
+            for (def item in $reply.items) {
+                $out[] = bulkBytes($item);
+            }
+        }
+        else { $out[] = bulkBytes($reply); }
+    }
+    return $out;
+}
+
+# bulkBytes is the raw value of a reply that is no array.
+func bulkBytes(r as Reply) as bytes {
+    match ($r.kind) {
+        when "error" { throw replyError($r.str); }
+        when "array" { throw redisError("redis.commandBytes: the reply nests arrays"); }
+        when "int" { return encoding.encode("utf-8", convert.toString($r.num)); }
+        when "nil" { return emptyBytes(); }
+        else {
+            if ($r.num == 1) {
+                return encoding.fromText("hex", $r.str); # see decodeBulk
+            }
+            return encoding.encode("utf-8", $r.str);
+        }
+    }
+}
+
+/**
  * Open a session, authenticating and selecting a database when set.
  * @param opts {Options} the connection settings
  * @return {Session} the open session
- * @throws {RedisError} kind "redis" on a `port` outside 1-65535, a negative `db`,
- *   `.Starttls`, or a `password` over `.None` without `allowInsecureAuth` (before connecting),
- *   or a refused AUTH / SELECT
+ * @throws {RedisError} kind "redis" on a `port` outside 1-65535, a negative `db`, `maxPending` or
+ *   `maxPendingBytes`, `.Starttls`, or a `password` over `.None` to a host that is not loopback
+ *   without `allowInsecureAuth` (before connecting), or a refused AUTH / SELECT
  */
 export func connect(opts as Options) as Session {
     if ($opts.db < 0) {
         throw redisError("redis: Options.db must not be negative (0 = no SELECT), got {$opts.db}");
     }
+    if ($opts.maxPending < 0 or $opts.maxPendingBytes < 0) {
+        throw redisError("redis: Options.maxPending and maxPendingBytes must not be negative " +
+            "(0 = the default)");
+    }
     if (len($opts.password) > 0 and not transport.encrypted($opts.security) and
+        not transport.isLoopback($opts.host) and
         not $opts.allowInsecureAuth) {
         throw redisError("redis: refusing to send AUTH credentials over an unencrypted " +
             "connection (security None); use Tls, or set allowInsecureAuth to force");
@@ -870,6 +1018,7 @@ export func connect(opts as Options) as Session {
     # A refused AUTH / SELECT must not leak the socket; on success the caller
     # owns the open session.
     errdefer net.close($session.conn);
+    setPendingCaps($session, $opts);
     if (len($opts.password) > 0) {
         def auth as list of string init ["AUTH"];
         if (len($opts.user) > 0) {
@@ -922,7 +1071,7 @@ export func setBytes(session as Session, key as string, value as bytes) as null 
         $value
     ];
     def timeoutMs as int init netTimeout($session.timeoutMs);
-    net.writeBytes($session.conn, encodeCommandBytes($args));
+    writeAll($session.conn, encodeCommandBytes($args), $timeoutMs);
     def reply as Reply init readReply($session.conn, $timeoutMs);
     if ($reply.kind == "error") {
         throw replyError($reply.str);
@@ -942,7 +1091,7 @@ export func setBytes(session as Session, key as string, value as bytes) as null 
  */
 export func getBytes(session as Session, key as string) as bytes {
     def timeoutMs as int init netTimeout($session.timeoutMs);
-    net.writeBytes($session.conn, encoding.encode("utf-8", encodeCommand(["GET", $key])));
+    writeAll($session.conn, encoding.encode("utf-8", encodeCommand(["GET", $key])), $timeoutMs);
     return readBulkReply($session.conn, $timeoutMs);
 }
 
@@ -1190,14 +1339,28 @@ export func ping(session as Session) as string {
 }
 
 /**
- * End the session and close the connection.
+ * End the session and close the connection. On a session already closed (by an
+ * earlier `quit`, or by a failure) it does nothing.
  * @param session {Session} the open session
  */
 export func quit(session as Session) as null {
+    if (isClosed($session.conn)) {
+        return;
+    }
     # The socket is shut even when the QUIT dialogue throws (a dead server
     # must not leak the fd).
     defer net.close($session.conn);
     command($session, ["QUIT"]);
+}
+
+# isClosed reports whether this side has closed the connection.
+func isClosed(conn as net.Conn) as bool {
+    try {
+        net.setReadDeadline($conn, 0);
+        return false;
+    } catch (e) {
+        return $e.kind == "closed";
+    }
 }
 
 # --- pub/sub (exported) --------------------------------------------
@@ -1226,11 +1389,64 @@ func tokenFromReply(reply as Reply) {
     return "";
 }
 
-# newSession wraps an open socket as a Session with an empty pub/sub state.
+# newSession wraps an open socket as a Session with an empty pub/sub state and
+# the default queue caps.
 func newSession(conn as net.Conn, timeoutMs as int) {
     def pubsub as channel of PubSub init channel.make(1);
-    channel.send($pubsub, PubSub{buf: emptyBytes(), queue: [], tokens: []});
+    def queue as channel of Message init channel.make(1);
+    channel.send(
+        $pubsub,
+        PubSub{
+            buf: emptyBytes(),
+            queue: $queue,
+            queuedBytes: 0,
+            maxPending: MAX_PENDING,
+            maxPendingBytes: MAX_PENDING_BYTES,
+            tokens: []
+        });
     return Session{conn: $conn, timeoutMs: $timeoutMs, pubsub: $pubsub};
+}
+
+# setPendingCaps applies the options' queue caps (0 = the default) to a new
+# session.
+func setPendingCaps(session as Session, opts as Options) {
+    def st as PubSub init channel.recv($session.pubsub);
+    if ($opts.maxPending > 0) {
+        $st.maxPending = math.min($opts.maxPending, PENDING_CHANNEL_MAX);
+    }
+    if ($opts.maxPendingBytes > 0) {
+        $st.maxPendingBytes = $opts.maxPendingBytes;
+    }
+    channel.send($session.pubsub, $st);
+}
+
+# queueMessage keeps a message that arrived while a (un)subscribe waited, for
+# `receiveMessage`. The caller holds the state and gets it back changed. Past
+# either cap the message cannot be kept: the connection is closed, so
+# `receiveMessage` returns what is queued and then throws "closed" instead of
+# going on past the gap, and the state is handed back before "limit" is thrown.
+func queueMessage(session as Session, st as PubSub, msg as Message) as PubSub {
+    def size as int init len(encoding.encode("utf-8", $msg.payload));
+    def held as int init channel.size($st.queue);
+    if ($held >= $st.maxPending or $size > $st.maxPendingBytes - $st.queuedBytes) {
+        net.close($session.conn);
+        def caps as string init "{$st.maxPending} messages or {$st.maxPendingBytes} bytes";
+        channel.send($session.pubsub, $st);
+        throw Error{
+            kind: "limit",
+            message: "redis: over " + $caps + " arrived while waiting for a (un)subscribe"
+        };
+    }
+    if ($held == channel.capacity($st.queue)) {
+        def wider as channel of Message init channel.make($st.maxPending);
+        while (channel.size($st.queue) > 0) {
+            channel.send($wider, channel.recv($st.queue));
+        }
+        $st.queue = $wider;
+    }
+    channel.send($st.queue, $msg);
+    $st.queuedBytes = $st.queuedBytes + $size;
+    return $st;
 }
 
 # readPushed reads the next reply of a subscribed connection, starting with the
@@ -1255,9 +1471,8 @@ func readPushed(session as Session, st as PubSub) {
 func subscribeCommand(session as Session, verb as string, names as list of string) {
     def token as string init barrierToken();
     def wire as string init encodePipeline([subscribeArgs($verb, $names), ["PING", $token]]);
-    # A bad timeoutMs throws before the command is on the wire.
-    netTimeout($session.timeoutMs);
-    net.writeBytes($session.conn, encoding.encode("utf-8", $wire));
+    def timeoutMs as int init netTimeout($session.timeoutMs);
+    writeAll($session.conn, encoding.encode("utf-8", $wire), $timeoutMs);
     def failed as bool init false;
     def failure as string init "";
     while (true) {
@@ -1285,7 +1500,7 @@ func subscribeCommand(session as Session, verb as string, names as list of strin
             def msg as Message init messageFromReply($reply);
             def got as string init tokenFromReply($reply);
             if ($msg.kind == "message" or $msg.kind == "pmessage") {
-                $st.queue[] = $msg;
+                $st = queueMessage($session, $st, $msg);
             } elseif ($got == $token) {
                 channel.send($session.pubsub, $st);
                 break;
@@ -1306,7 +1521,9 @@ func subscribeCommand(session as Session, verb as string, names as list of strin
  * subscribing, the connection is in subscribed mode and may only run
  * (P)SUBSCRIBE / (P)UNSUBSCRIBE / PING / QUIT until fully unsubscribed; read
  * pushes with `receiveMessage`. A message that arrives while this waits (on a
- * connection already subscribed elsewhere) is kept for `receiveMessage`.
+ * connection already subscribed elsewhere) is kept for `receiveMessage`, up to
+ * `Options.maxPending` messages and `maxPendingBytes` of payload: one more is
+ * kind "limit" and closes the connection.
  * @param session {Session} the open session
  * @param channels {list of string} the channels to subscribe to
  * @throws {RedisError} kind "redis" on a server error reply (an empty list is one)
@@ -1380,9 +1597,10 @@ export func publish(session as Session, channel as string, message as string) as
 export func receiveMessage(session as Session) as Message {
     while (true) {
         def st as PubSub init channel.recv($session.pubsub);
-        if (len($st.queue) > 0) {
-            def first as Message init $st.queue[0];
-            $st.queue = $st.queue[1..];
+        if (channel.size($st.queue) > 0) {
+            def first as Message init channel.recv($st.queue);
+            $st.queuedBytes = $st.queuedBytes -
+                len(encoding.encode("utf-8", $first.payload));
             channel.send($session.pubsub, $st);
             return $first;
         }
@@ -1423,7 +1641,7 @@ export func receiveMessage(session as Session) as Message {
  */
 export func pipeline(session as Session, commands as list of list of string) as list of Reply {
     def timeoutMs as int init netTimeout($session.timeoutMs);
-    net.writeBytes($session.conn, encoding.encode("utf-8", encodePipeline($commands)));
+    writeAll($session.conn, encoding.encode("utf-8", encodePipeline($commands)), $timeoutMs);
     # Read all N replies buffered - the server may return them coalesced in one
     # TCP segment, which a per-reply read would drop past the first.
     return readReplies($session.conn, $timeoutMs, len($commands));
@@ -1478,8 +1696,12 @@ export func discard(session as Session) as null {
  * @param pattern {string} a glob to filter keys ("" for no filter)
  * @param count {int} a per-page size hint (0 for the server default)
  * @return {ScanResult} the next cursor and this page's keys
+ * @throws {RedisError} kind "redis" for a negative count, or on a server error reply
  */
 export func scan(session as Session, cursor as int, pattern as string, count as int) as ScanResult {
+    if ($count < 0) {
+        throw redisError("redis.scan: count must not be negative (0 = no hint), got {$count}");
+    }
     def args as list of string init ["SCAN", convert.toString($cursor)];
     if (len($pattern) > 0) {
         $args[] = "MATCH";
@@ -1556,11 +1778,16 @@ func kvTouch(b as kvstore.Backend, key as string, ttlSec as int) {
 # kvIncrWindow creates the counter at 0 *with* its TTL (SET NX EX) before INCR,
 # which keeps the TTL: an INCR-then-EXPIRE pair leaves the key without an
 # expiry if the process dies (or EXPIRE fails) in between, and the window
-# would then never reset.
+# would then never reset. A counter that expired between the two starts again at
+# 1 with no TTL, so a result of 1 re-arms it.
 func kvIncrWindow(b as kvstore.Backend, key as string, ttlSec as int) {
     def session as Session init kvSession($b);
     if ($ttlSec > 0) {
         command($session, ["SET", $key, "0", "EX", convert.toString($ttlSec), "NX"]);
     }
-    return command($session, ["INCR", $key]).num;
+    def n as int init command($session, ["INCR", $key]).num;
+    if ($n == 1 and $ttlSec > 0) {
+        command($session, ["EXPIRE", $key, convert.toString($ttlSec)]);
+    }
+    return $n;
 }

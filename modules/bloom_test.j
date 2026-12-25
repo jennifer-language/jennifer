@@ -183,7 +183,7 @@ func testUnion() {
         $i = $i + 1;
     }
     # merge is an alias for union.
-    def m as Filter init merge($a, $b);
+    def m as Filter init union($a, $b);
     testing.assertTrue(mightContain($m, "carol"));
 }
 
@@ -213,7 +213,11 @@ func newOversized() {
 func optimalOversized() {
     return optimal(1000000000, 0.0001);
 }
+func optimalPastInt() {
+    return optimal(9223372036854775807, 0.0001);
+}
 func testSizeClamped() {
+    testing.assertThrows("optimalPastInt", "limit");
     testing.assertThrows("newOversized", "limit");
     testing.assertThrows("optimalOversized", "limit");
 }
@@ -302,4 +306,10 @@ func testDeserializeRejectsSetPadding() {
     # A filled 12-bit filter round-trips: add never touches the padding.
     def f as Filter init addAll(new(12, 3), ["a", "b", "c", "d", "e", "f", "g"]);
     testing.assertEqual(serialize(deserialize(serialize($f))), serialize($f));
+}
+
+func testMergeIsUnion() {
+    def a as Filter init add(new(64, 3), "a");
+    def b as Filter init add(new(64, 3), "b");
+    testing.assertEqual(merge($a, $b), union($a, $b));
 }

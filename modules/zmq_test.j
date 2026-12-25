@@ -109,7 +109,7 @@ func socketTypeNotUtf8() {
     def props as bytes;
     $props[] = 11;
     $props = binary.join([$props, b("Socket-Type"), beBytes(2, 4), badUtf8()]);
-    peerFrom($c, "REP", $props, 1);
+    peerFrom($c, "REP", $props, 1, 1000);
 }
 func errorReasonNotUtf8() {
     def data as bytes;
@@ -420,6 +420,71 @@ func testMessageLimit() {
     closeListener($l);
 }
 
+# A failure inside a message closes the connection: what is left of it on the
+# wire (here a whole frame inside the body) never comes back as a message.
+func testAFailureInsideAMessageClosesTheConnection() {
+    def l as Listener init listen(
+        "PULL",
+        "127.0.0.1:0",
+        Options{
+            mechanism: "NULL",
+            username: "",
+            password: "",
+            identity: emptyBytes(),
+            timeoutMs: 1000,
+            maxMessageBytes: 100
+        });
+    def addr as string init address($l);
+    def inner as bytes init encodeFrame(0, b("forged"));
+    for (def what in ["limit", "timeout"]) {
+        for (def polled in [true, false]) {
+            def dial as task of Socket init spawn {
+                return connect("PUSH", $addr);
+            };
+            def pull as Socket init accept($l);
+            def peer as Socket init task.wait($dial);
+            $pull.timeoutMs = 50;
+            def wire as bytes;
+            if ($what == "limit") {
+                $wire[] = 0;
+                $wire[] = 200; # over the cap of 100; its body follows
+            } else {
+                $wire[] = 0;
+                $wire[] = 99; # the body stops short
+            }
+            net.writeBytes($peer.conn, binary.concat($wire, $inner));
+            if ($polled) {
+                testing.assertThrowsArgs("poll", [$pull, 5000], $what);
+                testing.assertThrowsArgs("poll", [$pull, 5000], "closed");
+            } else {
+                testing.assertThrowsArgs("receive", [$pull], $what);
+                testing.assertThrowsArgs("receive", [$pull], "closed");
+            }
+            close($pull);
+            close($peer);
+        }
+    }
+    closeListener($l);
+}
+
+# A send to a peer that stops reading times out (Options.timeoutMs) and closes
+# the connection, since part of the message may be out.
+func testASendToAStalledPeerTimesOut() {
+    def l as Listener init listen("PULL", "127.0.0.1:0");
+    def addr as string init address($l);
+    def dial as task of Socket init spawn {
+        return connect("PUSH", $addr);
+    };
+    def pull as Socket init accept($l);
+    def push as Socket init task.wait($dial);
+    $push.timeoutMs = 5;
+    testing.assertThrowsArgs("send", [$push, [binary.make(33554432)]], "timeout");
+    testing.assertThrowsArgs("sendText", [$push, "next"], "closed");
+    close($push);
+    close($pull);
+    closeListener($l);
+}
+
 # poll comes back empty when nothing arrives; a PING is answered with a PONG
 # carrying its context, and the message behind it is delivered.
 func testPollAndPing() {
@@ -525,6 +590,22 @@ func plainNoPassword() {
 # A PLAIN socket without a password would let a listener accept anyone.
 func testPlainNeedsPassword() {
     testing.assertThrows("plainNoPassword", "zmq");
+}
+
+# PLAIN sends its credentials in clear text, so an address that is not loopback
+# is refused, before connecting or listening, unless allowInsecureAuth is set
+# (0.0.0.0:0 is every interface; an IPv4-mapped 127.0.0.1 stands for a host that
+# is no loopback name to the check). NULL has nothing to protect.
+func testPlainNeedsLoopbackOrTheOptIn() {
+    def o as Options init plainOpts("admin", "s3cret");
+    for (def addr in ["0.0.0.0:0", ":0", "tcp://[::ffff:127.0.0.1]:0", "nohost"]) {
+        testing.assertThrowsArgs("listen", ["PAIR", $addr, $o], "zmq");
+        testing.assertThrowsArgs("connect", ["PAIR", $addr, $o], "zmq");
+    }
+    $o.allowInsecureAuth = true; # lint-disable: L124
+    closeListener(listen("PAIR", "[::ffff:127.0.0.1]:0", $o));
+    testing.assertThrowsArgs("connect", ["PAIR", "[::ffff:127.0.0.1]:1", $o], "net");
+    closeListener(listen("PAIR", "[::ffff:127.0.0.1]:0"));
 }
 
 # A peer's ERROR command is a ZmqError with the peer's reason; another failure

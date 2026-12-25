@@ -34,7 +34,7 @@ Runnable: [`examples/modules/sse_demo.j`](https://github.com/jennifer-language/j
 | Call / type | Notes |
 |---|---|
 | `sse.Event` | `event` (type, `"message"` when the event set none), `data` (lines joined with `\n`), `id` (the last event ID, `""` for none), `retryMs` (reconnection time in ms, from the `retry` field; 0 for none). |
-| `sse.open(method, url, headers, body, options)` | Send the request with `Accept: text/event-stream` (in place of any `Accept` in `headers`); returns an `sse.Stream`. `options` is an [`http.Options`](http.md#options). |
+| `sse.open(method, url, headers, body, options?)` | Send the request with `Accept: text/event-stream` (in place of any `Accept` in `headers`); returns an `sse.Stream`. `options` is an [`http.Options`](http.md#options). |
 | `sse.next(stream)` | The next event: `sse.Read{event, done, stream}`. Reassign the stream: `$s = $r.stream;`. |
 | `sse.close(stream)` | End a stream early (safe twice). |
 | `sse.parse(text)` | `list of Event` from a whole body. |
@@ -70,7 +70,7 @@ dispatched, so a `retry` sent in a block without data reaches the next event.
 |---|---|
 | status other than 200 | `SseError` with `status`, `headers` and `body`: at most the first 64 KiB of the error body, cut at a character boundary (the message adds " (body truncated to 65536 bytes)"); the rest is not read. A failure reading it (`options.maxBytes`, the idle timeout, a cut connection) still gives `SseError`, with the body read so far and " (body cut short: KIND)". A body that is not text is `""` with " (body is not valid UTF-8)". A `Content-Length` over `options.maxBytes` is one such failure (" (body cut short: limit)") |
 | 200 with a `Content-Type` other than `text/event-stream` (parameters allowed) | `SseError` with `status` and `headers`, `body` `""` |
-| a line or an event's data over 16 MiB | `Error{kind: "limit"}` |
+| a line or an event's data over 16 MiB (UTF-8 bytes) | `Error{kind: "limit"}` |
 | the whole stream over `options.maxBytes` (64 MiB by default) | `Error{kind: "limit"}` from `http` |
 | no byte within the idle timeout (`options.timeoutMs`, 30 s by default) | `Error{kind: "timeout"}` |
 | the server closes mid chunk | `Error{kind: "closed"}` |
@@ -105,7 +105,7 @@ use time;
 import "http.j" as http;
 import "sse.j" as sse;
 def url as string init "https://example.com/events";
-def s as sse.Stream init sse.open("GET", $url, {}, "", http.defaultOptions());
+def s as sse.Stream init sse.open("GET", $url, {}, "");
 # ... read until done or a "closed" / "timeout" error, then:
 def headers as map of string to string init {};
 if ($s.lastId != "") {
@@ -114,7 +114,7 @@ if ($s.lastId != "") {
 if ($s.retryMs > 0) {
     time.sleep(time.fromMilliseconds($s.retryMs));
 }
-$s = sse.open("GET", $url, $headers, "", http.defaultOptions());
+$s = sse.open("GET", $url, $headers, "");
 ```
 
 ## Serving

@@ -1217,3 +1217,60 @@ func testDeprecatedWithNames() {
     fs.remove($path);
     fs.remove($copy);
 }
+
+# A store opened through a symbolic link (relative, a chain, or dangling at the
+# first save) writes the file the link leads to and keeps the link; the lock is
+# named after that file, so the link and the file's own name exclude each other.
+func testSaveWritesThroughASymlink() {
+    def real as string init lockScratch();
+    def link as string init lockScratch();
+    def chain as string init lockScratch();
+    fs.symlink(path.base($real), $link);
+    fs.symlink($link, $chain);
+    def db as DB init save(set(open($chain), "/n", json.decode("1"))); # the link dangles
+    testing.assertEqual(fs.readString($real), '{"n":1}');
+    $db = save(
+        set($db, "/n", json.decode("2")),
+        SaveOptions{pretty: false, backup: true, skipDirSync: false});
+    testing.assertEqual(fs.readString($real), '{"n":2}');
+    testing.assertEqual(fs.readString($real + ".bak"), '{"n":1}');
+    saveAs($db, $link);
+    update($link, func(d as DB) as DB {
+        return set($d, "/n", json.decode("3"));
+    });
+    testing.assertEqual(fs.readString($real), '{"n":3}');
+    testing.assertEqual(fs.readlink($link), path.base($real));
+    testing.assertEqual(fs.readlink($chain), $link);
+    def held as Lock init lock($link);
+    testing.assertThrowsArgs(
+        "lock",
+        [$real, Options{waitMs: 1, maxBytes: 0, skipDirSync: false}],
+        "flatdb");
+    unlock($held);
+    for (def p in [$chain, $link, $real, $real + ".bak"]) {
+        fs.remove($p);
+    }
+}
+
+# A symbolic link that leads back to itself is refused.
+func testASymlinkLoopIsRefused() {
+    def link as string init lockScratch();
+    fs.symlink(path.base($link), $link);
+    testing.assertThrowsArgs("lock", [$link], "flatdb");
+    fs.remove($link);
+}
+
+# unlock of a lock no longer held never moves the current holder's lock file: a
+# put-back would be a new file, and a waiter could take the lock in the gap. The
+# holder's file is a symbolic link here, which a put-back would not restore.
+func testUnlockLeavesAnothersLockInPlace() {
+    def path as string init lockScratch();
+    def old as Lock init lock($path);
+    unlock($old);
+    fs.writeString($path + ".holder", holderAged(0));
+    fs.symlink($path + ".holder", $old.path);
+    unlock($old);
+    testing.assertEqual(fs.readlink($old.path), $path + ".holder");
+    fs.remove($old.path);
+    fs.remove($path + ".holder");
+}

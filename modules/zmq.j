@@ -20,7 +20,8 @@
  *
  * Every failure throws a `zmq.ZmqError` (kind `"zmq"`); a peer that refuses
  * the handshake with an `ERROR` command puts its reason in `peerReason`. A
- * frame over the size cap is kind `"limit"`.
+ * message over the size cap is kind `"limit"`. A failure inside a message (a
+ * cap, a stall, a malformed frame) or a failed write closes the connection.
  * @module zmq
  * @note One socket per peer connection; SUB receives nothing until
  *   `$s = zmq.subscribe($s, prefix)`; no CURVE, ipc, inproc or reconnect.
@@ -40,6 +41,7 @@ use crypto;
 use hash;
 use maps;
 use math;
+import "./transport.j" as transport;
 
 # --- types ------------------------------------------------------------------
 
@@ -53,12 +55,14 @@ use math;
  * @field password {string} PLAIN: the password a client sends, or the one a listener accepts
  * @field identity {bytes} the routing id a ROUTER peer sees for this REQ / DEALER / ROUTER socket
  *   (empty: the ROUTER picks one); at most 255 bytes, not starting with a zero byte
- * @field timeoutMs {int} how long to wait for a connection and its handshake, and for the rest of a
- *   message once `poll` has seen its start, in milliseconds (0 = 5000; `math.MAX_INT` = none;
- *   negative throws "zmq")
+ * @field timeoutMs {int} how long to wait for a connection and its handshake, how long a peer may
+ *   stall inside a message it has started, and how long it may take a message sent to it (per
+ *   started MiB), in milliseconds (0 = 5000; `math.MAX_INT` = none; negative throws "zmq")
  * @field maxMessageBytes {int} the largest message accepted from the peer, all frames together (0 =
  *   64 MiB; `math.MAX_INT` = no cap; negative throws "zmq"); a larger one throws
  *   `Error{kind: "limit"}`
+ * @field allowInsecureAuth {bool} use PLAIN, whose credentials cross the network in clear text,
+ *   with an address that is not loopback (default false: `connect` and `listen` refuse it)
  */
 export def struct Options {
     mechanism as string init "NULL",
@@ -66,7 +70,8 @@ export def struct Options {
     password as string,
     identity as bytes,
     timeoutMs as int,
-    maxMessageBytes as int
+    maxMessageBytes as int,
+    allowInsecureAuth as bool init false
 };
 
 /**
@@ -146,6 +151,11 @@ def const FLAG_LONG as int init 2;
 def const FLAG_COMMAND as int init 4;
 def const DEFAULT_TIMEOUT_MS as int init 5000;
 def const DEFAULT_MAX_MESSAGE_BYTES as int init 67108864;
+# WRITE_UNIT is the part of a message that gets one timeout of its own on a
+# write: n bytes have 1 + n // WRITE_UNIT timeouts.
+def const WRITE_UNIT as int init 1048576;
+# MAX_WRITE_MS bounds the timeout that is multiplied (about 34 years).
+def const MAX_WRITE_MS as int init 1099511627776;
 # The most frames one message may carry, so a peer cannot pile up empty frames.
 def const MAX_FRAMES as int init 65536;
 
@@ -380,6 +390,23 @@ func greeting(mechanism as string, asServer as bool) {
     return $out;
 }
 
+# writeWire sends one command or message. It is one write, so what two tasks
+# send (a `receive` loop's PONG beside a `send`) never interleaves; the deadline
+# grows with the size instead. A failed write may have sent part of it, so it
+# closes the connection. `timeoutMs` is net's (0 = none).
+func writeWire(conn as net.Conn, wire as bytes, timeoutMs as int) {
+    try {
+        net.setWriteDeadline(
+            $conn,
+            math.min($timeoutMs, MAX_WRITE_MS) * (1 + len($wire) // WRITE_UNIT));
+        net.writeBytes($conn, $wire);
+        net.setWriteDeadline($conn, 0);
+    } catch (e) {
+        net.close($conn);
+        throw $e;
+    }
+}
+
 # --- wire decoding ----------------------------------------------------------------
 
 # readFrameAfter reads the rest of a frame whose flags byte has been read.
@@ -458,12 +485,12 @@ func errorReason(data as bytes) {
     return peerText($data[1..1 + $data[0]], "error reason");
 }
 
-func sendError(conn as net.Conn, reason as string) {
+func sendError(conn as net.Conn, reason as string, timeoutMs as int) {
     def body as bytes;
     def r as bytes init utf8($reason);
     $body[] = len($r);
     try {
-        net.writeBytes($conn, encodeCommand("ERROR", binary.concat($body, $r)));
+        writeWire($conn, encodeCommand("ERROR", binary.concat($body, $r)), $timeoutMs);
     } catch (e) { # lint-disable: L103
         # the peer may already be gone; the handshake fails either way
     }
@@ -472,10 +499,10 @@ func sendError(conn as net.Conn, reason as string) {
 # --- handshake --------------------------------------------------------------
 
 # peerFrom checks the peer's READY / INITIATE metadata against our socket type.
-func peerFrom(conn as net.Conn, kind as string, data as bytes, minor as int) {
+func peerFrom(conn as net.Conn, kind as string, data as bytes, minor as int, waitMs as int) {
     def props as map of string to bytes init parseMetadata($data);
     if (not maps.has($props, "socket-type")) {
-        sendError($conn, "missing Socket-Type");
+        sendError($conn, "missing Socket-Type", $waitMs);
         fail("the peer sent no socket type");
     }
     def peerKind as string init peerText($props["socket-type"], "socket type");
@@ -486,7 +513,7 @@ func peerFrom(conn as net.Conn, kind as string, data as bytes, minor as int) {
         }
     }
     if (not $allowed) {
-        sendError($conn, "invalid socket type");
+        sendError($conn, "invalid socket type", $waitMs);
         fail("a " + $kind + " socket cannot talk to a " + $peerKind + " peer");
     }
     def identity as bytes;
@@ -520,8 +547,9 @@ func netTimeout(ms as int) as int {
 # handshake runs the ZMTP greeting and the mechanism's commands on a fresh
 # connection. asServer is true on the accepting side (the PLAIN server).
 func handshake(conn as net.Conn, kind as string, opts as Options, asServer as bool) {
-    net.setReadDeadline($conn, netTimeout($opts.timeoutMs));
-    net.writeBytes($conn, greeting($opts.mechanism, $asServer));
+    def waitMs as int init netTimeout($opts.timeoutMs);
+    net.setReadDeadline($conn, $waitMs);
+    writeWire($conn, greeting($opts.mechanism, $asServer), $waitMs);
     def g as bytes init net.readN($conn, 64);
     if ($g[0] != 0xff or $g[9] != 0x7f) {
         fail("the peer is not speaking ZMTP (bad greeting signature)");
@@ -544,8 +572,8 @@ func handshake(conn as net.Conn, kind as string, opts as Options, asServer as bo
     def ours as bytes init metadata($kind, $opts.identity);
     def info as PeerInfo;
     if ($opts.mechanism == "NULL") {
-        net.writeBytes($conn, encodeCommand("READY", $ours));
-        $info = peerFrom($conn, $kind, expectCommand($conn, "READY").data, $minor);
+        writeWire($conn, encodeCommand("READY", $ours), $waitMs);
+        $info = peerFrom($conn, $kind, expectCommand($conn, "READY").data, $minor, $waitMs);
     } elseif ($asServer) {
         $info = plainServer($conn, $kind, $opts, $ours, $minor);
     } else {
@@ -567,6 +595,7 @@ func handshake(conn as net.Conn, kind as string, opts as Options, asServer as bo
 }
 
 func plainClient(conn as net.Conn, kind as string, opts as Options, ours as bytes, minor as int) {
+    def waitMs as int init netTimeout($opts.timeoutMs);
     def hello as bytes;
     def u as bytes init utf8($opts.username);
     def p as bytes init utf8($opts.password);
@@ -574,13 +603,14 @@ func plainClient(conn as net.Conn, kind as string, opts as Options, ours as byte
     $hello = binary.concat($hello, $u);
     $hello[] = len($p);
     $hello = binary.concat($hello, $p);
-    net.writeBytes($conn, encodeCommand("HELLO", $hello));
+    writeWire($conn, encodeCommand("HELLO", $hello), $waitMs);
     expectCommand($conn, "WELCOME");
-    net.writeBytes($conn, encodeCommand("INITIATE", $ours));
-    return peerFrom($conn, $kind, expectCommand($conn, "READY").data, $minor);
+    writeWire($conn, encodeCommand("INITIATE", $ours), $waitMs);
+    return peerFrom($conn, $kind, expectCommand($conn, "READY").data, $minor, $waitMs);
 }
 
 func plainServer(conn as net.Conn, kind as string, opts as Options, ours as bytes, minor as int) {
+    def waitMs as int init netTimeout($opts.timeoutMs);
     def hello as bytes init expectCommand($conn, "HELLO").data;
     def ok as bool init false;
     if (len($hello) >= 1 and 1 + $hello[0] < len($hello)) {
@@ -596,12 +626,13 @@ func plainServer(conn as net.Conn, kind as string, opts as Options, ours as byte
         }
     }
     if (not $ok) {
-        sendError($conn, "invalid username or password");
+        sendError($conn, "invalid username or password", $waitMs);
         fail("PLAIN authentication failed");
     }
-    net.writeBytes($conn, encodeCommand("WELCOME", emptyBytes()));
-    def info as PeerInfo init peerFrom($conn, $kind, expectCommand($conn, "INITIATE").data, $minor);
-    net.writeBytes($conn, encodeCommand("READY", $ours));
+    writeWire($conn, encodeCommand("WELCOME", emptyBytes()), $waitMs);
+    def hi as bytes init expectCommand($conn, "INITIATE").data;
+    def info as PeerInfo init peerFrom($conn, $kind, $hi, $minor, $waitMs);
+    writeWire($conn, encodeCommand("READY", $ours), $waitMs);
     return $info;
 }
 
@@ -633,13 +664,15 @@ export func defaultOptions() as Options {
  * @param address {string} the peer, "host:port" or "tcp://host:port" (another scheme throws "zmq")
  * @param opts? {Options} the options; left out, `defaultOptions()`
  * @return {Socket} the connected socket
- * @throws {ZmqError} kind "zmq" for an unknown type, bad options, a refused or failed handshake or
- *   an incompatible peer; a net error (kind "timeout", "closed", or a `net.NetError`, kind "net")
+ * @throws {ZmqError} kind "zmq" for an unknown type, bad options, PLAIN to an address that is not
+ *   loopback without `allowInsecureAuth`, a refused or failed handshake or an incompatible peer; a
+ *   net error (kind "timeout", "closed", or a `net.NetError`, kind "net")
  *   if the connection fails
  */
 export func connect(kind as string, address as string, opts? as Options) as Socket {
     checkKind($kind);
     def o as Options init normalized($opts);
+    checkPlain($o, stripScheme($address));
     # ConnectOptions.timeoutMs already reads 0 as net's default and math.MAX_INT
     # as none; normalized has replaced 0 with this module's default.
     def conn as net.Conn init net.connect(
@@ -660,6 +693,20 @@ export func connect(kind as string, address as string, opts? as Options) as Sock
  */
 export func connectWith(kind as string, address as string, opts as Options) as Socket {
     return connect($kind, $address, $opts);
+}
+
+# checkPlain refuses PLAIN on an address ("host:port") whose traffic leaves the
+# machine, since its credentials are readable on the wire. ":port" is every
+# interface.
+func checkPlain(o as Options, address as string) {
+    if ($o.mechanism != "PLAIN" or $o.allowInsecureAuth) {
+        return;
+    }
+    def colon as int init strings.lastIndexOf($address, ":");
+    if ($colon < 0 or not transport.isLoopback($address[..$colon])) {
+        fail("refusing PLAIN credentials in clear text on '" + $address +
+            "', which is not a loopback address; set allowInsecureAuth to force");
+    }
 }
 
 # stripScheme accepts a libzmq-style "tcp://host:port" too.
@@ -683,11 +730,13 @@ func stripScheme(address as string) {
  *   port)
  * @param opts? {Options} the options every accepted socket gets; left out, `defaultOptions()`
  * @return {Listener} the listener
- * @throws {ZmqError} kind "zmq" for an unknown type or bad options
+ * @throws {ZmqError} kind "zmq" for an unknown type, bad options, or PLAIN on an address that is
+ *   not loopback without `allowInsecureAuth`
  */
 export func listen(kind as string, address as string, opts? as Options) as Listener {
     checkKind($kind);
     def o as Options init normalized($opts);
+    checkPlain($o, stripScheme($address));
     return Listener{listener: net.listen(stripScheme($address)), kind: $kind, opts: $o};
 }
 
@@ -757,7 +806,8 @@ export func closeListener(l as Listener) as null {
  * @param s {Socket} the socket
  * @param frames {list of bytes} the message frames (at least one)
  * @throws {ZmqError} kind "zmq" if the socket type cannot send, the message is empty, or (ROUTER)
- *   the routing id is not the peer's
+ *   the routing id is not the peer's; kind "timeout" when the peer does not take the message in
+ *   time (`Options.timeoutMs`), which closes the connection
  */
 export func send(s as Socket, frames as list of bytes) as null {
     if (len($frames) == 0) {
@@ -782,7 +832,7 @@ export func send(s as Socket, frames as list of bytes) as null {
             $wire = $frames[1..];
         }
     }
-    net.writeBytes($s.conn, encodeMessage($wire));
+    writeWire($s.conn, encodeMessage($wire), netTimeout($s.timeoutMs));
     return;
 }
 
@@ -826,7 +876,7 @@ export func reply(s as Socket, request as Message, frames as list of bytes) as n
     for (def f in $frames) {
         $wire[] = $f;
     }
-    net.writeBytes($s.conn, encodeMessage($wire));
+    writeWire($s.conn, encodeMessage($wire), netTimeout($s.timeoutMs));
     return;
 }
 
@@ -884,7 +934,7 @@ func sendSubscription(s as Socket, prefix as bytes, on as bool) {
         if ($on) {
             $name = "SUBSCRIBE";
         }
-        net.writeBytes($s.conn, encodeCommand($name, $prefix));
+        writeWire($s.conn, encodeCommand($name, $prefix), netTimeout($s.timeoutMs));
     } else {
         def body as bytes;
         if ($on) {
@@ -892,7 +942,8 @@ func sendSubscription(s as Socket, prefix as bytes, on as bool) {
         } else {
             $body[] = 0;
         }
-        net.writeBytes($s.conn, encodeFrame(0, binary.concat($body, $prefix)));
+        def wire as bytes init encodeFrame(0, binary.concat($body, $prefix));
+        writeWire($s.conn, $wire, netTimeout($s.timeoutMs));
     }
     return null;
 }
@@ -915,7 +966,26 @@ func messageCap(n as int) as int {
 # readRest reads the rest of a message whose first frame's flags byte is in
 # hand. A command between messages is answered (PING) or rejected (ERROR) and
 # skipped; it returns an empty list when only a command came.
+#
+# The wait for the first byte is the caller's; from here a stall of the socket's
+# `timeoutMs` fails. Any failure (that stall, a cap, a malformed frame, a
+# cancelled task) closes the connection: the rest of the message is still on the
+# wire and would be read as frames of its own.
 func readRest(s as Socket, firstFlags as int) {
+    try {
+        net.setReadDeadline($s.conn, 0);
+        net.setIdleTimeout($s.conn, netTimeout($s.timeoutMs));
+        def frames as list of bytes init readFrames($s, $firstFlags);
+        net.setIdleTimeout($s.conn, 0);
+        return $frames;
+    } catch (e) {
+        net.close($s.conn);
+        throw $e;
+    }
+}
+
+# readFrames is readRest's reader.
+func readFrames(s as Socket, firstFlags as int) {
     def frames as list of bytes init [];
     def budget as int init messageCap($s.maxMessageBytes);
     def flags as int init $firstFlags;
@@ -952,7 +1022,7 @@ func handleCommand(s as Socket, c as Command) {
             if (len($c.data) > 2) {
                 $ctx = $c.data[2..];
             }
-            net.writeBytes($s.conn, encodeCommand("PONG", $ctx));
+            writeWire($s.conn, encodeCommand("PONG", $ctx), netTimeout($s.timeoutMs));
         }
         when "ERROR" { fail("the peer reported an error: " + errorReason($c.data)); }
     }
@@ -1003,7 +1073,9 @@ func deliver(s as Socket, frames as list of bytes) {
 /**
  * Block until the next message arrives and return it. Messages the socket type
  * drops - a SUB message no subscription matches, a malformed REQ / REP envelope -
- * are skipped. A PING from the peer is answered on the way.
+ * are skipped. A PING from the peer is answered on the way. The wait has no
+ * limit, but a peer that stalls inside a message for `Options.timeoutMs` throws
+ * kind "timeout". A failure inside a message closes the connection.
  * @param s {Socket} the socket
  * @return {Message} the next message
  * @throws {ZmqError} kind "zmq" if the peer reports an error or the socket type cannot receive;
@@ -1029,8 +1101,9 @@ export func receive(s as Socket) as Message {
 /**
  * Wait up to `timeoutMs` for a message. Returns a list of zero or one Message:
  * empty when nothing arrived in time (or only a command or a dropped message
- * did), one Message otherwise. Once a message has started arriving, the rest of
- * it must come within the socket's `timeoutMs` option. A `timeoutMs` of 0 is a
+ * did), one Message otherwise. Once a message has started arriving, a stall of
+ * the socket's `timeoutMs` option throws kind "timeout"; like every failure
+ * inside a message, it closes the connection. A `timeoutMs` of 0 is a
  * non-blocking check: it returns what has already arrived (waiting at most 1 ms).
  * @param s {Socket} the socket
  * @param timeoutMs {int} how long to wait, in milliseconds (0 = do not wait; `math.MAX_INT` = no
@@ -1066,9 +1139,7 @@ export func poll(s as Socket, timeoutMs as int) as list of Message {
         }
         throw $e;
     }
-    net.setReadDeadline($s.conn, netTimeout($s.timeoutMs));
     def frames as list of bytes init readRest($s, $first);
-    net.setReadDeadline($s.conn, 0);
     if (len($frames) == 0) {
         return $none;
     }

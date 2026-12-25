@@ -923,11 +923,12 @@ func testKvStoreNegativeTimeoutThrows() {
 }
 
 # A password over Security.None is refused before dialling unless
-# allowInsecureAuth; port 1 on loopback refuses the dial, so a "net" error shows
-# the check let the call through.
+# allowInsecureAuth or a loopback host; port 1 on loopback refuses the dial, so a
+# "net" error shows the check let the call through (the IPv4-mapped host is no
+# loopback name to the check).
 func testInsecureAuthRefused() {
     def o as Options init Options{
-        host: "127.0.0.1",
+        host: "[::ffff:127.0.0.1]",
         port: 1,
         security: transport.Security.None,
         user: "",
@@ -944,6 +945,204 @@ func testInsecureAuthRefused() {
     $o.allowInsecureAuth = true; # lint-disable: L124
     testing.assertThrowsArgs("connect", [$o], "net");
     $o.allowInsecureAuth = false;
+    testing.assertThrowsArgs("connect", [$o], "redis");
+    $o.host = "127.0.0.1";
+    testing.assertThrowsArgs("connect", [$o], "net");
+    $o.host = "[::ffff:127.0.0.1]";
     $o.password = "";
     testing.assertThrowsArgs("connect", [$o], "net");
+}
+
+# A short reply can hold many values or nest deeply; both are capped at the
+# array header, before the elements are read. Just inside, they parse.
+func wireKind(text as string) as string {
+    try {
+        wire($text);
+    } catch (e) {
+        return $e.kind;
+    }
+    return "";
+}
+func testReplyValuesAndNestingAreCapped() {
+    testing.assertEqual(wireKind("*{MAX_REPLY_VALUES}\r\n:1\r\n"), "limit");
+    testing.assertEqual(wireKind("*9223372036854775807\r\n:1\r\n"), "limit");
+    # the values of nested arrays count together
+    def half as int init MAX_REPLY_VALUES // 2;
+    testing.assertEqual(wireKind("*2\r\n*{$half}\r\n*{$half}\r\n"), "limit");
+    def nested as string init strings.replicate("*1\r\n", MAX_REPLY_DEPTH);
+    testing.assertEqual(wireKind($nested + ":1\r\n"), "");
+    testing.assertEqual(wireKind("*1\r\n" + $nested + ":1\r\n"), "limit");
+}
+
+# Arrays inside a reply leave nothing of theirs behind in it.
+func testNestedArraysKeepTheirShape() {
+    def r as Reply init wire(
+        "*4\r\n*3\r\n:1\r\n:2\r\n*2\r\n:3\r\n:4\r\n*0\r\n*1\r\n:5\r\n:6\r\n").reply;
+    testing.assertEqual(len($r.items), 4);
+    testing.assertEqual(len($r.items[0].items), 3);
+    testing.assertEqual($r.items[0].items[2].items[1].num, 4);
+    testing.assertEqual(len($r.items[1].items), 0);
+    testing.assertEqual($r.items[2].items[0].num, 5);
+    testing.assertEqual($r.items[3].num, 6);
+}
+
+# A bulk length near 2^63 is over the cap, not an integer overflow.
+func testAHugeBulkLengthIsALimit() {
+    testing.assertEqual(wireKind("$9223372036854775807\r\n"), "limit");
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        serveEach($listener, [b("$9223372036854775807\r\n")]);
+    };
+    def s as Session init scripted($listener, 2000);
+    testing.assertThrowsArgs("getBytes", [$s, "k"], "limit");
+    testing.assertThrowsArgs("getBytes", [$s, "k"], "closed");
+    task.wait($server);
+    net.close($listener);
+}
+
+# serveBurst answers a subscribe with `n` messages ahead of its confirmation.
+func serveBurst(listener as net.Listener, n as int) {
+    def srv as net.Conn init net.accept($listener);
+    def ping as ReadValue init readOneValue($srv, emptyBytes(), 2000);
+    $ping = readOneValue($srv, $ping.rest, 2000);
+    def token as string init $ping.reply.items[1].str;
+    def parts as list of string init [];
+    for (def i in 0..$n) {
+        $parts[] = push3("message", "news", "m{$i}");
+    }
+    $parts[] = "*2\r\n$4\r\npong\r\n${len($token)}\r\n{$token}\r\n";
+    try {
+        net.writeBytes($srv, b(strings.join($parts, "")));
+        net.readBytes($srv, 1);
+    } catch (e) { # lint-disable: L103
+        # the client closed the connection
+    }
+    net.close($srv);
+}
+
+# Messages queued during a subscribe come back in order. The queue is capped by
+# count and by bytes: one message more is kind "limit" and closes the
+# connection, and receiveMessage returns what was kept before it throws.
+func testTheSubscribeQueueIsCapped() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        serveBurst($listener, 3);
+        serveBurst($listener, 4);
+        serveBurst($listener, 4);
+    };
+    for (def caps in [[3, 0], [3, 0], [0, 6]]) {
+        def o as Options;
+        $o.maxPending = $caps[0];
+        $o.maxPendingBytes = $caps[1];
+        def s as Session init scripted($listener, 5000);
+        setPendingCaps($s, $o);
+        def kind as string init "";
+        try {
+            subscribe($s, ["news"]);
+        } catch (e) {
+            $kind = $e.kind;
+        }
+        for (def i in 0..3) {
+            testing.assertEqual(receiveMessage($s).payload, "m{$i}");
+        }
+        if ($kind == "") {
+            net.close($s.conn);
+        } else {
+            testing.assertEqual($kind, "limit");
+            testing.assertThrowsArgs("receiveMessage", [$s], "closed");
+        }
+    }
+    task.wait($server);
+    net.close($listener);
+    def bad as Options;
+    $bad.host = "127.0.0.1";
+    $bad.port = 1;
+    $bad.maxPending = -1;
+    testing.assertThrowsArgs("connect", [$bad], "redis");
+}
+
+# A server that stops reading times a write out, and the connection, with part
+# of a command out, is closed. quit then does nothing.
+func testAWriteToAStalledServerTimesOut() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def s as Session init scripted($listener, 100);
+    def srv as net.Conn init net.accept($listener);
+    testing.assertThrowsArgs("setBytes", [$s, "k", binary.make(33554432)], "timeout");
+    testing.assertThrowsArgs("ping", [$s], "closed");
+    quit($s);
+    quit($s);
+    net.close($srv);
+    net.close($listener);
+}
+
+# serveCommands answers each command with the next of `replies` and returns the
+# commands, space-separated.
+func serveCommands(listener as net.Listener, replies as list of string) as list of string {
+    def srv as net.Conn init net.accept($listener);
+    def got as list of string init [];
+    for (def r in $replies) {
+        def cmd as ReadValue init readOneValue($srv, emptyBytes(), 2000);
+        def words as list of string init [];
+        for (def item in $cmd.reply.items) {
+            $words[] = $item.str;
+        }
+        $got[] = strings.join($words, " ");
+        net.writeBytes($srv, b($r));
+    }
+    net.close($srv);
+    return $got;
+}
+
+# A counter that expires between SET NX EX and INCR starts again at 1 without a
+# TTL, so incrWindow arms it again; a later hit does not.
+func testIncrWindowRearmsAnExpiredCounter() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of list of string init spawn {
+        return serveCommands($listener, ["$-1\r\n", ":1\r\n", ":1\r\n", "$-1\r\n", ":2\r\n"]);
+    };
+    def s as Session init scripted($listener, 2000);
+    testing.assertEqual(kvstore.incrWindow(kvStore($s), "k", 60), 1);
+    testing.assertEqual(kvstore.incrWindow(kvStore($s), "k", 60), 2);
+    testing.assertEqual(
+        task.wait($server),
+        ["SET k 0 EX 60 NX", "INCR k", "EXPIRE k 60", "SET k 0 EX 60 NX", "INCR k"]);
+    net.close($s.conn);
+    net.close($listener);
+}
+
+# A negative COUNT is refused, not dropped.
+func testScanRefusesANegativeCount() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def s as Session init scripted($listener, 2000);
+    testing.assertThrowsArgs("scan", [$s, 0, "", -1], "redis");
+    net.close($s.conn);
+    net.close($listener);
+}
+
+# commandBytes returns a reply's values as they are, one per element.
+func testCommandBytes() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def ff as bytes init raw([0xff]);
+    def server as task of null init spawn {
+        serveEach(
+            $listener,
+            [
+                binary.join([b("*4\r\n$1\r\n"), $ff, b("\r\n$-1\r\n:7\r\n$2\r\nhi\r\n")]),
+                b("$-1\r\n"),
+                b("$0\r\n\r\n"),
+                b("-ERR no\r\n"),
+                b("*1\r\n*1\r\n:1\r\n"),
+                b("+OK\r\n")
+            ]);
+    };
+    def s as Session init scripted($listener, 2000);
+    testing.assertEqual(commandBytes($s, ["MGET"]), [$ff, emptyBytes(), b("7"), b("hi")]);
+    testing.assertEqual(len(commandBytes($s, ["LPOP"])), 0);
+    testing.assertEqual(commandBytes($s, ["LPOP"]), [emptyBytes()]);
+    testing.assertThrowsArgs("commandBytes", [$s, ["X"]], "redis");
+    testing.assertThrowsArgs("commandBytes", [$s, ["X"]], "redis");
+    testing.assertEqual(commandBytes($s, ["PING"]), [b("OK")]);
+    net.close($s.conn);
+    task.wait($server);
+    net.close($listener);
 }

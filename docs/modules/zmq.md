@@ -81,8 +81,9 @@ a `ZmqError` on both sides.
 | `mechanism` | `"NULL"` (the default) or `"PLAIN"`; both peers must use the same; `""` throws `"zmq"` |
 | `username`, `password` | PLAIN credentials (see [PLAIN](#plain)) |
 | `identity` (`bytes`) | the routing id a ROUTER peer sees for this REQ / DEALER / ROUTER socket; empty lets the ROUTER pick one. At most 255 bytes, not starting with a zero byte |
-| `timeoutMs` | the connect + handshake timeout, and how long the rest of a message may take once `poll` has seen its start (0 = 5000, `math.MAX_INT` = none) |
+| `timeoutMs` | the connect + handshake timeout; the longest pause inside a message once its first byte is in; and how long a `send` may take, once more for each full MiB (0 = 5000, `math.MAX_INT` = none) |
 | `maxMessageBytes` | the largest message accepted, all frames together (0 = 64 MiB, `math.MAX_INT` = no cap); a larger one throws `Error{kind: "limit"}` |
+| `allowInsecureAuth` | allow PLAIN on an address that is not loopback (default `false`; see [PLAIN](#plain)) |
 
 | Type | Fields |
 | ---- | ------ |
@@ -144,8 +145,11 @@ messages nobody subscribed to.
 ## PLAIN
 
 `"PLAIN"` sends a username and password during the handshake, **in clear
-text**: use it only on a trusted network, or tunnel the connection (SSH, a VPN,
-`stunnel`). CURVE, the encrypted mechanism, is not supported.
+text**. So `connect` and `listen` refuse it (kind `"zmq"`) on an address that is
+not loopback (`localhost`, `127.0.0.0/8`, `::1`), a listener on every interface
+(`:5555`, `0.0.0.0:5555`) included, unless `allowInsecureAuth` is `true`. Set
+that only on a trusted network, or tunnel the connection to a loopback port
+(SSH, `stunnel`). CURVE, the encrypted mechanism, is not supported.
 
 An empty `password` throws kind `zmq` when the socket is built: a PLAIN
 listener with no password would accept anyone sending empty credentials.
@@ -167,9 +171,13 @@ listener with no password would accept anyone sending empty credentials.
 | ------- | ------ |
 | an unknown socket type, bad options, a handshake failure (not ZMTP, ZMTP below 3, a different mechanism, an incompatible socket type, refused credentials), a peer ERROR, a handshake name or value (command name, metadata name, socket type, mechanism, ERROR reason) that is not UTF-8, or a call the socket type does not allow (`send` on SUB / PULL / REP, `receive` on PUB / PUSH) | `zmq.ZmqError`, kind `"zmq"`; `peerReason` holds a peer ERROR's reason |
 | a message over `maxMessageBytes`, or with more than 65536 frames, so a hostile peer cannot make the program allocate without bound | `Error`, kind `"limit"` |
-| no connection or handshake within `timeoutMs` | kind `"timeout"` |
+| no connection or handshake within `timeoutMs`, a message that stops part-way, or a `send` to a peer that does not read | kind `"timeout"` |
 | the peer went away | kind `"closed"` |
 | refused, reset, DNS | `net.NetError`, kind `"net"` |
+
+A failure inside a message, sent or received, closes the socket, since the rest
+of the message would be read as new ones: later calls throw kind `"closed"`.
+`poll` finding nothing keeps it open.
 
 A REQ reply without the delimiter, or a REP request without one, is dropped, as
 libzmq does.

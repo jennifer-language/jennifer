@@ -72,7 +72,7 @@ func testBuildConnectBytes() {
         host: "h",
         port: 1883,
         clientId: "a",
-        keepalive: 60,
+        keepaliveSec: 60,
         security: transport.Security.None,
         username: "",
         password: "",
@@ -91,7 +91,7 @@ func testBuildConnectSetsCredentialFlags() {
         host: "h",
         port: 1883,
         clientId: "a",
-        keepalive: 0,
+        keepaliveSec: 0,
         security: transport.Security.None,
         username: "u",
         password: "p",
@@ -201,7 +201,7 @@ func testBuildConnectFullWithWill() {
         host: "h",
         port: 1883,
         clientId: "a",
-        keepalive: 60,
+        keepaliveSec: 60,
         security: transport.Security.None,
         username: "",
         password: "",
@@ -245,7 +245,7 @@ func testBuildConnectFullCleanSessionFlag() {
         host: "h",
         port: 1883,
         clientId: "a",
-        keepalive: 0,
+        keepaliveSec: 0,
         security: transport.Security.None,
         username: "",
         password: "",
@@ -265,7 +265,7 @@ func testBuildConnectFullWillFlagsCombine() {
         host: "h",
         port: 1883,
         clientId: "a",
-        keepalive: 0,
+        keepaliveSec: 0,
         security: transport.Security.None,
         username: "",
         password: "",
@@ -421,7 +421,7 @@ func fakeOptions(listener as net.Listener) {
         host: "127.0.0.1",
         port: convert.toInt($parts[len($parts) - 1]),
         clientId: "t",
-        keepalive: 0,
+        keepaliveSec: 0,
         security: transport.Security.None,
         username: "",
         password: "",
@@ -501,7 +501,7 @@ func testPublishQos1KeepsAPublishBeforeItsPuback() {
         return brokerPublishBeforePuback($listener);
     };
     def c as Client init connect(fakeOptions($listener));
-    publishQos1($c, "cmd", encoding.encode("utf-8", "go"), false);
+    publishBytes($c, "cmd", encoding.encode("utf-8", "go"), PublishOptions{retain: false, qos: 1});
     def got as list of Message init poll($c, 1000);
     testing.assertEqual(len($got), 1);
     testing.assertEqual($got[0].topic, "cmd");
@@ -782,12 +782,12 @@ func testConnectTakesUnlimitedQueueCaps() {
 
 func keepaliveOver16Bits() {
     def o as Options;
-    $o.keepalive = 70000;
+    $o.keepaliveSec = 70000;
     buildConnect($o);
 }
 func keepaliveNegative() {
     def o as Options;
-    $o.keepalive = -1;
+    $o.keepaliveSec = -1;
     buildConnect($o);
 }
 func willQosThree() {
@@ -797,7 +797,7 @@ func willQosThree() {
 }
 func connectKeepaliveOver16Bits() {
     def o as Options;
-    $o.keepalive = 65536;
+    $o.keepaliveSec = 65536;
     connect($o);
 }
 # A keepalive outside 16 bits and a will QoS outside 0-2 are refused before
@@ -808,7 +808,7 @@ func testConnectFieldsAreChecked() {
     testing.assertThrows("willQosThree", "mqtt");
     testing.assertThrows("connectKeepaliveOver16Bits", "mqtt");
     def o as Options;
-    $o.keepalive = 65535;
+    $o.keepaliveSec = 65535;
     $o.will = Will{topic: "w", payload: bytesOf([1]), qos: 2, retain: false};
     def p as bytes init buildConnect($o);
     testing.assertEqual([$p[10], $p[11]], [0xff, 0xff]);
@@ -938,8 +938,8 @@ func testALatePubackDoesNotAckTheNextPublish() {
         return brokerDoubleAck($listener);
     };
     def c as Client init connect(fakeOptions($listener));
-    publishQos1($c, "t", encoding.encode("utf-8", "one"), false);
-    publishQos1($c, "t", encoding.encode("utf-8", "two"), false);
+    publishBytes($c, "t", encoding.encode("utf-8", "one"), PublishOptions{retain: false, qos: 1});
+    publishBytes($c, "t", encoding.encode("utf-8", "two"), PublishOptions{retain: false, qos: 1});
     testing.assertEqual(channel.size($c.pending), 1);
     disconnect($c);
     testing.assertEqual(task.wait($server), [1, 2]);
@@ -1004,14 +1004,15 @@ func testPortRange() {
 }
 
 # A username or password over Security.None is refused before dialling unless
-# allowInsecureAuth; port 1 on loopback refuses the dial, so a "net" error shows
-# the check let the call through.
+# allowInsecureAuth or a loopback host; port 1 on loopback refuses the dial, so a
+# "net" error shows the check let the call through (the IPv4-mapped host is no
+# loopback name to the check).
 func testInsecureAuthRefused() {
     def o as Options init Options{
-        host: "127.0.0.1",
+        host: "[::ffff:127.0.0.1]",
         port: 1,
         clientId: "a",
-        keepalive: 0,
+        keepaliveSec: 0,
         security: transport.Security.None,
         username: "u",
         password: "",
@@ -1027,12 +1028,134 @@ func testInsecureAuthRefused() {
         testing.assertEqual($e.kind, "mqtt");
         testing.assertContains($e.message, "refusing to send CONNECT credentials");
     }
-    $o.username = "";
     $o.password = "p";
     testing.assertThrowsArgs("connect", [$o], "mqtt");
     $o.allowInsecureAuth = true; # lint-disable: L124
     testing.assertThrowsArgs("connect", [$o], "net");
     $o.allowInsecureAuth = false;
+    $o.host = "127.0.0.1";
+    testing.assertThrowsArgs("connect", [$o], "net");
+    $o.host = "[::ffff:127.0.0.1]";
+    $o.username = "";
     $o.password = "";
     testing.assertThrowsArgs("connect", [$o], "net");
+}
+
+# MQTT 3.1.1 allows no password flag without the user name flag.
+func testAPasswordNeedsAUsername() {
+    def o as Options;
+    $o.password = "secret";
+    testing.assertThrowsArgs("buildConnect", [$o], "mqtt");
+    $o.username = "u";
+    testing.assertEqual(buildConnect($o)[9] & 0xc0, 0xc0);
+}
+
+# brokerSlowPublish starts a PUBLISH, tells `started`, and sends the rest of it
+# and the PUBACK for packet 1 only after 300 ms. It then waits for one packet.
+func brokerSlowPublish(listener as net.Listener, started as channel of bool) {
+    def srv as net.Conn init net.accept($listener);
+    brokerConnack($srv);
+    def packet as bytes init buildPublish("t", encoding.encode("utf-8", "x"), 0, 0, false, false);
+    net.writeBytes($srv, $packet[..1]);
+    channel.send($started, true);
+    time.sleep(time.fromMilliseconds(300));
+    net.writeBytes($srv, $packet[1..]);
+    net.writeBytes($srv, buildPuback(1));
+    def kind as int init brokerRead($srv, 12).typ;
+    net.close($srv);
+    return $kind;
+}
+
+# A PUBACK wait that runs out while an incoming packet is half read ends the
+# wait, not the connection: the packet is read whole and kept.
+func testAnAckWaitEndingInsideAPacketKeepsTheConnection() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def started as channel of bool init channel.make(1);
+    def server as task of int init spawn {
+        return brokerSlowPublish($listener, $started);
+    };
+    def c as Client init connect(willOptions($listener));
+    channel.recv($started);
+    awaitPuback($c, 1, 100);
+    testing.assertEqual(receive($c).topic, "t");
+    ping($c);
+    task.wait($server);
+    disconnect($c);
+    disconnect($c);
+    net.close($listener);
+}
+
+# A broker that stalls inside a packet it has started times out, whatever wait
+# the caller had, and the connection is closed.
+func testAStallInsideAPacketClosesTheConnection() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def conn as net.Conn init net.connect(net.address($listener));
+    def srv as net.Conn init net.accept($listener);
+    net.writeBytes($srv, encoding.fromText("hex", "0a00"));
+    testing.assertThrowsArgs("readPacketRest", [$conn, 0x30, 50], "timeout");
+    testing.assertTrue(isClosed($conn));
+    net.close($srv);
+    net.close($listener);
+}
+
+# A write to a broker that stops reading throws "timeout" and closes the
+# connection, since part of the packet may be out.
+func testAWriteToAStalledBrokerTimesOut() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def conn as net.Conn init net.connect(net.address($listener));
+    def srv as net.Conn init net.accept($listener);
+    testing.assertThrowsArgs("writePacket", [$conn, binary.make(33554432), 5], "timeout");
+    testing.assertTrue(isClosed($conn));
+    net.close($srv);
+    net.close($listener);
+}
+
+# brokerBadTopic sends `n` QoS 1 PUBLISHes with a topic that is not UTF-8 and
+# returns how many bytes the client answered before it closed.
+func brokerBadTopic(listener as net.Listener, n as int) {
+    def srv as net.Conn init net.accept($listener);
+    brokerConnack($srv);
+    for (def i in 0..$n) {
+        net.writeBytes($srv, encoding.fromText("hex", "32060002ff410005"));
+    }
+    net.setReadDeadline($srv, 5000);
+    def got as int init len(net.readAll($srv));
+    net.close($srv);
+    return $got;
+}
+
+# A PUBLISH that cannot be parsed is refused before its PUBACK, so the broker
+# still owns the message.
+func testAMalformedPublishIsNotAcknowledged() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of int init spawn {
+        return brokerBadTopic($listener, 2);
+    };
+    def c as Client init connect(willOptions($listener));
+    testing.assertThrowsArgs("receive", [$c], "mqtt");
+    testing.assertThrowsArgs("poll", [$c, 5000], "mqtt");
+    net.close($c.conn);
+    testing.assertEqual(task.wait($server), 0);
+    net.close($listener);
+}
+
+# `keepalive`, deprecated for `keepaliveSec`, still sets the interval; two
+# different values are refused. A `qos` other than 0 or 1 is refused as well.
+func testDeprecatedKeepalive() {
+    def o as Options;
+    testing.assertEqual(keepaliveOf($o), 0);
+    $o.keepalive = 30;
+    testing.assertEqual(keepaliveOf($o), 30);
+    $o.keepaliveSec = 30;
+    testing.assertEqual(keepaliveOf($o), 30);
+    $o.keepaliveSec = 31;
+    testing.assertThrowsArgs("keepaliveOf", [$o], "mqtt");
+}
+
+func testPublishQosIsChecked() {
+    def c as Client;
+    testing.assertThrowsArgs(
+        "publish",
+        [$c, "t", "x", PublishOptions{retain: false, qos: 2}],
+        "mqtt");
 }

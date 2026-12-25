@@ -162,3 +162,10 @@ func testSaveDoesNotRevive() {
     testing.assertFalse(save($st, "made-up-id", $d, 60));
     testing.assertFalse(exists($st, "made-up-id"));
 }
+
+# The longest id gives a store key of exactly memcached's 250 bytes; a longer one
+# is refused as a session error, not by the backend.
+func testIdLengthFitsTheKeyLimit() {
+    testing.assertEqual(len(storeKey(strings.replicate("a", 245))), 250);
+    testing.assertThrowsArgs("storeKey", [strings.replicate("a", 246)], "session");
+}
