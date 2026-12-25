@@ -24,8 +24,8 @@ import "transport.j" as transport;
 
 def opts as imap.Options init imap.Options{host: "mail.example.com", port: 993,
     security: transport.Security.Tls, user: "me", pass: "secret"};
-for (def raw in imap.fetchAll($opts, "INBOX")) {
-    def msg as mime.Part init mime.parse($raw);
+for (def raw in imap.fetchAllBytes($opts, "INBOX")) {
+    def msg as mime.Part init mime.parseBytes($raw);
     io.printf("subject: %s\n", mime.headerValue($msg, "Subject"));
 }
 ```
@@ -42,10 +42,10 @@ every message verb takes one.
 
 | Call / type                          | Notes                                                            |
 | ------------------------------------ | ---------------------------------------------------------------- |
-| `imap.Options`                       | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"imap"` before connecting), `security`, `user`, `pass`, `auth`, `allowInsecureAuth`. |
+| `imap.Options`                       | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"imap"` before connecting), `security`, `user`, `pass`, `auth`, `allowInsecureAuth`, and the [limits](#timeouts-and-limits) `timeoutMs`, `maxBytes`, `maxTotalBytes`. `host` may be an IPv6 address, bare or in brackets. |
 | `imap.Session`                       | A live session over one connection (from `connect`). Copies share the connection and its read buffer. |
 | `imap.ImapError`                     | `kind` (`"imap"`), `message`, `status`, `responseCode`, `text`: what every `"imap"` error is (see [Tagged responses and literals](#tagged-responses-and-literals)). |
-| `imap.connect(opts)`                 | Open a session: greeting, optional STARTTLS, `LOGIN` / SASL. Refuses `LOGIN` / XOAUTH2 over `.None` unless `allowInsecureAuth`. |
+| `imap.connect(opts)`                 | Open a session: greeting, optional STARTTLS, `LOGIN` / SASL. Refuses `LOGIN` / XOAUTH2 over `.None` unless the host is a loopback one or `allowInsecureAuth` is set. |
 | `imap.folders(session, pattern)`     | `LIST` the folders matching `pattern` (`"*"` = all) -> `list of imap.Folder` (`name`, `delimiter`, `flags`). |
 | `imap.status(session, folder)`       | `STATUS` counts for a folder without selecting it -> `imap.Status` (`messages`, `recent`, `unseen`, `uidnext`, `uidvalidity`). |
 | `imap.selectFolder(session, name)`  | `SELECT` a folder (e.g. `"INBOX"`); returns its message count.  |
@@ -54,7 +54,7 @@ every message verb takes one.
 | `imap.search(session, criteria)`     | The **UIDs** matching `criteria` (`list of int`, via `UID SEARCH`). `imap.criteria()` = every message. |
 | `imap.fetch(session, uid)`           | `UID FETCH uid BODY.PEEK[]` - the message as a raw string, for `mime.parse`. A body that is not valid UTF-8 throws (`ImapError`); use `fetchBytes`. |
 | `imap.fetchBytes(session, uid)`      | The same, byte-exact as `bytes`, whatever the message's charset. |
-| `imap.fetchMessage(session, uid)`    | Fetch the message and parse it into a `mime.Part` tree (import `mime` too, then use `mime.attachments` / `mime.textBodies`). |
+| `imap.fetchMessage(session, uid)`    | Fetch the message, whatever its charset, and parse it into a `mime.Part` tree (import `mime` too, then use `mime.attachments` / `mime.textBodies`). |
 | `imap.fetchHeaders(session, uid, flds)`| `UID FETCH uid BODY.PEEK[HEADER.FIELDS (flds)]` - only the named headers (e.g. `"SUBJECT DATE"`), cheaper than the whole body. |
 | `imap.fetchPartial(session, uid, offset, length)` | `UID FETCH uid BODY.PEEK[]<offset.length>` - a byte range of the body, to pull a large message in bounded chunks. A range that is not valid UTF-8 throws. |
 | `imap.fetchPartialBytes(session, uid, offset, length)` | The same range as `bytes`, so chunks join byte-exact whatever they cut through. |
@@ -67,13 +67,14 @@ every message verb takes one.
 | `imap.append(session, folder, msg)` | `APPEND` - upload a full RFC 5322 message into `folder` (e.g. save to Sent). |
 | `imap.appendFlagged(session, folder, msg, flags)` | `APPEND` with initial flags, e.g. `"\Seen"` for Sent or `"\Draft"` for a draft. |
 | `imap.expunge(session)`              | `EXPUNGE` - permanently remove all `\Deleted` messages in the selected folder. |
-| `imap.logout(session)`               | `LOGOUT` and close.                                              |
-| `imap.fetchAll(opts, folder)`       | Connect, select, retrieve every message, log out; `list of string`. |
+| `imap.logout(session)`               | `LOGOUT` and close. On a closed session it does nothing.         |
+| `imap.fetchAll(opts, folder)`       | Connect, select, retrieve every message, log out; `list of string`. A message that is not valid UTF-8 throws. A failed `LOGOUT` keeps the result. |
+| `imap.fetchAllBytes(opts, folder)`  | The same as `list of bytes`, for messages in any charset.        |
 | `imap.Notification`                  | One server push during IDLE: `kind` (`"exists"` / `"expunge"` / `"recent"` / `""`), `number`. |
 | `imap.supportsIdle(session)`         | `CAPABILITY` gate - true when the server advertises IDLE (RFC 2177). |
 | `imap.idle(session)`                 | Enter IDLE (`IDLE` -> `+ idling`); the server now pushes mailbox changes. |
 | `imap.receiveNotification(session)` | Block for the next push -> `imap.Notification` (empty sentinel when the server ends IDLE; kind `"closed"` when it hangs up). |
-| `imap.pollNotification(session, timeoutMs)` | Like `receiveNotification`, but wait at most `timeoutMs` ms (`net.setReadDeadline`), then the empty sentinel. |
+| `imap.pollNotification(session, timeoutMs)` | Like `receiveNotification`, but wait at most `timeoutMs` ms (`net.setReadDeadline`), then the empty sentinel. `0` checks once, `math.MAX_INT` waits without a limit, a negative value throws `"imap"`. |
 | `imap.done(session)`                 | Leave IDLE (`DONE` + tagged completion), back to command mode.   |
 
 `Options.security` is a [`transport.Security`](transport.md): `.None` (143),
@@ -103,7 +104,8 @@ Any other `auth`, `""` included, is refused by `connect` before it dials
 
 Over `transport.Security.None`, `LOGIN` and XOAUTH2 (which send the password or
 token itself) are refused with an `ImapError` before anything is sent, unless
-`allowInsecureAuth: true` (for a trusted local test server). That includes
+`allowInsecureAuth: true` is set. A loopback host (`localhost`, `127.0.0.0/8`, `::1`) needs no
+opt-in. That includes
 `"auto"` when it falls back to `LOGIN`. CRAM-MD5 and SCRAM never send the
 password and need no opt-in. Use `transport.Security.Tls` / `.Starttls` so
 `LOGIN` / XOAUTH2 credentials never go over the wire in the clear. A quoted
@@ -169,11 +171,13 @@ headers or structure (never full bodies):
 | `subjectRegex` / `fromRegex` | client | an [RE2](../libraries/regex.md) pattern against the decoded `Subject` / `From` header |
 | `hasAttachments` | client | messages whose `BODYSTRUCTURE` shows an `attachment` content-disposition (a heuristic that downloads no body; an unusual message may fool it) |
 
-IMAP `SEARCH` filters `since` / `before` by calendar day, so a bound at midnight
-is a pure server-side search; a bound with a time of day is refined to the exact
-instant on the client (against each candidate's `INTERNALDATE`, the arrival
-clock `SEARCH` uses), so a sub-day range like "since 14:30 today" needs no
-extra call.
+`SEARCH` compares calendar days in the server's own time zone, so `since` /
+`before` ask the server for a range up to two days wider, and the candidates are
+then compared by their exact `INTERNALDATE`, the arrival clock `SEARCH` uses.
+This costs one more `FETCH` per 400 candidates.
+
+A message whose `Subject` / `From` header block is malformed matches no
+`subjectRegex` / `fromRegex`; the search goes on.
 
 ```jennifer
 use io;
@@ -393,19 +397,26 @@ multi-byte body byte-exact - see [Tagged responses and literals](#tagged-respons
 
 ## Timeouts and limits
 
-Reads carry a 30 s idle timeout (a deadline re-armed before each read), so a
-hung server fails with a catchable error. Writes carry the same 30 s bound,
-re-armed for every 64 KiB, so a server that stops reading (an `APPEND` literal
-filling the socket buffers) throws kind `"timeout"` instead of blocking forever;
-the write is then cut off mid-command, so the connection is closed. The initial connect (and a STARTTLS
-handshake) is bounded by its own connection-establishment timeout, so a slow or
-unreachable server fails the dial. A single accumulated response is capped at
-64 MiB: a literal's `{N}` byte count is attacker-declarable, and a server can
-also stream untagged lines that never reach the tagged completion, so either
-fails with a catchable error of kind `"limit"` rather than an unbounded
-allocation. A server that closes the
-connection before the tagged completion (mid-line or mid-literal) is the
-generic kind `"closed"`, not an `ImapError`.
+Limits in `Options`:
+
+| Field | `0` means | Bounds |
+| ----- | --------- | ------ |
+| `timeoutMs` | 30 s | the connect, and the idle time of each read and write |
+| `maxBytes` | 64 MiB | one response; past it kind `"limit"` |
+| `maxTotalBytes` | 256 MiB | all messages of one `fetchAll` / `fetchAllBytes`; past it kind `"limit"` |
+
+`math.MAX_INT` is no limit, and a negative value throws the module's kind before
+connecting.
+
+Each read re-arms the timeout, and so does each 64 KiB of a write. The connect and
+a STARTTLS handshake have `timeoutMs` as one deadline. A response of more than
+50000 literals is kind `"limit"` too.
+
+A call that fails while it reads or writes (`"timeout"`, `"limit"`, `"cancelled"`,
+a malformed reply) closes the connection, because the rest of the reply is still
+to come: the next call throws `"closed"` instead of taking it as its own answer.
+While idling, a `pollNotification` that finds nothing is no failure, and a
+cancelled `receiveNotification` leaves the session as it was.
 
 ## See also
 

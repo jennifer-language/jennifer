@@ -395,3 +395,24 @@ func testBuildRefusesPathParts() {
     testing.assertThrows("buildWithPathPart", "multipart");
     testing.assertThrows("buildPartsBoth", "multipart");
 }
+
+# text on a body that is not UTF-8 is this module's error.
+func textNotUtf8() {
+    def raw as bytes init encoding.fromText("hex", "ff00");
+    text(file("f", "f.bin", "application/octet-stream", $raw));
+}
+func testTextNotUtf8() {
+    testing.assertThrows("textNotUtf8", "multipart");
+}
+
+# A parse error names the module once, not the library behind it.
+func testParseErrorNamesOneSource() {
+    def msg as string init "";
+    try {
+        noBoundary();
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertTrue(strings.startsWith($msg, "multipart: "));
+    testing.assertFalse(strings.contains($msg, "encoding."));
+}

@@ -24,10 +24,10 @@ use it end to end.
 
 | Call                        | Returns  | Notes                                                             |
 | --------------------------- | -------- | ----------------------------------------------------------------- |
-| `sasl.plain(user, pass)`    | `string` | SASL PLAIN: base64 of `"\0user\0pass"`.                           |
+| `sasl.plain(user, pass)`    | `string` | SASL PLAIN: base64 of `"\0user\0pass"`. A NUL in either, which would move the field borders, is kind `sasl`. |
 | `sasl.loginUser(user)`      | `string` | SASL LOGIN step 1: base64 of the username.                        |
 | `sasl.loginPass(pass)`      | `string` | SASL LOGIN step 2: base64 of the password.                        |
-| `sasl.bearer(user, token)`  | `string` | SASL XOAUTH2: an OAuth2 bearer-token response.                     |
+| `sasl.bearer(user, token)`  | `string` | SASL XOAUTH2: an OAuth2 bearer-token response. A 0x01 in either is kind `sasl`. |
 | `sasl.cram(user, pass, challenge)` | `string` | CRAM-MD5 (RFC 2195): one-step HMAC-MD5 response to a base64 challenge. |
 | `sasl.scramStart(algo, user)` | `Scram` | Begin a SCRAM exchange; `algo` `"sha1"`, `"sha256"` or `"sha512"` (anything else is an `Error{kind: "sasl"}`). Crypto-grade nonce. |
 | `sasl.scramClientFirst(s)`  | `string` | The base64 client-first message to send.                          |

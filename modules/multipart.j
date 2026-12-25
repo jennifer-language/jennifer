@@ -137,9 +137,17 @@ export func fileFrom(name as string, filename as string, mime as string, path as
  * Decode a part's body as a UTF-8 string (for reading text field values).
  * @param p {Part} the part
  * @return {string} the decoded body
+ * @throws {Error} kind "multipart" if the body is not valid UTF-8
  */
 export func text(p as Part) as string {
-    return encoding.decode("utf-8", $p.data);
+    try {
+        return encoding.decode("utf-8", $p.data);
+    } catch (e) {
+        if ($e.kind != "encoding") {
+            throw $e;
+        }
+    }
+    fail("the part \"" + $p.name + "\" is not valid UTF-8 text");
 }
 
 /**
@@ -328,7 +336,8 @@ export func parse(contentType as string, body as bytes) as list of Part {
         $raw = encoding.parseMultipart($contentType, $body);
     } catch (e) {
         if ($e.kind == "encoding") {
-            fail($e.message);
+            # Go names the library function in front; the module's name is enough.
+            fail(strings.trimPrefix($e.message, "encoding.parseMultipart: "));
         }
         throw $e;
     }

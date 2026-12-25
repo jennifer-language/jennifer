@@ -41,10 +41,12 @@ use math;
 import "./sasl.j" as sasl;
 import "./idna.j" as idna;
 import "./transport.j" as transport;
+include "mail_shared.inc.j";
 
 /**
  * Connection settings for an SMTP session.
- * @field host {string} the mail server hostname (IDNA-encoded when non-ASCII)
+ * @field host {string} the mail server's host name (IDNA-encoded when non-ASCII) or IP address (an
+ *   IPv6 one bare or in brackets)
  * @field port {int} the server port, 1-65535 (e.g. 25, 465, 587); no default
  * @field security {transport.Security} `transport.Security.None` (plaintext), `.Tls` (implicit TLS
  *   on connect), or `.Starttls` (upgrade after EHLO)
@@ -55,8 +57,16 @@ import "./transport.j" as transport;
  *   mechanism the server's EHLO advertises, falling back to PLAIN), "login", "xoauth2", "cram"
  *   (CRAM-MD5), "scram-sha-1" or "scram-sha-256"; with "plain" or "auto" an empty `user` means
  *   no authentication, any other mechanism runs as given; "" is refused
- * @field allowInsecureAuth {bool} force SASL auth over an unencrypted ("none") connection (default
- *   false - credentials are refused over plaintext)
+ * @field allowInsecureAuth {bool} force SASL auth over an unencrypted ("none") connection to a host
+ *   that is not a loopback one (default false - credentials are refused over plaintext)
+ * @field timeoutMs {int} the connect's deadline and the idle timeout of each read and write, in
+ *   milliseconds (0 = the 30 s default, `math.MAX_INT` = none; a negative value throws)
+ * @field dataTimeoutMs {int} how long the reply to the message data may take, in milliseconds (0 =
+ *   the default, the 10 minutes RFC 5321 4.5.3.2.6 asks for: a server scans the message then, and
+ *   giving up on one it goes on to accept sends it twice; `math.MAX_INT` = no limit; a negative
+ *   value throws)
+ * @field maxBytes {int} the most bytes one reply may have (0 = the 64 MiB default, `math.MAX_INT` =
+ *   no cap; a negative value throws)
  */
 export def struct Options {
     host as string,
@@ -66,7 +76,10 @@ export def struct Options {
     user as string,
     pass as string,
     auth as string init "plain",
-    allowInsecureAuth as bool
+    allowInsecureAuth as bool,
+    timeoutMs as int init 0,
+    dataTimeoutMs as int init 0,
+    maxBytes as int init 0
 };
 
 /**
@@ -318,20 +331,41 @@ func asciiEnvelope(addr as string) {
     if (idna.isAscii($domain) and not regex.matches(LDH_DOMAIN, $domain)) {
         throw localError("envelope address domain is not a host name (RFC 5321): " + $addr);
     }
-    def wireDomain as string init idna.toAscii($domain);
+    def wireDomain as string init "";
+    try {
+        $wireDomain = idna.toAscii($domain);
+    } catch (e) {
+        if ($e.kind != "idna") {
+            throw $e;
+        }
+        throw localError("envelope address domain is not a host name: " + $addr + " (" +
+            $e.message + ")");
+    }
     if (not regex.matches(LDH_DOMAIN, $wireDomain)) {
         throw localError("envelope address domain is not a host name (RFC 5321): " + $addr);
     }
     return $wireLocal + "@" + $wireDomain;
 }
 
-# The per-read idle timeout (ms), so a hung server fails instead of blocking
-# forever. Re-armed before each read.
-def const TIMEOUT_MS as int init 30000;
+# refuseOption throws the error for an option the module cannot use.
+func refuseOption(message as string) as null {
+    throw localError("smtp: " + $message);
+}
 
-# The connection-establishment timeout (ms): a slow / unreachable server (and
-# the STARTTLS handshake) fails instead of blocking the dial forever.
-def const CONNECT_TIMEOUT_MS as int init 30000;
+# DATA_TIMEOUT_MS is the default wait for the reply to the message data.
+def const DATA_TIMEOUT_MS as int init 600000;
+
+# dataWaitMs is net's deadline for that reply, from `dataTimeoutMs`.
+func dataWaitMs(ms as int) as int {
+    if ($ms < 0) {
+        throw localError("smtp: dataTimeoutMs must be >= 0 (0 = the {DATA_TIMEOUT_MS} default, " +
+            "math.MAX_INT = none), got {$ms}");
+    }
+    if ($ms == 0) {
+        return DATA_TIMEOUT_MS;
+    }
+    return waitMs($ms);
+}
 
 # completeLines decodes the complete lines at the front of `raw` (everything
 # through its last LF). A line feed never sits inside a multi-byte UTF-8
@@ -357,11 +391,38 @@ func decodeReply(raw as bytes) {
 
 def const LF as bytes init encoding.encode("utf-8", "\n");
 
-# readReply reads from the connection until a complete SMTP reply arrives. A
+# readReply reads one reply, each read bounded by `limitMs` (net's 0 = no limit).
+# After a failed read (a timeout, a cap, a malformed line, a cancelled task) the
+# reply is still to come, so the connection is closed: the next command throws
+# "closed" instead of taking it as its own.
+func readReply(session as Session, limitMs as int) {
+    try {
+        return scanReply($session, $limitMs);
+    } catch (e) {
+        dropConn($session.conn);
+        throw $e;
+    }
+}
+
+# checkReplySize throws when a reply has grown past the session's cap.
+func checkReplySize(session as Session, n as int) {
+    if ($session.maxBytes == 0) {
+        transport.checkReceiveSize($n, "smtp reply");
+    } elseif ($n > $session.maxBytes) {
+        throw Error{
+            kind: "limit",
+            message: "smtp: reply exceeds the {$session.maxBytes}-byte limit"
+        };
+    }
+    return;
+}
+
+# scanReply reads from the connection until a complete SMTP reply arrives. A
 # connection that closes first - even after a partial final line such as
 # "250 que" with no CRLF - throws kind "closed": the reply is not complete, so
 # the command's outcome is unknown.
-func readReply(conn as net.Conn) {
+func scanReply(session as Session, limitMs as int) {
+    def conn as net.Conn init $session.conn;
     # Raw chunks collect and join once: a per-read concat over a long reply is
     # O(n^2) (and re-decodes the growing buffer every read). The completion
     # check needs only the tail - a final reply line always ends the buffer -
@@ -373,7 +434,7 @@ func readReply(conn as net.Conn) {
     def midLine as bool init false;
     def total as int init 0;
     while (true) {
-        net.setReadDeadline($conn, TIMEOUT_MS);
+        net.setReadDeadline($conn, $limitMs);
         def chunk as bytes init net.readBytes($conn, 512);
         if (len($chunk) == 0) {
             throw Error{kind: "closed", message: "smtp: connection closed before a complete reply"};
@@ -414,7 +475,7 @@ func readReply(conn as net.Conn) {
         $total = $total + len($chunk);
         # A hostile server can stream an endless multi-line (`250-...`) reply; cap
         # the cumulative size so it fails typed instead of growing without bound.
-        transport.checkReceiveSize($total, "smtp reply");
+        checkReplySize($session, $total);
     }
     return Reply{code: -1, text: ""};
 }
@@ -423,11 +484,13 @@ func readReply(conn as net.Conn) {
 def const WRITE_CHUNK as int init 65536;
 
 # writeAll sends `data` in WRITE_CHUNK pieces, each under a write deadline of
-# `timeoutMs`, so a server that stops reading (a full socket buffer during
-# DATA) throws kind "timeout" instead of blocking forever, while a slow but
-# moving transfer runs to the end. A write cut off by the deadline leaves the
-# stream out of step, so the connection is closed before the error goes on.
-func writeAll(conn as net.Conn, data as bytes, timeoutMs as int) {
+# the session's timeout, so a server that stops reading (a full socket buffer
+# during DATA) throws kind "timeout" instead of blocking forever, while a slow
+# but moving transfer runs to the end. A write that fails leaves the stream out
+# of step, so the connection is closed before the error goes on.
+func writeAll(session as Session, data as bytes) {
+    def conn as net.Conn init $session.conn;
+    def timeoutMs as int init waitMs($session.timeoutMs);
     def n as int init len($data);
     def i as int init 0;
     try {
@@ -442,8 +505,8 @@ func writeAll(conn as net.Conn, data as bytes, timeoutMs as int) {
             $i = $end;
         }
     } catch (e) {
+        dropConn($conn);
         if ($e.kind == "timeout") {
-            net.close($conn);
             throw Error{
                 kind: "timeout",
                 message: "smtp: the server stopped reading: " + $e.message
@@ -456,9 +519,9 @@ func writeAll(conn as net.Conn, data as bytes, timeoutMs as int) {
 }
 
 # command sends one line and returns the server's reply.
-func command(conn as net.Conn, line as string) {
-    writeAll($conn, encoding.encode("utf-8", $line + "\r\n"), TIMEOUT_MS);
-    return readReply($conn);
+func command(session as Session, line as string) {
+    writeAll($session, encoding.encode("utf-8", $line + "\r\n"));
+    return readReply($session, waitMs($session.timeoutMs));
 }
 
 func clientName(opts as Options) {
@@ -471,8 +534,8 @@ func clientName(opts as Options) {
 
 # greet sends EHLO and returns the reply (its text carries the AUTH capability
 # line); used after connect and after STARTTLS.
-func greet(conn as net.Conn, opts as Options) {
-    def reply as Reply init command($conn, "EHLO " + clientName($opts));
+func greet(session as Session, opts as Options) {
+    def reply as Reply init command($session, "EHLO " + clientName($opts));
     expect($reply, 250, 259, "EHLO");
     return $reply;
 }
@@ -525,7 +588,7 @@ func ehloAdvertises(text as string, cap as string) {
 # authenticate runs SASL per opts.auth: "plain" and "auto" skip it when no user
 # is set, "auto" picks the strongest mechanism the server's EHLO advertised
 # (caps, else PLAIN), and any other token forces that mechanism.
-func authenticate(conn as net.Conn, opts as Options, caps as string) {
+func authenticate(session as Session, opts as Options, caps as string) {
     def mech as string init $opts.auth;
     if (($mech == "plain" or $mech == "auto") and $opts.user == "") {
         return;
@@ -538,37 +601,39 @@ func authenticate(conn as net.Conn, opts as Options, caps as string) {
     }
     # A mechanism will run (the no-auth cases returned above). Refuse to hand
     # SASL credentials to the server over an unencrypted connection - "tls" and
-    # a completed "starttls" upgrade are encrypted; "none" is plaintext.
-    if (not transport.encrypted($opts.security) and not $opts.allowInsecureAuth) {
+    # a completed "starttls" upgrade are encrypted; "none" is plaintext, which
+    # only a loopback connection may be.
+    if (not transport.encrypted($opts.security) and not transport.isLoopback($opts.host) and
+        not $opts.allowInsecureAuth) {
         throw localError("smtp: refusing to send SASL credentials over an unencrypted connection " +
             "(security \"none\"); use \"tls\" or \"starttls\", or set allowInsecureAuth to force");
     }
     match ($mech) {
         when "plain" {
             def resp as string init "AUTH PLAIN " + sasl.plain($opts.user, $opts.pass);
-            expect(command($conn, $resp), 235, 235, "AUTH PLAIN");
+            expect(command($session, $resp), 235, 235, "AUTH PLAIN");
             return;
         }
         when "login" {
-            expect(command($conn, "AUTH LOGIN"), 334, 334, "AUTH LOGIN");
-            expect(command($conn, sasl.loginUser($opts.user)), 334, 334, "AUTH LOGIN user");
-            expect(command($conn, sasl.loginPass($opts.pass)), 235, 235, "AUTH LOGIN pass");
+            expect(command($session, "AUTH LOGIN"), 334, 334, "AUTH LOGIN");
+            expect(command($session, sasl.loginUser($opts.user)), 334, 334, "AUTH LOGIN user");
+            expect(command($session, sasl.loginPass($opts.pass)), 235, 235, "AUTH LOGIN pass");
             return;
         }
         when "xoauth2" {
             def resp as string init "AUTH XOAUTH2 " + sasl.bearer($opts.user, $opts.pass);
-            expect(command($conn, $resp), 235, 235, "AUTH XOAUTH2");
+            expect(command($session, $resp), 235, 235, "AUTH XOAUTH2");
             return;
         }
         when "cram" {
-            def r as Reply init command($conn, "AUTH CRAM-MD5");
+            def r as Reply init command($session, "AUTH CRAM-MD5");
             expect($r, 334, 334, "AUTH CRAM-MD5");
             def resp as string init sasl.cram($opts.user, $opts.pass, saslChallenge($r.text));
-            expect(command($conn, $resp), 235, 235, "CRAM-MD5 response");
+            expect(command($session, $resp), 235, 235, "CRAM-MD5 response");
             return;
         }
         when "scram-sha-1", "scram-sha-256" {
-            scramAuth($conn, $opts, $mech);
+            scramAuth($session, $opts, $mech);
             return;
         }
         else {
@@ -595,7 +660,7 @@ func saslChallenge(text as string) {
 # 334 continuation (the client acks with an empty "=" response). A 235 straight
 # after the client-final skips the server-final, so the server never proved it
 # knows the password (a MITM can do that): the session is refused.
-func scramAuth(conn as net.Conn, opts as Options, mech as string) {
+func scramAuth(session as Session, opts as Options, mech as string) {
     def algo as string init "sha256";
     def wire as string init "SCRAM-SHA-256";
     if ($mech == "scram-sha-1") {
@@ -603,16 +668,18 @@ func scramAuth(conn as net.Conn, opts as Options, mech as string) {
         $wire = "SCRAM-SHA-1";
     }
     def sc as sasl.Scram init sasl.scramStart($algo, $opts.user);
-    def firstReply as Reply init command($conn, "AUTH " + $wire + " " + sasl.scramClientFirst($sc));
+    def firstReply as Reply init command(
+        $session,
+        "AUTH " + $wire + " " + sasl.scramClientFirst($sc));
     expect($firstReply, 334, 334, $wire + " server-first");
     $sc = sasl.scramClientFinal($sc, saslChallenge($firstReply.text), $opts.pass);
-    def finalReply as Reply init command($conn, sasl.scramFinalToken($sc));
+    def finalReply as Reply init command($session, sasl.scramFinalToken($sc));
     if ($finalReply.code == 334) {
         if (not sasl.scramVerify($sc, saslChallenge($finalReply.text))) {
-            command($conn, "*");
+            command($session, "*");
             throw localError($wire + ": server signature verification failed");
         }
-        expect(command($conn, "="), 235, 235, $wire + " completion");
+        expect(command($session, "="), 235, 235, $wire + " completion");
         return;
     }
     expect($finalReply, 235, 235, $wire);
@@ -642,12 +709,17 @@ func checkAuth(auth as string) {
 func dial(opts as Options) {
     checkPort($opts.port);
     checkAuth($opts.auth);
-    def host as string init idna.toAscii($opts.host);
-    def addr as string init "{$host}:{$opts.port}";
-    if ($opts.security == transport.Security.Tls) {
-        return net.connect($addr, net.ConnectOptions{timeoutMs: CONNECT_TIMEOUT_MS, tls: true});
+    waitMs($opts.timeoutMs);
+    dataWaitMs($opts.dataTimeoutMs);
+    if ($opts.maxBytes < 0) {
+        throw localError("smtp: maxBytes must be >= 0 (0 = the default), got {$opts.maxBytes}");
     }
-    return net.connect($addr, net.ConnectOptions{timeoutMs: CONNECT_TIMEOUT_MS});
+    return net.connect(
+        hostPort($opts.host, $opts.port),
+        net.ConnectOptions{
+            timeoutMs: $opts.timeoutMs,
+            tls: $opts.security == transport.Security.Tls
+        });
 }
 
 # --- persistent session (exported) ---------------------------------
@@ -662,10 +734,16 @@ func dial(opts as Options) {
  * (the socket is gone).
  * @field conn {net.Conn} the underlying (possibly TLS-upgraded) socket, shared across copies
  * @field open {bool} true for a session from `open`; `sendOn` refuses one built with false
+ * @field timeoutMs {int} `Options.timeoutMs` of the session (0 = the default)
+ * @field dataTimeoutMs {int} `Options.dataTimeoutMs` of the session (0 = the default)
+ * @field maxBytes {int} `Options.maxBytes` of the session (0 = the default)
  */
 export def struct Session {
     conn as net.Conn,
-    open as bool
+    open as bool,
+    timeoutMs as int init 0,
+    dataTimeoutMs as int init 0,
+    maxBytes as int init 0
 };
 
 /**
@@ -676,8 +754,9 @@ export def struct Session {
  * queue of N messages pays this TLS + auth handshake once instead of N times.
  * @param opts {Options} the connection and auth settings
  * @return {Session} an authenticated, ready session
- * @throws {SmtpError} kind "smtp" if `opts.port` is outside 1-65535 or `opts.auth` names no known
- *   mechanism (both before connecting), or the
+ * @throws {SmtpError} kind "smtp" if `opts.port` is outside 1-65535, `opts.host` is empty or
+ *   malformed, a timeout or `maxBytes` is negative or `opts.auth` names no known mechanism (all
+ *   before connecting), or the
  *   connection, greeting, STARTTLS, or auth fails (including a SCRAM 235 that skips the
  *   server-final, whose signature was then never verified)
  * @throws {Error} kind "closed" when the server closes the connection before a complete reply
@@ -688,8 +767,15 @@ export func open(opts as Options) as Session {
     # never returns a half-built session. The handle id survives net.startTLS, so
     # the snapshot taken here closes the upgraded conn too.
     errdefer net.close($conn);
-    expect(readReply($conn), 220, 220, "greeting");
-    def caps as Reply init greet($conn, $opts);
+    def session as Session init Session{
+        conn: $conn,
+        open: true,
+        timeoutMs: $opts.timeoutMs,
+        dataTimeoutMs: $opts.dataTimeoutMs,
+        maxBytes: $opts.maxBytes
+    };
+    expect(readReply($session, waitMs($session.timeoutMs)), 220, 220, "greeting");
+    def caps as Reply init greet($session, $opts);
     if ($opts.security == transport.Security.Starttls) {
         # Anti-downgrade: only issue STARTTLS if the server actually
         # advertised it. A MITM stripping the capability to keep the session
@@ -698,14 +784,14 @@ export func open(opts as Options) as Session {
             throw localError("smtp: server did not advertise STARTTLS; refusing to continue " +
                 "(possible downgrade attack)");
         }
-        expect(command($conn, "STARTTLS"), 220, 220, "STARTTLS");
+        expect(command($session, "STARTTLS"), 220, 220, "STARTTLS");
         # The handle id survives net.startTLS (the upgrade swaps the registry
         # entry in place), so the Session keeps referring to the same conn.
-        $conn = net.startTLS($conn, net.ConnectOptions{timeoutMs: CONNECT_TIMEOUT_MS});
-        $caps = greet($conn, $opts);
+        $session.conn = net.startTLS($conn, net.ConnectOptions{timeoutMs: $opts.timeoutMs});
+        $caps = greet($session, $opts);
     }
-    authenticate($conn, $opts, $caps.text);
-    return Session{conn: $conn, open: true};
+    authenticate($session, $opts, $caps.text);
+    return $session;
 }
 
 /**
@@ -719,26 +805,15 @@ export func open(opts as Options) as Session {
  * @throws {SmtpError} kind "smtp" when the server rejects a command, an address is not a
  *   valid ASCII RFC 5321 address, `recipients` is empty or `open` is false
  * @throws {Error} kind "closed" when the session was closed or the server closed the
- *   connection before a complete reply; kind "timeout" when the server sends no reply,
- *   or stops reading the message, for 30 s (a stalled write closes the connection)
+ *   connection before a complete reply; kind "timeout" when the server sends no reply, or stops
+ *   reading the message, for `timeoutMs`, or does not answer the message data within
+ *   `dataTimeoutMs`. After either the outcome is unknown and the session is closed
  */
 export func sendOn(
     session as Session,
     from as string,
     recipients as list of string,
     message as string) as null {
-    sendWithin($session, $from, $recipients, $message, TIMEOUT_MS);
-    return;
-}
-
-# sendWithin is sendOn with the write timeout of the message data as a
-# parameter (the white-box tests use a short one).
-func sendWithin(
-    session as Session,
-    from as string,
-    recipients as list of string,
-    message as string,
-    timeoutMs as int) {
     if (not $session.open) {
         throw localError("smtp: session is closed");
     }
@@ -752,33 +827,32 @@ func sendWithin(
     for (def r in $recipients) {
         $rcpts[] = asciiEnvelope($r);
     }
-    def conn as net.Conn init $session.conn;
     # Reset any prior transaction state so a reused session starts each message
     # clean (a previous aborted DATA cannot bleed into this one). Valid, and a
     # no-op, when no transaction is in progress.
-    expect(command($conn, "RSET"), 250, 259, "RSET");
-    expect(command($conn, "MAIL FROM:<" + $sender + ">"), 250, 259, "MAIL FROM");
+    expect(command($session, "RSET"), 250, 259, "RSET");
+    expect(command($session, "MAIL FROM:<" + $sender + ">"), 250, 259, "MAIL FROM");
     for (def rcpt in $rcpts) {
-        expect(command($conn, "RCPT TO:<" + $rcpt + ">"), 250, 259, "RCPT TO");
+        expect(command($session, "RCPT TO:<" + $rcpt + ">"), 250, 259, "RCPT TO");
     }
-    expect(command($conn, "DATA"), 354, 354, "DATA");
-    writeAll($conn, encoding.encode("utf-8", dataPayload($message)), $timeoutMs);
-    expect(readReply($conn), 250, 259, "end of DATA");
+    expect(command($session, "DATA"), 354, 354, "DATA");
+    writeAll($session, encoding.encode("utf-8", dataPayload($message)));
+    expect(readReply($session, dataWaitMs($session.dataTimeoutMs)), 250, 259, "end of DATA");
     return;
 }
 
 /**
- * Close a session: send QUIT (best-effort) and close the socket. Call it once;
- * the session's `open` field is not changed (value semantics), and a later
+ * Close a session: send QUIT (best-effort) and close the socket. A second call
+ * does nothing; the session's `open` field is not changed (value semantics), and a later
  * `sendOn` on it throws kind `"closed"`.
  * @param session {Session} the session to close
  */
 export func close(session as Session) as null {
-    if ($session.open) {
+    if ($session.open and isOpen($session.conn)) {
         # QUIT is courtesy: a dead connection must not turn cleanup into a throw,
         # so swallow its failure and close the socket regardless.
         try {
-            command($session.conn, "QUIT");
+            command($session, "QUIT");
         } catch (e) { # lint-disable: L103
         }
         net.close($session.conn);
@@ -798,10 +872,9 @@ export func close(session as Session) as null {
  * @param recipients {list of string} the envelope recipient addresses
  * @param message {string} the full RFC 5322 message body
  * @throws {SmtpError} kind "smtp" when the server rejects a command, an address is not a
- *   valid ASCII RFC 5321 address, `recipients` is empty, `opts.port` is outside 1-65535 or
- *   `opts.auth` names no known mechanism
+ *   valid ASCII RFC 5321 address, `recipients` is empty, or `open` refuses `opts`
  * @throws {Error} kind "closed" when the server closes the connection before a complete reply;
- *   kind "timeout" when the server sends no reply, or stops reading the message, for 30 s
+ *   kind "timeout" as for `sendOn`
  */
 export func send(
     opts as Options,

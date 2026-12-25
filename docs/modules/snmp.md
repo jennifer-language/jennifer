@@ -100,7 +100,8 @@ The unsigned types are range-checked both ways: `counter32`, `gauge32` and
 `timeTicks` hold 0..2^32-1, `counter64` 0..2^64-1. A received value outside that
 range (BER-negative, or too long) is a malformed reply, and building
 (`varbind`, `agent`) or sending a binding whose `number` is outside it throws an
-`SnmpError` (kind `"snmp"`).
+`SnmpError` (kind `"snmp"`). A received `counter64` from 2^63 on is sent as it is
+when the binding is used again.
 
 For a SET, build typed bindings:
 
@@ -146,14 +147,22 @@ task.wait($server);                       # ... then join the agent
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `snmp.agent(community, version, bindings)` | `Agent` | Build an agent (`version` `snmp.VERSION1` or `snmp.VERSION2C`, anything else throws `"snmp"`) from a `list of Varbind` MIB (build entries with `varbind` / `intVar` / `stringVar` / `oidVar`), in any order. A malformed OID, or two bindings with the same OID, throws `"snmp"`. |
+| `snmp.agent(community, version, bindings)` | `Agent` | Build an agent (`version` `snmp.VERSION1` or `snmp.VERSION2C`, anything else throws `"snmp"`) from a `list of Varbind` MIB (build entries with `varbind` / `intVar` / `stringVar` / `oidVar`), in any order. A malformed OID, two bindings with the same OID, or one that cannot be sent (an unknown `type`, a malformed address, a number out of range) throws `"snmp"`. |
 | `snmp.serve(a, address)`  | *(blocks)* | Bind `address` (`":161"`) and serve forever. Run as the program's main loop, or in a `spawn`. |
 | `snmp.serveOn(a, socket, stop)` | *(blocks)* | Serve on an already-bound `net.UDPSocket` until shut down (bind first, then `spawn` this, to avoid a start-up race). Stop it with `channel.send(stop, true)` on a `channel of bool` (capacity >= 1); the loop returns within ~250 ms, so `task.wait` the handle for a graceful join. |
 
 The agent answers **GET** (a missing OID is a v2c `noSuchObject` exception, or a
 v1 `noSuchName` error-status), **GETNEXT** (the next OID in numeric order - so
 `walk` works; past the end is `endOfMibView`, or on v1 `noSuchName`), and
-**SET** (updates an existing binding; an unknown OID errors). A request with the wrong community, or a
+**SET** (replaces the value of an existing binding, octet for octet). A SET that
+cannot be done changes nothing:
+
+| SET error | v2c | v1 |
+| --------- | --- | -- |
+| an OID the MIB does not hold | `noCreation` (11) | `noSuchName` (2) |
+| a value of no SNMP object type | `wrongType` (7) | `badValue` (3) |
+
+A request with the wrong community, or a
 malformed datagram, is dropped silently, as a real agent does.
 
 > **Security.** Like any SNMP agent, this one is a UDP responder: a request can

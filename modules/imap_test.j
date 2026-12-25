@@ -111,10 +111,14 @@ func testResponseCapRejectsOversized() {
     testing.assertThrows("overRespCap", "limit");
 }
 func overRespCap() {
-    capResponse(MAX_RESPONSE_BYTES + 1);
+    def s as Session;
+    capResponse($s, MAX_RESPONSE_BYTES + 1);
 }
 func testResponseCapAllowsAtLimit() {
-    capResponse(MAX_RESPONSE_BYTES);
+    def s as Session;
+    capResponse($s, MAX_RESPONSE_BYTES);
+    $s.maxBytes = 10;
+    capResponse($s, 10);
     testing.assertTrue(true);
 }
 
@@ -148,7 +152,7 @@ func testBuildSearchMultiField() {
     $c.largerThan = 1000;
     testing.assertEqual(
         buildSearchCommand($c),
-        "SEARCH SUBJECT \"hi\" SINCE 01-Jan-2026 UNSEEN LARGER 1000");
+        "SEARCH SUBJECT \"hi\" SINCE 31-Dec-2025 UNSEEN LARGER 1000");
     # from / to / text / before / flags render too, in order.
     def d as Criteria;
     $d.from = "billing@x.com";
@@ -156,13 +160,11 @@ func testBuildSearchMultiField() {
     $d.before = time.fromIso("2026-03-01T00:00:00Z");
     testing.assertEqual(
         buildSearchCommand($d),
-        "SEARCH FROM \"billing@x.com\" BEFORE 01-Mar-2026 FLAGGED");
+        "SEARCH FROM \"billing@x.com\" BEFORE 03-Mar-2026 FLAGGED");
     # A client-side-only criteria still needs a server search (defaults to ALL).
     def e as Criteria;
     $e.subjectRegex = "INV-[0-9]+";
     testing.assertEqual(buildSearchCommand($e), "SEARCH ALL");
-    testing.assertTrue(hasClientFilter($e));
-    testing.assertFalse(hasClientFilter($c));
 }
 
 # A negative size bound throws instead of being read as unset (M32.20).
@@ -213,44 +215,37 @@ func testBodyStructureAttachmentHeuristic() {
     testing.assertTrue(bodyStructureShowsAttachment("(\"ATTACHMENT\" NIL)"));
 }
 
-# --- sub-day (time-of-day) date refinement ----------------------------------
+# --- date bounds ------------------------------------------------------------
 
-func testHasTimeOfDay() {
-    testing.assertFalse(hasTimeOfDay(time.fromIso("2026-01-01T00:00:00Z"))); # midnight
-    testing.assertTrue(hasTimeOfDay(time.fromIso("2026-01-01T14:30:00Z")));
-    testing.assertTrue(hasTimeOfDay(time.fromIso("2026-01-01T00:00:01Z"))); # one second in
-}
-
-# A midnight `before` is exact (server BEFORE that day); a `before` with a
-# time-of-day widens the server date to the next day so the client pass can keep
-# that day's earlier messages.
-func testBeforeWidening() {
-    def midnight as Criteria;
-    $midnight.before = time.fromIso("2026-01-20T00:00:00Z");
-    testing.assertEqual(buildSearchCommand($midnight), "SEARCH BEFORE 20-Jan-2026");
-    def timed as Criteria;
-    $timed.before = time.fromIso("2026-01-20T10:00:00Z");
-    testing.assertEqual(buildSearchCommand($timed), "SEARCH BEFORE 21-Jan-2026"); # widened
-    # `since` is never widened (inclusive on its own day is already a superset).
+# The server compares the calendar day of its own zone, so both bounds go out a
+# day wider than their UTC day, whatever zone they were written in.
+func testDateBoundsWiden() {
+    def c as Criteria;
+    $c.before = time.fromIso("2026-01-20T00:00:00Z");
+    testing.assertEqual(buildSearchCommand($c), "SEARCH BEFORE 22-Jan-2026");
     def s as Criteria;
-    $s.since = time.fromIso("2026-01-15T14:30:00Z");
-    testing.assertEqual(buildSearchCommand($s), "SEARCH SINCE 15-Jan-2026");
+    $s.since = time.fromIso("2026-01-09T23:00:00Z");
+    testing.assertEqual(buildSearchCommand($s), "SEARCH SINCE 08-Jan-2026");
+    $s.since = time.fromIso("2026-01-10T01:00:00+02:00"); # the same instant
+    testing.assertEqual(buildSearchCommand($s), "SEARCH SINCE 08-Jan-2026");
 }
 
-# A time-of-day on since/before turns on the client-side pass; a midnight bound
-# stays pure server-side.
-func testRefinePredicates() {
-    def timed as Criteria;
-    $timed.since = time.fromIso("2026-01-15T14:30:00Z");
-    testing.assertTrue(refineSinceNeeded($timed));
-    testing.assertTrue(hasClientFilter($timed)); # forces the client pass
-    def midnight as Criteria;
-    $midnight.since = time.fromIso("2026-01-15T00:00:00Z");
-    testing.assertFalse(refineSinceNeeded($midnight));
-    testing.assertFalse(hasClientFilter($midnight)); # pure server-side
-    def unset as Criteria;
-    testing.assertFalse(refineSinceNeeded($unset));
-    testing.assertFalse(refineBeforeNeeded($unset));
+# The candidates are refined on their INTERNALDATE, in one request. A message
+# gone since the search is left out.
+func testDateRangeIsExact() {
+    def d as Dialogue init dialogue([
+        "<",
+        "* SEARCH 4 5 6 7\r\nJEN OK\r\n",
+        "<",
+        "* 1 FETCH (UID 4 INTERNALDATE \"09-Jan-2026 22:59:59 +0000\")\r\n" +
+            "* 2 FETCH (INTERNALDATE \"09-Jan-2026 23:00:00 +0000\" UID 5)\r\n" +
+            "* 3 FETCH (UID 6 INTERNALDATE \"10-Jan-2026 12:00:00 +1300\")\r\nJEN OK\r\n"
+    ]);
+    def c as Criteria init criteria();
+    $c.since = time.fromIso("2026-01-10T01:00:00+02:00");
+    $c.before = time.fromIso("2026-01-10T00:00:00Z");
+    testing.assertEqual(search($d.session, $c), [5, 6]);
+    testing.assertEqual(finish($d)[2], "JEN UID FETCH 4,5,6,7 INTERNALDATE");
 }
 
 func testParseInternalDate() {
@@ -283,7 +278,7 @@ func testInvertedRangeRejected() {
     def ok as Criteria;
     $ok.since = time.fromIso("2026-01-01T00:00:00Z");
     $ok.before = time.fromIso("2026-03-01T00:00:00Z");
-    testing.assertEqual(buildSearchCommand($ok), "SEARCH SINCE 01-Jan-2026 BEFORE 01-Mar-2026");
+    testing.assertEqual(buildSearchCommand($ok), "SEARCH SINCE 31-Dec-2025 BEFORE 03-Mar-2026");
 }
 
 # --- LIST / STATUS parsing (pure helpers) -----------------------------------
@@ -795,39 +790,36 @@ func testSaslClosedPeerIsClosed() {
     testing.assertThrows("cramOnClosed", "closed");
 }
 
-# Over Security.None, LOGIN / XOAUTH2 are not sent unless allowInsecureAuth:
-# the server sees no command at all.
-func plainAuth(mech as string) {
-    def listener as net.Listener init net.listen("127.0.0.1:0");
-    def server as task of list of string init spawn {
-        return serveScript($listener, ["* OK hi\r\n"]);
+# Over Security.None, LOGIN / XOAUTH2 are not sent to another host unless
+# allowInsecureAuth: the server sees no command at all. A loopback host needs no
+# opt-in.
+func plainAuth(mech as string, host as string) {
+    def d as Dialogue init dialogue(["<", "JEN OK\r\n"]);
+    def o as Options init Options{
+        host: $host,
+        port: 143,
+        security: transport.Security.None,
+        user: "me",
+        pass: "secret",
+        auth: $mech,
+        allowInsecureAuth: false
     };
-    def port as int init convert.toInt(strings.split(net.address($listener), ":")[1]);
     try {
-        connect(Options{
-            host: "127.0.0.1",
-            port: $port,
-            security: transport.Security.None,
-            user: "me",
-            pass: "secret",
-            auth: $mech,
-            allowInsecureAuth: false
-        });
+        authenticate($d.session, $o);
     } catch (e) {
-        testing.assertEqual(len(task.wait($server)), 0);
-        net.close($listener);
+        testing.assertEqual(finish($d)[1], "");
         throw $e;
     }
-}
-func plainLogin() {
-    plainAuth("login");
-}
-func plainXoauth2() {
-    plainAuth("xoauth2");
+    testing.assertTrue(strings.startsWith(finish($d)[1], "JEN "));
 }
 func testPlaintextAuthRefused() {
-    testing.assertThrows("plainLogin", "imap");
-    testing.assertThrows("plainXoauth2", "imap");
+    for (def host in ["mail.example.org", "127.0.0.1.example.org", "192.0.2.1", "::2"]) {
+        testing.assertThrowsArgs("plainAuth", ["login", $host], "imap");
+    }
+    testing.assertThrowsArgs("plainAuth", ["xoauth2", "192.0.2.1"], "imap");
+    for (def host in ["127.0.0.1", "127.8.9.10", "::1", "[::1]", "localhost"]) {
+        plainAuth("login", $host);
+    }
 }
 
 # auth defaults to "login"; "" or an unknown mechanism is refused before
@@ -980,9 +972,10 @@ func testStalledAppendTimesOut() {
         return null;
     };
     def s as Session init newSession(net.connect(net.address($listener)));
+    $s.timeoutMs = 500;
     def kind as string init "none";
     try {
-        appendLiteral($s, "Sent", "", strings.replicate("x", 33554432), 500);
+        appendLiteral($s, "Sent", "", strings.replicate("x", 33554432));
     } catch (e) {
         $kind = $e.kind;
     }
@@ -1163,4 +1156,262 @@ func testPortRange() {
     for (def p in [0, -1, 65536]) {
         testing.assertThrowsArgs("connectWithPort", [$p], "imap");
     }
+}
+
+# --- a failed read closes the connection ------------------------------------
+
+# kindOf returns the kind `call` throws, "none" when it does not.
+func kindOf(call as func()) {
+    try {
+        $call();
+    } catch (e) {
+        return $e.kind;
+    }
+    return "none";
+}
+
+# After a failed read the rest of the reply is still to come, so the connection
+# is closed: the next command never takes bytes of the old reply (a message its
+# sender wrote, a late completion) as its own.
+func testFailedReadClosesTheSession() {
+    def forged as string init "* 1 FETCH (UID 2 BODY[] \{3\}\r\nbad)\r\nJEN OK\r\n";
+    # A literal over the cap.
+    def d as Dialogue init dialogue(["<", "* 1 FETCH (UID 1 BODY[] \{100\}\r\n" + $forged]);
+    $d.session.maxBytes = 64;
+    def s as Session init $d.session;
+    testing.assertEqual(kindOf(func() {
+        fetchBytes($s, 1);
+    }), "limit");
+    testing.assertEqual(kindOf(func() {
+        fetchBytes($s, 2);
+    }), "closed");
+    finish($d);
+    # A reply that comes too late.
+    $d = dialogue(["<"]);
+    $d.session.timeoutMs = 50;
+    $s = $d.session;
+    testing.assertEqual(kindOf(func() {
+        copy($s, 1, "Archive");
+    }), "timeout");
+    testing.assertEqual(kindOf(func() {
+        copy($s, 1, "Archive");
+    }), "closed");
+    finish($d);
+    # A line that is not UTF-8, and one that is no answer to an APPEND.
+    $d = dialogue(["<", "hex:2a20ff0d0a", $forged]);
+    $s = $d.session;
+    testing.assertEqual(kindOf(func() {
+        fetchBytes($s, 1);
+    }), "imap");
+    testing.assertEqual(kindOf(func() {
+        fetchBytes($s, 2);
+    }), "closed");
+    finish($d);
+    $d = dialogue(["<", "what\r\n" + $forged]);
+    $s = $d.session;
+    testing.assertEqual(kindOf(func() {
+        append($s, "Sent", "x");
+    }), "imap");
+    testing.assertEqual(kindOf(func() {
+        fetchBytes($s, 2);
+    }), "closed");
+    finish($d);
+}
+
+# A NO leaves the session usable; logout ends it, and a second one does
+# nothing.
+func testSecondLogout() {
+    def d as Dialogue init dialogue(["<", "JEN NO gone\r\n", "<", "* BYE\r\nJEN OK\r\n"]);
+    def s as Session init $d.session;
+    testing.assertEqual(kindOf(func() {
+        copy($s, 1, "Archive");
+    }), "imap");
+    logout($s);
+    logout($s);
+    finish($d);
+}
+
+# A cancelled push loop leaves the session idling, so `done` and the next
+# command work.
+func testCancelledReceiveKeepsTheSession() {
+    def d as Dialogue init dialogue(["<", "+ idling\r\n", "<", "JEN OK\r\n", "<", "JEN OK\r\n"]);
+    def s as Session init $d.session;
+    idle($s);
+    def reader as task of string init spawn {
+        try {
+            receiveNotification($s);
+        } catch (e) {
+            return $e.kind;
+        }
+        return "none";
+    };
+    time.sleep(time.fromMilliseconds(50));
+    task.cancel($reader);
+    kindOf(func() {
+        task.wait($reader);
+    });
+    done($s);
+    expunge($s);
+    testing.assertEqual(finish($d)[2..4], ["DONE", "JEN EXPUNGE"]);
+}
+
+# A poll with 0 checks once, for a push that is there and for none; a negative
+# wait is refused.
+func testPollOnce() {
+    def d as Dialogue init dialogue(["<", "+ idling\r\n* 3 EXISTS\r\n"]);
+    def s as Session init $d.session;
+    idle($s);
+    testing.assertEqual(pollNotification($s, 0).number, 3);
+    testing.assertEqual(pollNotification($s, 0).kind, "");
+    testing.assertEqual(kindOf(func() {
+        pollNotification($s, -1);
+    }), "imap");
+    finish($d);
+}
+
+# LIMIT: an empty literal costs 5 bytes, so their number is capped.
+func testLiteralsCap() {
+    def many as string init "* LIST" + strings.replicate(" \{0\}\r\n", MAX_LITERALS + 1);
+    def d as Dialogue init dialogue(["<", $many + "\r\nJEN OK\r\n"]);
+    def s as Session init $d.session;
+    testing.assertEqual(kindOf(func() {
+        commandRaw($s, "NOOP");
+    }), "limit");
+    finish($d);
+}
+
+# --- mail that is not UTF-8 -------------------------------------------------
+
+# fetchMessage decodes an 8bit body from its bytes.
+func testFetchMessageEightBit() {
+    def head as string init "Content-Type: text/plain; charset=iso-8859-1\r\n\r\n";
+    def d as Dialogue init dialogue([
+        "<",
+        "* 1 FETCH (UID 1 BODY[] \{{len($head) + 4}\}\r\n" + $head,
+        "hex:636166e9",
+        ")\r\nJEN OK\r\n"
+    ]);
+    testing.assertEqual(fetchMessage($d.session, 1).body, "café");
+    finish($d);
+}
+
+# A message with a raw 8-bit or malformed header does not fail the search.
+func testSearchPastBadHeaders() {
+    def d as Dialogue init dialogue([
+        "<",
+        "* SEARCH 1 2 3\r\nJEN OK\r\n",
+        "<",
+        "* 1 FETCH (UID 1 BODY[HEADER.FIELDS (SUBJECT FROM)] \{14\}\r\nSubject: hi ",
+        "hex:e9",
+        ")\r\nJEN OK\r\n",
+        "<",
+        "* 2 FETCH (UID 2 BODY[HEADER.FIELDS (SUBJECT FROM)] \{12\}\r\nno colon hi\n)\r\n" +
+            "JEN OK\r\n",
+        "<",
+        "* 3 FETCH (UID 3 BODY[HEADER.FIELDS (SUBJECT FROM)] \{11\}\r\nSubject: hi)\r\nJEN OK\r\n"
+    ]);
+    def c as Criteria init criteria();
+    $c.subjectRegex = "^hi";
+    testing.assertEqual(search($d.session, $c), [1, 3]);
+    finish($d);
+}
+
+# --- options and fetchAll ---------------------------------------------------
+
+func mailboxServer(listener as net.Listener) {
+    return serveScript(
+        $listener,
+        [
+            "* OK hi\r\n",
+            "<",
+            "JEN OK\r\n",
+            "<",
+            "* 2 EXISTS\r\nJEN OK\r\n",
+            "<",
+            "* SEARCH 1 2\r\nJEN OK\r\n",
+            "<",
+            "* 1 FETCH (UID 1 BODY[] \{3\}\r\none)\r\nJEN OK\r\n",
+            "<",
+            "* 2 FETCH (UID 2 BODY[] \{3\}\r\n",
+            "hex:74e974",
+            ")\r\nJEN OK\r\n",
+            "<",
+            "JEN BAD no\r\n"
+        ]);
+}
+func loopbackOptions(listener as net.Listener) {
+    return Options{
+        host: "127.0.0.1",
+        port: convert.toInt(strings.split(net.address($listener), ":")[1]),
+        security: transport.Security.None,
+        user: "me",
+        pass: "secret",
+        allowInsecureAuth: false
+    };
+}
+# fetchAllBytes takes a message in any charset, and a failed LOGOUT does not
+# lose the messages; fetchAll refuses the one that is no text; the total is
+# capped.
+func testFetchAllBytes() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def o as Options init loopbackOptions($listener);
+    def server as task of list of string init spawn {
+        return mailboxServer($listener);
+    };
+    def all as list of bytes init fetchAllBytes($o, "INBOX");
+    testing.assertEqual(encoding.toText("hex", $all[1]), "74e974");
+    task.wait($server);
+    $server = spawn {
+        return mailboxServer($listener);
+    };
+    testing.assertEqual(kindOf(func() {
+        fetchAll($o, "INBOX");
+    }), "imap");
+    task.discard($server);
+    $o.maxTotalBytes = 5;
+    $server = spawn {
+        return mailboxServer($listener);
+    };
+    testing.assertEqual(kindOf(func() {
+        fetchAllBytes($o, "INBOX");
+    }), "limit");
+    task.discard($server);
+    net.close($listener);
+}
+
+# Bad option values are refused as "imap" before connecting.
+func testOptionsRefused() {
+    def good as Options init Options{
+        host: "127.0.0.1",
+        port: 1,
+        security: transport.Security.None,
+        user: "me",
+        pass: "p",
+        allowInsecureAuth: false
+    };
+    for (def host in ["", "a:b:c:g", "[::1", "a b"]) {
+        def o as Options init $good;
+        $o.host = $host;
+        testing.assertEqual($host + kindOf(func() {
+            connect($o);
+        }), $host + "imap");
+    }
+    def o as Options init $good;
+    $o.timeoutMs = -1;
+    testing.assertEqual(kindOf(func() {
+        connect($o);
+    }), "imap");
+    $o = $good;
+    $o.maxBytes = -1;
+    testing.assertEqual(kindOf(func() {
+        connect($o);
+    }), "imap");
+}
+# A bare or bracketed IPv6 literal is a host; math.MAX_INT is no timeout.
+func testAddressAndTimeout() {
+    testing.assertEqual(hostPort("::1", 143), "[::1]:143");
+    testing.assertEqual(hostPort("[fe80::1%eth0]", 143), "[fe80::1%eth0]:143");
+    testing.assertEqual(hostPort("bücher.example", 143), "xn--bcher-kva.example:143");
+    testing.assertEqual(waitMs(0), 30000);
+    testing.assertEqual(waitMs(math.MAX_INT), 0);
 }

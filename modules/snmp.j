@@ -36,6 +36,8 @@ use encoding;
 use strings;
 use lists;
 use math;
+use regex;
+use binary;
 
 # --- constants ---
 
@@ -69,7 +71,7 @@ def const SHUTDOWN_POLL_MS as int init 250;
  * @field version {int} the protocol version (snmp.VERSION1 or snmp.VERSION2C)
  * @field timeoutMs {int} the per-attempt receive timeout, in milliseconds (0 = the 2000 default;
  *   `math.MAX_INT` = none; negative throws "snmp")
- * @field retries {int} the number of extra attempts after the first
+ * @field retries {int} the number of extra attempts after the first (negative throws "snmp")
  * @field maxWalkRows {int} the most rows a walk returns before it throws "limit" (0 or less:
  *   the 400000 default)
  */
@@ -145,21 +147,29 @@ def struct Message {
     requestId as int,
     errorStatus as int,
     errorIndex as int,
-    varbinds as list of Varbind
+    varbinds as list of Varbind,
+    values as list of asn1.Value # each binding's value as it was on the wire
+};
+
+# One binding as an agent stores and sends it: the value is its encoded element,
+# because a Varbind's text form does not keep octets that are not printable.
+def struct Item {
+    oid as string,
+    value as asn1.Value
 };
 
 # The agent's MIB, indexed once when serving starts: the bindings sorted by
 # OID, each with its sort key (`oidKey`) at the same position, so GET and
 # GETNEXT are a binary search instead of a scan that re-parses every OID.
 def struct Mib {
-    bindings as list of Varbind,
+    items as list of Item,
     keys as list of string
 };
 
-# One binding a SET replaces: its position in Mib.bindings and the new value.
+# One binding a SET replaces: its position in Mib.items and the new value.
 def struct Update {
     index as int,
-    binding as Varbind
+    value as asn1.Value
 };
 
 # The result of handling one request: the reply bytes (empty = drop, send
@@ -503,15 +513,13 @@ func isEndOfMib(e as SnmpError) {
  * @param version {int} snmp.VERSION1 or snmp.VERSION2C
  * @param bindings {list of Varbind} the MIB
  * @return {Agent} the configured agent
- * @throws {SnmpError} kind "snmp" for an unknown version, a binding of an unsigned type whose
- *   number is out of range, a malformed OID, or two bindings with the same OID
+ * @throws {SnmpError} kind "snmp" for an unknown version, a binding whose type or value cannot
+ *   be sent (an unknown type name, a number out of its type's range, a malformed address), a
+ *   malformed OID, or two bindings with the same OID
  */
 export func agent(community as string, version as int, bindings as list of Varbind) as Agent {
     if ($version != VERSION1 and $version != VERSION2C) {
         fail("snmp.agent: version must be snmp.VERSION1 or snmp.VERSION2C, got {$version}");
-    }
-    for (def vb in $bindings) {
-        checkUnsigned($vb.oid, $vb.type, $vb.number);
     }
     indexMib($bindings);
     return Agent{community: $community, version: $version, bindings: $bindings};
@@ -525,7 +533,7 @@ export func agent(community as string, version as int, bindings as list of Varbi
  * @param a {Agent} the agent to serve
  * @param address {string} the UDP bind address
  * @throws {net.NetError} kind "net" if the address cannot be bound
- * @throws {SnmpError} kind "snmp" for a binding with a malformed OID, or two
+ * @throws {SnmpError} kind "snmp" for a binding `agent` refuses, or two
  *   bindings with the same OID
  */
 export func serve(a as Agent, address as string) as null {
@@ -546,7 +554,7 @@ export func serve(a as Agent, address as string) as null {
  * @param a {Agent} the agent to serve
  * @param socket {net.UDPSocket} a bound UDP socket
  * @param stop {channel of bool} a value on this channel stops the loop
- * @throws {SnmpError} kind "snmp" for a binding with a malformed OID, or two
+ * @throws {SnmpError} kind "snmp" for a binding `agent` refuses, or two
  *   bindings with the same OID
  */
 export func serveOn(a as Agent, socket as net.UDPSocket, stop as channel of bool) as null {
@@ -582,7 +590,7 @@ export func serveOn(a as Agent, socket as net.UDPSocket, stop as channel of bool
         # A SET's new values go into the MIB in place (outside the try, so the
         # MIB is not copied); a SET keeps every OID, so the index stays sorted.
         for (def u in $r.updates) {
-            $mib.bindings[$u.index] = $u.binding;
+            $mib.items[$u.index].value = $u.value;
         }
         if (len($r.reply) > 0) {
             try {
@@ -628,18 +636,18 @@ func dropRequest() as ServeResult {
 }
 
 func respondGet(mib as Mib, req as Message) {
-    def out as list of Varbind;
+    def out as list of Item;
     def i as int init 0;
     while ($i < len($req.varbinds)) {
         def oid as string init $req.varbinds[$i].oid;
         def found as int init findEntry($mib, $oid);
         if ($found < 0) {
             if ($req.version == VERSION1) {
-                return buildResult($req, 2, $i + 1, $req.varbinds);
+                return buildResult($req, NO_SUCH_NAME, $i + 1, echoed($req));
             }
-            $out[] = Varbind{oid: $oid, type: "noSuchObject", value: "", number: 0};
+            $out[] = Item{oid: $oid, value: asn1.retag("context", 0, asn1.null())}; # noSuchObject
         } else {
-            $out[] = $mib.bindings[$found];
+            $out[] = $mib.items[$found];
         }
         $i = $i + 1;
     }
@@ -647,27 +655,44 @@ func respondGet(mib as Mib, req as Message) {
 }
 
 func respondGetNext(mib as Mib, req as Message) {
-    def out as list of Varbind;
+    def out as list of Item;
     def i as int init 0;
     while ($i < len($req.varbinds)) {
-        def nxt as int init nextEntry($mib, $req.varbinds[$i].oid);
+        def oid as string init $req.varbinds[$i].oid;
+        def nxt as int init nextEntry($mib, $oid);
         if ($nxt < 0) {
             if ($req.version == VERSION1) {
-                return buildResult($req, 2, $i + 1, $req.varbinds);
+                return buildResult($req, NO_SUCH_NAME, $i + 1, echoed($req));
             }
-            $out[] = Varbind{
-                oid: $req.varbinds[$i].oid,
-                type: "endOfMibView",
-                value: "",
-                number: 0
-            };
+            $out[] = Item{oid: $oid, value: asn1.retag("context", 2, asn1.null())}; # endOfMibView
         } else {
-            $out[] = $mib.bindings[$nxt];
+            $out[] = $mib.items[$nxt];
         }
         $i = $i + 1;
     }
     return buildResult($req, 0, 0, $out);
 }
+
+# The error-status values a SET answers with (RFC 3416 4.2.5); v1 has the first
+# two only.
+def const NO_SUCH_NAME as int init 2;
+def const BAD_VALUE as int init 3;
+def const WRONG_TYPE as int init 7;
+def const NO_CREATION as int init 11;
+
+# SETTABLE is the value types a SET may carry.
+def const SETTABLE as list of string init [
+    "integer",
+    "octetString",
+    "oid",
+    "null",
+    "ipAddress",
+    "counter32",
+    "gauge32",
+    "timeTicks",
+    "counter64",
+    "opaque"
+];
 
 func respondSet(mib as Mib, req as Message) {
     def updates as list of Update;
@@ -675,32 +700,49 @@ func respondSet(mib as Mib, req as Message) {
     while ($i < len($req.varbinds)) {
         def rvb as Varbind init $req.varbinds[$i];
         def found as int init findEntry($mib, $rvb.oid);
+        # An error leaves the MIB unchanged.
         if ($found < 0) {
-            # Unknown / non-writable OID: error, leave the MIB unchanged.
-            return buildResult($req, 2, $i + 1, $req.varbinds);
+            def status as int init NO_CREATION;
+            if ($req.version == VERSION1) {
+                $status = NO_SUCH_NAME;
+            }
+            return buildResult($req, $status, $i + 1, echoed($req));
         }
-        # The stored OID spelling stays, so the index keys still match.
-        $rvb.oid = $mib.bindings[$found].oid;
-        $updates[] = Update{index: $found, binding: $rvb};
+        if (not lists.contains(SETTABLE, $rvb.type)) {
+            def status as int init WRONG_TYPE;
+            if ($req.version == VERSION1) {
+                $status = BAD_VALUE;
+            }
+            return buildResult($req, $status, $i + 1, echoed($req));
+        }
+        $updates[] = Update{index: $found, value: $req.values[$i]};
         $i = $i + 1;
     }
-    def r as ServeResult init buildResult($req, 0, 0, $req.varbinds);
+    def r as ServeResult init buildResult($req, 0, 0, echoed($req));
     $r.updates = $updates;
     return $r;
 }
 
+# echoed is a request's own bindings, for a reply that repeats them.
+func echoed(req as Message) as list of Item {
+    def out as list of Item;
+    for (def i in 0..len($req.varbinds)) {
+        $out[] = Item{oid: $req.varbinds[$i].oid, value: $req.values[$i]};
+    }
+    return $out;
+}
+
 # buildResult encodes a Response PDU echoing the request-id; it changes no
 # binding (respondSet adds its updates).
-func buildResult(req as Message, errStatus as int, errIndex as int, out as list of Varbind) {
-    def reply as bytes init encodeMessage(
+func buildResult(req as Message, errStatus as int, errIndex as int, out as list of Item) {
+    def reply as bytes init encodeItems(
         $req.version,
         $req.community,
         PDU_RESPONSE,
         $req.requestId,
         $errStatus,
         $errIndex,
-        $out,
-        false);
+        $out);
     return ServeResult{reply: $reply, updates: []};
 }
 
@@ -732,7 +774,8 @@ func oidKey(oid as string) as string {
 
 # indexMib sorts the bindings by OID once and keeps each one's sort key, so the
 # agent answers GET and GETNEXT by binary search. Two bindings with the same OID
-# are refused: a GET could not tell which one to answer.
+# are refused: a GET could not tell which one to answer. So is a binding that
+# cannot be encoded: its reply could never be sent.
 func indexMib(bindings as list of Varbind) as Mib {
     # Sort "key index" strings: " " sorts before ".", so a key still orders
     # before any key it prefixes.
@@ -743,7 +786,7 @@ func indexMib(bindings as list of Varbind) as Mib {
         $tagged[] = oidKey($bindings[$i].oid) + " " + KEY_ZEROS[..KEY_WIDTH - len($n)] + $n;
         $i = $i + 1;
     }
-    def m as Mib init Mib{bindings: [], keys: []};
+    def m as Mib init Mib{items: [], keys: []};
     for (def t in lists.sort($tagged)) {
         def key as string init $t[..len($t) - KEY_WIDTH - 1];
         def at as int init convert.toInt($t[len($t) - KEY_WIDTH..]);
@@ -751,9 +794,24 @@ func indexMib(bindings as list of Varbind) as Mib {
             fail("snmp: two bindings for OID " + $bindings[$at].oid);
         }
         $m.keys[] = $key;
-        $m.bindings[] = $bindings[$at];
+        $m.items[] = encodeItem($bindings[$at]);
     }
     return $m;
+}
+
+# encodeItem encodes one binding of the MIB; one that does not encode throws
+# "snmp".
+func encodeItem(vb as Varbind) as Item {
+    try {
+        def item as Item init Item{oid: $vb.oid, value: encodeValue($vb)};
+        asn1.encode(asn1.sequence([asn1.oid($item.oid), $item.value]));
+        return $item;
+    } catch (e) {
+        if (lists.contains(PASSED_ON, $e.kind)) {
+            throw $e;
+        }
+        fail("snmp: cannot encode the binding for " + $vb.oid + ": " + $e.message);
+    }
 }
 
 # lowerBound is the first position whose key is >= key (strictly greater when
@@ -935,6 +993,9 @@ func netTimeout(ms as int) as int {
 # a stray or spoofed packet cannot fail (or answer) the request.
 func exchange(c as Client, payload as bytes, requestId as int) {
     def deadline as int init netTimeout($c.timeoutMs);
+    if ($c.retries < 0) {
+        fail("Client.retries must be >= 0, got {$c.retries}");
+    }
     def sock as net.UDPSocket init net.listenUDP(":0");
     defer net.close($sock);
     def attempt as int init 0;
@@ -1004,7 +1065,7 @@ func encodeMessage(
     errIndex as int,
     vbs as list of Varbind,
     nullValues as bool) {
-    def bindings as list of asn1.Value;
+    def items as list of Item;
     for (def vb in $vbs) {
         def valElem as asn1.Value;
         if ($nullValues) {
@@ -1012,7 +1073,23 @@ func encodeMessage(
         } else {
             $valElem = encodeValue($vb);
         }
-        $bindings[] = asn1.sequence([asn1.oid($vb.oid), $valElem]);
+        $items[] = Item{oid: $vb.oid, value: $valElem};
+    }
+    return encodeItems($version, $community, $pduTag, $requestId, $errStatus, $errIndex, $items);
+}
+
+# encodeItems is encodeMessage for values that are encoded already.
+func encodeItems(
+    version as int,
+    community as string,
+    pduTag as int,
+    requestId as int,
+    errStatus as int,
+    errIndex as int,
+    items as list of Item) {
+    def bindings as list of asn1.Value;
+    for (def item in $items) {
+        $bindings[] = asn1.sequence([asn1.oid($item.oid), $item.value]);
     }
     def pduBody as asn1.Value init asn1.sequence([
         asn1.integer($requestId),
@@ -1043,8 +1120,16 @@ func checkUnsigned(oid as string, type as string, number as int) {
 }
 
 # unsignedValue is the INTEGER element of an unsigned-typed Varbind's number,
-# range-checked first.
+# range-checked first. A counter64 from 2^63 on, which a received binding holds
+# as "0x" and 16 hex digits with number 0, is encoded from those.
 func unsignedValue(vb as Varbind) {
+    if ($vb.type == "counter64" and $vb.number == 0 and
+        regex.matches('^0x[89a-fA-F][0-9a-fA-F]{15}$', $vb.value)) {
+        return asn1.octetString(binary.join([
+            binary.make(1),
+            encoding.fromText("hex", $vb.value[2..])
+        ]));
+    }
     checkUnsigned($vb.oid, $vb.type, $vb.number);
     return asn1.integer($vb.number);
 }
@@ -1102,13 +1187,16 @@ func parseMessage(data as bytes) {
     def vblist as asn1.Value init asn1.get($pdu, "/3");
     def n as int init asn1.length($vblist);
     def vbs as list of Varbind;
+    def values as list of asn1.Value;
     def i as int init 0;
     while ($i < $n) {
         def vb as asn1.Value init asn1.get($vblist, "/{$i}");
         if (asn1.length($vb) != 2) {
             fail("malformed variable binding");
         }
-        $vbs[] = decodeValue(asn1.asOid($vb, "/0"), asn1.get($vb, "/1"));
+        def value as asn1.Value init asn1.get($vb, "/1");
+        $vbs[] = decodeValue(asn1.asOid($vb, "/0"), $value);
+        $values[] = $value;
         $i = $i + 1;
     }
     return Message{
@@ -1118,7 +1206,8 @@ func parseMessage(data as bytes) {
         requestId: asn1.asInt($pdu, "/0"),
         errorStatus: asn1.asInt($pdu, "/1"),
         errorIndex: asn1.asInt($pdu, "/2"),
-        varbinds: $vbs
+        varbinds: $vbs,
+        values: $values
     };
 }
 

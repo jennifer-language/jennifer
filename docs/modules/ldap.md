@@ -32,10 +32,11 @@ Entries, attributes, and results come back as small structs:
 
 ```jennifer
 export def struct Conn { handle as net.Conn, timeoutMs as int,
-    security as transport.Security, allowInsecureAuth as bool };
+    security as transport.Security, allowInsecureAuth as bool, loopback as bool init false };
 export def struct Attribute { name as string, values as list of string };
 export def struct Entry { dn as string, attributes as list of Attribute };
-export def struct Result { code as int, matchedDn as string, message as string };
+export def struct Result { code as int, matchedDn as string, message as string,
+    generatedPassword as string init "" };
 ```
 
 An `Entry` is a DN plus multi-valued attributes. Read an attribute with
@@ -50,7 +51,8 @@ LDAP result `code` - `ldap.SUCCESS` (0) on success, `ldap.INVALID_CREDENTIALS`
 
 `ldap.connect(address, security)` opens a connection; `security` is a
 [`transport.Security`](transport.md) value. An `address` without a port gets
-389, or 636 for `Tls`:
+389, or 636 for `Tls`. An IPv6 address with a port needs brackets
+(`[::1]:389`); alone it may be bare:
 
 ```jennifer
 import "ldap.j" as ldap;
@@ -68,6 +70,12 @@ without an unbind; `ldap.unbind` sends an unbind request and closes. Each read
 and write times out after `Conn.timeoutMs` (5000 ms by default; `0` means that
 default, `math.MAX_INT` no deadline, and a negative value throws `"ldap"` at
 the next call).
+
+A call that fails while it reads or writes (`"timeout"`, `"limit"`, `"cancelled"`,
+a malformed reply) closes the connection, because the rest of the reply may still
+come: the next call throws `"closed"` instead of taking it as its own answer. A
+result code from the server leaves the connection usable. `unbind` and `close` on
+a closed connection do nothing.
 
 Both TLS modes verify the server certificate against the system roots and the
 host name. For a directory with a private CA or a self-signed certificate, pass
@@ -89,10 +97,11 @@ def d as ldap.Conn init ldap.connect("dir.corp.example:636", transport.Security.
 ```
 
 A password is never sent over a plaintext (`transport.Security.None`)
-connection by default: a simple bind with a password, and a `passwordModify`
-carrying one, throw an `LdapError` (code 0) before anything is sent. Use `Tls`
-or `Starttls`, or, for a trusted link such as loopback, opt in on the
-connection with `$c.allowInsecureAuth = true;`. An anonymous bind and a SASL
+connection to another machine by default: a simple bind with a password, and a
+`passwordModify`, throw an `LdapError` (code 0) before anything is sent. Use `Tls`
+or `Starttls`, or, for a trusted link, opt in on the connection with
+`$c.allowInsecureAuth = true;`. A connection to a loopback host (`localhost`,
+`127.0.0.0/8`, `::1`) needs no opt-in; `connect` notes it in `Conn.loopback`. An anonymous bind and a SASL
 SCRAM bind (which never sends the password) are not affected.
 
 ### Binding
@@ -192,7 +201,8 @@ ldap.delete($c, "uid=jd,ou=people,dc=example,dc=org");
 `MOD_DELETE` removes the whole attribute). `ldap.passwordModify` uses the RFC 3062
 extended operation - pass `userDn` `""` for the currently-bound user, `oldPassword`
 `""` for an administrative reset, and `newPassword` `""` to have the server
-generate one (do it over TLS). These operations require a directory server that
+generate one, which comes back in the `Result`'s `generatedPassword`, the only
+copy. These operations require a directory server that
 accepts writes; the built-in [server](#server) is read-only over LDAP.
 
 ### Active Directory notes
@@ -236,7 +246,7 @@ A new file starts empty; seed it on first run by checking `ldap.listEntries` and
 
 `ldap.entry(dn, attrs)` builds an entry from a `map of string to list of string`;
 `ldap.group(dn, members)` builds a `groupOfNames` (its `cn` is taken from the DN's
-RDN). `ldap.password(scheme, plain)` hashes a password into a `userPassword`
+first RDN, without its escapes). `ldap.password(scheme, plain)` hashes a password into a `userPassword`
 value; an unknown `scheme` is an `LdapError`. `scheme` is:
 
 | scheme | stored form | notes |
@@ -250,7 +260,11 @@ value; an unknown `scheme` is an `LdapError`. `scheme` is:
 The `{SHA}` / `{SSHA}` names follow the OpenLDAP / RFC 2307 convention for
 interop, but they are fast hashes - weak for password storage even when salted.
 Prefer `"pbkdf2"` unless you need to interoperate with a directory that expects
-`{SSHA}`. The server's bind check accepts every scheme.
+`{SSHA}`. The server's bind check accepts every scheme, its name in any case. A
+stored value that starts with an unknown `{SCHEME}` never matches; `"plain"`
+stores a password that itself starts so with the prefix `{CLEARTEXT}`. A bind to
+an unknown DN hashes against another entry's password, so its answer time does not
+tell that the DN is missing.
 
 The server never returns `userPassword` in search results, even when it is
 requested by name, and never matches it in a filter: every filter item on it
@@ -287,6 +301,18 @@ ldap.serve($dir, ":389");   # blocks, one spawn per connection
 For a stoppable server, drive the listener yourself: `ldap.listen(address)` ->
 `net.Listener`, `ldap.serveOn(dir, listener)` runs the accept loop until the
 listener is closed (close it from another task to stop).
+
+| Situation | The server |
+| --------- | ---------- |
+| an accept fails (no descriptor left) | tries again after 50 ms |
+| more than 512 connections | closes the new one |
+| a connection idle, or not reading its replies, for 60 s | closes it |
+| a search with a `sizeLimit` below the number of matches | sends that many entries and result code 4 (sizeLimitExceeded) |
+| a request with a control marked critical | answers with code 12 (unavailableCriticalExtension); other controls are ignored |
+
+DNs compare without case and without spaces around the commas, and with RFC 4514
+escapes read: `cn=Doe\, John,dc=x` and `cn=Doe\2C John,dc=x` are one entry with two
+RDNs.
 
 ## Configuring Authelia against this server
 
@@ -356,7 +382,8 @@ repointed at a `kvstore` or a PBKDF2-hash file instead of LDAP.
 
 Client and server failures throw an `ldap.LdapError` (kind `"ldap"`): a
 malformed reply, a refused StartTLS, a failed SASL bind or search, a password
-over plaintext without `allowInsecureAuth`. A socket failure stays a
+over plaintext without `allowInsecureAuth`, a Notice of Disconnection (its code
+and diagnostic in the fields). A socket failure stays a
 `net.NetError` (kind `"net"`), and the generic kinds pass through as they are:
 `"timeout"`, `"closed"`, `"cancelled"`, and `"limit"` for a message over
 16 MiB or a search over 64 MiB.

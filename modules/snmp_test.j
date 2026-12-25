@@ -290,7 +290,7 @@ func testAgentSet() {
     def r as ServeResult init handleRequest($mib, $ag, $setReq);
     testing.assertEqual(decodeMessage($r.reply).errorStatus, 0);
     for (def u in $r.updates) {
-        $mib.bindings[$u.index] = $u.binding;
+        $mib.items[$u.index].value = $u.value;
     }
     # A follow-up GET against the updated MIB reflects the new value.
     def getReq as bytes init encodeMessage(
@@ -317,7 +317,107 @@ func testAgentSet() {
         false);
     def r3 as ServeResult init handleRequest(indexMib($ag.bindings), $ag, $bad);
     def resp3 as Message init decodeMessage($r3.reply);
-    testing.assertEqual($resp3.errorStatus, 2);
+    testing.assertEqual($resp3.errorStatus, 11); # noCreation
+    testing.assertEqual($resp3.errorIndex, 1);
+}
+
+# v1 has no noCreation: an unknown OID in a SET is noSuchName there.
+func testAgentSetUnknownOidV1() {
+    def ag as Agent init agent("public", VERSION2C, [intVar("1.3.6.1.2.1.1.7.0", 72)]);
+    def bad as bytes init encodeMessage(
+        VERSION1,
+        "public",
+        PDU_SET,
+        3,
+        0,
+        0,
+        [intVar("1.3.6.1.2.1.99.0", 1)],
+        false);
+    def r as ServeResult init handleRequest(indexMib($ag.bindings), $ag, $bad);
+    testing.assertEqual(decodeMessage($r.reply).errorStatus, 2);
+}
+
+# A SET keeps the octets it carries, in its echo and in the MIB: bytes that are
+# not printable, an opaque value, and a counter64 past int64. A value that is no
+# object value is refused.
+func testAgentSetKeepsOctets() {
+    def oid as string init "1.3.6.1.4.1.1.0";
+    def ag as Agent init agent("public", VERSION2C, [stringVar($oid, "x")]);
+    def raw as bytes init encoding.fromText("hex", "000102ff");
+    def big as bytes init encoding.fromText("hex", "00ffffffffffffffff");
+    for (def value in [
+        asn1.octetString($raw),
+        asn1.retag("application", 4, asn1.octetString($raw)),
+        asn1.retag("application", 6, asn1.octetString($big))
+    ]) {
+        def mib as Mib init indexMib($ag.bindings);
+        def item as Item init Item{oid: $oid, value: $value};
+        def r as ServeResult init handleRequest(
+            $mib,
+            $ag,
+            encodeItems(VERSION2C, "public", PDU_SET, 5, 0, 0, [$item]));
+        testing.assertEqual(
+            $r.reply,
+            encodeItems(VERSION2C, "public", PDU_RESPONSE, 5, 0, 0, [$item]));
+        for (def u in $r.updates) {
+            $mib.items[$u.index].value = $u.value;
+        }
+        def got as ServeResult init handleRequest(
+            $mib,
+            $ag,
+            encodeMessage(VERSION2C, "public", PDU_GET, 6, 0, 0, oidsToVarbinds([$oid]), true));
+        testing.assertEqual(
+            $got.reply,
+            encodeItems(VERSION2C, "public", PDU_RESPONSE, 6, 0, 0, [$item]));
+    }
+    def exception as Item init Item{oid: $oid, value: asn1.retag("context", 0, asn1.null())};
+    def refused as ServeResult init handleRequest(
+        indexMib($ag.bindings),
+        $ag,
+        encodeItems(VERSION2C, "public", PDU_SET, 7, 0, 0, [$exception]));
+    testing.assertEqual(decodeMessage($refused.reply).errorStatus, 7); # wrongType
+    testing.assertEqual(len($refused.updates), 0);
+}
+
+# A received counter64 past int64 can be sent on as it is.
+func testBigCounter64RoundTrips() {
+    def vb as Varbind init decodeUnsigned(6, [0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe]);
+    testing.assertEqual($vb.value, "0xfffffffffffffffe");
+    testing.assertEqual(decodeValue("1.1", encodeValue($vb)).value, "0xfffffffffffffffe");
+}
+
+# agent refuses a binding whose reply it could never send.
+func agentBadAddress() {
+    agent("public", VERSION2C, [varbind("1.3.6.1.4.1.1.0", "ipAddress", "999.1.1.1", 0)]);
+}
+func agentTextAddress() {
+    agent("public", VERSION2C, [varbind("1.3.6.1.4.1.1.0", "ipAddress", "a.b.c.d", 0)]);
+}
+func agentUnknownType() {
+    agent("public", VERSION2C, [varbind("1.3.6.1.4.1.1.0", "counter", "", 1)]);
+}
+func agentBadOidValue() {
+    agent("public", VERSION2C, [oidVar("1.3.6.1.4.1.1.0", "nonsense")]);
+}
+func testAgentRefusesWhatItCannotSend() {
+    for (def name in [
+        "agentBadAddress",
+        "agentTextAddress",
+        "agentUnknownType",
+        "agentBadOidValue"
+    ]) {
+        testing.assertThrows($name, "snmp");
+    }
+}
+
+# A negative retries throws instead of sending nothing.
+func negativeRetries() {
+    def c as Client init client("127.0.0.1", "public");
+    $c.retries = -1;
+    get($c, ["1.3.6.1.2.1.1.1.0"]);
+}
+func testNegativeRetriesThrows() {
+    testing.assertThrows("negativeRetries", "snmp");
 }
 
 func testAgentWrongCommunityDropped() {
@@ -963,8 +1063,8 @@ func testAgentIndexesItsMib() {
         stringVar("1.3.6.1.1", "a")
     ]);
     def order as list of string;
-    for (def vb in $m.bindings) {
-        $order[] = $vb.value;
+    for (def item in $m.items) {
+        $order[] = asn1.asString($item.value);
     }
     testing.assertEqual($order, ["a", "b", "b2", "c"]);
     testing.assertEqual(findEntry($m, "1.3.6.1.2"), 1);

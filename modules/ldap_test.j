@@ -6,7 +6,7 @@
 #     jennifer test modules/ldap_test.j
 #
 # The overlay splices ldap.j in front of this file, so the tests reach its
-# private helpers (parseFilter, evalFilter, normDn, inScope, compareStr,
+# private helpers (parseFilter, evalFilter, rdnsOf, inScope, compareStr,
 # verifyPassword, the BER encoders/decoders, the kv-backed directory) by bare
 # identifier. The networked client / server round-trip is verified end to end in
 # the Go suite (TestLdapDirectory).
@@ -81,9 +81,16 @@ func testEvalBoolean() {
 
 # --- DN normalisation, scope, ordering ---
 
-func testNormDn() {
-    testing.assertEqual(normDn("UID=Alice, OU=People, DC=X"), "uid=alice,ou=people,dc=x");
-    testing.assertEqual(normDn("cn=x,dc=y"), "cn=x,dc=y");
+func testDnComparison() {
+    testing.assertTrue(sameDn("UID=Alice, OU=People, DC=X", "uid=alice,ou=people,dc=x"));
+    testing.assertTrue(sameDn("cn=x,dc=y", "cn=x,dc=y"));
+    testing.assertFalse(sameDn("cn=x,dc=y", "cn=x"));
+    # RFC 4514 escapes: a `\\,` belongs to the value, and `\\2C` is the same.
+    testing.assertTrue(sameDn('cn=Doe\, John,dc=x', 'CN=doe\2C john, dc=x'));
+    testing.assertFalse(sameDn('cn=Doe\, John,dc=x', 'cn=Doe, John,dc=x'));
+    testing.assertFalse(sameDn('cn=a\+sn=b', 'cn=a+sn=b'));
+    testing.assertTrue(sameDn('cn=z\C3\BC', 'cn=zü'));
+    testing.assertFalse(sameDn('cn=a\ ,dc=x', 'cn=a,dc=x'));
 }
 
 func testInScope() {
@@ -94,6 +101,8 @@ func testInScope() {
     testing.assertEqual(inScope("uid=a," + $base, $base, SCOPE_ONE), true);
     testing.assertEqual(inScope("uid=a,ou=sub," + $base, $base, SCOPE_ONE), false);
     testing.assertEqual(inScope("uid=a,dc=other", $base, SCOPE_SUB), false);
+    testing.assertTrue(inScope('cn=Doe\, John,' + $base, $base, SCOPE_ONE));
+    testing.assertFalse(inScope('cn=a\,' + $base, $base, SCOPE_SUB));
 }
 
 func testCompareStr() {
@@ -569,13 +578,19 @@ func testInsecureBindRefused() {
         startServer($dir, $listener);
     };
     def conn as Conn init connect(net.address($listener), transport.Security.None);
+    # A loopback server needs no opt-in; another host does.
+    testing.assertTrue($conn.loopback);
+    testing.assertEqual(bind($conn, "uid=carol,dc=x", "pw").code, SUCCESS);
+    $conn.loopback = false;
     testing.assertFalse($conn.allowInsecureAuth);
     testing.assertTrue($conn.security == transport.Security.None);
-    for (def step in ["bind", "passwordModify"]) {
+    for (def step in ["bind", "passwordModify", "generate"]) {
         def msg as string init "";
         try {
             if ($step == "bind") {
                 bind($conn, "uid=carol,dc=x", "pw");
+            } elseif ($step == "generate") {
+                passwordModify($conn, "", "", ""); # the reply carries the password
             } else {
                 passwordModify($conn, "", "pw", "new");
             }
@@ -605,6 +620,16 @@ func serveJunk(listener as net.Listener, reply as bytes, count as int) {
     net.close($s);
 }
 
+# kindOf returns the kind `call` throws, "none" when it does not.
+func kindOf(call as func()) {
+    try {
+        $call();
+    } catch (e) {
+        return $e.kind;
+    }
+    return "none";
+}
+
 # A reply that frames correctly but is no LDAPMessage is an LdapError, not an
 # asn1 runtime error, for bind, a write and a search.
 func testMalformedReplyIsLdapError() {
@@ -613,14 +638,12 @@ func testMalformedReplyIsLdapError() {
         $junk[] = $x;
     }
     def listener as net.Listener init net.listen("127.0.0.1:0");
-    def server as task of null init spawn {
-        serveJunk($listener, $junk, 3);
-    };
-    def conn as Conn init connect(net.address($listener), transport.Security.None);
-    $conn.allowInsecureAuth = true;
     for (def step in ["bind", "delete", "search"]) {
-        def kind as string init "";
-        try {
+        def server as task of null init spawn {
+            serveJunk($listener, $junk, 1);
+        };
+        def conn as Conn init connect(net.address($listener), transport.Security.None);
+        def run as func() init func() {
             if ($step == "bind") {
                 bind($conn, "cn=x", "pw");
             } elseif ($step == "delete") {
@@ -628,13 +651,13 @@ func testMalformedReplyIsLdapError() {
             } else {
                 search($conn, "", SCOPE_SUB, parseFilter("(cn=*)"), []);
             }
-        } catch (e) {
-            $kind = $e.kind;
-        }
-        testing.assertEqual($kind, "ldap");
+        };
+        testing.assertEqual(kindOf($run), "ldap");
+        # The connection is closed: a later call cannot take a stray reply.
+        testing.assertEqual(kindOf($run), "closed");
+        close($conn);
+        task.wait($server);
     }
-    close($conn);
-    task.wait($server);
     net.close($listener);
 }
 
@@ -927,4 +950,315 @@ func testConnTimeoutFollowsTheCapRule() {
     testing.assertEqual(netTimeout(250), 250);
     testing.assertEqual(netTimeout(SERVER_IDLE_MS), SERVER_IDLE_MS);
     testing.assertThrows("negativeConnTimeout", "ldap");
+}
+
+# --- client: session state --------------------------------------------------
+
+# answerWith accepts one client and answers its first request with `reply`,
+# built from the request's message ID; it returns the ID.
+func answerWith(listener as net.Listener, reply as func(int) as bytes) {
+    def h as net.Conn init net.accept($listener);
+    def c as Conn init Conn{
+        handle: $h,
+        timeoutMs: 5000,
+        security: transport.Security.None,
+        allowInsecureAuth: false
+    };
+    def id as int init asn1.asInt(readMessage($c), "/0");
+    net.writeBytes($h, $reply($id));
+    try {
+        net.readAll($h);
+    } catch (e) {
+        testing.assertNotEqual($e.kind, "assertion");
+    }
+    net.close($h);
+    return $id;
+}
+
+# After a read timeout the reply is still to come, so the connection is closed
+# instead of taking it for the next operation's.
+func testTimeoutClosesTheConnection() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of int init spawn {
+        return answerWith($listener, func(id as int) as bytes {
+            return emptyBytes();
+        });
+    };
+    def conn as Conn init connect(net.address($listener), transport.Security.None);
+    $conn.timeoutMs = 50;
+    testing.assertEqual(kindOf(func() {
+        delete($conn, "cn=x");
+    }), "timeout");
+    testing.assertEqual(kindOf(func() {
+        delete($conn, "cn=x");
+    }), "closed");
+    # A second end of the session does nothing.
+    unbind($conn);
+    close($conn);
+    task.wait($server);
+    net.close($listener);
+}
+
+# A Notice of Disconnection (message ID 0) is the LdapError of its result.
+func testNoticeOfDisconnection() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of int init spawn {
+        return answerWith($listener, func(id as int) as bytes {
+            return encodeResultResponse(0, APP_EXT_RESP, 52, "shutting down");
+        });
+    };
+    def conn as Conn init connect(net.address($listener), transport.Security.None);
+    def code as int init 0;
+    try {
+        delete($conn, "cn=x");
+    } catch (e) {
+        testing.assertEqual($e.kind, "ldap");
+        testing.assertEqual($e.diagnostic, "shutting down");
+        $code = $e.code;
+    }
+    testing.assertEqual($code, 52);
+    testing.assertEqual(kindOf(func() {
+        delete($conn, "cn=x");
+    }), "closed");
+    task.wait($server);
+    net.close($listener);
+}
+
+# The password a server makes for a reset comes back in the Result.
+func testGeneratedPassword() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of int init spawn {
+        return answerWith($listener, func(id as int) as bytes {
+            def value as bytes init asn1.encode(asn1.sequence([
+                asn1.retag("context", 0, oct("Gen3rated"))
+            ]));
+            return encodeMessage(
+                $id,
+                asn1.retag(
+                    "application",
+                    APP_EXT_RESP,
+                    asn1.sequence([
+                        asn1.enumerated(0),
+                        oct(""),
+                        oct(""),
+                        asn1.retag("context", 11, asn1.octetString($value))
+                    ])),
+                []);
+        });
+    };
+    def conn as Conn init connect(net.address($listener), transport.Security.None);
+    def got as Result init passwordModify($conn, "uid=a,dc=x", "", "");
+    testing.assertEqual($got.code, SUCCESS);
+    testing.assertEqual($got.generatedPassword, "Gen3rated");
+    unbind($conn);
+    task.wait($server);
+    net.close($listener);
+}
+
+func badHost() {
+    ensurePort("[::1:389", 389);
+}
+func noHost() {
+    ensurePort(":389", 389);
+}
+func testAddresses() {
+    testing.assertEqual(ensurePort("ldap.example.org", 389), "ldap.example.org:389");
+    testing.assertEqual(ensurePort("ldap.example.org:1389", 389), "ldap.example.org:1389");
+    testing.assertEqual(ensurePort("::1", 389), "[::1]:389");
+    testing.assertEqual(ensurePort("[::1]", 636), "[::1]:636");
+    testing.assertEqual(ensurePort("[::1]:1389", 389), "[::1]:1389");
+    testing.assertEqual(listenAddress(":1389"), ":1389");
+    testing.assertThrows("badHost", "ldap");
+    testing.assertThrows("noHost", "ldap");
+}
+
+# --- server -----------------------------------------------------------------
+
+# A stored hash of an unknown scheme never matches, itself included; scheme
+# names match in any case; a plain password that looks like one still works.
+func testPasswordSchemeNames() {
+    testing.assertFalse(verifyPassword('{CRYPT}$6$salt$hash', '{CRYPT}$6$salt$hash'));
+    testing.assertFalse(verifyPassword('{x}pw', "pw"));
+    def ssha as string init password("ssha", "secret");
+    def lower as string init '{ssha}' + $ssha[6..];
+    testing.assertTrue(verifyPassword($lower, "secret"));
+    testing.assertFalse(verifyPassword($lower, $lower));
+    def pbkdf2 as string init password("pbkdf2", "secret");
+    testing.assertTrue(verifyPassword('{pbkdf2-sha256}' + $pbkdf2[15..], "secret"));
+    testing.assertTrue(verifyPassword(password("plain", '{x}pw'), '{x}pw'));
+    testing.assertTrue(verifyPassword(password("plain", '{open'), '{open'));
+}
+
+# group's cn is the value of the DN's first RDN, without its escapes.
+func testGroupNameWithComma() {
+    testing.assertEqual(firstValue(group('cn=Doe\, John,ou=g,dc=x', []), "cn"), "Doe, John");
+    testing.assertEqual(firstValue(group("cn=staff+ou=g,dc=x", []), "cn"), "staff");
+}
+
+# rawSearch sends a search with a size limit and controls, and returns the
+# number of entries and the result code.
+func rawSearch(conn as Conn, sizeLimit as int, controls as list of asn1.Value) {
+    def id as int init nextId();
+    def op as asn1.Value init asn1.retag(
+        "application",
+        APP_SEARCH_REQ,
+        asn1.sequence([
+            oct("dc=x"),
+            asn1.enumerated(SCOPE_SUB),
+            asn1.enumerated(DEREF_NEVER),
+            asn1.integer($sizeLimit),
+            asn1.integer(0),
+            asn1.boolean(false),
+            present("uid"),
+            asn1.sequence([])
+        ]));
+    sendOp($conn, $id, $op, $controls);
+    def entries as int init 0;
+    while (true) {
+        def reply as asn1.Value init asn1.get(readReply($conn, $id, "search").message, "/1");
+        if (asn1.tagNumber($reply) == APP_SEARCH_DONE) {
+            return [$entries, parseResult($reply).code];
+        }
+        $entries = $entries + 1;
+    }
+}
+# The server keeps a sizeLimit (code 4) and refuses a critical control (12); one
+# that is not critical is ignored.
+func testSizeLimitAndControls() {
+    def dir as Directory init directory([
+        entry("uid=a,dc=x", {"uid": ["a"]}),
+        entry("uid=b,dc=x", {"uid": ["b"]})
+    ]);
+    def listener as net.Listener init listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        startServer($dir, $listener);
+    };
+    def conn as Conn init connect(net.address($listener), transport.Security.None);
+    testing.assertEqual(rawSearch($conn, 0, []), [2, 0]);
+    testing.assertEqual(rawSearch($conn, 1, []), [1, 4]);
+    testing.assertEqual(rawSearch($conn, 2, []), [2, 0]);
+    testing.assertEqual(
+        rawSearch($conn, 0, [asn1.sequence([oct("1.2.3"), asn1.boolean(true)])]),
+        [0, 12]);
+    testing.assertEqual(
+        rawSearch($conn, 0, [asn1.sequence([oct("1.2.3"), asn1.boolean(false)])]),
+        [2, 0]);
+    testing.assertEqual(rawSearch($conn, 0, [asn1.sequence([oct("1.2.3"), oct("v")])]), [2, 0]);
+    unbind($conn);
+    net.close($listener);
+    task.wait($server);
+}
+
+# LIMIT: a connection over the server's cap is closed at once, and its slot is
+# free again when another one ends.
+func testConnectionCap() {
+    def dir as Directory init directory([]);
+    def listener as net.Listener init listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        serveUpTo($dir, $listener, 1);
+    };
+    def addr as string init net.address($listener);
+    def first as Conn init connect($addr, transport.Security.None);
+    testing.assertEqual(bind($first, "", "").code, SUCCESS);
+    def second as Conn init connect($addr, transport.Security.None);
+    testing.assertNotEqual(kindOf(func() {
+        bind($second, "", "");
+    }), "none");
+    unbind($first);
+    def ok as bool init false;
+    for (def i in 0..200) {
+        def next as Conn init connect($addr, transport.Security.None);
+        $ok = kindOf(func() {
+            bind($next, "", "");
+        }) == "none";
+        close($next);
+        if ($ok) {
+            break;
+        }
+        time.sleep(time.fromMilliseconds(10));
+    }
+    testing.assertTrue($ok);
+    net.close($listener);
+    task.wait($server);
+}
+
+# A server write to a client that does not read ends at the deadline and closes
+# the connection.
+func testStalledClientIsDropped() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def client as net.Conn init net.connect(net.address($listener));
+    def c as Conn init Conn{
+        handle: net.accept($listener),
+        timeoutMs: 100,
+        security: transport.Security.None,
+        allowInsecureAuth: false
+    };
+    def big as bytes init binary.make(33554432);
+    testing.assertEqual(kindOf(func() {
+        writeAll($c, $big);
+    }), "timeout");
+    testing.assertFalse(isOpen($c.handle));
+    net.close($client);
+    net.close($listener);
+}
+
+# Cancelling `serve` closes its listener, so the address is free again.
+func testServeClosesItsListener() {
+    def probe as net.Listener init net.listen("127.0.0.1:0");
+    def addr as string init net.address($probe);
+    net.close($probe);
+    def dir as Directory init directory([]);
+    def server as task of null init spawn {
+        serve($dir, $addr);
+    };
+    def up as bool init false;
+    for (def i in 0..200) {
+        try {
+            close(connect($addr, transport.Security.None));
+            $up = true;
+            break;
+        } catch (e) {
+            time.sleep(time.fromMilliseconds(10));
+        }
+    }
+    testing.assertTrue($up);
+    task.cancel($server);
+    # An accept the cancel cannot reach ends with the next connection.
+    def free as bool init false;
+    for (def i in 0..200) {
+        try {
+            close(connect($addr, transport.Security.None));
+            time.sleep(time.fromMilliseconds(10));
+        } catch (e) {
+            $free = true;
+            break;
+        }
+    }
+    kindOf(func() {
+        task.wait($server);
+    });
+    testing.assertTrue($free);
+}
+
+# A cancelled edit gives the directory's lock back.
+func testCancelledEditReleasesTheLock() {
+    def many as list of Entry init [];
+    for (def i in 0..300) {
+        $many[] = entry("uid=u{$i},dc=x", {"uid": ["u{$i}"]});
+    }
+    def dir as Directory init directory($many);
+    for (def round in 0..5) {
+        def editor as task of null init spawn {
+            while (true) { # lint-disable: L105
+                setAttribute($dir, "uid=u1,dc=x", "mail", ["m"]);
+            }
+        };
+        time.sleep(time.fromMilliseconds(5));
+        task.cancel($editor);
+        kindOf(func() {
+            task.wait($editor);
+        });
+        testing.assertEqual(channel.recvTimeout($dir.lock, 2000), true);
+        channel.send($dir.lock, true);
+    }
 }

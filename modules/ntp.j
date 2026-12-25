@@ -187,8 +187,8 @@ func checkReply(resp as bytes, address as string) {
 /**
  * Settings for `query`. `Options{}` is what it does without them.
  * @field port {int} the server's UDP port, 1 to 65535 (default 123)
- * @field timeoutMs {int} how long to wait for the reply, in milliseconds (0 = the 5000 default;
- *   `math.MAX_INT` = no deadline; negative throws "ntp")
+ * @field timeoutMs {int} how long the query may take, the name lookup included, in milliseconds
+ *   (0 = the 5000 default; `math.MAX_INT` = no deadline; negative throws "ntp")
  * @example
  * import "ntp.j" as ntp;
  * def o as ntp.Options init ntp.Options{port: 1123, timeoutMs: 2000};
@@ -224,6 +224,26 @@ func serverAddress(host as string, port as int) as string {
     return $host + ":" + convert.toString($port);
 }
 
+# resolve returns the IP address to query for a host; an IPv6 literal is one
+# already.
+func resolve(host as string, timeoutMs as int) as string {
+    if (strings.contains($host, ":")) {
+        return $host;
+    }
+    return pickAddress(net.lookup($host, net.LookupOptions{timeoutMs: $timeoutMs}));
+}
+
+# pickAddress is the first IPv4 address, or else the first one: the order in
+# which net picks an address for a name.
+func pickAddress(addresses as list of string) as string {
+    for (def a in $addresses) {
+        if (not strings.contains($a, ":")) {
+            return $a;
+        }
+    }
+    return $addresses[0];
+}
+
 /**
  * Query an NTP server, by default on port 123 with a 5-second timeout;
  * `Options` sets the port and the timeout.
@@ -239,7 +259,7 @@ func serverAddress(host as string, port as int) as string {
  *   failure a `net.NetError` (kind "net")
  */
 export func query(host as string, o? as Options) as Result {
-    def address as string init serverAddress($host, $o.port);
+    serverAddress($host, $o.port); # refuses a bad host or port before any packet
     if ($o.timeoutMs < 0) {
         fail("ntp.query: Options.timeoutMs must be >= 0 " +
             "(0 = the 5000 default, math.MAX_INT = none), got " + convert.toString($o.timeoutMs));
@@ -248,14 +268,24 @@ export func query(host as string, o? as Options) as Result {
     if ($timeoutMs == 0) {
         $timeoutMs = DEFAULT_TIMEOUT;
     }
+    # The name is resolved before the clock is read: the lookup is not part of
+    # the round trip. One deadline covers both.
+    def started as time.Time init time.now();
+    def address as string init serverAddress(resolve($host, $timeoutMs), $o.port);
     # A read deadline of 0 is none.
-    def deadlineMs as int init $timeoutMs;
-    if ($timeoutMs == math.MAX_INT) {
-        $deadlineMs = 0;
+    def deadlineMs as int init 0;
+    if ($timeoutMs != math.MAX_INT) {
+        $deadlineMs = $timeoutMs - time.milliseconds(time.sub(time.now(), $started));
+        if ($deadlineMs <= 0) {
+            throw Error{
+                kind: "timeout",
+                message: "ntp: resolving {$host} took the whole {$timeoutMs}ms"
+            };
+        }
     }
     def sock as net.UDPSocket init net.listenUDP(":0");
     defer net.close($sock); # closed however the query exits
-    # One deadline for the whole query: discarded datagrams do not extend it.
+    # Discarded datagrams do not extend the deadline.
     net.setReadDeadline($sock, $deadlineMs);
     def orig as time.Time init time.now();
     def req as bytes init buildRequest($orig);

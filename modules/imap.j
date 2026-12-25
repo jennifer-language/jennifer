@@ -48,14 +48,16 @@ use time;
 use channel;
 use math;
 use lists;
+use maps;
 import "./sasl.j" as sasl;
 import "./idna.j" as idna;
 import "./mime.j" as mime;
 import "./transport.j" as transport;
+include "mail_shared.inc.j";
 
 /**
  * The parameters for opening an IMAP session.
- * @field host {string} the server hostname
+ * @field host {string} the server's host name or IP address (an IPv6 one bare or in brackets)
  * @field port {int} the server port, 1-65535 (e.g. 993 for implicit TLS); no default
  * @field security {transport.Security} the transport: `transport.Security.None` (plaintext) /
  *   `.Tls` (implicit) / `.Starttls`
@@ -65,8 +67,14 @@ import "./transport.j" as transport;
  *   pick the strongest mechanism, falling back to LOGIN), "xoauth2", "cram" (CRAM-MD5),
  *   "scram-sha-1", or "scram-sha-256"; any other value (also "") is refused
  * @field allowInsecureAuth {bool} send LOGIN / XOAUTH2 credentials over an unencrypted
- *   (`transport.Security.None`) connection (default false - they are refused; CRAM-MD5 and SCRAM
- *   need no opt-in)
+ *   (`transport.Security.None`) connection (default false - they are refused; CRAM-MD5, SCRAM and
+ *   a loopback host need no opt-in)
+ * @field timeoutMs {int} the connect's deadline and the idle timeout of each read and write, in
+ *   milliseconds (0 = the 30 s default, `math.MAX_INT` = none; a negative value throws)
+ * @field maxBytes {int} the most bytes one response may have (0 = the 64 MiB default,
+ *   `math.MAX_INT` = no cap; a negative value throws)
+ * @field maxTotalBytes {int} the most bytes `fetchAll` / `fetchAllBytes` collect over all messages
+ *   (0 = the 256 MiB default, `math.MAX_INT` = no cap; a negative value throws)
  */
 export def struct Options {
     host as string,
@@ -75,7 +83,10 @@ export def struct Options {
     user as string,
     pass as string,
     auth as string init "login",
-    allowInsecureAuth as bool
+    allowInsecureAuth as bool,
+    timeoutMs as int init 0,
+    maxBytes as int init 0,
+    maxTotalBytes as int init 0
 };
 
 /**
@@ -83,10 +94,14 @@ export def struct Options {
  * @field conn {net.Conn} the underlying connection
  * @field rx {channel of bytes} the bytes read past the last line or response, shared by every copy
  *   of the session (internal)
+ * @field timeoutMs {int} `Options.timeoutMs` of the session (0 = the default)
+ * @field maxBytes {int} `Options.maxBytes` of the session (0 = the default)
  */
 export def struct Session {
     conn as net.Conn,
-    rx as channel of bytes
+    rx as channel of bytes,
+    timeoutMs as int init 0,
+    maxBytes as int init 0
 };
 
 # The single command tag. Distinctive so it never collides with response data.
@@ -258,8 +273,7 @@ func literalLength(line as string) {
     if (len($m.groups[0]) > 18) {
         throw Error{
             kind: "limit",
-            message: "imap: literal of " + $m.groups[0] +
-                " bytes exceeds the {MAX_RESPONSE_BYTES}-byte limit"
+            message: "imap: literal of " + $m.groups[0] + " bytes exceeds the response limit"
         };
     }
     return convert.toInt($m.groups[0]);
@@ -287,7 +301,8 @@ def struct Untagged {
 # 8-bit body stays byte-exact; the lines around it must be UTF-8.
 func untaggedResponses(raw as bytes) {
     def out as list of Untagged init [];
-    def cur as Untagged init Untagged{text: "", literals: []};
+    def text as list of string init [];
+    def literals as list of bytes init [];
     def inside as bool init false;
     def pos as int init 0;
     while ($pos < len($raw)) {
@@ -298,9 +313,10 @@ func untaggedResponses(raw as bytes) {
         def line as string init decodeText($raw[$pos..$nl]);
         $pos = $nl + 2;
         if ($inside) {
-            $cur.text = $cur.text + $line;
+            $text[] = $line;
         } elseif (strings.startsWith($line, "* ")) {
-            $cur = Untagged{text: $line, literals: []};
+            $text = [$line];
+            $literals = [];
             $inside = true;
         } elseif (isContinuation($line)) {
             continue;
@@ -311,13 +327,13 @@ func untaggedResponses(raw as bytes) {
                 closedEarly();
             }
             if ($inside) {
-                $cur.literals[] = $raw[$pos..$pos + $n];
+                $literals[] = $raw[$pos..$pos + $n];
             }
             $pos = $pos + $n;
             continue;
         }
         if ($inside) {
-            $out[] = $cur;
+            $out[] = Untagged{text: strings.join($text, ""), literals: $literals};
             $inside = false;
         }
     }
@@ -484,9 +500,10 @@ func expectTaggedOK(line as string, tag as string) {
 
 # --- net dialogue (private) ----------------------------------------
 
-# The per-read idle timeout (ms), so a hung server fails instead of blocking
-# forever. Re-armed before each read.
-def const TIMEOUT_MS as int init 30000;
+# refuseOption throws the error for an option the module cannot use.
+func refuseOption(message as string) as null {
+    throw imapError("imap: " + $message);
+}
 
 # CRLF is the IMAP line terminator, as bytes for the framing scans.
 def const CRLF as bytes init encoding.encode("utf-8", "\r\n");
@@ -497,13 +514,27 @@ def const CRLF as bytes init encoding.encode("utf-8", "\r\n");
 # read buffer without bound, so crossing the limit fails with a catchable error.
 def const MAX_RESPONSE_BYTES as int init 67108864;
 
-# capResponse throws when an accumulated response has grown past the cap.
-func capResponse(n as int) {
-    if ($n > MAX_RESPONSE_BYTES) {
-        throw Error{
-            kind: "limit",
-            message: "imap: response exceeds the {MAX_RESPONSE_BYTES}-byte limit"
-        };
+# MAX_TOTAL_BYTES is the default cap on what fetchAll collects.
+def const MAX_TOTAL_BYTES as int init 268435456;
+
+# MAX_LITERALS caps the literals of one response: an empty one costs the server
+# 5 bytes, and reading it far more. A LIST has at most one per folder.
+def const MAX_LITERALS as int init 50000;
+
+# byteCap is a byte-cap option's value: 0 stands for `default`.
+func byteCap(n as int, default as int) as int {
+    if ($n == 0) {
+        return $default;
+    }
+    return $n;
+}
+
+# capResponse throws when a session's accumulated response has grown past the
+# cap.
+func capResponse(session as Session, n as int) {
+    def cap as int init byteCap($session.maxBytes, MAX_RESPONSE_BYTES);
+    if ($n > $cap) {
+        throw Error{kind: "limit", message: "imap: response exceeds the {$cap}-byte limit"};
     }
     return;
 }
@@ -542,11 +573,22 @@ func newSession(conn as net.Conn) {
     return Session{conn: $conn, rx: $rx};
 }
 
+# optionSession is newSession with the timeout and the cap of the options.
+func optionSession(conn as net.Conn, opts as Options) {
+    def session as Session init newSession($conn);
+    $session.timeoutMs = $opts.timeoutMs;
+    $session.maxBytes = $opts.maxBytes;
+    return $session;
+}
+
 # decodeText decodes response text (never a literal's content) as UTF-8.
 func decodeText(b as bytes) {
     try {
         return encoding.decode("utf-8", $b);
     } catch (e) {
+        if ($e.kind != "encoding") {
+            throw $e;
+        }
         throw imapError("imap: the server sent a response line that is not valid UTF-8");
     }
 }
@@ -556,13 +598,13 @@ func decodeText(b as bytes) {
 # deadline, and reaching it returns empty bytes (an idle gap is a value, not a
 # throw); without it the per-read timeout is re-armed and reaching it throws
 # kind "timeout".
-func readChunk(conn as net.Conn, gap as bool, eofOk as bool) {
+func readChunk(session as Session, gap as bool, eofOk as bool) {
     if (not $gap) {
-        net.setReadDeadline($conn, TIMEOUT_MS);
+        net.setReadDeadline($session.conn, waitMs($session.timeoutMs));
     }
     def chunk as bytes;
     try {
-        $chunk = net.readBytes($conn, READ_CHUNK);
+        $chunk = net.readBytes($session.conn, READ_CHUNK);
     } catch (e) {
         if ($gap and $e.kind == "timeout") {
             return emptyBytes();
@@ -593,14 +635,17 @@ def struct Split {
 # buffer, so a NO leaves the session usable. A connection that closes before the
 # tagged completion throws kind "closed" (a message cut off mid-literal must not
 # pass for a whole one), unless `eofOk` - LOGOUT, where a server may close right
-# after its BYE. After any other failure the stream is out of step, so the
-# buffer is dropped.
+# after its BYE. After any other failure (a timeout, a cap, a malformed line, a
+# cancelled task) the rest of the reply is still to come, and its bytes may be
+# a message its sender wrote, so the connection is closed: the next call throws
+# "closed" instead of reading them as its own reply.
 func readResponse(session as Session, tag as string, eofOk as bool) {
     def buf as bytes init channel.recv($session.rx);
     def r as Split;
     try {
         $r = scanResponse($session, $buf, $tag, $eofOk);
     } catch (e) {
+        dropConn($session.conn);
         channel.send($session.rx, emptyBytes());
         throw $e;
     }
@@ -618,12 +663,24 @@ func completesLine(chunk as bytes, lastByte as int) {
     return binary.indexOf($chunk, CRLF) >= 0 or ($lastByte == 13 and $chunk[0] == 10);
 }
 
+# Chunks is what readToLineEnd read, to be joined once. `cancelled` reports that
+# the task was cancelled while it waited for a push.
+def struct Chunks {
+    parts as list of bytes,
+    cancelled as bool
+};
+
 # readToLineEnd reads chunks after the unconsumed bytes `start` until one
-# completes a CRLF, and returns `start` and the chunks, to be joined once. A
-# read that ends the data (a closed peer with `eofOk`, a gap with `gap`) ends
+# completes a CRLF, and returns `start` and the chunks. A read that ends the
+# data (a closed peer with `eofOk`, a gap or a cancelled task with `gap`) ends
 # the list with an empty chunk. `before` is the size already accumulated in
 # the response, for the cap.
-func readToLineEnd(conn as net.Conn, start as bytes, gap as bool, eofOk as bool, before as int) {
+func readToLineEnd(
+    session as Session,
+    start as bytes,
+    gap as bool,
+    eofOk as bool,
+    before as int) as Chunks {
     def pend as list of bytes init [$start];
     def size as int init $before + len($start);
     def lastByte as int init -1;
@@ -631,19 +688,28 @@ func readToLineEnd(conn as net.Conn, start as bytes, gap as bool, eofOk as bool,
         $lastByte = $start[len($start) - 1];
     }
     while (true) {
-        def chunk as bytes init readChunk($conn, $gap, $eofOk);
+        def chunk as bytes;
+        def cancelled as bool init false;
+        try {
+            $chunk = readChunk($session, $gap, $eofOk);
+        } catch (e) {
+            if (not $gap or $e.kind != "cancelled") {
+                throw $e;
+            }
+            $cancelled = true;
+        }
         $pend[] = $chunk;
         if (len($chunk) == 0) {
-            return $pend;
+            return Chunks{parts: $pend, cancelled: $cancelled};
         }
         $size = $size + len($chunk);
-        capResponse($size);
+        capResponse($session, $size);
         if (completesLine($chunk, $lastByte)) {
-            return $pend;
+            return Chunks{parts: $pend, cancelled: false};
         }
         $lastByte = $chunk[len($chunk) - 1];
     }
-    return $pend;
+    return Chunks{parts: $pend, cancelled: false};
 }
 
 # scanResponse is readResponse's reader, starting from the buffered bytes `buf`.
@@ -655,6 +721,7 @@ func readToLineEnd(conn as net.Conn, start as bytes, gap as bool, eofOk as bool,
 func scanResponse(session as Session, buf as bytes, tag as string, eofOk as bool) {
     def done as list of bytes init [];
     def total as int init 0;
+    def literals as int init 0;
     def cur as bytes init $buf;
     def pos as int init 0;
     def scanFrom as int init 0;
@@ -669,11 +736,11 @@ func scanResponse(session as Session, buf as bytes, tag as string, eofOk as bool
                 $pos = 0;
             }
             def pend as list of bytes init readToLineEnd(
-                $session.conn,
+                $session,
                 $cur,
                 false,
                 $eofOk,
-                $total);
+                $total).parts;
             if (len($pend[len($pend) - 1]) == 0) {
                 return Split{raw: binary.join($done), rest: emptyBytes(), line: ""};
             }
@@ -688,7 +755,7 @@ func scanResponse(session as Session, buf as bytes, tag as string, eofOk as bool
         # would otherwise read as an untagged line and the loop would block until
         # timeout. Answer with an empty line so the server sends its tagged NO.
         if (isContinuation($line)) {
-            writeAll($session.conn, CRLF, TIMEOUT_MS);
+            writeAll($session, CRLF);
             continue;
         }
         if (isTagged($line, $tag)) {
@@ -704,14 +771,21 @@ func scanResponse(session as Session, buf as bytes, tag as string, eofOk as bool
         # net.readN allocation. A literal is exactly `litlen` bytes, read in one
         # Go call; bytes already in the buffer count toward it. A peer closing
         # mid-literal is net's kind "closed", passed on.
-        capResponse($litlen);
+        capResponse($session, $litlen);
+        $literals = $literals + 1;
+        if ($literals > MAX_LITERALS) {
+            throw Error{
+                kind: "limit",
+                message: "imap: response has more than {MAX_LITERALS} literals"
+            };
+        }
         def need as int init $litlen - (len($cur) - $pos);
         if ($need > 0) {
             $done[] = $cur;
             $total = $total + len($cur);
-            $done[] = readExact($session.conn, $need, TIMEOUT_MS);
+            $done[] = readExact($session, $need);
             $total = $total + $need;
-            capResponse($total);
+            capResponse($session, $total);
             $cur = emptyBytes();
             $pos = 0;
         } else {
@@ -745,7 +819,7 @@ func commandLiterals(session as Session, line as string) {
         if ($i == 0) {
             $piece = TAG + " " + $piece;
         }
-        writeLine($session.conn, $piece);
+        writeLine($session, $piece);
         def cont as string init readStep($session, "a command literal");
         if (not isContinuation($cont)) {
             expectTaggedOK($cont, TAG);
@@ -755,7 +829,7 @@ func commandLiterals(session as Session, line as string) {
     }
     def last as string init $pieces[len($pieces) - 1];
     rejectControl($last, "command");
-    writeLine($session.conn, $last);
+    writeLine($session, $last);
     return decodeText(readResponse($session, TAG, false));
 }
 
@@ -773,33 +847,44 @@ func commandRaw(session as Session, line as string) {
     # cannot inject a CR/LF and smuggle a second command. Quoted args are
     # additionally control-checked before quoting; this is the backstop.
     rejectControl($line, "command");
-    writeAll($session.conn, encoding.encode("utf-8", TAG + " " + $line + "\r\n"), TIMEOUT_MS);
+    writeAll($session, encoding.encode("utf-8", TAG + " " + $line + "\r\n"));
     return readResponse($session, TAG, strings.upper($line) == "LOGOUT");
 }
 
 # LineRead is one line from readLineFrom; `gap` reports that the caller's
-# deadline passed first (the line is then "").
+# deadline passed first, `cancelled` that the task was cancelled (the line is
+# then "").
 def struct LineRead {
     line as string,
     gap as bool,
-    rest as bytes
+    rest as bytes,
+    cancelled as bool
 };
 
 # readLineFrom reads one CRLF-terminated line (no literal handling) and leaves
 # the bytes after it in the session buffer. With `gap`, the caller has armed the
 # read deadline and reaching it returns a gap, the partial line kept for the next
-# read; without it every read re-arms the timeout and reaching it throws. After a
-# failure the stream is out of step, so the buffer is dropped.
+# read, as it is when the task is cancelled (a push loop is ended that way, and
+# the session goes on with `done`); without it every read re-arms the timeout and
+# reaching it throws. After any other failure the stream is out of step, so the
+# connection is closed.
 func readLineFrom(session as Session, gap as bool) {
     def buf as bytes init channel.recv($session.rx);
     def r as LineRead;
     try {
         $r = scanLine($session, $buf, $gap);
     } catch (e) {
+        dropConn($session.conn);
         channel.send($session.rx, emptyBytes());
         throw $e;
     }
     channel.send($session.rx, $r.rest);
+    if ($r.cancelled) {
+        throw Error{
+            kind: "cancelled",
+            message: "imap: the task was cancelled while it waited for a notification"
+        };
+    }
     return $r;
 }
 
@@ -814,52 +899,59 @@ func scanLine(session as Session, buf as bytes, gap as bool) {
             return LineRead{
                 line: decodeText(byteSlice($buf, 0, $nl)),
                 gap: false,
-                rest: byteSlice($buf, $nl + 2, len($buf))
+                rest: byteSlice($buf, $nl + 2, len($buf)),
+                cancelled: false
             };
         }
-        def pend as list of bytes init readToLineEnd($session.conn, $buf, $gap, false, 0);
-        if (len($pend[len($pend) - 1]) == 0) {
-            return LineRead{line: "", gap: true, rest: binary.join($pend)};
+        def got as Chunks init readToLineEnd($session, $buf, $gap, false, 0);
+        def rest as bytes init binary.join($got.parts);
+        if (len($got.parts[len($got.parts) - 1]) == 0) {
+            return LineRead{line: "", gap: true, rest: $rest, cancelled: $got.cancelled};
         }
         $scanFrom = math.max(len($buf) - 1, 0);
-        $buf = binary.join($pend);
+        $buf = $rest;
     }
-    return LineRead{line: "", gap: true, rest: $buf};
+    return LineRead{line: "", gap: true, rest: $buf, cancelled: false};
+}
+
+# readExact reads exactly `n` bytes in one native call; the timeout is an idle
+# one, re-armed per underlying read, so it bounds a stall rather than the whole
+# literal.
+func readExact(session as Session, n as int) {
+    net.setReadDeadline($session.conn, 0);
+    net.setIdleTimeout($session.conn, waitMs($session.timeoutMs));
+    defer net.setIdleTimeout($session.conn, 0);
+    return net.readN($session.conn, $n);
 }
 
 # readLine reads one CRLF-terminated line: the greeting, a SASL step, the APPEND
 # and IDLE continuations.
-# readExact reads exactly `n` bytes in one native call; `timeoutMs` is the idle
-# timeout, re-armed per underlying read, so it bounds a stall rather than the
-# whole literal.
-func readExact(conn as net.Conn, n as int, timeoutMs as int) {
-    net.setReadDeadline($conn, 0);
-    net.setIdleTimeout($conn, $timeoutMs);
-    defer net.setIdleTimeout($conn, 0);
-    return net.readN($conn, $n);
-}
-
 func readLine(session as Session) {
     return readLineFrom($session, false).line;
 }
 
-# skipLiteral consumes the `n`-byte literal that follows a line read by
-# readLineFrom.
-func skipLiteral(session as Session, n as int) {
-    capResponse($n);
+# skipLiteral consumes the literal that follows `line`, a line read by
+# readLineFrom, and returns its size (-1 for none). `seen` is the size already
+# read, for the cap. A failure closes the connection, as in readLineFrom.
+func skipLiteral(session as Session, line as string, seen as int) as int {
+    def rest as bytes;
+    def n as int init -1;
     def buf as bytes init channel.recv($session.rx);
-    if (len($buf) >= $n) {
-        channel.send($session.rx, byteSlice($buf, $n, len($buf)));
-        return;
-    }
     try {
-        readExact($session.conn, $n - len($buf), TIMEOUT_MS);
+        $n = literalLength($line);
+        capResponse($session, $seen + len($line) + 2 + math.max($n, 0));
+        if ($n > len($buf)) {
+            readExact($session, $n - len($buf));
+        } else {
+            $rest = byteSlice($buf, math.max($n, 0), len($buf));
+        }
     } catch (e) {
+        dropConn($session.conn);
         channel.send($session.rx, emptyBytes());
         throw $e;
     }
-    channel.send($session.rx, emptyBytes());
-    return;
+    channel.send($session.rx, $rest);
+    return $n;
 }
 
 # unshiftLines puts lines back in front of the session buffer, so the next read
@@ -882,15 +974,11 @@ func readStep(session as Session, what as string) {
             return $line;
         }
         if (not strings.startsWith($line, "* ")) {
+            dropConn($session.conn);
             throw imapError("imap: unexpected line during " + $what + ": " + strings.trim($line));
         }
-        def n as int init literalLength($line);
-        if ($n >= 0) {
-            skipLiteral($session, $n);
-            $seen = $seen + $n;
-        }
-        $seen = $seen + len($line) + 2;
-        capResponse($seen);
+        def n as int init skipLiteral($session, $line, $seen);
+        $seen = $seen + len($line) + 2 + math.max($n, 0);
     }
     return "";
 }
@@ -905,11 +993,12 @@ func readGreeting(session as Session) {
 }
 
 func dial(opts as Options) {
-    def addr as string init idna.toAscii($opts.host) + ":{$opts.port}";
-    if ($opts.security == transport.Security.Tls) {
-        return net.connect($addr, net.ConnectOptions{timeoutMs: TIMEOUT_MS, tls: true});
-    }
-    return net.connect($addr, net.ConnectOptions{timeoutMs: TIMEOUT_MS});
+    return net.connect(
+        hostPort($opts.host, $opts.port),
+        net.ConnectOptions{
+            timeoutMs: $opts.timeoutMs,
+            tls: $opts.security == transport.Security.Tls
+        });
 }
 
 # --- session (exported) --------------------------------------------
@@ -917,10 +1006,12 @@ func dial(opts as Options) {
 /**
  * Open a session: greeting, optional STARTTLS, then LOGIN (or the `auth`
  * mechanism). Over `transport.Security.None` the cleartext mechanisms (LOGIN,
- * XOAUTH2) are refused unless `allowInsecureAuth` is set.
+ * XOAUTH2) are refused unless the host is a loopback one or `allowInsecureAuth`
+ * is set.
  * @param opts {Options} the connection and auth parameters
  * @return {Session} the open session
- * @throws {ImapError} on an unknown `auth`, a `port` outside 1-65535 (both before connecting), a
+ * @throws {ImapError} on an unknown `auth`, a `port` outside 1-65535, an empty or malformed `host`,
+ *   a negative `timeoutMs`, `maxBytes` or `maxTotalBytes` (all before connecting), a
  *   bad greeting, a "NO" / "BAD" login completion, LOGIN / XOAUTH2 over an unencrypted connection
  *   without `allowInsecureAuth`, bytes the server sent after its STARTTLS reply, or a SCRAM tagged
  *   OK that skips the server-final (its signature was then never verified; kind "imap")
@@ -932,11 +1023,15 @@ export func connect(opts as Options) as Session {
     if ($opts.port < 1 or $opts.port > 65535) {
         throw imapError("imap: port must be 1-65535, got {$opts.port}");
     }
+    waitMs($opts.timeoutMs);
+    if ($opts.maxBytes < 0 or $opts.maxTotalBytes < 0) {
+        throw imapError("imap: maxBytes and maxTotalBytes must be >= 0 (0 = the default)");
+    }
     def conn as net.Conn init dial($opts);
     # A greeting / STARTTLS / auth failure must not leak the socket; on success
     # the caller owns the open connection. (The handle id survives net.startTLS.)
     errdefer net.close($conn);
-    def session as Session init newSession($conn);
+    def session as Session init optionSession($conn, $opts);
     readGreeting($session);
     if ($opts.security == transport.Security.Starttls) {
         command($session, "STARTTLS");
@@ -945,8 +1040,8 @@ export func connect(opts as Options) as Session {
         if (len(channel.recv($session.rx)) > 0) {
             throw imapError("imap: data after the STARTTLS reply (possible injection)");
         }
-        $conn = net.startTLS($conn, net.ConnectOptions{timeoutMs: TIMEOUT_MS});
-        $session = newSession($conn);
+        $conn = net.startTLS($conn, net.ConnectOptions{timeoutMs: $opts.timeoutMs});
+        $session = optionSession($conn, $opts);
     }
     authenticate($session, $opts);
     return $session;
@@ -956,12 +1051,13 @@ export func connect(opts as Options) as Session {
 def const WRITE_CHUNK as int init 65536;
 
 # writeAll sends `data` in WRITE_CHUNK pieces, each under a write deadline of
-# `timeoutMs`, so a server that stops reading (a full socket buffer during an
-# APPEND literal) throws kind "timeout" instead of blocking forever, while a
-# slow but moving transfer runs to the end. A write cut off by the deadline
-# leaves the stream out of step, so the connection is closed before the error
-# goes on.
-func writeAll(conn as net.Conn, data as bytes, timeoutMs as int) {
+# the session's timeout, so a server that stops reading (a full socket buffer
+# during an APPEND literal) throws kind "timeout" instead of blocking forever,
+# while a slow but moving transfer runs to the end. A write that fails leaves
+# the stream out of step, so the connection is closed before the error goes on.
+func writeAll(session as Session, data as bytes) {
+    def conn as net.Conn init $session.conn;
+    def timeoutMs as int init waitMs($session.timeoutMs);
     def n as int init len($data);
     def i as int init 0;
     try {
@@ -976,8 +1072,8 @@ func writeAll(conn as net.Conn, data as bytes, timeoutMs as int) {
             $i = $end;
         }
     } catch (e) {
+        dropConn($conn);
         if ($e.kind == "timeout") {
-            net.close($conn);
             throw Error{
                 kind: "timeout",
                 message: "imap: the server stopped reading: " + $e.message
@@ -990,8 +1086,8 @@ func writeAll(conn as net.Conn, data as bytes, timeoutMs as int) {
 }
 
 # writeLine sends one CRLF-terminated line.
-func writeLine(conn as net.Conn, line as string) {
-    writeAll($conn, encoding.encode("utf-8", $line + "\r\n"), TIMEOUT_MS);
+func writeLine(session as Session, line as string) {
+    writeAll($session, encoding.encode("utf-8", $line + "\r\n"));
 }
 
 # imapChallenge extracts the base64 payload from a "+ <base64>" continuation.
@@ -1042,9 +1138,9 @@ def const AUTH_MECHS as list of string init [
 
 # authenticate runs the IMAP auth. "auto" probes CAPABILITY and picks the
 # strongest mechanism (falling back to LOGIN); any other opts.auth forces that
-# mechanism. LOGIN and XOAUTH2 send the secret itself, so over a
-# plaintext connection they are refused unless allowInsecureAuth (CRAM-MD5 and
-# SCRAM never send the password).
+# mechanism. LOGIN and XOAUTH2 send the secret itself, so over a plaintext
+# connection to another machine they are refused unless allowInsecureAuth
+# (CRAM-MD5 and SCRAM never send the password).
 func authenticate(session as Session, opts as Options) {
     def mech as string init $opts.auth;
     if ($mech == "auto") {
@@ -1055,7 +1151,8 @@ func authenticate(session as Session, opts as Options) {
     }
     def cleartext as bool init not ($mech == "cram" or $mech == "scram-sha-1" or
         $mech == "scram-sha-256");
-    if ($cleartext and not transport.encrypted($opts.security) and not $opts.allowInsecureAuth) {
+    if ($cleartext and not transport.encrypted($opts.security) and
+        not transport.isLoopback($opts.host) and not $opts.allowInsecureAuth) {
         throw imapError("imap: refusing to send LOGIN / XOAUTH2 credentials over an unencrypted " +
             "connection (security None); use Tls or Starttls, or set allowInsecureAuth to force");
     }
@@ -1065,10 +1162,10 @@ func authenticate(session as Session, opts as Options) {
             return;
         }
         when "cram" {
-            writeLine($session.conn, TAG + " AUTHENTICATE CRAM-MD5");
+            writeLine($session, TAG + " AUTHENTICATE CRAM-MD5");
             def chal as string init readStep($session, "AUTHENTICATE CRAM-MD5");
             requirePlus($chal, "AUTHENTICATE CRAM-MD5");
-            writeLine($session.conn, sasl.cram($opts.user, $opts.pass, imapChallenge($chal)));
+            writeLine($session, sasl.cram($opts.user, $opts.pass, imapChallenge($chal)));
             readResponse($session, TAG, false);
             return;
         }
@@ -1103,20 +1200,20 @@ func scramAuth(session as Session, opts as Options, mech as string) {
     }
     def what as string init "AUTHENTICATE " + $wire;
     def sc as sasl.Scram init sasl.scramStart($algo, $opts.user);
-    writeLine($session.conn, TAG + " " + $what);
+    writeLine($session, TAG + " " + $what);
     requirePlus(readStep($session, $what), $wire + " initial");
-    writeLine($session.conn, sasl.scramClientFirst($sc));
+    writeLine($session, sasl.scramClientFirst($sc));
     def first as string init readStep($session, $what);
     requirePlus($first, $wire + " server-first");
     $sc = sasl.scramClientFinal($sc, imapChallenge($first), $opts.pass);
-    writeLine($session.conn, sasl.scramFinalToken($sc));
+    writeLine($session, sasl.scramFinalToken($sc));
     def final as string init readStep($session, $what);
     if (isContinuation($final)) {
         if (not sasl.scramVerify($sc, imapChallenge($final))) {
-            writeLine($session.conn, "*");
+            writeLine($session, "*");
             throw imapError($wire + ": server signature verification failed");
         }
-        writeLine($session.conn, "");
+        writeLine($session, "");
         readResponse($session, TAG, false);
         return;
     }
@@ -1295,19 +1392,20 @@ export func status(session as Session, folder as string) as Status {
  * case-insensitive **substring** matches (`text` covers headers + body);
  * `since` / `before` are an inclusive-since / exclusive-before range as
  * `time.Time` values (a zero-value time - the default - ignores the bound). IMAP
- * `SEARCH` filters by calendar **day**, so a bound at midnight is a pure
- * server-side search; a bound that carries a **time-of-day** is additionally
- * refined to the exact instant client-side (against each candidate's
- * `INTERNALDATE`, the arrival clock `SEARCH` itself uses), so sub-day ranges just
- * work. `seen` / `unseen` / `flagged` / `answered` filter on flags; `largerThan`
- * / `smallerThan` filter on size in bytes.
+ * `SEARCH` compares calendar **days** in the server's own time zone, so the
+ * server is asked for a range up to two days wider, and the candidates are refined
+ * to the exact instants client-side against their `INTERNALDATE`, the arrival
+ * clock `SEARCH` itself uses (one FETCH per 400 candidates). `seen` / `unseen` /
+ * `flagged` / `answered` filter on flags; `largerThan` / `smallerThan` filter on
+ * size in bytes.
  *
  * Client-side (applied only to the messages the server-side search returns, by
  * fetching just their headers or structure - never full bodies): `subjectRegex`
  * / `fromRegex` are RE2 patterns matched against the decoded `Subject` / `From`
  * header; `hasAttachments` keeps only messages whose `BODYSTRUCTURE` shows an
  * attachment (a heuristic - it looks for an `attachment` content-disposition,
- * without downloading the body).
+ * without downloading the body). A message whose `Subject` / `From` lines are
+ * malformed matches no pattern.
  *
  * @field subject {string} `SUBJECT` substring ("" ignores it)
  * @field from {string} `FROM` substring
@@ -1362,12 +1460,11 @@ func timeSet(t as time.Time) {
     return not ($t == $zero);
 }
 
-# hasTimeOfDay reports whether t carries a non-midnight wall-clock time. IMAP
-# SEARCH dates are day-granular, so a time-of-day means the day-level server
-# filter must be refined to the exact instant on the client (like a regex field).
-func hasTimeOfDay(t as time.Time) {
-    return time.hour($t) > 0 or time.minute($t) > 0 or time.second($t) > 0 or
-        time.nanosecond($t) > 0;
+# searchDay renders the UTC calendar day `days` days after an instant's as an
+# IMAP date.
+func searchDay(t as time.Time, days as int) {
+    def day as time.Time init time.add(time.inZone($t, "UTC"), time.fromHours(24 * $days));
+    return time.format($day, "%d-%b-%Y");
 }
 
 # buildSearchCommand renders the server-side fields of a Criteria into one IMAP
@@ -1390,9 +1487,7 @@ func buildSearchCommand(c as Criteria) {
         $toks[] = "TEXT " + searchArg($c.text);
     }
     # A zero-value time.Time (the default) means the bound is unset; only a date
-    # the caller actually set becomes a SINCE / BEFORE token. IMAP dates are
-    # day-granular (the time-of-day is dropped here); if the caller gave a
-    # time-of-day it is refined client-side in matchesClientFilters.
+    # the caller actually set becomes a SINCE / BEFORE token.
     def hasSince as bool init timeSet($c.since);
     def hasBefore as bool init timeSet($c.before);
     # An inverted range (`since` strictly after `before`) matches nothing and is
@@ -1411,21 +1506,16 @@ func buildSearchCommand(c as Criteria) {
         throw imapError("imap.search: `smallerThan` must be 0 (unset) or a positive byte " +
             "count, got {$c.smallerThan}");
     }
+    # The server drops the time and the zone of a message's INTERNALDATE and
+    # compares the day that is left, which may be the one before or after the
+    # UTC day. Both bounds are so a day wider than the UTC days they fall on
+    # (BEFORE, which leaves its own day out, two), and refineDates drops the
+    # messages outside the exact range.
     if ($hasSince) {
-        # SINCE is inclusive on the calendar date, already a superset of an
-        # instant-precise lower bound, so no widening is needed here.
-        $toks[] = "SINCE " + time.format($c.since, "%d-%b-%Y");
+        $toks[] = "SINCE " + searchDay($c.since, -1);
     }
     if ($hasBefore) {
-        # BEFORE is exclusive on the calendar date. When `before` carries a
-        # time-of-day, widen to the next day so the server keeps that day's
-        # earlier messages for the client-side pass to refine (a midnight
-        # `before` is exact and needs no widening).
-        def upper as time.Time init $c.before;
-        if (hasTimeOfDay($c.before)) {
-            $upper = time.add($c.before, time.fromHours(24));
-        }
-        $toks[] = "BEFORE " + time.format($upper, "%d-%b-%Y");
+        $toks[] = "BEFORE " + searchDay($c.before, 2);
     }
     if ($c.seen) {
         $toks[] = "SEEN";
@@ -1455,22 +1545,6 @@ func buildSearchCommand(c as Criteria) {
         return "SEARCH CHARSET UTF-8 " + $joined;
     }
     return "SEARCH " + $joined;
-}
-
-# refineSinceNeeded / refineBeforeNeeded report whether a set `since` / `before`
-# carries a time-of-day the day-granular server search couldn't apply, so the
-# exact instant must be checked client-side.
-func refineSinceNeeded(c as Criteria) {
-    return timeSet($c.since) and hasTimeOfDay($c.since);
-}
-func refineBeforeNeeded(c as Criteria) {
-    return timeSet($c.before) and hasTimeOfDay($c.before);
-}
-
-# hasClientFilter reports whether any field needs a client-side post-filter pass.
-func hasClientFilter(c as Criteria) {
-    return len($c.subjectRegex) > 0 or len($c.fromRegex) > 0 or $c.hasAttachments or
-        refineSinceNeeded($c) or refineBeforeNeeded($c);
 }
 
 # bodyStructureShowsAttachment applies the has-attachment heuristic to a raw
@@ -1510,58 +1584,73 @@ func parseInternalDate(resp as string) {
     if (strings.startsWith($raw, " ")) {
         $raw = "0" + $raw[1..];
     }
-    return time.parse($raw, "%d-%b-%Y %H:%M:%S %z");
+    try {
+        return time.parse($raw, "%d-%b-%Y %H:%M:%S %z");
+    } catch (e) {
+        if (isSharedKind($e.kind)) {
+            throw $e;
+        }
+        throw imapError("imap.search: malformed INTERNALDATE \"" + $raw + "\"");
+    }
 }
 
-# messageInternalDate fetches a message's INTERNALDATE (the arrival time SINCE /
-# BEFORE filter on) as a time.Time, for the exact-instant date refinement.
-func messageInternalDate(session as Session, uid as int) {
-    def raw as bytes init commandRaw($session, "UID FETCH {$uid} INTERNALDATE");
-    for (def u in fetchResponses($raw, $uid)) {
-        if (regex.matches("(?i)INTERNALDATE", $u.text)) {
-            return parseInternalDate($u.text);
+# DATE_BATCH is the most UIDs one INTERNALDATE request names, which keeps the
+# command line under the 8000 octets a server must accept.
+def const DATE_BATCH as int init 400;
+
+# refineDates keeps the UIDs whose INTERNALDATE lies in the criteria's exact
+# range, in their order. A message that is gone since the search has no date
+# and is left out.
+func refineDates(session as Session, uids as list of int, c as Criteria) {
+    def inRange as map of int to bool init {};
+    for (def at in lists.range(0, len($uids), DATE_BATCH)) {
+        def names as list of string init [];
+        for (def uid in $uids[$at..math.min($at + DATE_BATCH, len($uids))]) {
+            $names[] = convert.toString($uid);
+        }
+        def raw as bytes init commandRaw(
+            $session,
+            "UID FETCH " + strings.join($names, ",") + " INTERNALDATE");
+        for (def u in untaggedResponses($raw)) {
+            def m as regex.Match init regex.find(
+                '(?i)^\* [0-9]+ FETCH \((?:.* )?UID ([0-9]+)[ )]',
+                $u.text);
+            if ($m.start < 0 or not regex.matches("(?i)INTERNALDATE", $u.text)) {
+                continue;
+            }
+            def date as time.Time init parseInternalDate($u.text);
+            $inRange[number($m.groups[0], $u.text)] = not (timeSet($c.since) and
+                time.before($date, $c.since)) and
+                not (timeSet($c.before) and not time.before($date, $c.before));
         }
     }
-    throw noSuchUid($uid);
+    def out as list of int init [];
+    for (def uid in $uids) {
+        if (maps.has($inRange, $uid) and $inRange[$uid]) {
+            $out[] = $uid;
+        }
+    }
+    return $out;
 }
 
-# matchesClientFilters applies the client-side criteria to one candidate message
-# (addressed by UID), fetching only the headers / structure each needs.
-# `refineSince` / `refineBefore` are precomputed once by the caller (they depend
-# only on the criteria, not on the message).
-func matchesClientFilters(
-    session as Session,
-    uid as int,
-    c as Criteria,
-    refineSince as bool,
-    refineBefore as bool) {
-    if (len($c.subjectRegex) > 0 or len($c.fromRegex) > 0) {
-        def part as mime.Part init mime.parse(fetchHeaders($session, $uid, "SUBJECT FROM"));
-        if (len($c.subjectRegex) > 0 and
-            not regex.matches($c.subjectRegex, mime.headerValue($part, "Subject"))) {
-            return false;
+# headersMatch applies the subjectRegex / fromRegex criteria to one message. A
+# header block mime refuses has no Subject or From to match, so one malformed
+# message does not fail the whole search.
+func headersMatch(session as Session, uid as int, c as Criteria) {
+    def raw as bytes init headerBytes($session, $uid, "SUBJECT FROM");
+    def part as mime.Part;
+    try {
+        $part = mime.parseBytes($raw);
+    } catch (e) {
+        if ($e.kind != "mime") {
+            throw $e;
         }
-        if (len($c.fromRegex) > 0 and
-            not regex.matches($c.fromRegex, mime.headerValue($part, "From"))) {
-            return false;
-        }
-    }
-    # Exact-instant date refinement: the server SINCE / BEFORE filtered by calendar
-    # day only, so when `since` / `before` carry a time-of-day, compare the
-    # message's INTERNALDATE (the same clock SINCE / BEFORE use) to the full instant.
-    if ($refineSince or $refineBefore) {
-        def id as time.Time init messageInternalDate($session, $uid);
-        if ($refineSince and time.before($id, $c.since)) {
-            return false; # earlier than the inclusive lower bound
-        }
-        if ($refineBefore and not time.before($id, $c.before)) {
-            return false; # not strictly before the exclusive upper bound
-        }
-    }
-    if ($c.hasAttachments and not bodyStructureHasAttachment($session, $uid)) {
         return false;
     }
-    return true;
+    return (len($c.subjectRegex) == 0 or
+        regex.matches($c.subjectRegex, mime.headerValue($part, "Subject"))) and
+        (len($c.fromRegex) == 0 or
+        regex.matches($c.fromRegex, mime.headerValue($part, "From")));
 }
 
 /**
@@ -1570,9 +1659,9 @@ func matchesClientFilters(
  * same message after others are removed - so the returned ids are the correct
  * input to every other verb here and the basis for "fetch only what is new since
  * last run". The server-side fields become one round-trip (no bodies); if any
- * client-side condition is set - a `subjectRegex` / `fromRegex`, `hasAttachments`,
- * or a `since` / `before` carrying a time-of-day - the candidates are then refined
- * by fetching just their headers / structure / INTERNALDATE. An empty
+ * client-side condition is set - `since` / `before`, a `subjectRegex` /
+ * `fromRegex`, or `hasAttachments` - the candidates are then refined by fetching
+ * just their INTERNALDATE / headers / structure. An empty
  * `imap.criteria()` returns every message (`UID SEARCH ALL`).
  * @param session {Session} the open session
  * @param criteria {Criteria} the filter (build with `imap.criteria()` + fields)
@@ -1584,17 +1673,22 @@ export func search(session as Session, criteria as Criteria) as list of int {
     def uids as list of int init parseSearch(commandLiterals(
         $session,
         "UID " + buildSearchCommand($criteria)));
-    if (not hasClientFilter($criteria)) {
+    if (len($uids) > 0 and (timeSet($criteria.since) or timeSet($criteria.before))) {
+        $uids = refineDates($session, $uids, $criteria);
+    }
+    def byHeader as bool init len($criteria.subjectRegex) > 0 or len($criteria.fromRegex) > 0;
+    if (not $byHeader and not $criteria.hasAttachments) {
         return $uids;
     }
-    # These depend only on the criteria; compute once, not per candidate.
-    def refineSince as bool init refineSinceNeeded($criteria);
-    def refineBefore as bool init refineBeforeNeeded($criteria);
     def out as list of int init [];
     for (def uid in $uids) {
-        if (matchesClientFilters($session, $uid, $criteria, $refineSince, $refineBefore)) {
-            $out[] = $uid;
+        if ($byHeader and not headersMatch($session, $uid, $criteria)) {
+            continue;
         }
+        if ($criteria.hasAttachments and not bodyStructureHasAttachment($session, $uid)) {
+            continue;
+        }
+        $out[] = $uid;
     }
     return $out;
 }
@@ -1604,6 +1698,9 @@ func bodyText(body as bytes, uid as int, bytesVariant as string) {
     try {
         return encoding.decode("utf-8", $body);
     } catch (e) {
+        if ($e.kind != "encoding") {
+            throw $e;
+        }
         throw imapError("imap: the body of message UID {$uid} is not valid UTF-8; use imap." +
             $bytesVariant + " for its raw bytes");
     }
@@ -1680,16 +1777,18 @@ export func fetchPartialBytes(
 
 /**
  * Fetch a message by UID and parse it into a `mime.Part` tree, ready for
- * `mime.attachments` / `mime.textBodies` / `mime.data`. Convenience for the
- * common `mime.parse(imap.fetch(...))` pattern; import `mime` too to walk the
+ * `mime.attachments` / `mime.textBodies` / `mime.data`, whatever its charset
+ * (`mime.parseBytes(imap.fetchBytes(...))`); import `mime` too to walk the
  * result.
  * @param session {Session} the open session
  * @param uid {int} the message UID
  * @return {mime.Part} the parsed message tree
- * @throws {ImapError} as `fetch` (kind "imap")
+ * @throws {ImapError} as `fetchBytes` (kind "imap")
+ * @throws {Error} as `mime.parseBytes`: kind "mime" for a malformed message, "limit" for one with
+ *   too many or too deeply nested parts
  */
 export func fetchMessage(session as Session, uid as int) as mime.Part {
-    return mime.parse(fetch($session, $uid));
+    return mime.parseBytes(fetchBytes($session, $uid));
 }
 
 /**
@@ -1704,6 +1803,11 @@ export func fetchMessage(session as Session, uid as int) as mime.Part {
  *   not valid UTF-8 (kind "imap")
  */
 export func fetchHeaders(session as Session, uid as int, fields as string) as string {
+    return bodyText(headerBytes($session, $uid, $fields), $uid, "fetchBytes");
+}
+
+# headerBytes is fetchHeaders' header block as raw bytes.
+func headerBytes(session as Session, uid as int, fields as string) {
     # `fields` is interpolated raw (not a quoted string), so it must not carry a
     # CR/LF or the `)]` that would close the fetch item and inject a command.
     rejectControl($fields, "IMAP header field list");
@@ -1711,7 +1815,7 @@ export func fetchHeaders(session as Session, uid as int, fields as string) as st
         throw imapError("imap.fetchHeaders: a header field list cannot contain `)` or `]`");
     }
     def cmd as string init "UID FETCH {$uid} BODY.PEEK[HEADER.FIELDS ({$fields})]";
-    return bodyText(fetchBody(commandRaw($session, $cmd), $uid), $uid, "fetchBytes");
+    return fetchBody(commandRaw($session, $cmd), $uid);
 }
 
 /**
@@ -1824,17 +1928,12 @@ export func move(session as Session, uid as int, folder as string) as null {
 # " (\Seen ...)"; the folder is quoted and the whole head is control-checked, so
 # no argument can inject a command (the message body is an opaque literal, so its
 # own CR/LF are data, not a command boundary).
-func appendLiteral(
-    session as Session,
-    folder as string,
-    flagsPart as string,
-    message as string,
-    timeoutMs as int) {
+func appendLiteral(session as Session, folder as string, flagsPart as string, message as string) {
     def raw as bytes init encoding.encode("utf-8", $message);
     def head as string init TAG + " APPEND " + mailbox($folder) + $flagsPart + ' {' +
         convert.toString(len($raw)) + '}';
     rejectControl($head, "APPEND command");
-    writeLine($session.conn, $head);
+    writeLine($session, $head);
     # The server answers with the `+` continuation or a tagged completion,
     # possibly after untagged status lines, which readStep skips.
     def cont as string init readStep($session, "APPEND");
@@ -1844,7 +1943,7 @@ func appendLiteral(
         expectTaggedOK($cont, TAG);
         throw imapError("imap: APPEND completed before the message was sent: " + $cont);
     }
-    writeAll($session.conn, binary.concat($raw, CRLF), $timeoutMs);
+    writeAll($session, binary.concat($raw, CRLF));
     readResponse($session, TAG, false);
     return;
 }
@@ -1859,11 +1958,11 @@ func appendLiteral(
  * @param folder {string} the destination folder name
  * @param message {string} the full RFC 5322 message
  * @throws {ImapError} on a "NO" / "BAD" completion (kind "imap"), e.g. a missing folder
- * @throws {Error} kind "timeout" when the server stops reading the message for 30 s (the
- *   connection is then closed)
+ * @throws {Error} kind "timeout" when the server stops reading the message for the
+ *   session's `timeoutMs` (the connection is then closed)
  */
 export func append(session as Session, folder as string, message as string) as null {
-    appendLiteral($session, $folder, "", $message, TIMEOUT_MS);
+    appendLiteral($session, $folder, "", $message);
     return;
 }
 
@@ -1876,8 +1975,8 @@ export func append(session as Session, folder as string, message as string) as n
  * @param message {string} the full RFC 5322 message
  * @param flags {string} the space-separated initial flags, e.g. "\\Seen"
  * @throws {ImapError} on a "NO" / "BAD" completion (kind "imap")
- * @throws {Error} kind "timeout" when the server stops reading the message for 30 s (the
- *   connection is then closed)
+ * @throws {Error} kind "timeout" when the server stops reading the message for the
+ *   session's `timeoutMs` (the connection is then closed)
  * @example
  * imap.appendFlagged($s, "Drafts", $draft, "\\Draft");
  */
@@ -1886,7 +1985,7 @@ export func appendFlagged(
     folder as string,
     message as string,
     flags as string) as null {
-    appendLiteral($session, $folder, " (" + $flags + ")", $message, TIMEOUT_MS);
+    appendLiteral($session, $folder, " (" + $flags + ")", $message);
     return;
 }
 
@@ -1903,11 +2002,15 @@ export func expunge(session as Session) as null {
 }
 
 /**
- * End the session and close the connection.
+ * End the session and close the connection. On a session that is closed (by an
+ * earlier `logout`, or by a failed call) it does nothing.
  * @param session {Session} the open session
  * @throws {ImapError} on a "NO" / "BAD" completion (kind "imap")
  */
 export func logout(session as Session) as null {
+    if (not isOpen($session.conn)) {
+        return;
+    }
     # The socket is shut even when the LOGOUT dialogue throws (a dead server
     # must not leak the fd).
     defer net.close($session.conn);
@@ -1915,25 +2018,84 @@ export func logout(session as Session) as null {
 }
 
 /**
- * Connect, select `folder`, retrieve every message, and log out.
+ * Connect, select `folder`, retrieve every message, and log out. A message that
+ * is not valid UTF-8 throws; `fetchAllBytes` takes every one.
  * @param opts {Options} the connection and auth parameters
  * @param folder {string} the folder name
  * @return {list of string} the raw body of every message
- * @throws {ImapError} on a bad greeting or a "NO" / "BAD" completion (kind "imap")
+ * @throws {ImapError} on a bad greeting, a "NO" / "BAD" completion or a message that is not valid
+ *   UTF-8 (kind "imap"); a failed LOGOUT after the last message does not discard the result
+ * @throws {Error} kind "limit" when the messages together pass `maxTotalBytes`
  */
 export func fetchAll(opts as Options, folder as string) as list of string {
     def session as Session init connect($opts);
     # A SELECT / SEARCH / FETCH failure must not leak the socket (logout closes
     # it on success).
     errdefer net.close($session.conn);
-    selectFolder($session, $folder);
     def msgs as list of string init [];
-    # search(criteria()) is UID SEARCH ALL, so each id is a stable UID for fetch.
-    for (def uid in search($session, criteria())) {
-        $msgs[] = fetch($session, $uid);
+    def total as int init 0;
+    for (def uid in allUids($session, $folder)) {
+        def raw as bytes init fetchBytes($session, $uid);
+        $total = addTotal($total, len($raw), $opts);
+        $msgs[] = bodyText($raw, $uid, "fetchAllBytes");
     }
-    logout($session);
+    goodbye($session);
     return $msgs;
+}
+
+/**
+ * Like `fetchAll`, but returns every message byte-exact, whatever its charset,
+ * e.g. for `mime.parseBytes`.
+ * @param opts {Options} the connection and auth parameters
+ * @param folder {string} the folder name
+ * @return {list of bytes} every raw message
+ * @throws {ImapError} on a bad greeting or a "NO" / "BAD" completion (kind "imap"); a failed LOGOUT
+ *   after the last message does not discard the result
+ * @throws {Error} kind "limit" when the messages together pass `maxTotalBytes`
+ */
+export func fetchAllBytes(opts as Options, folder as string) as list of bytes {
+    def session as Session init connect($opts);
+    errdefer net.close($session.conn);
+    def msgs as list of bytes init [];
+    def total as int init 0;
+    for (def uid in allUids($session, $folder)) {
+        def raw as bytes init fetchBytes($session, $uid);
+        $total = addTotal($total, len($raw), $opts);
+        $msgs[] = $raw;
+    }
+    goodbye($session);
+    return $msgs;
+}
+
+# allUids selects `folder` and returns the UID of every message in it.
+func allUids(session as Session, folder as string) {
+    selectFolder($session, $folder);
+    return search($session, criteria());
+}
+
+# addTotal adds one message's size to fetchAll's total, up to the cap.
+func addTotal(total as int, size as int, opts as Options) as int {
+    def cap as int init byteCap($opts.maxTotalBytes, MAX_TOTAL_BYTES);
+    if ($size > $cap - $total) {
+        throw Error{
+            kind: "limit",
+            message: "imap: the messages of the folder together exceed the {$cap}-byte limit"
+        };
+    }
+    return $total + $size;
+}
+
+# goodbye logs out after a complete fetch: the messages are there, so a server
+# that fails the LOGOUT does not lose them.
+func goodbye(session as Session) as null {
+    try {
+        logout($session);
+    } catch (e) {
+        if ($e.kind == "cancelled") {
+            throw $e;
+        }
+    }
+    return;
 }
 
 # --- IDLE / server push (RFC 2177) ---------------------------------
@@ -2006,6 +2168,14 @@ export func supportsIdle(session as Session) as bool {
     return hasCapability(command($session, "CAPABILITY"), "IDLE");
 }
 
+# clearReadDeadline drops the read deadline of a connection, open or not.
+func clearReadDeadline(conn as net.Conn) as null {
+    if (isOpen($conn)) {
+        net.setReadDeadline($conn, 0);
+    }
+    return;
+}
+
 # readNotification is the shared receive core: under one read deadline
 # (`timeoutMs`, 0 = block), read lines until a modeled push arrives (returned
 # typed) or there is nothing to return - the deadline passed, or the tagged
@@ -2016,7 +2186,7 @@ export func supportsIdle(session as Session) as bool {
 func readNotification(session as Session, timeoutMs as int) {
     # Clear the read deadline on every exit path so a timed-out poll does not leave
     # one armed for a later read on this connection (e.g. `done`'s tagged reply).
-    defer net.setReadDeadline($session.conn, 0);
+    defer clearReadDeadline($session.conn);
     net.setReadDeadline($session.conn, $timeoutMs);
     while (true) {
         def got as LineRead init readLineFrom($session, true);
@@ -2030,9 +2200,7 @@ func readNotification(session as Session, timeoutMs as int) {
         if (isTagged($got.line, TAG)) {
             return noNotification();
         }
-        def lit as int init literalLength($got.line);
-        if ($lit >= 0) {
-            skipLiteral($session, $lit);
+        if (skipLiteral($session, $got.line, 0) >= 0) {
             net.setReadDeadline($session.conn, $timeoutMs);
         }
     }
@@ -2051,7 +2219,7 @@ func readNotification(session as Session, timeoutMs as int) {
  * @throws {ImapError} kind "imap" when the server does not enter IDLE (e.g. a tagged "NO"/"BAD")
  */
 export func idle(session as Session) as null {
-    writeLine($session.conn, TAG + " IDLE");
+    writeLine($session, TAG + " IDLE");
     # A push the server sends before its "+ idling" continuation is kept for
     # receiveNotification / pollNotification.
     def early as list of string init [];
@@ -2067,17 +2235,14 @@ export func idle(session as Session) as null {
             if (isTagged($line, TAG)) {
                 expectTaggedOK($line, TAG);
             }
+            dropConn($session.conn);
             throw imapError("imap.idle: server did not enter IDLE: " + strings.trim($line));
         }
-        def lit as int init literalLength($line);
-        if ($lit >= 0) {
-            skipLiteral($session, $lit);
-            $seen = $seen + $lit;
-        } else {
+        def lit as int init skipLiteral($session, $line, $seen);
+        if ($lit < 0) {
             $early[] = $line;
         }
-        $seen = $seen + len($line) + 2;
-        capResponse($seen);
+        $seen = $seen + len($line) + 2 + math.max($lit, 0);
     }
     if (len($early) > 0) {
         unshiftLines($session, $early);
@@ -2105,13 +2270,20 @@ export func receiveNotification(session as Session) as Notification {
  * empty sentinel (`kind == ""`) so a poll loop can do other work between checks.
  * Requires an `idle` first.
  * @param session {Session} the idling session
- * @param timeoutMs {int} the maximum time to wait, in milliseconds
+ * @param timeoutMs {int} the maximum time to wait, in milliseconds (0 = check once without waiting,
+ *   `math.MAX_INT` = no limit)
  * @return {Notification} the next push, or the empty sentinel on a timeout
  * @throws {Error} kind "closed" when the peer closes the connection; a read failure other than the
  *   timeout is passed on
+ * @throws {ImapError} kind "imap" for a negative `timeoutMs`
  */
 export func pollNotification(session as Session, timeoutMs as int) as Notification {
-    return readNotification($session, $timeoutMs);
+    if ($timeoutMs < 0) {
+        throw imapError("imap.pollNotification: timeoutMs must be >= 0, got {$timeoutMs}");
+    }
+    # net reads a deadline of 0 as none: a check without waiting is the shortest
+    # one.
+    return readNotification($session, math.max($timeoutMs, 1));
 }
 
 /**
@@ -2123,7 +2295,7 @@ export func pollNotification(session as Session, timeoutMs as int) as Notificati
  * @throws {ImapError} on a "NO" / "BAD" completion (kind "imap")
  */
 export func done(session as Session) as null {
-    writeLine($session.conn, "DONE");
+    writeLine($session, "DONE");
     # After DONE the server may flush buffered untagged pushes before the tagged
     # completion of the IDLE command; readResponse reads through them (under the
     # response cap) to that tagged line.

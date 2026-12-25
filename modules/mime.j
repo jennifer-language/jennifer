@@ -37,6 +37,7 @@ use regex;
 use binary;
 use lists;
 use maps;
+use math;
 
 /**
  * A single header field.
@@ -114,14 +115,15 @@ func stripNL(s as string) {
     return strings.replace($out, "\n", "");
 }
 
-# stripBoundary keeps a multipart boundary injection-safe: CR/LF would inject a
-# header or body line, and a double-quote would close the quoted boundary
-# parameter. The boundary is emitted both in the Content-Type header and in the
-# structural `--boundary` delimiter lines, so it is sanitised once at build time.
-func stripBoundary(s as string) {
-    def out as string init strings.replace($s, "\r", "");
-    $out = strings.replace($out, "\n", "");
-    return strings.replace($out, "\"", "");
+# checkBoundary refuses a boundary that would not read back: over RFC 2046's 70
+# characters or empty, with a space at its end, or with a character that ends
+# the quoted parameter or the delimiter line it is written in.
+func checkBoundary(s as string) {
+    if (not regex.matches('^[ !#-\[\]-~]{0,69}[!#-\[\]-~]$', $s)) {
+        fail("a boundary must be 1 to 70 printable ASCII characters without `\"` and `\\`, " +
+            "and not end in a space");
+    }
+    return;
 }
 
 # wrapLines folds a long unbroken string (base64) into 76-column CRLF lines.
@@ -148,15 +150,14 @@ func wrapLines(s as string) {
 # The transfer encodings `encode` writes, lower case.
 def const ENCODINGS as list of string init ["7bit", "8bit", "binary", "base64", "quoted-printable"];
 
-func encodeBody(body as string, enc as string) {
-    if ($enc == "base64") {
-        return wrapLines(encoding.toText("base64", encoding.encode("utf-8", $body)));
-    }
-    if ($enc == "quoted-printable") {
-        # The codec keeps a CRLF as a line break and escapes a lone LF.
-        return encoding.toText("quoted-printable", encoding.encode("utf-8", crlf($body)));
-    }
-    return crlf($body);
+# octets is the bytes of an octet string, one character per byte (the form a
+# message is parsed in); octetString is its inverse.
+func octets(s as string) as bytes {
+    return encoding.encode("iso-8859-1", $s);
+}
+
+func octetString(b as bytes) as string {
+    return encoding.decode("iso-8859-1", $b);
 }
 
 # emptyBytes returns an empty `bytes` value (for the `data:` slot of a container
@@ -166,35 +167,50 @@ func emptyBytes() {
     return $b;
 }
 
-# decodeBytes reverses the transfer encoding to the raw content bytes. Unlike
-# decodeBody it never forces UTF-8, so a binary attachment survives intact. A
-# body that is not valid for its declared encoding cannot be read correctly, so
-# it throws kind "mime" rather than hand the caller undecoded base64 as if it
+# isSharedKind reports whether an error kind has the same meaning everywhere, so
+# a handler that rewraps or swallows errors passes it on.
+func isSharedKind(kind as string) as bool {
+    return $kind == "limit" or $kind == "timeout" or $kind == "closed" or $kind == "cancelled";
+}
+
+# decodeBytes reverses the transfer encoding of an octet string to the raw
+# content bytes. It never forces UTF-8, so a binary attachment survives intact.
+# A body that is not valid for its declared encoding cannot be read correctly,
+# so it throws kind "mime" rather than hand the caller undecoded base64 as if it
 # were the content. Any other transfer
 # encoding (7bit, 8bit, binary, or an unrecognised label, which RFC 2045 says to
 # treat as opaque data) is taken as is.
 func decodeBytes(raw as string, enc as string) {
     def e as string init strings.lower(strings.trim($enc));
-    if ($e == "base64") {
-        try {
+    if ($e != "base64" and $e != "quoted-printable") {
+        return octets($raw);
+    }
+    # The codecs refuse malformed input as kind "encoding"; other kinds
+    # ("limit") pass on.
+    try {
+        if ($e == "base64") {
             return encoding.fromText("base64", stripWS($raw));
-        } catch (err) {
-            fail("malformed base64 body");
+        }
+        return encoding.fromText("quoted-printable", escapeOctets($raw));
+    } catch (err) {
+        if ($err.kind != "encoding") {
+            throw $err;
         }
     }
-    if ($e == "quoted-printable") {
-        # The codec refuses an `=` that is not a hex escape or a soft line
-        # break (kind "encoding"); other kinds ("limit") pass on.
-        try {
-            return encoding.fromText("quoted-printable", $raw);
-        } catch (err) {
-            if ($err.kind != "encoding") {
-                throw $err;
-            }
-        }
-        fail("malformed quoted-printable body");
+    fail("malformed " + $e + " body");
+}
+
+# escapeOctets writes the raw 8-bit octets a quoted-printable body should not
+# carry, but may, as the `=XX` escapes that stand for them.
+func escapeOctets(raw as string) {
+    if (isAsciiText($raw)) {
+        return $raw;
     }
-    return encoding.encode("utf-8", $raw);
+    def out as string init $raw;
+    for (def code in 128..256) {
+        $out = strings.replace($out, convert.fromCodepoint($code), "=" + hexByte($code));
+    }
+    return $out;
 }
 
 # --- header lookup (private) ---------------------------------------
@@ -267,17 +283,31 @@ func splitHeaderLine(line as string) {
     return mkHeader($name, $value);
 }
 
-# parseHeaders parses a header block, unfolding continuation lines (those that
-# begin with whitespace) into the field above.
-func parseHeaders(text as string) {
+# headerText reads one header line's octets: UTF-8 (RFC 6532), or, when they are
+# no valid UTF-8, the ASCII characters with U+FFFD for every other octet, whose
+# charset nothing names.
+func headerText(line as string) {
+    if (isAsciiText($line)) {
+        return $line;
+    }
+    def raw as bytes init octets($line);
+    if (isUtf8($raw)) {
+        return encoding.decode("utf-8", $raw);
+    }
+    return regex.replace('[^\x00-\x7f]', $line, "\uFFFD");
+}
+
+# parseHeaders parses the lines of a header block, unfolding continuation lines
+# (those that begin with whitespace) into the field above.
+func parseHeaders(lines as list of string) {
     def hs as list of Header init [];
     # A folded header's continuation lines are collected and joined once at
     # flush, so unfolding a header across many lines never re-copies the
     # accumulated value per line.
     def cur as list of string init [];
     def started as bool init false;
-    for (def line in strings.split($text, "\n")) {
-        def l as string init stripCR($line);
+    for (def line in $lines) {
+        def l as string init headerText(stripCR($line));
         def folds as bool init strings.startsWith($l, " ") or strings.startsWith($l, "\t");
         if (len($l) > 0 and $folds) {
             $cur[] = strings.trim($l);
@@ -294,44 +324,6 @@ func parseHeaders(text as string) {
         $hs[] = splitHeaderLine(strings.join($cur, " "));
     }
     return $hs;
-}
-
-# parseMultipart splits a multipart body on its boundary and parses each
-# body-part; the preamble before the first boundary and epilogue after the
-# close delimiter are dropped. A delimiter line may carry trailing whitespace
-# (RFC 2046 transport padding). A body that never reaches its close delimiter
-# (a truncated message, or a boundary that matches no line) cannot be read
-# correctly: kind "mime".
-func parseMultipart(body as string, boundary as string, depth as int) {
-    def delim as string init "--" + $boundary;
-    def close as string init $delim + "--";
-    def parts as list of Part init [];
-    def cur as list of string init [];
-    def collecting as bool init false;
-    def closed as bool init false;
-    for (def line in strings.split($body, "\n")) {
-        if ($closed) {
-            break; # the epilogue after the close delimiter is dropped
-        }
-        def t as string init strings.trimRight($line);
-        if ($t == $delim or $t == $close) {
-            if ($collecting) {
-                $parts[] = parseAt(strings.join($cur, "\n"), $depth);
-            }
-            $cur = [];
-            $closed = $t == $close;
-            $collecting = not $closed;
-        } elseif ($collecting) {
-            $cur[] = $line;
-        }
-    }
-    if (not $closed) {
-        fail("multipart body without its closing delimiter --{$boundary}--");
-    }
-    if (len($parts) == 0) {
-        fail("multipart body without a body part");
-    }
-    return $parts;
 }
 
 # --- RFC 2047 encoded-words (exported + private) -------------------
@@ -382,7 +374,9 @@ func hexDigit(c as string) {
     return strings.indexOf("0123456789abcdef", strings.lower($c));
 }
 
-# decodeQ decodes RFC 2047 "Q" text ("_"=space, "=XX"=byte) to bytes.
+# decodeQ decodes RFC 2047 "Q" text ("_"=space, "=XX"=byte) to bytes. An `=`
+# without two hex digits, or a character that is not ASCII, is malformed: kind
+# "mime".
 func decodeQ(text as string) {
     def out as bytes;
     def cs as list of string init strings.chars($text);
@@ -393,11 +387,18 @@ func decodeQ(text as string) {
         if ($ch == "_") {
             $out[] = 32;
             $i = $i + 1;
-        } elseif ($ch == "=" and $i + 2 < $n) {
+        } elseif ($ch == "=") {
+            if ($i + 2 >= $n or hexDigit($cs[$i + 1]) < 0 or hexDigit($cs[$i + 2]) < 0) {
+                fail("malformed escape in a Q encoded-word");
+            }
             $out[] = hexDigit($cs[$i + 1]) * 16 + hexDigit($cs[$i + 2]);
             $i = $i + 3;
         } else {
-            $out[] = convert.toCodepoint($ch);
+            def code as int init convert.toCodepoint($ch);
+            if ($code > 127) {
+                fail("a Q encoded-word holds a character that is not ASCII");
+            }
+            $out[] = $code;
             $i = $i + 1;
         }
     }
@@ -420,6 +421,9 @@ func isUtf8(raw as bytes) {
     try {
         encoding.lenRunes($raw);
     } catch (e) {
+        if ($e.kind != "encoding") {
+            throw $e;
+        }
         return false;
     }
     return true;
@@ -443,6 +447,9 @@ func safeCharset(raw as bytes, charset as string) {
         try {
             return encoding.decode($cs, $raw);
         } catch (e) {
+            if (isSharedKind($e.kind)) {
+                throw $e;
+            }
             fail("text is not valid " + $cs);
         }
     }
@@ -453,7 +460,13 @@ func safeCharset(raw as bytes, charset as string) {
 }
 
 # decodeOneWord decodes a single encoded-word's (charset, encoding, text) triple.
-func decodeOneWord(charset as string, enc as string, text as string) {
+# The charset may carry a language (`UTF-8*en`, RFC 2231 5), which is dropped.
+func decodeOneWord(label as string, enc as string, text as string) {
+    def charset as string init $label;
+    def star as int init strings.indexOf($label, "*");
+    if ($star >= 0) {
+        $charset = $label[..$star];
+    }
     def up as string init strings.upper($enc);
     def raw as bytes;
     if ($up == "B") {
@@ -492,7 +505,9 @@ export func decodeWord(value as string) as string {
         try {
             $decoded = decodeOneWord($m.groups[0], $m.groups[1], $m.groups[2]);
         } catch (e) {
-            $decoded = $value[$m.start..$m.end];
+            if (isSharedKind($e.kind)) {
+                throw $e;
+            }
         }
         $chunks[] = $decoded;
         $prevEnd = $m.end;
@@ -502,14 +517,11 @@ export func decodeWord(value as string) as string {
     return strings.join($chunks, "");
 }
 
-# isEncodedWordHeader reports whether a header carries encoded-words (decode on
-# parse) - the unstructured fields and the display-name of address fields.
+# isEncodedWordHeader reports whether a header is an unstructured field whose
+# encoded-words are decoded on parse and written on encode.
 func isEncodedWordHeader(name as string) {
     def n as string init strings.lower($name);
-    if ($n == "subject" or $n == "comments") {
-        return true;
-    }
-    return isAddressHeader($n);
+    return $n == "subject" or $n == "comments";
 }
 
 # isAddressHeader reports whether a header holds mailbox addresses.
@@ -521,12 +533,76 @@ func isAddressHeader(name as string) {
     return $n == "bcc" or $n == "reply-to" or $n == "sender";
 }
 
+# scanQuotes returns whether the position after `s` is inside a quoted string,
+# given whether the one before it was.
+func scanQuotes(s as string, inQuote as bool) {
+    def quoted as bool init $inQuote;
+    def esc as bool init false;
+    for (def m in regex.findAll('[\\"]|[^\\"]+', $s)) {
+        if ($esc) {
+            # A backslash escapes one character: a `\` or `"` of its own match,
+            # or the first of a run.
+            $esc = false;
+        } elseif ($m.text == "\\") {
+            $esc = $quoted;
+        } elseif ($m.text == "\"") {
+            $quoted = not $quoted;
+        }
+    }
+    return $quoted;
+}
+
+# quoteText escapes `\` and `"` for the inside of a quoted string.
+func quoteText(s as string) {
+    # `\` first, so the backslash escaping a `"` is not doubled; a lone trailing
+    # `\` would otherwise escape the closing quote.
+    return strings.replace(strings.replace($s, "\\", "\\\\"), "\"", "\\\"");
+}
+
+# decodeAddressHeader decodes the encoded-words of an address-list header. RFC
+# 2047 6.2 reads the address syntax first, so a decoded phrase never becomes
+# part of it: one that holds a character with a meaning in an address (`,`, `<`,
+# `@`, ...) comes back as a quoted string, and one the sender had put in quotes
+# is escaped. An encoded-word inside `<...>` is no phrase and stays as it is.
+func decodeAddressHeader(value as string) {
+    def word as string init '=\?[^?]+\?[BbQq]\?[^?]*\?=';
+    def chunks as list of string init [];
+    def prevEnd as int init 0;
+    def inQuote as bool init false;
+    def inAngle as bool init false;
+    for (def m in regex.findAll($word + '(?:[ \t]*' + $word + ')*', $value)) {
+        def between as string init $value[$prevEnd..$m.start];
+        $chunks[] = $between;
+        $inQuote = scanQuotes($between, $inQuote);
+        def open as int init strings.lastIndexOf($between, "<");
+        def shut as int init strings.lastIndexOf($between, ">");
+        if (not $inQuote and $open != $shut) {
+            $inAngle = $open > $shut;
+        }
+        def decoded as string init $m.text;
+        if (not $inAngle or $inQuote) {
+            $decoded = decodeWord($m.text);
+        }
+        if ($decoded != $m.text and $inQuote) {
+            $decoded = quoteText($decoded);
+        } elseif ($decoded != $m.text and regex.matches('[()<>\[\]:;@\\,"]', $decoded)) {
+            $decoded = "\"" + quoteText($decoded) + "\"";
+        }
+        $chunks[] = $decoded;
+        $prevEnd = $m.end;
+    }
+    $chunks[] = $value[$prevEnd..];
+    return strings.join($chunks, "");
+}
+
 # autoDecodeHeaders decodes encoded-words in the header fields that may carry
 # them, leaving structured fields (Message-ID, Date, Content-*) untouched.
 func autoDecodeHeaders(headers as list of Header) {
     def out as list of Header init [];
     for (def h in $headers) {
-        if (isEncodedWordHeader($h.name)) {
+        if (isAddressHeader($h.name)) {
+            $out[] = mkHeader($h.name, decodeAddressHeader($h.value));
+        } elseif (isEncodedWordHeader($h.name)) {
             $out[] = mkHeader($h.name, decodeWord($h.value));
         } else {
             $out[] = $h;
@@ -560,46 +636,78 @@ func unquote(s as string) {
 }
 
 # splitTopLevelCommas splits an address-list value on commas that are outside a
-# quoted display name (a comma inside `"Last, First"` is not a separator).
+# quoted display name (a comma inside `"Last, First"` is not a separator, nor
+# is one after a `\"` in it).
 func splitTopLevelCommas(s as string) {
     def out as list of string init [];
     def cur as list of string init [];
-    def cs as list of string init strings.chars($s);
-    def i as int init 0;
     def inQuote as bool init false;
-    while ($i < len($cs)) {
-        def c as string init $cs[$i];
-        if ($c == "\"") {
+    def esc as bool init false;
+    for (def c in strings.chars($s)) {
+        if ($esc) {
+            $esc = false;
+        } elseif ($c == "\\") {
+            $esc = $inQuote;
+        } elseif ($c == "\"") {
             $inQuote = not $inQuote;
-            $cur[] = $c;
         } elseif ($c == "," and not $inQuote) {
             $out[] = strings.join($cur, "");
             $cur = [];
-        } else {
-            $cur[] = $c;
+            continue;
         }
-        $i = $i + 1;
+        $cur[] = $c;
     }
     $out[] = strings.join($cur, "");
     return $out;
 }
 
+# phraseText is the text of a display name: each quoted string in it without
+# its quotes and escapes (`"Doe, J" Smith` is a phrase of two words).
+func phraseText(phrase as string) {
+    def out as list of string init [];
+    def inQuote as bool init false;
+    def esc as bool init false;
+    for (def c in strings.chars($phrase)) {
+        if ($esc) {
+            $esc = false;
+        } elseif ($c == "\\" and $inQuote) {
+            $esc = true;
+            continue;
+        } elseif ($c == "\"") {
+            $inQuote = not $inQuote;
+            continue;
+        }
+        $out[] = $c;
+    }
+    return strings.join($out, "");
+}
+
+# angleStart is the position of the `<` that opens a mailbox's address, not one
+# inside a quoted display name, or -1.
+func angleStart(value as string) {
+    def at as int init strings.indexOf($value, "<");
+    while ($at >= 0 and scanQuotes($value[..$at], false)) {
+        $at = strings.indexOf($value, "<", $at + 1);
+    }
+    return $at;
+}
+
 # encodeOneAddress encodes a non-ASCII display name in a single `Name <addr>`
 # mailbox (or a bare non-ASCII phrase), leaving the address alone.
 func encodeOneAddress(value as string) {
-    def lt as int init strings.indexOf($value, "<");
+    def lt as int init angleStart($value);
     if ($lt < 0) {
         if (isAsciiText($value)) {
             return $value;
         }
-        return encodeWord(unquote($value));
+        return encodeWord(phraseText($value));
     }
     def phrase as string init strings.trim($value[..$lt]);
     if (isAsciiText($phrase)) {
         return $value;
     }
     def addr as string init $value[$lt..];
-    return encodeWord(unquote($phrase)) + " " + $addr;
+    return encodeWord(phraseText($phrase)) + " " + $addr;
 }
 
 # encodeAddressHeader encodes each mailbox of an address-list header, so an
@@ -620,20 +728,100 @@ func encodeHeaderValue(name as string, value as string) {
     if (isAsciiText($value)) {
         return $value;
     }
-    def n as string init strings.lower($name);
-    if ($n == "subject" or $n == "comments") {
+    if (isEncodedWordHeader($name)) {
         return encodeWord($value);
     }
-    if (isAddressHeader($n)) {
+    if (isAddressHeader($name)) {
         return encodeAddressHeader($value);
     }
     return $value;
 }
 
-# --- building (exported) -------------------------------------------
+# --- header folding (private) --------------------------------------
 
-# MAX_LINE is RFC 5322 2.1.1's limit on a line, without its CRLF.
+# MAX_LINE is RFC 5322 2.1.1's limit on a line, without its CRLF; FOLD_LINE is
+# the length it recommends.
 def const MAX_LINE as int init 998;
+def const FOLD_LINE as int init 78;
+
+# foldAt joins `segments` with a space, or with a line break and a space where
+# the line would grow past `width`. `first` characters are on the line already.
+func foldAt(segments as list of string, first as int, width as int) {
+    def out as list of string init [];
+    def used as int init $first;
+    for (def seg in $segments) {
+        if (len($out) == 0) {
+            $out[] = $seg;
+            $used = $used + len($seg);
+        } elseif ($used + 1 + len($seg) > $width) {
+            $out[] = "\r\n " + $seg;
+            $used = 1 + len($seg);
+        } else {
+            $out[] = " " + $seg;
+            $used = $used + 1 + len($seg);
+        }
+    }
+    return strings.join($out, "");
+}
+
+# longestLine is the length of the longest line of a folded header field.
+func longestLine(field as string) {
+    def longest as int init 0;
+    for (def line in strings.split($field, "\r\n")) {
+        $longest = math.max($longest, len($line));
+    }
+    return $longest;
+}
+
+# wordSegments splits a value between adjacent encoded-words, and between an
+# encoded-word and the address after it.
+func wordSegments(value as string) {
+    def marked as string init strings.replace($value, "?= =?", "?=\n=?");
+    return strings.split(strings.replace($marked, "?= <", "?=\n<"), "\n");
+}
+
+# headerLine renders one header field, without its last line break. A field over
+# 78 characters is folded where the text says the same without the break: after
+# the comma of an address list and between encoded-words. One that then still
+# has a line over 998 characters, which RFC 5322 forbids, is folded at its
+# spaces; a subject without enough of them is sent as encoded-words.
+func headerLine(h as Header) {
+    # CR/LF stripped from both name and value at the serialize choke point, so
+    # no header field can inject an extra line into the message.
+    def name as string init stripNL($h.name) + ": ";
+    def value as string init stripNL(encodeHeaderValue($h.name, $h.value));
+    if (len($name) + len($value) <= FOLD_LINE) {
+        return $name + $value;
+    }
+    def segments as list of string init [];
+    if (isAddressHeader($h.name)) {
+        def boxes as list of string init splitTopLevelCommas($value);
+        for (def i in 0..len($boxes)) {
+            def box as string init strings.trim($boxes[$i]);
+            if ($i + 1 < len($boxes)) {
+                $box = $box + ",";
+            }
+            $segments = lists.concat($segments, wordSegments($box));
+        }
+    } else {
+        $segments = wordSegments($value);
+    }
+    def line as string init $name + foldAt($segments, len($name), FOLD_LINE);
+    if (longestLine($line) <= MAX_LINE) {
+        return $line;
+    }
+    $line = $name + foldAt(strings.split($value, " "), len($name), FOLD_LINE);
+    if (longestLine($line) <= MAX_LINE) {
+        return $line;
+    }
+    if (isEncodedWordHeader($h.name)) {
+        return $name + encodeWord($h.value);
+    }
+    fail("the header " + $h.name +
+        " has more than {MAX_LINE} characters without a space to fold it");
+}
+
+# --- building (exported) -------------------------------------------
 
 # hasLongLine reports whether a line of `s` is longer than MAX_LINE characters
 # (a CR before the LF does not count).
@@ -723,22 +911,38 @@ export func attachmentBytes(filename as string, contentType as string, data as b
 /**
  * Build a container part; every child ships under one `boundary`.
  * @param subtype {string} the multipart subtype (e.g. "mixed", "alternative")
- * @param boundary {string} the boundary delimiter separating children
  * @param parts {list of Part} the child parts
+ * @param boundary {string} the boundary delimiter separating children
  * @return {Part} the multipart container part
+ * @throws {Error} kind "mime" for a boundary that is not 1 to 70 printable ASCII characters, holds
+ *   a `"` or `\`, or ends in a space
  */
-export func multipart(subtype as string, boundary as string, parts as list of Part) as Part {
-    def b as string init stripBoundary($boundary);
+export func multipartOf(subtype as string, parts as list of Part, boundary as string) as Part {
+    checkBoundary($boundary);
     def hs as list of Header init [];
-    $hs[] = mkHeader("Content-Type", "multipart/" + $subtype + "; boundary=\"" + $b + "\"");
+    $hs[] = mkHeader("Content-Type", "multipart/" + $subtype + "; boundary=\"" + $boundary + "\"");
     return Part{
         headers: $hs,
         body: "",
         encoding: "",
         parts: $parts,
-        boundary: $b,
+        boundary: $boundary,
         data: emptyBytes()
     };
+}
+
+/**
+ * `multipartOf` with the boundary before the parts.
+ * @param subtype {string} the multipart subtype (e.g. "mixed", "alternative")
+ * @param boundary {string} the boundary delimiter separating children
+ * @param parts {list of Part} the child parts
+ * @return {Part} the multipart container part
+ * @throws {Error} kind "mime" for a boundary that is not 1 to 70 printable ASCII characters, holds
+ *   a `"` or `\`, or ends in a space
+ * @deprecated use `mime.multipartOf`; removed in 0.32.0
+ */
+export func multipart(subtype as string, boundary as string, parts as list of Part) as Part {
+    return multipartOf($subtype, $parts, $boundary);
 }
 
 /**
@@ -781,124 +985,376 @@ func encodeMultipart(p as Part) {
     return strings.join($chunks, "") + $delim + "--\r\n";
 }
 
+# setCharset returns a Content-Type value with its charset parameter replaced.
+func setCharset(contentType as string, charset as string) {
+    def out as list of string init [typeOnly($contentType)];
+    for (def p in splitParams($contentType)) {
+        def value as string init $p.value;
+        if ($p.name == "charset") {
+            $value = $charset;
+        }
+        $out[] = $p.name + "=\"" + quoteText($value) + "\"";
+    }
+    return strings.join($out, "; ");
+}
+
+# isTextType reports whether a Content-Type value names text; a part without one
+# is text/plain.
+func isTextType(contentType as string) {
+    def ct as string init strings.lower(typeOnly($contentType));
+    return len($ct) == 0 or strings.startsWith($ct, "text/");
+}
+
+# decodesTo reports whether `raw` read in `charset` is the text `body`.
+func decodesTo(raw as bytes, charset as string, body as string) {
+    try {
+        return safeCharset($raw, $charset) == $body;
+    } catch (e) {
+        if ($e.kind != "mime") {
+            throw $e;
+        }
+    }
+    return false;
+}
+
+# Leaf is the content of a leaf as `encode` writes it, with the headers that
+# describe it.
+def struct Leaf {
+    headers as list of Header,
+    raw as bytes,
+    text as bool
+};
+
+# leafContent picks the bytes of a leaf. `data` holds them as they were read or
+# built; a `body` that no longer says the same was changed by the caller and
+# wins, in the declared charset, or in UTF-8 (and then declared as such) when
+# that charset has no codec or no such character.
+func leafContent(part as Part) as Leaf {
+    def ct as string init findHeader($part.headers, "Content-Type");
+    def isText as bool init isTextType($ct);
+    def leaf as Leaf init Leaf{
+        headers: $part.headers,
+        raw: $part.data,
+        text: $isText or len($part.body) > 0
+    };
+    def charset as string init "";
+    if ($isText) {
+        $charset = strings.lower(strings.trim(getParam($ct, "charset")));
+    }
+    if (len($part.body) == 0 or
+        (len($part.data) > 0 and decodesTo($part.data, $charset, $part.body))) {
+        return $leaf;
+    }
+    $leaf.raw = encoding.encode("utf-8", $part.body);
+    if (len($charset) == 0 or decodesTo($leaf.raw, $charset, $part.body)) {
+        return $leaf;
+    }
+    if (lists.contains(encoding.codecs(), $charset)) {
+        def raw as bytes;
+        try {
+            $raw = encoding.encode($charset, $part.body);
+        } catch (e) {
+            if (isSharedKind($e.kind)) {
+                throw $e;
+            }
+        }
+        if (len($raw) > 0) {
+            $leaf.raw = $raw;
+            return $leaf;
+        }
+    }
+    $leaf.headers = setHeaderIn($part.headers, "Content-Type", setCharset($ct, "utf-8"));
+    return $leaf;
+}
+
+# fitsEncoding reports whether a leaf can be written in the transfer encoding
+# `enc`. Content that is not text must have no CR in any but base64, since line
+# ends are written as CRLF and read back as LF. Without an encoding the content
+# must fit in a string, whose bytes are UTF-8, with no line over 998 characters,
+# and be ASCII for 7bit.
+func fitsEncoding(leaf as Leaf, enc as string) {
+    if ($enc == "base64") {
+        return true;
+    }
+    if (not $leaf.text and binary.indexOf($leaf.raw, octets("\r")) >= 0) {
+        return false;
+    }
+    if ($enc == "quoted-printable") {
+        return true;
+    }
+    if (not encoding.isAscii($leaf.raw) and ($enc == "7bit" or not isUtf8($leaf.raw))) {
+        return false;
+    }
+    return not hasLongLine(encoding.decode("utf-8", $leaf.raw));
+}
+
+# encodeLeaf renders a leaf: its headers and its content in the declared
+# transfer encoding, or, when the content does not fit that one, in
+# quoted-printable (text) or base64, which the header then names.
+func encodeLeaf(part as Part, declared as string) {
+    def leaf as Leaf init leafContent($part);
+    def enc as string init $declared;
+    if (not fitsEncoding($leaf, $enc)) {
+        $enc = "base64";
+        if ($leaf.text) {
+            $enc = "quoted-printable";
+        }
+    }
+    def named as string init strings.lower(strings.trim(
+        findHeader($leaf.headers, "Content-Transfer-Encoding")));
+    if ($named != $enc and not (len($named) == 0 and $enc == "7bit")) {
+        $leaf.headers = setHeaderIn($leaf.headers, "Content-Transfer-Encoding", $enc);
+    }
+    def head as string init renderHeaders($leaf.headers);
+    if ($enc == "base64") {
+        return $head + wrapLines(encoding.toText("base64", $leaf.raw));
+    }
+    if ($enc == "quoted-printable") {
+        # The codec keeps a CRLF as a line break and escapes a lone LF, so text
+        # gets CRLF line ends and other content keeps its bytes.
+        if ($leaf.text) {
+            $leaf.raw = octets(crlf(octetString($leaf.raw)));
+        }
+        return $head + encoding.toText("quoted-printable", $leaf.raw);
+    }
+    return $head + crlf(encoding.decode("utf-8", $leaf.raw));
+}
+
+# renderHeaders renders a header block with the blank line that ends it. The
+# lines are joined once, so a part with many headers stays linear.
+func renderHeaders(headers as list of Header) {
+    def lines as list of string init [];
+    for (def h in $headers) {
+        $lines[] = headerLine($h) + "\r\n";
+    }
+    $lines[] = "\r\n";
+    return strings.join($lines, "");
+}
+
 /**
  * Serialize a part (and its subtree) to a MIME message string with CRLF line
- * endings and the declared transfer encodings applied.
+ * endings and the declared transfer encodings applied. A leaf is written from
+ * its `data`, unless its `body` was changed; when the content does not fit the
+ * declared charset or transfer encoding (an 8bit part that is not UTF-8, a line
+ * over 998 characters), the headers name the one that was used instead. A header
+ * field over 78 characters is folded.
  * @param part {Part} the part to serialize
  * @return {string} the encoded MIME message
  * @throws {Error} kind "mime" when a child of a multipart container has a line
  *   starting with `--` and the container's boundary (it would split the part;
- *   choose another boundary), or a leaf's `encoding` is not one `Part` lists
+ *   choose another boundary), a leaf's `encoding` is not one `Part` lists, or a
+ *   header has over 998 characters without a space to fold it
  */
 export func encode(part as Part) as string {
-    def enc as string init strings.lower($part.encoding);
-    if (len($part.boundary) == 0 and not lists.contains(ENCODINGS, $enc)) {
+    if (len($part.boundary) > 0) {
+        return renderHeaders($part.headers) + encodeMultipart($part);
+    }
+    def enc as string init strings.lower(strings.trim($part.encoding));
+    if (not lists.contains(ENCODINGS, $enc)) {
         fail("unknown transfer encoding \"" + $part.encoding +
             "\" (want 7bit, 8bit, binary, base64 or quoted-printable)");
     }
-    # Header lines are rendered into a list and joined once, so a part with many
-    # headers stays linear instead of re-copying the growing header block per line.
-    def parts as list of string init [];
-    for (def h in $part.headers) {
-        # CR/LF stripped from both name and value at the serialize choke point, so
-        # no header field can inject or fold an extra line into the message.
-        $parts[] = stripNL($h.name) + ": " + stripNL(encodeHeaderValue($h.name, $h.value)) + "\r\n";
-    }
-    $parts[] = "\r\n";
-    def out as string init strings.join($parts, "");
-    if (len($part.boundary) > 0) {
-        return $out + encodeMultipart($part);
-    }
-    # A binary leaf (no text body, raw bytes present) is base64-wrapped from its
-    # `data`; a text leaf keeps the string path so ASCII / RFC 2047 bodies are
-    # byte-identical to before.
-    if (len($part.body) == 0 and len($part.data) > 0) {
-        return $out + wrapLines(encoding.toText("base64", $part.data));
-    }
-    return $out + encodeBody($part.body, $enc);
+    return encodeLeaf($part, $enc);
 }
 
 # --- parsing (exported) --------------------------------------------
 
 # Maximum multipart nesting the parser descends into. A message nested deeper
 # throws kind "limit" (an opaque leaf at the cap would silently hide the parts
-# below it). This bounds the work an
-# attacker-shaped, deeply nested message can force: each level rescans the whole
-# remaining body, so unbounded depth is quadratic in the nesting count. Real mail
-# nests only a handful of levels, so this ceiling is never reached in practice.
+# below it). Real mail nests only a handful of levels.
 def const MAX_MIME_DEPTH as int init 100;
+
+# MAX_PARTS caps the body parts of one message over all levels: an empty part
+# costs its sender 5 bytes and the reader a Part.
+def const MAX_PARTS as int init 10000;
 
 /**
  * Read a MIME message string into a Part tree: headers are unfolded, a multipart
  * body is split on its boundary (recursively), and a leaf body is
  * transfer-decoded. A message whose structure cannot be read correctly throws.
+ * The string's UTF-8 bytes are the message; one that is not UTF-8 (an 8bit part
+ * in a legacy charset) is read with `parseBytes`.
  * @param text {string} the MIME message text
  * @return {Part} the parsed part tree
  * @throws {Error} kind "mime" for a header line without a colon (or with a
  *   malformed field name), a multipart type without a boundary, a multipart
  *   body without its closing delimiter or without a part, a malformed base64 /
  *   quoted-printable body, or a text body that is not valid in its declared
- *   charset; kind "limit" for multipart nesting deeper than 100
+ *   charset; kind "limit" for multipart nesting deeper than 100 or more than
+ *   10000 parts
  */
 export func parse(text as string) as Part {
-    return parseAt($text, 0);
+    if (isAsciiText($text)) {
+        return parseOctets($text);
+    }
+    return parseOctets(octetString(encoding.encode("utf-8", $text)));
 }
 
-func parseAt(text as string, depth as int) {
-    def norm as string init strings.replace($text, "\r\n", "\n");
-    def headerText as string init $norm;
-    def bodyText as string init "";
-    if (strings.startsWith($norm, "\n")) {
-        # No header fields: a body part may omit them all (RFC 2046 5.1).
-        $headerText = "";
-        $bodyText = $norm[1..];
-    } else {
-        def idx as int init strings.indexOf($norm, "\n\n");
-        if ($idx >= 0) {
-            $headerText = $norm[..$idx];
-            $bodyText = $norm[$idx + 2..];
-        }
+/**
+ * Read a raw MIME message into a Part tree, whatever its charsets: the form to
+ * use on received mail (`pop.retrieveBytes`, `imap.fetchBytes`). An 8bit body is
+ * decoded from its bytes in the declared charset. Header lines are UTF-8 (RFC
+ * 6532); in one that is not, each octet that is not ASCII reads as U+FFFD, since
+ * nothing names its charset.
+ * @param raw {bytes} the raw message
+ * @return {Part} the parsed part tree
+ * @throws {Error} as `parse`
+ */
+export func parseBytes(raw as bytes) as Part {
+    return parseOctets(octetString($raw));
+}
+
+# Frame is a multipart container whose parts are being read.
+def struct Frame {
+    headers as list of Header,
+    boundary as string,
+    delim as string,
+    parts as list of Part
+};
+
+# containerBoundary is the boundary of a multipart Content-Type, "" for another
+# type.
+func containerBoundary(contentType as string) {
+    if (not strings.startsWith(strings.lower(typeOnly($contentType)), "multipart/")) {
+        return "";
     }
-    def hs as list of Header init autoDecodeHeaders(parseHeaders($headerText));
-    def ctFull as string init findHeader($hs, "Content-Type");
-    def ct as string init strings.lower(typeOnly($ctFull));
-    if (strings.startsWith($ct, "multipart/")) {
-        def boundary as string init extractBoundary($ctFull);
-        if (len($boundary) == 0 or len($boundary) > 70) {
-            fail("multipart type without a valid boundary parameter");
-        }
-        if ($depth >= MAX_MIME_DEPTH) {
-            throw Error{
-                kind: "limit",
-                message: "mime: multipart nesting deeper than {MAX_MIME_DEPTH}"
-            };
-        }
-        def kids as list of Part init parseMultipart($bodyText, $boundary, $depth + 1);
-        return Part{
-            headers: $hs,
-            body: "",
-            encoding: "",
-            parts: $kids,
-            boundary: $boundary,
-            data: emptyBytes()
-        };
+    def boundary as string init extractBoundary($contentType);
+    if (len($boundary) == 0 or len($boundary) > 70) {
+        fail("multipart type without a valid boundary parameter");
     }
-    def enc as string init findHeader($hs, "Content-Transfer-Encoding");
+    return $boundary;
+}
+
+# readLeaf builds a leaf from its headers and its undecoded body. The raw
+# decoded bytes are always kept; the text `body` is only produced for a text
+# part, so a binary attachment is never forced through a decode.
+func readLeaf(headers as list of Header, bodyText as string) as Part {
+    def ct as string init findHeader($headers, "Content-Type");
+    def enc as string init findHeader($headers, "Content-Transfer-Encoding");
     if (len($enc) == 0) {
         $enc = "7bit";
     }
-    # Always keep the raw decoded bytes; produce the text `body` only for a
-    # text/* (or type-less) part, so a binary attachment is never forced through
-    # a lossy UTF-8 decode.
     def data as bytes init decodeBytes($bodyText, $enc);
     def bodyStr as string init "";
-    if (len($ct) == 0 or strings.startsWith($ct, "text/")) {
+    if (isTextType($ct)) {
         # Honour the declared charset (default UTF-8); decode from the raw
         # transfer-decoded bytes so a Latin-1 / Windows-codepage body is not
         # mangled by a forced UTF-8 read.
-        $bodyStr = safeCharset($data, getParam($ctFull, "charset"));
+        $bodyStr = safeCharset($data, getParam($ct, "charset"));
     }
-    return Part{headers: $hs, body: $bodyStr, encoding: $enc, parts: [], boundary: "", data: $data};
+    return Part{
+        headers: $headers,
+        body: $bodyStr,
+        encoding: $enc,
+        parts: [],
+        boundary: "",
+        data: $data
+    };
+}
+
+# parseOctets parses a message held as an octet string, in one pass over its
+# lines: `frames` is the stack of open containers, `level` the depth each open
+# delimiter line belongs to (the outermost one on a tie). The preamble before a
+# container's first delimiter and the epilogue after its close delimiter are
+# dropped. A delimiter line may carry trailing whitespace (RFC 2046 transport
+# padding). A container that never reaches its close delimiter (a truncated
+# message, or a boundary that matches no line) cannot be read correctly: kind
+# "mime".
+func parseOctets(text as string) as Part {
+    def lines as list of string init strings.split(strings.replace($text, "\r\n", "\n"), "\n");
+    def n as int init len($lines);
+    def frames as list of Frame init [];
+    def level as map of string to int init {};
+    def count as int init 0;
+    def start as int init 0; # the first line of the open part
+    def inPart as bool init true;
+    while (true) {
+        # Headers: up to a blank line, a delimiter line or the end.
+        def at as int init $start;
+        def headers as list of Header init [];
+        def nested as string init "";
+        if ($inPart) {
+            while ($at < $n and len($lines[$at]) > 0 and not isDelimiter($level, $lines[$at])) {
+                $at = $at + 1;
+            }
+            $headers = autoDecodeHeaders(parseHeaders($lines[$start..$at]));
+            $nested = containerBoundary(findHeader($headers, "Content-Type"));
+            if ($at < $n and len($lines[$at]) == 0) {
+                $at = $at + 1;
+            }
+            $start = $at;
+        }
+        if (len($nested) > 0) {
+            if (len($frames) >= MAX_MIME_DEPTH) {
+                throw Error{
+                    kind: "limit",
+                    message: "mime: multipart nesting deeper than {MAX_MIME_DEPTH}"
+                };
+            }
+            def delim as string init "--" + octetString(encoding.encode("utf-8", $nested));
+            $frames[] = Frame{headers: $headers, boundary: $nested, delim: $delim, parts: []};
+            for (def key in [$delim, $delim + "--"]) {
+                if (not maps.has($level, $key)) {
+                    $level[$key] = len($frames);
+                }
+            }
+            $inPart = false;
+        }
+        # The body: up to the next delimiter line of an open container.
+        if (len($frames) == 0) {
+            return readLeaf($headers, strings.join($lines[$start..], "\n"));
+        }
+        while ($at < $n and not isDelimiter($level, $lines[$at])) {
+            $at = $at + 1;
+        }
+        def top as int init len($frames) - 1;
+        def line as string init "";
+        if ($at < $n) {
+            $line = strings.trimRight($lines[$at]);
+        }
+        if ($at >= $n or $level[$line] != $top + 1) {
+            fail("multipart body without its closing delimiter --" + $frames[$top].boundary + "--");
+        }
+        if ($inPart) {
+            $frames[$top].parts[] = readLeaf($headers, strings.join($lines[$start..$at], "\n"));
+        }
+        $start = $at + 1;
+        $inPart = $line == $frames[$top].delim;
+        if ($inPart) {
+            $count = $count + 1;
+            if ($count > MAX_PARTS) {
+                throw Error{kind: "limit", message: "mime: more than {MAX_PARTS} body parts"};
+            }
+            continue;
+        }
+        def done as Frame init $frames[$top];
+        if (len($done.parts) == 0) {
+            fail("multipart body without a body part");
+        }
+        def container as Part init Part{
+            headers: $done.headers,
+            body: "",
+            encoding: "",
+            parts: $done.parts,
+            boundary: $done.boundary,
+            data: emptyBytes()
+        };
+        if ($top == 0) {
+            return $container;
+        }
+        for (def key in [$done.delim, $done.delim + "--"]) {
+            if ($level[$key] == $top + 1) {
+                $level = maps.delete($level, $key);
+            }
+        }
+        $frames = $frames[..$top];
+        $frames[$top - 1].parts[] = $container;
+    }
+}
+
+# isDelimiter reports whether a line is a delimiter line of an open container.
+func isDelimiter(level as map of string to int, line as string) {
+    return strings.startsWith($line, "--") and maps.has($level, strings.trimRight($line));
 }
 
 # --- accessors + helpers (exported) --------------------------------
@@ -1053,16 +1509,32 @@ func stripExtPrefix(v as string) {
     return [$charset, $rest[$q2 + 1..]];
 }
 
-# rfc2231ExtValue decodes a single `charset'lang'pct-value` extended parameter.
+# extText decodes the bytes of an extended parameter. Bytes that are not valid
+# in the named charset, or a charset without a codec, give "": the caller falls
+# back to the text as sent.
+func extText(raw as bytes, charset as string) {
+    try {
+        return safeCharset($raw, $charset);
+    } catch (e) {
+        if ($e.kind != "mime") {
+            throw $e;
+        }
+    }
+    return "";
+}
+
+# rfc2231ExtValue decodes a single `charset'lang'pct-value` extended parameter,
+# "" when it does not decode.
 func rfc2231ExtValue(v as string) {
     def parts as list of string init stripExtPrefix($v);
-    return safeCharset(pctDecodeBytes($parts[1]), $parts[0]);
+    return extText(pctDecodeBytes($parts[1]), $parts[0]);
 }
 
 # assembleContinued concatenates RFC 2231 continued segments `key*0`, `key*1`,
 # ... in numeric order. A `*`-suffixed segment is percent-encoded (the first also
 # carrying the `charset'lang'` prefix); a bare segment is literal text. Every
-# segment's bytes are gathered and charset-decoded once.
+# segment's bytes are gathered and charset-decoded once; when they do not decode,
+# the segments come back joined as sent.
 func assembleContinued(params as list of Header, key as string) {
     def charset as string init "";
     # The segments are indexed by name once, so each lookup is a map read: a
@@ -1078,6 +1550,7 @@ func assembleContinued(params as list of Header, key as string) {
     # split across many RFC 2231 segments never re-copies the accumulated bytes
     # per segment (which binary.concat-in-a-loop would make O(N^2)).
     def rawParts as list of bytes init [];
+    def sent as list of string init [];
     def idx as int init 0;
     def more as bool init true;
     while ($more) {
@@ -1091,21 +1564,28 @@ func assembleContinued(params as list of Header, key as string) {
                 $v = $pref[1];
             }
             $rawParts[] = pctDecodeBytes($v);
+            $sent[] = $v;
             $idx = $idx + 1;
         } elseif (maps.has($seg, $wantPlain)) {
             $rawParts[] = encoding.encode("utf-8", $seg[$wantPlain]);
+            $sent[] = $seg[$wantPlain];
             $idx = $idx + 1;
         } else {
             $more = false;
         }
     }
-    return safeCharset(binary.join($rawParts), $charset);
+    def name as string init extText(binary.join($rawParts), $charset);
+    if (len($name) == 0) {
+        return strings.join($sent, "");
+    }
+    return $name;
 }
 
 # resolveFilename reads a `key` parameter honouring RFC 2231: a `key*=` extended
 # form (`charset'lang'pct-encoded`), `key*0`/`key*1`... continued segments (plain
-# or `*`-suffixed extended), or a plain `key=` (also RFC 2047-decoded). Returns
-# "" when the parameter is absent.
+# or `*`-suffixed extended), or a plain `key=` (also RFC 2047-decoded). An
+# extended form that does not decode gives way to the plain one, or without it
+# to its own text as sent. Returns "" when the parameter is absent.
 func resolveFilename(header as string, key as string) {
     def params as list of Header init splitParams($header);
     def star as string init "";
@@ -1129,7 +1609,13 @@ func resolveFilename(header as string, key as string) {
         return assembleContinued($params, $key);
     }
     if ($hasStar) {
-        return rfc2231ExtValue($star);
+        def name as string init rfc2231ExtValue($star);
+        if (len($name) > 0) {
+            return $name;
+        }
+        if (not $hasPlain) {
+            return stripExtPrefix($star)[1];
+        }
     }
     if ($hasPlain) {
         return decodeWord($plain);
@@ -1177,8 +1663,7 @@ func pctEncode(s as string) {
 func dispositionFilename(key as string, name as string) {
     def nm as string init stripNL($name);
     if (isAsciiText($nm)) {
-        def safe as string init strings.replace(strings.replace($nm, "\\", "\\\\"), "\"", "\\\"");
-        return $key + "=\"" + $safe + "\"";
+        return $key + "=\"" + quoteText($nm) + "\"";
     }
     return $key + "*=UTF-8''" + pctEncode($nm);
 }
@@ -1207,7 +1692,9 @@ export func disposition(part as Part) as string {
  * Return a part's filename: the Content-Disposition `filename` parameter, else
  * the Content-Type `name` parameter. RFC 2231 extended / continued forms
  * (`filename*=`, `filename*0=`...) and RFC 2047 encoded-words are both decoded;
- * "" when neither is present.
+ * "" when neither is present. A name that is not valid in the charset it names
+ * comes back undecoded, as it was sent. The sender chose the name: never use it
+ * as a path as it is.
  * @param part {Part} the part to read
  * @return {string} the filename
  */
@@ -1309,6 +1796,12 @@ func needsQuoting(s as string) {
     return regex.matches("[^A-Za-z0-9!#$%&'*+\\-/=?^_`\{|\}~ ]", $s);
 }
 
+# MAILBOX matches an address: a local part (quoted or not) and, but for a local
+# user name, a domain or an address literal in brackets.
+def const MAILBOX as string init '^("([^"\\\x00-\x1f\x7f]|\\[\x20-\x7e])*"|' +
+    '[^\s<>()\[\],;:\\"@\x00-\x1f\x7f]+)' +
+    '(@([^\s<>()\[\],;:\\"@\x00-\x1f\x7f]+|\[[0-9A-Za-z.:-]+\]))?$';
+
 /**
  * Format an RFC 5322 mailbox: `email` alone, or `Name <email>` with the name
  * quoted when it carries a special character (`\` and `"` are escaped inside
@@ -1316,17 +1809,21 @@ func needsQuoting(s as string) {
  * @param name {string} the display name (empty for a bare address)
  * @param email {string} the email address
  * @return {string} the formatted mailbox
- * @throws {Error} kind "mime" when the display name holds a CR, LF or NUL
+ * @throws {Error} kind "mime" when the display name holds a CR, LF or NUL, or `email` is not one
+ *   address (`local@domain` or a bare local part; a space, `,`, `<` or `>` outside a quoted local
+ *   part, a control character)
  */
 export func address(name as string, email as string) as string {
-    # A CR / LF in the display name would inject a header line, and a NUL has
-    # no place in a header: refused, not stripped. CR / LF are stripped from the
-    # address.
+    # A CR / LF would inject a header line, and a NUL has no place in a header:
+    # refused, not stripped. An address with a `,` or `>` would add a mailbox.
     if (regex.matches('[\r\n\x00]', $name)) {
         fail("address: the display name contains a CR, LF or NUL");
     }
+    if (not regex.matches(MAILBOX, $email)) {
+        fail("address: not an email address: " + stripNL($email));
+    }
     def nm as string init $name;
-    def em as string init stripNL($email);
+    def em as string init $email;
     if (len($nm) == 0) {
         return $em;
     }
@@ -1335,11 +1832,7 @@ export func address(name as string, email as string) as string {
     }
     def display as string init $nm;
     if (needsQuoting($nm)) {
-        # `\` first, so the backslash escaping a `"` is not doubled; a lone
-        # trailing `\` would otherwise escape the closing quote and let the
-        # name run into the address.
-        def esc as string init strings.replace($nm, "\\", "\\\\");
-        $display = "\"" + strings.replace($esc, "\"", "\\\"") + "\"";
+        $display = "\"" + quoteText($nm) + "\"";
     }
     return $display + " <" + $em + ">";
 }

@@ -41,13 +41,27 @@ func baseEncode(s as string) {
     return encoding.toText("base64", encoding.encode("utf-8", $s));
 }
 
+# refuseSeparator throws when a value holds the character that separates the
+# fields of its message.
+func refuseSeparator(name as string, what as string, value as string, sep as string) as null {
+    if (strings.contains($value, $sep)) {
+        throw Error{
+            kind: "sasl",
+            message: "sasl." + $name + ": the " + $what + " holds the field separator character"
+        };
+    }
+}
+
 /**
  * Build the SASL PLAIN response: base64 of "\0user\0pass".
  * @param user {string} the login username
  * @param pass {string} the login password
  * @return {string} the base64-encoded PLAIN token
+ * @throws {Error} kind "sasl" for a NUL in the username or password, which would end the field
  */
 export func plain(user as string, pass as string) as string {
+    refuseSeparator("plain", "username", $user, "\0");
+    refuseSeparator("plain", "password", $pass, "\0");
     return baseEncode("\0" + $user + "\0" + $pass);
 }
 
@@ -76,9 +90,12 @@ export func loginPass(pass as string) as string {
  * @param user {string} the account username
  * @param token {string} the OAuth2 bearer access token
  * @return {string} the base64-encoded XOAUTH2 response
+ * @throws {Error} kind "sasl" for a 0x01 in the username or token, which would end the field
  */
 export func bearer(user as string, token as string) as string {
     def sep as string init "\u0001"; # the SASL control-A separator
+    refuseSeparator("bearer", "username", $user, $sep);
+    refuseSeparator("bearer", "token", $token, $sep);
     def raw as string init "user=" + $user + $sep + "auth=Bearer " + $token + $sep + $sep;
     return baseEncode($raw);
 }

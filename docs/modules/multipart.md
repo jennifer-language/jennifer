@@ -40,7 +40,7 @@ def struct Part { # multipart.Part
 | `multipart.field(name, value)` | `Part` | a plain text field |
 | `multipart.file(name, filename, contentType, data)` | `Part` | a file part (body is `bytes`) |
 | `multipart.fileFrom(name, filename, mime, path)` | `Part` | a file part whose body stays on disk, for `buildParts` |
-| `multipart.text(p)` | `string` | decode a part's body as UTF-8 (for field values) |
+| `multipart.text(p)` | `string` | decode a part's body as UTF-8 (for field values); one that is not is an `Error{kind: "multipart"}` |
 | `multipart.isFile(p)` | `bool` | whether the part carries a filename |
 
 ## Building

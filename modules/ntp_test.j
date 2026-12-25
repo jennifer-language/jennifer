@@ -287,3 +287,13 @@ func testNegativeTimeoutThrows() {
         testing.assertContains($e.message, "timeoutMs");
     }
 }
+
+# The address is resolved apart from the exchange, so a slow lookup is not
+# measured as network delay; an address needs none.
+func testResolve() {
+    testing.assertEqual(resolve("127.0.0.1", 1000), "127.0.0.1");
+    testing.assertEqual(resolve("::1", 1000), "::1");
+    testing.assertEqual(resolve("[::1]", 1000), "[::1]");
+    testing.assertEqual(pickAddress(["2001:db8::1", "192.0.2.1", "192.0.2.2"]), "192.0.2.1");
+    testing.assertEqual(pickAddress(["2001:db8::1", "2001:db8::2"]), "2001:db8::1");
+}

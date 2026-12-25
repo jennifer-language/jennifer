@@ -21,6 +21,25 @@ func testPlain() {
     testing.assertEqual(plain("user", "pass"), "AHVzZXIAcGFzcw==");
 }
 
+# A field that holds the message's separator would move the field borders.
+func nulUser() {
+    plain("bob\0x", "pw");
+}
+func nulPass() {
+    plain("bob", "p\0w");
+}
+func ctrlUser() {
+    bearer("me\u0001auth=Bearer other", "t");
+}
+func ctrlToken() {
+    bearer("me", "t\u0001");
+}
+func testSeparatorsAreRefused() {
+    for (def name in ["nulUser", "nulPass", "ctrlUser", "ctrlToken"]) {
+        testing.assertThrows($name, "sasl");
+    }
+}
+
 func testLoginSteps() {
     testing.assertEqual(loginUser("user"), "dXNlcg==");
     testing.assertEqual(loginPass("pass"), "cGFzcw==");

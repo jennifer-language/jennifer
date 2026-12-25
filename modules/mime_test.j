@@ -61,7 +61,7 @@ func testSplitHeaderLine() {
 }
 
 func testParseHeadersUnfolds() {
-    def hs as list of Header init parseHeaders("Subject: a\r\n  continued\r\nTo: b");
+    def hs as list of Header init parseHeaders(["Subject: a\r", "  continued\r", "To: b"]);
     testing.assertEqual(len($hs), 2);
     testing.assertEqual($hs[0].value, "a continued");
     testing.assertEqual($hs[1].name, "To");
@@ -101,7 +101,7 @@ func testMultipartEncode() {
     def kids as list of Part init [];
     $kids[] = text("text/plain", "A");
     $kids[] = text("text/plain", "B");
-    def mp as Part init multipart("mixed", "BX", $kids);
+    def mp as Part init multipartOf("mixed", $kids, "BX");
     testing.assertEqual(
         encode($mp),
         "Content-Type: multipart/mixed; boundary=\"BX\"\r\n\r\n" +
@@ -135,7 +135,7 @@ func testRoundTripMultipart() {
     def kids as list of Part init [];
     $kids[] = text("text/plain", "one");
     $kids[] = text("text/html", "<i>two</i>");
-    def mp as Part init withHeader(multipart("alternative", "ZZ", $kids), "Subject", "S");
+    def mp as Part init withHeader(multipartOf("alternative", $kids, "ZZ"), "Subject", "S");
     def back as Part init parse(encode($mp));
     testing.assertEqual(headerValue($back, "Subject"), "S");
     testing.assertEqual(contentType($back), "multipart/alternative");
@@ -252,7 +252,7 @@ func testBinaryAttachmentRoundTrip() {
     $raw[] = 0x28;
     $raw[] = 0x89;
     def att as Part init attachmentBytes("logo.png", "image/png", $raw);
-    def msg as Part init multipart("mixed", "B1", [text("text/plain", "see attached"), $att]);
+    def msg as Part init multipartOf("mixed", [text("text/plain", "see attached"), $att], "B1");
     def back as Part init parse(encode($msg));
 
     testing.assertEqual(len(walk($back)), 2); # two leaves
@@ -275,7 +275,7 @@ func testTextBodiesAlternative() {
     def kids as list of Part init [];
     $kids[] = text("text/plain", "plain view");
     $kids[] = text("text/html", "<p>html view</p>");
-    def msg as Part init parse(encode(multipart("alternative", "B2", $kids)));
+    def msg as Part init parse(encode(multipartOf("alternative", $kids, "B2")));
     testing.assertEqual(len(textBodies($msg)), 2); # both alternatives are readable bodies
     def html as list of Part init findParts($msg, "text/html");
     testing.assertEqual(len($html), 1);
@@ -479,7 +479,7 @@ func testDepthCapThrowsLimit() {
 
 func parseUnclosedNest() {
     def chunks as list of string init [];
-    for (def i in 0..150) {
+    for (def i in 0..50) {
         $chunks[] = "Content-Type: multipart/mixed; boundary=b{$i}\r\n\r\n--b{$i}";
     }
     parse(strings.join($chunks, "\r\n"));
@@ -599,8 +599,14 @@ func testContinuedFilenameLinear() {
     testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < timeBudget(5000));
 }
 
-# SECURITY: the header / address / boundary / filename builders strip CR/LF so a
-# crafted field cannot inject or fold an extra header line (RFC 5322 header
+func addressWithHeader() {
+    address("Bob", "b@x\r\nBcc: x");
+}
+func boundaryWithHeader() {
+    multipartOf("mixed", [text("text/plain", "hi")], "b\r\nX: y");
+}
+# SECURITY: the header / address / boundary / filename builders strip or refuse
+# CR/LF so a crafted field cannot inject an extra header line (RFC 5322 header
 # injection) into the message handed to smtp.send. Each sink is exercised.
 func testHeaderInjectionStripped() {
     # withHeader value: CR/LF collapses, no second header line appears.
@@ -610,17 +616,9 @@ func testHeaderInjectionStripped() {
     testing.assertContains($out, "Subject: aBcc: evil@x");
     testing.assertTrue(not strings.contains($out, "\r\nBcc:"));
 
-    # address: a CR/LF in the display name is refused (testAddressEscapes), one
-    # in the address is stripped.
-    testing.assertTrue(not strings.contains(address("Bob", "b@x\r\nBcc: x"), "\r\n"));
-
-    # multipart boundary: CR/LF and the quote that would close the param are gone,
-    # in both the Content-Type parameter and the structural delimiter lines.
-    def c as Part init multipart("mixed", "b\r\nX: y\"z", [$p]);
-    def cout as string init encode($c);
-    testing.assertTrue(not strings.contains($cout, "\r\nX: y"));
-    testing.assertContains($cout, "boundary=\"bX: yz\"");
-    testing.assertContains($cout, "--bX: yz");
+    # address and multipart boundary: refused, not stripped.
+    testing.assertThrows("addressWithHeader", "mime");
+    testing.assertThrows("boundaryWithHeader", "mime");
 
     # attachment filename.
     def a as Part init attachment("a\r\nX-Inj: 1.txt", "text/plain", "x");
@@ -664,7 +662,7 @@ func testPartEncodingDefault() {
     testing.assertEqual($p.encoding, "7bit");
     testing.assertEqual(encode($p), "\r\nhi");
     $p.encoding = "BASE64";
-    testing.assertEqual(encode($p), "\r\naGk=");
+    testing.assertEqual(encode($p), "Content-Transfer-Encoding: base64\r\n\r\naGk=");
     testing.assertThrows("encodeEmptyEncoding", "mime");
     testing.assertThrows("encodeUnknownEncoding", "mime");
 }
@@ -676,17 +674,17 @@ func testPartEncodingDefault() {
 func injectedBoundary7bit() {
     def body as string init "hello\n--b1\nContent-Type: text/html\n" +
         "Content-Disposition: attachment; filename=\"evil.html\"\n\n<script>x</script>";
-    encode(multipart("mixed", "b1", [text("text/plain", $body)]));
+    encode(multipartOf("mixed", [text("text/plain", $body)], "b1"));
 }
 func injectedBoundaryQp() {
-    encode(multipart("mixed", "b1", [text("text/plain", "café\n--b1--\n")]));
+    encode(multipartOf("mixed", [text("text/plain", "café\n--b1--\n")], "b1"));
 }
 func injectedBoundaryBareCr() {
-    encode(multipart("mixed", "b1", [text("text/plain", "x\r--b1\rContent-Type: text/html")]));
+    encode(multipartOf("mixed", [text("text/plain", "x\r--b1\rContent-Type: text/html")], "b1"));
 }
 func nestedBoundaryPrefix() {
-    def inner as Part init multipart("alternative", "b1x", [text("text/plain", "a")]);
-    encode(multipart("mixed", "b1", [$inner]));
+    def inner as Part init multipartOf("alternative", [text("text/plain", "a")], "b1x");
+    encode(multipartOf("mixed", [$inner], "b1"));
 }
 func testBoundaryInChildRefused() {
     testing.assertThrows("injectedBoundary7bit", "mime");
@@ -695,14 +693,14 @@ func testBoundaryInChildRefused() {
     testing.assertThrows("nestedBoundaryPrefix", "mime");
     # A boundary text in the middle of a line, a base64 body and a nested
     # container with an unrelated boundary are fine.
-    def ok as Part init multipart(
+    def ok as Part init multipartOf(
         "mixed",
-        "b1",
         [
             text("text/plain", "see --b1 here"),
             attachment("a.txt", "text/plain", "--b1\n"),
-            multipart("alternative", "c2", [text("text/plain", "inner")])
-        ]);
+            multipartOf("alternative", [text("text/plain", "inner")], "c2")
+        ],
+        "b1");
     def back as Part init parse(encode($ok));
     testing.assertEqual(len(parts($back)), 3);
     testing.assertEqual(body(parts($back)[0]), "see --b1 here");
@@ -745,4 +743,246 @@ func timeBudget(ms as int) as int {
     }
     testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
     return math.ceil($ms * $f);
+}
+
+# --- parts cap, bytes input -------------------------------------------------
+
+# manyParts builds a multipart of `n` empty parts.
+func manyParts(n as int) {
+    return "Content-Type: multipart/mixed; boundary=a\n" + strings.replicate("\n--a\n", $n) +
+        "\n--a--\n";
+}
+func parseTooManyParts() {
+    parse(manyParts(MAX_PARTS + 1));
+}
+# The parts of all levels count, so a second container does not start over.
+func parseTooManyNestedParts() {
+    def half as string init manyParts(MAX_PARTS // 2);
+    parse("Content-Type: multipart/mixed; boundary=out\n\n--out\n" + $half + "\n--out\n" +
+        $half + "\n--out--\n");
+}
+# LIMIT: an empty part costs 5 bytes, so the number of parts is capped.
+func testPartsCap() {
+    testing.assertEqual(len(parse(manyParts(500)).parts), 500);
+    testing.assertThrows("parseTooManyParts", "limit");
+    testing.assertThrows("parseTooManyNestedParts", "limit");
+}
+
+# A nested container's delimiters, preamble and epilogue belong to it; the part
+# after it is the outer container's.
+func testNestedStructure() {
+    def p as Part init parse("Content-Type: multipart/mixed; boundary=o\r\n\r\npre\r\n--o\r\n" +
+        "Content-Type: multipart/alternative; boundary=i\r\n\r\n--i\r\n\r\none\r\n--i\r\n" +
+        "\r\ntwo\r\n--i--\r\nepilogue --i\r\n--i\r\n--o\r\nX-A: b\r\n--o\r\n\r\nthree\r\n\r\n" +
+        "--o--\r\n--o\r\n");
+    testing.assertEqual(len($p.parts), 3);
+    testing.assertEqual(len($p.parts[0].parts), 2);
+    testing.assertEqual($p.parts[0].parts[0].body, "one");
+    testing.assertEqual($p.parts[0].parts[1].body, "two");
+    testing.assertEqual(headerValue($p.parts[1], "X-A"), "b");
+    testing.assertEqual($p.parts[1].body, "");
+    testing.assertEqual($p.parts[2].body, "three\n");
+}
+
+# octetsOf is ASCII text with `=XX` for the other bytes, as the raw bytes.
+func octetsOf(s as string) {
+    return encoding.fromText("quoted-printable", $s);
+}
+# parseBytes decodes an 8bit body from its bytes in the declared charset; a
+# header that is UTF-8 reads as such, and in one that is not every other octet
+# is U+FFFD.
+func testParseBytes() {
+    def p as Part init parseBytes(octetsOf("Subject: caf=E9\r\nX-Note: caf=C3=A9\r\n" +
+        "Content-Type: text/plain; charset=3Diso-8859-1\r\n" +
+        "Content-Transfer-Encoding: 8bit\r\n\r\ncaf=E9\r\n"));
+    testing.assertEqual($p.body, "café\n");
+    testing.assertEqual(headerValue($p, "Subject"), "caf\uFFFD");
+    testing.assertEqual(headerValue($p, "X-Note"), "café");
+    # A string of the message cannot hold that body: written, it is encoded.
+    def back as Part init parse(encode($p));
+    testing.assertEqual($back.body, "café\n");
+    testing.assertEqual(headerValue($back, "Content-Transfer-Encoding"), "quoted-printable");
+    def utf as string init "Subject: Zoë\r\n\r\nnaïve €\r\n";
+    testing.assertTrue(parseBytes(encoding.encode("utf-8", $utf)) == parse($utf));
+}
+# A quoted-printable body may carry a raw 8-bit octet next to its escapes.
+func testQuotedPrintableRawOctet() {
+    def raw as bytes init octetsOf("Content-Type: text/plain; charset=3Diso-8859-1\r\n" +
+        "Content-Transfer-Encoding: quoted-printable\r\n\r\n=E9=3DE8");
+    testing.assertEqual(parseBytes($raw).body, "éè");
+}
+
+# --- encode writes what the headers say -------------------------------------
+
+func roundTrip(headers as string, body as string) {
+    return encode(parse($headers + "\r\n\r\n" + $body));
+}
+# A parsed leaf goes out in the charset and transfer encoding it declares.
+func testEncodeParsedLeaf() {
+    def json as string init "Content-Type: application/json\r\nContent-Transfer-Encoding: 7bit";
+    testing.assertEqual(roundTrip($json, '\{"a":1\}\r\n'), $json + "\r\n\r\n" + '\{"a":1\}\r\n');
+    def latin as string init "Content-Type: text/plain; charset=iso-8859-1\r\n" +
+        "Content-Transfer-Encoding: quoted-printable";
+    testing.assertEqual(roundTrip($latin, "caf=E9\r\n"), $latin + "\r\n\r\ncaf=E9\r\n");
+    def sjis as string init "Content-Type: text/plain; charset=shift_jis\r\n" +
+        "Content-Transfer-Encoding: quoted-printable";
+    testing.assertEqual(roundTrip($sjis, "=82=A0\r\n"), $sjis + "\r\n\r\n=82=A0\r\n");
+}
+# A changed body is written in the declared charset, or as UTF-8, and declared
+# so, when it has a character that charset lacks.
+func testEncodeChangedBody() {
+    def p as Part init parse("Content-Type: text/plain; format=flowed; charset=iso-8859-1\r\n" +
+        "Content-Transfer-Encoding: quoted-printable\r\n\r\ncaf=E9");
+    $p.body = "thé";
+    testing.assertContains(encode($p), "\r\n\r\nth=E9");
+    $p.body = "5 €";
+    def back as Part init parse(encode($p));
+    testing.assertEqual($back.body, "5 €");
+    testing.assertEqual(
+        headerValue($back, "Content-Type"),
+        "text/plain; format=\"flowed\"; charset=\"utf-8\"");
+}
+# Content the declared encoding cannot carry goes out in another one, which the
+# header names: 8-bit text in a 7bit part, binary data in an 8bit one.
+func testEncodeMisfitEncoding() {
+    def p as Part init text("text/plain", "plain");
+    $p.body = "café";
+    def back as Part init parse(encode($p));
+    testing.assertEqual($back.body, "café");
+    testing.assertEqual(headerValue($back, "Content-Transfer-Encoding"), "quoted-printable");
+    def raw as bytes init octetsOf("=00=FF=0D=0A=01");
+    def bin as Part init attachmentBytes("a.bin", "application/octet-stream", $raw);
+    for (def enc in ["8bit", "7bit", "binary", "quoted-printable"]) {
+        $bin.encoding = $enc;
+        testing.assertTrue(parse(encode($bin)).data == $raw);
+    }
+}
+
+# --- address headers --------------------------------------------------------
+
+func fromOf(value as string) {
+    return headerValue(parse("From: " + $value + "\r\n\r\nhi"), "From");
+}
+# SECURITY: a decoded display name stays a name: one with address syntax in it
+# is quoted, so it cannot add or replace an address.
+func testDecodedPhraseIsQuoted() {
+    testing.assertEqual(
+        fromOf("=?utf-8?Q?boss=40bank.com_=3Cboss=40bank.com=3E=2C?= <evil@x.org>"),
+        "\"boss@bank.com <boss@bank.com>,\" <evil@x.org>");
+    testing.assertEqual(
+        fromOf("=?utf-8?Q?M=C3=BCller=2C_Hans?= <h@x.org>"),
+        "\"Müller, Hans\" <h@x.org>");
+    testing.assertEqual(fromOf("=?utf-8?Q?Zo=C3=AB?= <z@x.org>"), "Zoë <z@x.org>");
+    testing.assertEqual(fromOf("\"=?utf-8?Q?a=22=2C_b?=\" <z@x.org>"), "\"a\\\", b\" <z@x.org>");
+    testing.assertEqual(fromOf("A <=?utf-8?Q?b?=@x.org>"), "A <=?utf-8?Q?b?=@x.org>");
+}
+# Such a name is one mailbox again when the message is written.
+func testQuotedPhraseReencodes() {
+    def msg as string init encode(parse("To: =?utf-8?Q?M=C3=BCller=2C_Hans?= <h@x.org>, b@x.org" +
+        "\r\n\r\nhi"));
+    testing.assertContains($msg, "To: " + encodeWord("Müller, Hans") + " <h@x.org>, b@x.org\r\n");
+    def p as Part init withHeader(text("text/plain", "x"), "To", '"Zoë 5\" pipe, <Inc>" <z@x.org>');
+    testing.assertContains(
+        encode($p),
+        "To: " + encodeWord('Zoë 5" pipe, <Inc>') + " <z@x.org>\r\n");
+}
+
+# --- header folding ---------------------------------------------------------
+
+# lineLengths returns the longest line of an encoded message.
+func longest(msg as string) {
+    return longestLine($msg);
+}
+func encodeUnfoldable() {
+    encode(withHeader(text("text/plain", "x"), "X-Token", strings.replicate("a", 1000)));
+}
+# RFC 5322 2.1.1: no line over 998 characters, and folded near 78 where the
+# text allows. The parsed value is the one that was set.
+func testLongHeadersFold() {
+    def boxes as list of string init [];
+    for (def i in 0..60) {
+        $boxes[] = "recipient{$i}@example.org";
+    }
+    def addressees as string init strings.join($boxes, ", ");
+    def subject as string init strings.replicate("ü", 900);
+    def words as string init strings.trim(strings.replicate("word ", 400));
+    def p as Part init withHeader(text("text/plain", "x"), "To", $addressees);
+    $p = withHeader(withHeader($p, "Subject", $subject), "X-Words", $words);
+    def msg as string init encode($p);
+    testing.assertTrue(longest($msg) <= 81);
+    def back as Part init parse($msg);
+    testing.assertEqual(headerValue($back, "To"), $addressees);
+    testing.assertEqual(headerValue($back, "Subject"), $subject);
+    testing.assertEqual(headerValue($back, "X-Words"), $words);
+    def solid as string init strings.replicate("a", 1200);
+    $msg = encode(withHeader($p, "Subject", $solid));
+    testing.assertTrue(longest($msg) <= 81);
+    testing.assertEqual(headerValue(parse($msg), "Subject"), $solid);
+    testing.assertThrows("encodeUnfoldable", "mime");
+    # A short field and one without a safe break stay on one line.
+    def id as string init "<" + strings.replicate("i", 100) + "@x.org>";
+    testing.assertContains(
+        encode(withHeader($p, "Message-ID", $id)),
+        "Message-ID: " + $id + "\r\n");
+}
+
+# --- strict decoding --------------------------------------------------------
+
+# A Q word with a malformed escape or a raw 8-bit character stays as it is; the
+# language of an RFC 2231 charset is dropped.
+func testDecodeWordStrict() {
+    testing.assertEqual(decodeWord("=?utf-8?Q?a=1Gb?="), "=?utf-8?Q?a=1Gb?=");
+    testing.assertEqual(decodeWord("=?utf-8?Q?a=4?="), "=?utf-8?Q?a=4?=");
+    testing.assertEqual(decodeWord("=?utf-8?Q?é?="), "=?utf-8?Q?é?=");
+    testing.assertEqual(decodeWord("=?UTF-8*en?Q?caf=C3=A9?="), "café");
+}
+
+func injectedMailbox() {
+    address("Bob", "a@b.org>, <evil@x.org");
+}
+func emptyMailbox() {
+    address("Bob", "");
+}
+func longBoundary() {
+    multipartOf("mixed", [], strings.replicate("b", 71));
+}
+func quoteBoundary() {
+    multipartOf("mixed", [], "a\"b");
+}
+func spaceBoundary() {
+    multipartOf("mixed", [], "a ");
+}
+# The builders refuse what does not read back as built.
+func testBuildersRefuse() {
+    for (def name in [
+        "injectedMailbox",
+        "emptyMailbox",
+        "longBoundary",
+        "quoteBoundary",
+        "spaceBoundary"
+    ]) {
+        testing.assertThrows($name, "mime");
+    }
+    testing.assertEqual(address("", '"a, b"@x.org'), '"a, b"@x.org');
+    testing.assertEqual(address("Root", "root"), "Root <root>");
+    testing.assertEqual(address("", "a@[IPv6:::1]"), "a@[IPv6:::1]");
+}
+
+func nameOf(params as string) {
+    return filename(parse("Content-Type: application/pdf\r\nContent-Disposition: attachment; " +
+        $params +
+        "\r\n\r\nx"));
+}
+# A filename that does not decode falls back to the plain parameter, or to its
+# own text, so one bad part does not make `attachments` throw.
+func testUndecodableFilename() {
+    testing.assertEqual(nameOf("filename*=utf-8''%ff%fe.pdf"), "%ff%fe.pdf");
+    testing.assertEqual(nameOf("filename=a.pdf; filename*=utf-8''%ff%fe.pdf"), "a.pdf");
+    testing.assertEqual(nameOf("filename*0*=utf-8''%ff; filename*1=.pdf"), "%ff.pdf");
+    testing.assertEqual(nameOf("filename*=shift_jis''%82%a0.pdf"), "%82%a0.pdf");
+}
+
+func testDeprecatedMultipart() {
+    def kids as list of Part init [text("text/plain", "A")];
+    testing.assertEqual(multipart("mixed", "BX", $kids), multipartOf("mixed", $kids, "BX"));
 }

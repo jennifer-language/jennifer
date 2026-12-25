@@ -72,10 +72,14 @@ func testResponseCapRejectsOversized() {
     testing.assertThrows("overRespCap", "limit");
 }
 func overRespCap() {
-    capResponse(MAX_RESPONSE_BYTES + 1);
+    def s as Session;
+    capResponse($s, MAX_RESPONSE_BYTES + 1);
 }
 func testResponseCapAllowsAtLimit() {
-    capResponse(MAX_RESPONSE_BYTES);
+    def s as Session;
+    capResponse($s, MAX_RESPONSE_BYTES);
+    $s.maxBytes = 10;
+    capResponse($s, 10);
     testing.assertTrue(true);
 }
 
@@ -109,7 +113,8 @@ func injectedUser() {
 }
 
 func hugeResponse() {
-    capResponse(MAX_RESPONSE_BYTES + 1);
+    def s as Session;
+    capResponse($s, MAX_RESPONSE_BYTES + 1);
 }
 
 # A server that closes mid-response is kind "closed", not a PopError.
@@ -122,7 +127,7 @@ func testAPeerCloseIsClosed() {
     };
     def c as net.Conn init net.connect(net.address($listener));
     try {
-        readMultiline($c, "RETR");
+        readMultiline(Session{conn: $c}, "RETR");
         throw Error{kind: "missed", message: "a close mid-response"};
     } catch (e) {
         testing.assertEqual($e.kind, "closed");
@@ -145,9 +150,9 @@ func testCapaErrIsNoMechanisms() {
         net.close($conn);
     };
     def c as net.Conn init net.connect(net.address($listener));
-    testing.assertEqual(len(popCapaMechs($c)), 0);
+    testing.assertEqual(len(popCapaMechs(Session{conn: $c})), 0);
     try {
-        popCapaMechs($c);
+        popCapaMechs(Session{conn: $c});
         throw Error{kind: "missed", message: "a close mid-CAPA"};
     } catch (e) {
         testing.assertEqual($e.kind, "closed");
@@ -194,7 +199,7 @@ func testScramWithoutServerFinalIsRefused() {
         allowInsecureAuth: false
     };
     try {
-        scramAuth($c, $opts, "scram-sha-256");
+        scramAuth(Session{conn: $c}, $opts, "scram-sha-256");
         throw Error{kind: "missed", message: "a SCRAM success without server-final"};
     } catch (e) {
         testing.assertEqual($e.kind, "pop3");
@@ -301,7 +306,7 @@ func testReadLineEofIsClosed() {
         def c as net.Conn init net.connect(net.address($listener));
         def kind as string init "none";
         try {
-            readLine($c);
+            readLine(Session{conn: $c});
         } catch (e) {
             $kind = $e.kind;
         }
@@ -341,7 +346,7 @@ func testNonUtf8Body() {
 }
 
 # USER / PASS and XOAUTH2 over .None are refused before anything is sent,
-# unless allowInsecureAuth is set.
+# unless the host is a loopback one or allowInsecureAuth is set.
 func testPlaintextCredentialsRefused() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def server as task of null init spawn {
@@ -367,7 +372,7 @@ func testPlaintextCredentialsRefused() {
         $opts.auth = $mech;
         def kind as string init "none";
         try {
-            authenticate($c, $opts, "+OK hi");
+            authenticate(Session{conn: $c}, $opts, "+OK hi");
         } catch (e) {
             $kind = $e.kind;
         }
@@ -375,7 +380,7 @@ func testPlaintextCredentialsRefused() {
     }
     $opts.auth = "";
     $opts.allowInsecureAuth = true;
-    authenticate($c, $opts, "+OK hi");
+    authenticate(Session{conn: $c}, $opts, "+OK hi");
     task.wait($server);
     net.close($c);
     net.close($listener);
@@ -383,6 +388,11 @@ func testPlaintextCredentialsRefused() {
     $opts.allowInsecureAuth = false;
     $opts.security = transport.Security.Tls;
     refusePlaintext($opts, "USER / PASS");
+    $opts.security = transport.Security.None;
+    for (def host in ["127.0.0.1", "localhost", "[::1]"]) {
+        $opts.host = $host;
+        refusePlaintext($opts, "USER / PASS");
+    }
 }
 
 # fetchAll closes the socket when a RETR fails partway: the server sees the
@@ -457,4 +467,186 @@ func testPortRange() {
     for (def p in [0, -1, 65536]) {
         testing.assertThrowsArgs("connectWithPort", [$p], "pop");
     }
+}
+
+# --- scripted sessions ------------------------------------------------------
+
+# playServer accepts one client and plays `script`: "<" reads one client line
+# (collected into the result), "hex:" sends raw bytes, anything else is sent as
+# is. At the end it waits for the client to hang up.
+func playServer(listener as net.Listener, script as list of string) {
+    def conn as net.Conn init net.accept($listener);
+    net.setIdleTimeout($conn, 10000);
+    def got as list of string init [];
+    for (def st in $script) {
+        if ($st == "<") {
+            $got[] = strings.trim(encoding.decode("utf-8", net.readBytes($conn, 512)));
+        } elseif (strings.startsWith($st, "hex:")) {
+            net.writeBytes($conn, encoding.fromText("hex", $st[4..]));
+        } else {
+            net.writeBytes($conn, encoding.encode("utf-8", $st));
+        }
+    }
+    try {
+        net.readAll($conn);
+    } catch (e) {
+        testing.assertTrue(true);
+    }
+    net.close($conn);
+    return $got;
+}
+
+# kindOf returns the kind `call` throws, "none" when it does not.
+func kindOf(call as func()) {
+    try {
+        $call();
+    } catch (e) {
+        return $e.kind;
+    }
+    return "none";
+}
+
+# After a failed read the reply is still to come, so the connection is closed:
+# the next command throws "closed" instead of taking it as its own.
+func testFailedReadClosesTheSession() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of list of string init spawn {
+        return playServer($listener, ["<"]);
+    };
+    def s as Session init Session{conn: net.connect(net.address($listener)), timeoutMs: 50};
+    testing.assertEqual(kindOf(func() {
+        retrieve($s, 1);
+    }), "timeout");
+    testing.assertEqual(kindOf(func() {
+        retrieve($s, 2);
+    }), "closed");
+    task.wait($server);
+    # A body over the cap, and a timeout on a one-line reply.
+    $server = spawn {
+        return playServer($listener, ["<", "+OK\r\n0123456789\r\n.\r\n"]);
+    };
+    $s = Session{conn: net.connect(net.address($listener)), maxBytes: 12};
+    testing.assertEqual(kindOf(func() {
+        retrieve($s, 1);
+    }), "limit");
+    testing.assertEqual(kindOf(func() {
+        noop($s);
+    }), "closed");
+    task.wait($server);
+    $server = spawn {
+        return playServer($listener, ["<"]);
+    };
+    $s = Session{conn: net.connect(net.address($listener)), timeoutMs: 50};
+    testing.assertEqual(kindOf(func() {
+        deleteMessage($s, 1);
+    }), "timeout");
+    testing.assertEqual(kindOf(func() {
+        deleteMessage($s, 2);
+    }), "closed");
+    task.wait($server);
+    net.close($listener);
+}
+
+# An "-ERR" leaves the session usable; a refused QUIT throws (marked messages
+# may still be there) and closes, and a second quit does nothing.
+func testQuitReportsErr() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of list of string init spawn {
+        return playServer(
+            $listener,
+            ["<", "-ERR no such message\r\n", "<", "+OK\r\n", "<", "-ERR not removed\r\n"]);
+    };
+    def s as Session init Session{conn: net.connect(net.address($listener))};
+    testing.assertEqual(kindOf(func() {
+        retrieve($s, 9);
+    }), "pop3");
+    deleteMessage($s, 1);
+    testing.assertEqual(kindOf(func() {
+        quit($s);
+    }), "pop3");
+    quit($s);
+    testing.assertEqual(task.wait($server), ["RETR 9", "DELE 1", "QUIT"]);
+    net.close($listener);
+}
+
+# fetchAllBytes takes a message in any charset, and a failed QUIT does not lose
+# the messages; fetchAll refuses the one that is no text; the total is capped.
+func testFetchAllBytes() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def script as list of string init [
+        "+OK\r\n",
+        "<",
+        "+OK\r\n",
+        "<",
+        "+OK\r\n",
+        "<",
+        "+OK 2 6\r\n",
+        "<",
+        "+OK\r\none\r\n.\r\n",
+        "<",
+        "hex:2b4f4b0d0a74e9740d0a2e0d0a",
+        "<",
+        "-ERR\r\n"
+    ];
+    def addr as string init net.address($listener);
+    def o as Options init Options{
+        host: "127.0.0.1",
+        port: convert.toInt($addr[strings.lastIndexOf($addr, ":") + 1..]),
+        security: transport.Security.None,
+        user: "u",
+        pass: "p",
+        allowInsecureAuth: false
+    };
+    def server as task of list of string init spawn {
+        return playServer($listener, $script);
+    };
+    def all as list of bytes init fetchAllBytes($o);
+    testing.assertEqual(encoding.toText("hex", $all[1]), "74e974");
+    task.wait($server);
+    $server = spawn {
+        return playServer($listener, $script);
+    };
+    testing.assertEqual(kindOf(func() {
+        fetchAll($o);
+    }), "pop3");
+    task.discard($server);
+    $o.maxTotalBytes = 5;
+    $server = spawn {
+        return playServer($listener, $script);
+    };
+    testing.assertEqual(kindOf(func() {
+        fetchAllBytes($o);
+    }), "limit");
+    task.discard($server);
+    net.close($listener);
+}
+
+# Bad option values are refused as "pop" before connecting.
+func testOptionsRefused() {
+    def good as Options init Options{
+        host: "127.0.0.1",
+        port: 1,
+        security: transport.Security.None,
+        user: "u",
+        pass: "p",
+        allowInsecureAuth: false
+    };
+    for (def host in ["", "[::1", "a b"]) {
+        def o as Options init $good;
+        $o.host = $host;
+        testing.assertEqual($host + kindOf(func() {
+            connect($o);
+        }), $host + "pop");
+    }
+    def o as Options init $good;
+    $o.timeoutMs = -1;
+    testing.assertEqual(kindOf(func() {
+        connect($o);
+    }), "pop");
+    $o = $good;
+    $o.maxTotalBytes = -1;
+    testing.assertEqual(kindOf(func() {
+        connect($o);
+    }), "pop");
+    testing.assertEqual(hostPort("::1", 995), "[::1]:995");
 }

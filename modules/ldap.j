@@ -59,9 +59,12 @@ use lists;
 use channel;
 use kv;
 use json;
+use time;
 
+import "./idna.j" as idna;
 import "./sasl.j" as sasl;
 import "./transport.j" as transport;
+include "mail_shared.inc.j";
 
 # --- constants ---
 
@@ -83,7 +86,9 @@ def const DEFAULT_TIMEOUT as int init 5000;
 
 # Internal result codes used by the server and SASL bind.
 def const R_PROTOCOL_ERROR as int init 2;
+def const R_SIZE_LIMIT_EXCEEDED as int init 4;
 def const R_AUTH_METHOD_NOT_SUPPORTED as int init 7;
+def const R_UNAVAILABLE_CRITICAL_EXTENSION as int init 12;
 def const R_SASL_BIND_IN_PROGRESS as int init 14;
 def const R_UNWILLING_TO_PERFORM as int init 53;
 
@@ -124,6 +129,13 @@ def const PAGED_OID as string init "1.2.840.113556.1.4.319";
 # cannot park a goroutine (and its read buffer) forever.
 def const SERVER_IDLE_MS as int init 60000;
 
+# The most connections a server answers at a time; one more is closed at once.
+def const MAX_CONNECTIONS as int init 512;
+
+# How long the accept loop waits after a failed accept (out of descriptors, say)
+# before it tries again.
+def const ACCEPT_RETRY_MS as int init 50;
+
 # Largest LDAP message the codec will read, on both the client and the server.
 # Caps the up-front net.readN allocation a hostile length header can force
 # (16 MiB is well above any real bind / search message).
@@ -145,12 +157,15 @@ def const DIR_KEY as string init "entries";
  *   `math.MAX_INT` = none; negative throws "ldap")
  * @field security {transport.Security} the protection: None until `startTls` upgrades it
  * @field allowInsecureAuth {bool} send a password over security None anyway (default false)
+ * @field loopback {bool} the server is this machine, where a password over security None needs no
+ *   opt-in; `connect` sets it for a loopback host
  */
 export def struct Conn {
     handle as net.Conn,
     timeoutMs as int,
     security as transport.Security,
-    allowInsecureAuth as bool
+    allowInsecureAuth as bool,
+    loopback as bool init false
 };
 
 /**
@@ -178,11 +193,14 @@ export def struct Entry {
  * @field code {int} the result code (ldap.SUCCESS, or ldap.INVALID_CREDENTIALS on a bad bind)
  * @field matchedDn {string} the matched DN the server reports, if any
  * @field message {string} the server's diagnostic message
+ * @field generatedPassword {string} the password the server made for a `passwordModify` without a
+ *   new one, "" for any other result; it is sent once and stored nowhere else
  */
 export def struct Result {
     code as int,
     matchedDn as string,
-    message as string
+    message as string,
+    generatedPassword as string init ""
 };
 
 /**
@@ -266,6 +284,11 @@ func fail(msg as string) {
     throw LdapError{kind: "ldap", message: "ldap: " + $msg, code: 0, matchedDn: "", diagnostic: ""};
 }
 
+# refuseOption throws the error for an address the module cannot use.
+func refuseOption(message as string) as null {
+    fail($message);
+}
+
 # failResult throws the LdapError of a server result.
 func failResult(msg as string, r as Result) {
     throw LdapError{
@@ -298,21 +321,122 @@ func nextId() {
     return math.randInt(1, 2000000000);
 }
 
-func ensurePort(address as string, defPort as int) {
-    if (strings.contains($address, ":")) {
-        return $address;
+# Address is a "host:port" text in its parts; `port` is the default when absent.
+def struct Address {
+    host as string,
+    port as string
+};
+
+# splitAddress reads "host", "host:port", a bare IPv6 literal, or one in
+# brackets with or without a port.
+func splitAddress(address as string, defPort as int) {
+    def colon as int init strings.lastIndexOf($address, ":");
+    def bracket as int init strings.lastIndexOf($address, "]");
+    if ($colon < 0 or $colon < $bracket or
+        ($bracket < 0 and strings.indexOf($address, ":") != $colon)) {
+        return Address{host: $address, port: "{$defPort}"};
     }
-    return $address + ":{$defPort}";
+    return Address{host: $address[..$colon], port: $address[$colon + 1..]};
 }
 
-# normDn canonicalises a DN for comparison: lowercase, trimmed RDNs.
-func normDn(dn as string) {
-    def parts as list of string init strings.split($dn, ",");
-    def out as list of string;
-    for (def p in $parts) {
-        $out[] = strings.lower(strings.trim($p));
+func ensurePort(address as string, defPort as int) {
+    def a as Address init splitAddress($address, $defPort);
+    return wireHost($a.host) + ":" + $a.port;
+}
+
+# listenAddress is ensurePort for a listener, where no host means every one.
+func listenAddress(address as string) {
+    def a as Address init splitAddress($address, DEFAULT_PORT);
+    if ($a.host == "") {
+        return ":" + $a.port;
     }
-    return strings.join($out, ",");
+    return wireHost($a.host) + ":" + $a.port;
+}
+
+# splitDnAt splits a DN text at every `sep` that no backslash escapes (RFC
+# 4514); the escapes stay in the pieces.
+func splitDnAt(s as string, sep as string) {
+    if (not strings.contains($s, "\\")) {
+        return strings.split($s, $sep);
+    }
+    def out as list of string init [];
+    def cur as list of string init [];
+    def esc as bool init false;
+    for (def c in strings.chars($s)) {
+        if ($c == $sep and not $esc) {
+            $out[] = strings.join($cur, "");
+            $cur = [];
+        } else {
+            $cur[] = $c;
+        }
+        $esc = $c == "\\" and not $esc;
+    }
+    $out[] = strings.join($cur, "");
+    return $out;
+}
+
+# unescapeDn undoes the escapes of an RDN value: `\` before a character, and
+# `\XX`, a byte of its UTF-8 form. Bytes that are not valid UTF-8 leave the
+# value as it is written.
+func unescapeDn(value as string) {
+    if (not strings.contains($value, "\\")) {
+        return $value;
+    }
+    def out as list of bytes init [];
+    for (def m in regex.findAll('\\[0-9A-Fa-f]{2}|\\.|[^\\]+|\\', $value)) {
+        if (regex.matches('^\\[0-9A-Fa-f]{2}$', $m.text)) {
+            $out[] = encoding.fromText("hex", $m.text[1..]);
+        } elseif (len($m.text) == 2 and strings.startsWith($m.text, "\\")) {
+            $out[] = encoding.encode("utf-8", $m.text[1..]);
+        } else {
+            $out[] = encoding.encode("utf-8", $m.text);
+        }
+    }
+    try {
+        return encoding.decode("utf-8", binary.join($out));
+    } catch (e) {
+        if ($e.kind != "encoding") {
+            throw $e;
+        }
+    }
+    return $value;
+}
+
+# trimRdn trims an RDN; a trailing space that is escaped stays.
+func trimRdn(rdn as string) {
+    def t as string init strings.trim($rdn);
+    def slashes as int init len($t) - len(strings.trimRightSet($t, "\\"));
+    if ($slashes % 2 == 1) {
+        return $t + " ";
+    }
+    return $t;
+}
+
+# rdnsOf is a DN as its RDNs in the form they compare in: lowercase, trimmed,
+# escapes undone. "" is the empty list.
+func rdnsOf(dn as string) {
+    def out as list of string init [];
+    if (strings.trim($dn) == "") {
+        return $out;
+    }
+    for (def rdn in splitDnAt($dn, ",")) {
+        def t as string init trimRdn($rdn);
+        if (strings.contains($t, "+") or strings.contains($t, "\\")) {
+            # A `+` that joins two attributes stays apart from an escaped one.
+            def pieces as list of string init [];
+            for (def ava in splitDnAt($t, "+")) {
+                $pieces[] = unescapeDn($ava);
+            }
+            $t = strings.join($pieces, "\n+");
+        }
+        $out[] = strings.lower($t);
+    }
+    return $out;
+}
+
+# sameDn compares two DNs.
+func sameDn(a as string, b as string) {
+    return rdnsOf($a) == rdnsOf($b);
 }
 
 # compareStr returns -1 / 0 / 1 ordering two strings lexicographically (the
@@ -757,14 +881,59 @@ func netTimeout(ms as int) as int {
     return $ms;
 }
 
-func sendOp(conn as Conn, id as int, op as asn1.Value, controls as list of asn1.Value) {
-    net.setWriteDeadline($conn.handle, netTimeout($conn.timeoutMs));
-    net.writeBytes($conn.handle, encodeMessage($id, $op, $controls));
+# writeAll sends one encoded message. A write that fails leaves the stream out
+# of step, so the connection is closed.
+func writeAll(conn as Conn, data as bytes) {
+    def limitMs as int init netTimeout($conn.timeoutMs);
+    try {
+        net.setWriteDeadline($conn.handle, $limitMs);
+        net.writeBytes($conn.handle, $data);
+    } catch (e) {
+        dropConn($conn.handle);
+        throw $e;
+    }
+    return;
 }
 
+func sendOp(conn as Conn, id as int, op as asn1.Value, controls as list of asn1.Value) {
+    writeAll($conn, encodeMessage($id, $op, $controls));
+}
+
+# checkId throws unless a reply answers request `id`. Message ID 0 is a Notice
+# of Disconnection (RFC 4511 4.4.1): its result says why the server ends the
+# session.
 func checkId(resp as asn1.Value, id as int) {
-    if (asn1.asInt($resp, "/0") != $id) {
+    def got as int init asn1.asInt($resp, "/0");
+    if ($got == 0) {
+        failResult("the server ended the connection", parseResult(asn1.get($resp, "/1")));
+    }
+    if ($got != $id) {
         fail("response messageID mismatch");
+    }
+}
+
+# Reply is one message a server answered with, and its size on the wire.
+def struct Reply {
+    message as asn1.Value,
+    size as int
+};
+
+# readReply reads the next reply to request `id`. After a failure (a timeout, a
+# cap, a malformed or foreign message, a cancelled task) the reply is still to
+# come or cannot be told from another, so the connection is closed: the next
+# operation throws "closed" instead of taking it as its own.
+func readReply(conn as Conn, id as int, what as string) as Reply {
+    try {
+        def frame as bytes init readFrame($conn);
+        def resp as asn1.Value init asn1.decode($frame);
+        checkId($resp, $id);
+        return Reply{message: $resp, size: len($frame)};
+    } catch (e) {
+        dropConn($conn.handle);
+        if (lists.contains(PASSED_ON, $e.kind)) {
+            throw $e;
+        }
+        fail($what + ": malformed reply: " + $e.message);
     }
 }
 
@@ -795,12 +964,13 @@ func resultText(r as Result) {
  * authentication). Left out (or zero), the server is verified against the
  * system roots. The options are ignored for transport.Security.None.
  * A password is refused over transport.Security.None unless the returned Conn's
- * `allowInsecureAuth` is set (see bind).
- * @param address {string} the server "host:port" (port defaults to 389, or 636 for Tls)
+ * `allowInsecureAuth` is set or the host is a loopback one (see bind).
+ * @param address {string} the server "host:port" (port defaults to 389, or 636 for Tls); an IPv6
+ *   address goes in brackets with a port, and with or without them alone
  * @param security {transport.Security} the transport: None, Tls, or Starttls
  * @param tls? {net.TLSOptions} the TLS verification options (`caCert`, `skipVerify`)
  * @return {Conn} the open connection
- * @throws {LdapError} on a refused StartTLS; a connection or TLS handshake
+ * @throws {LdapError} on a malformed address or a refused StartTLS; a connection or TLS handshake
  * failure (an untrusted certificate, an invalid `caCert`) throws net's error
  */
 export func connect(
@@ -821,7 +991,8 @@ export func connect(
         handle: net.connect(ensurePort($address, DEFAULT_PORT)),
         timeoutMs: DEFAULT_TIMEOUT,
         security: transport.Security.None,
-        allowInsecureAuth: false
+        allowInsecureAuth: false,
+        loopback: transport.isLoopback(splitAddress($address, DEFAULT_PORT).host)
     };
     if ($security == transport.Security.Starttls) {
         # A refused or failed upgrade must not leak the plaintext socket.
@@ -869,27 +1040,16 @@ export func startTls(conn as Conn, tls? as net.TLSOptions) as Conn {
         APP_EXT_REQ,
         asn1.sequence([asn1.retag("context", 0, oct(STARTTLS_OID))]));
     sendOp($conn, $id, $op, []);
-    def code as int init 0;
+    def r as Result init readResult($conn, $id, "StartTLS");
+    if ($r.code != SUCCESS) {
+        failResult("StartTLS refused", $r);
+    }
     try {
-        def resp as asn1.Value init readMessage($conn);
-        checkId($resp, $id);
-        $code = asn1.asInt(asn1.get($resp, "/1"), "/0");
+        net.startTLS($conn.handle, net.ConnectOptions{tlsOptions: $tls});
     } catch (e) {
-        if (lists.contains(PASSED_ON, $e.kind)) {
-            throw $e;
-        }
-        fail("StartTLS: malformed reply: " + $e.message);
+        dropConn($conn.handle); # a failed handshake ends the session
+        throw $e;
     }
-    if ($code != SUCCESS) {
-        throw LdapError{
-            kind: "ldap",
-            message: "ldap: StartTLS refused (code {$code})",
-            code: $code,
-            matchedDn: "",
-            diagnostic: ""
-        };
-    }
-    net.startTLS($conn.handle, net.ConnectOptions{tlsOptions: $tls});
     $conn.security = transport.Security.Starttls;
     return $conn;
 }
@@ -907,7 +1067,8 @@ export func startTlsWith(conn as Conn, tls as net.TLSOptions) as Conn {
 }
 
 /**
- * close closes the connection without sending an unbind.
+ * close closes the connection without sending an unbind. Closing it again does
+ * nothing.
  * @param conn {Conn} the connection to close
  */
 export func close(conn as Conn) as null {
@@ -915,16 +1076,17 @@ export func close(conn as Conn) as null {
 }
 
 /**
- * unbind sends an unbind request and closes the connection.
+ * unbind sends an unbind request and closes the connection. On a connection
+ * that is closed (by an earlier unbind, or by a failed operation) it does
+ * nothing.
  * @param conn {Conn} the connection to unbind and close
  */
 export func unbind(conn as Conn) as null {
-    def id as int init nextId();
-    net.setWriteDeadline($conn.handle, netTimeout($conn.timeoutMs));
-    net.writeBytes(
-        $conn.handle,
-        encodeMessage($id, asn1.retag("application", APP_UNBIND, asn1.null()), []));
-    net.close($conn.handle);
+    if (not isOpen($conn.handle)) {
+        return;
+    }
+    defer net.close($conn.handle);
+    sendOp($conn, nextId(), asn1.retag("application", APP_UNBIND, asn1.null()), []);
 }
 
 # --- client: bind ---
@@ -940,11 +1102,14 @@ export func unbind(conn as Conn) as null {
  * @param password {string} the password ("" for anonymous)
  * @return {Result} the bind result (check .code)
  * A password is never sent over an unencrypted connection (security None):
- * such a bind is refused before anything is sent unless the Conn's
- * `allowInsecureAuth` is set; connect with Tls or Starttls instead.
+ * such a bind is refused before anything is sent unless the server is a
+ * loopback one or the Conn's `allowInsecureAuth` is set; connect with Tls or
+ * Starttls instead.
  * @throws {LdapError} kind "ldap" on a protocol error or a malformed reply, a
  *   non-empty dn with an empty password, or a password over an unencrypted
- *   connection (code 0); a net error, "timeout", "closed" or "limit" as it is
+ *   connection (code 0); a net error, "timeout", "closed" or "limit" as it is.
+ *   After a failure to read a reply, in this and every other operation, the
+ *   connection is closed
  */
 export func bind(conn as Conn, dn as string, password as string) as Result {
     # RFC 4513 5.1.2: a DN with no password is an unauthenticated bind; a
@@ -963,9 +1128,10 @@ export func bind(conn as Conn, dn as string, password as string) as Result {
 }
 
 # refuseInsecure refuses to send a password over an unencrypted connection
-# unless the caller opted in with allowInsecureAuth.
+# to another machine unless the caller opted in with allowInsecureAuth.
 func refuseInsecure(conn as Conn, what as string) {
-    if (not transport.encrypted($conn.security) and not $conn.allowInsecureAuth) {
+    if (not transport.encrypted($conn.security) and not $conn.loopback and
+        not $conn.allowInsecureAuth) {
         fail($what + ": refusing to send a password over an unencrypted connection " +
             "(security None); use Tls or Starttls, or set allowInsecureAuth to force");
     }
@@ -973,18 +1139,22 @@ func refuseInsecure(conn as Conn, what as string) {
 
 # readResult reads the LDAPResult answering request id.
 func readResult(conn as Conn, id as int, what as string) {
-    def r as Result;
+    def resp as asn1.Value init readReply($conn, $id, $what).message;
     try {
-        def resp as asn1.Value init readMessage($conn);
-        checkId($resp, $id);
-        $r = parseResult(asn1.get($resp, "/1"));
+        return parseResult(asn1.get($resp, "/1"));
     } catch (e) {
-        if (lists.contains(PASSED_ON, $e.kind)) {
-            throw $e;
-        }
-        fail($what + ": malformed reply: " + $e.message);
+        malformed($conn, $what, $e.kind, $e.message);
     }
-    return $r;
+}
+
+# malformed ends an operation whose reply does not have the form it needs: the
+# server cannot be relied on, so the connection is closed.
+func malformed(conn as Conn, what as string, kind as string, message as string) {
+    dropConn($conn.handle);
+    if (isSharedKind($kind)) {
+        throw Error{kind: $kind, message: $message};
+    }
+    fail($what + ": malformed reply: " + $message);
 }
 
 # The kinds a client operation passes on as they are: its own, a socket failure,
@@ -1040,6 +1210,10 @@ export func bindSasl(conn as Conn, algo as string, user as string, password as s
     try {
         return saslExchange($conn, $mech, $s, $password);
     } catch (e) {
+        if ($e.kind == "ldap" and $e.code != 0) {
+            throw $e; # the server's own answer: the connection is in step
+        }
+        dropConn($conn.handle);
         if (lists.contains(PASSED_ON, $e.kind)) {
             throw $e;
         }
@@ -1056,8 +1230,7 @@ func saslExchange(conn as Conn, mech as string, s as sasl.Scram, password as str
         $id1,
         encodeSaslBind($mech, encoding.encode("utf-8", sasl.scramClientFirst($s))),
         []);
-    def resp1 as asn1.Value init readMessage($conn);
-    checkId($resp1, $id1);
+    def resp1 as asn1.Value init readReply($conn, $id1, "SASL bind").message;
     def op1 as asn1.Value init asn1.get($resp1, "/1");
     def r1 as Result init parseResult($op1);
     if ($r1.code != R_SASL_BIND_IN_PROGRESS) {
@@ -1071,8 +1244,7 @@ func saslExchange(conn as Conn, mech as string, s as sasl.Scram, password as str
         $id2,
         encodeSaslBind($mech, encoding.encode("utf-8", sasl.scramFinalToken($s))),
         []);
-    def resp2 as asn1.Value init readMessage($conn);
-    checkId($resp2, $id2);
+    def resp2 as asn1.Value init readReply($conn, $id2, "SASL bind").message;
     def op2 as asn1.Value init asn1.get($resp2, "/1");
     def r2 as Result init parseResult($op2);
     if ($r2.code != SUCCESS) {
@@ -1213,51 +1385,45 @@ func encodeSearchRequest(
 # search's bytes: every message is within MAX_MSG_BYTES, but a server streaming
 # entries without end must not grow the list without bound.
 func readEntries(conn as Conn, id as int, received as int, limit as int) {
-    try {
-        return readEntriesInner($conn, $id, $received, $limit);
-    } catch (e) {
-        if (lists.contains(PASSED_ON, $e.kind)) {
-            throw $e;
-        }
-        fail("search: malformed reply: " + $e.message);
-    }
-    return PagedState{entries: [], cookie: emptyBytes(), received: $received};
-}
-
-func readEntriesInner(conn as Conn, id as int, received as int, limit as int) {
     def entries as list of Entry;
-    def cookie as bytes init emptyBytes();
     def total as int init $received;
-    def done as bool init false;
-    while (not $done) {
-        def frame as bytes init readFrame($conn);
-        $total = $total + len($frame);
+    while (true) {
+        def reply as Reply init readReply($conn, $id, "search");
+        $total = $total + $reply.size;
         if ($total > $limit) {
+            dropConn($conn.handle);
             throw Error{
                 kind: "limit",
                 message: "ldap: search results exceed the {$limit}-byte receive limit"
             };
         }
-        def resp as asn1.Value init asn1.decode($frame);
-        checkId($resp, $id);
-        def protoOp as asn1.Value init asn1.get($resp, "/1");
-        def tag as int init asn1.tagNumber($protoOp);
-        if ($tag == APP_SEARCH_ENTRY) {
-            $entries[] = parseEntry($protoOp);
-        } elseif ($tag == APP_SEARCH_DONE) {
-            def r as Result init parseResult($protoOp);
+        def r as Result;
+        def cookie as bytes init emptyBytes();
+        def tag as int init -1;
+        try {
+            def protoOp as asn1.Value init asn1.get($reply.message, "/1");
+            $tag = asn1.tagNumber($protoOp);
+            if ($tag == APP_SEARCH_ENTRY) {
+                $entries[] = parseEntry($protoOp);
+            } elseif ($tag == APP_SEARCH_DONE) {
+                $r = parseResult($protoOp);
+                $cookie = extractCookie($reply.message);
+            }
+        } catch (e) {
+            malformed($conn, "search", $e.kind, $e.message);
+        }
+        if ($tag == APP_SEARCH_DONE) {
             if ($r.code != SUCCESS) {
                 failResult("search failed", $r);
             }
-            $cookie = extractCookie($resp);
-            $done = true;
-        } elseif ($tag == APP_SEARCH_REF) {
-            # a SearchResultReference (a continuation referral) is ignored; keep reading.
-        } else {
-            fail("unexpected response tag {$tag}");
+            return PagedState{entries: $entries, cookie: $cookie, received: $total};
+        }
+        # A SearchResultReference (a continuation referral) is ignored.
+        if ($tag != APP_SEARCH_ENTRY and $tag != APP_SEARCH_REF) {
+            dropConn($conn.handle);
+            fail("search: unexpected response tag {$tag}");
         }
     }
-    return PagedState{entries: $entries, cookie: $cookie, received: $total};
 }
 
 func parseEntry(protoOp as asn1.Value) {
@@ -1292,6 +1458,9 @@ func valueString(node as asn1.Value, ptr as string) {
     try {
         return encoding.decode("utf-8", $raw);
     } catch (e) {
+        if ($e.kind != "encoding") {
+            throw $e;
+        }
         return encoding.toText("base64", $raw);
     }
 }
@@ -1449,24 +1618,49 @@ func encodeModifyDnRequest(
  * passwordModify changes a password via the RFC 3062 extended operation. Pass
  * userDn "" for the currently-bound user, oldPassword "" to skip the old-password
  * check (an administrative reset), and newPassword "" to have the server generate
- * one. Returns the Result.
+ * one, which comes back in the Result's `generatedPassword`. Returns the Result.
  * @param conn {Conn} an open, bound connection
  * @param userDn {string} the target user DN, or "" for the currently-bound user
  * @param oldPassword {string} the current password, or "" to skip the check (admin reset)
  * @param newPassword {string} the new password, or "" to let the server generate one
  * @return {Result} the operation result (check .code)
- * @throws {LdapError} on a protocol error or a malformed reply, or a password
- *   over an unencrypted connection without allowInsecureAuth
+ * @throws {LdapError} on a protocol error or a malformed reply, or an unencrypted
+ *   connection to another machine without allowInsecureAuth
  */
 export func passwordModify(
     conn as Conn,
     userDn as string,
     oldPassword as string,
     newPassword as string) as Result {
-    if ($oldPassword != "" or $newPassword != "") {
-        refuseInsecure($conn, "passwordModify");
+    # Without a new password the server's reply carries the one it made.
+    refuseInsecure($conn, "passwordModify");
+    def id as int init nextId();
+    sendOp($conn, $id, encodePasswordModifyRequest($userDn, $oldPassword, $newPassword), []);
+    def resp as asn1.Value init readReply($conn, $id, "passwordModify").message;
+    try {
+        def op as asn1.Value init asn1.get($resp, "/1");
+        def out as Result init parseResult($op);
+        $out.generatedPassword = generatedPassword($op);
+        return $out;
+    } catch (e) {
+        malformed($conn, "passwordModify", $e.kind, $e.message);
     }
-    return doWrite($conn, encodePasswordModifyRequest($userDn, $oldPassword, $newPassword));
+}
+
+# generatedPassword reads genPasswd ([0]) from the responseValue ([11]) of a
+# password modify response, "" when the server sent none.
+func generatedPassword(op as asn1.Value) {
+    for (def i in 3..math.max(asn1.length($op), 3)) {
+        def field as asn1.Value init asn1.get($op, "/{$i}");
+        if (asn1.tagClass($field) != "context" or asn1.tagNumber($field) != 11) {
+            continue;
+        }
+        def value as asn1.Value init asn1.decode(asn1.asBytes($field));
+        if (asn1.length($value) > 0) {
+            return valueString($value, "/0");
+        }
+    }
+    return "";
 }
 
 func encodePasswordModifyRequest(userDn as string, oldPassword as string, newPassword as string) {
@@ -1524,18 +1718,15 @@ export func group(dn as string, members as list of string) as Entry {
     return entry($dn, $attrs);
 }
 
-# rdnValue extracts the first RDN's value from a DN ("cn=staff,ou=groups" -> "staff").
+# rdnValue extracts the first RDN's value from a DN ("cn=staff,ou=groups" ->
+# "staff"), its escapes undone.
 func rdnValue(dn as string) {
-    def firstRdn as string init $dn;
-    def comma as int init strings.indexOf($dn, ",");
-    if ($comma >= 0) {
-        $firstRdn = $dn[..$comma];
-    }
-    def eq as int init strings.indexOf($firstRdn, "=");
+    def rdn as string init splitDnAt(trimRdn(splitDnAt($dn, ",")[0]), "+")[0];
+    def eq as int init strings.indexOf($rdn, "=");
     if ($eq < 0) {
         return "";
     }
-    return $firstRdn[$eq + 1..];
+    return unescapeDn($rdn[$eq + 1..]);
 }
 
 /**
@@ -1660,10 +1851,10 @@ export func addEntry(dir as Directory, e as Entry) as null {
 func putEntry(dir as Directory, e as Entry) {
     def entries as list of Entry init loadEntries($dir);
     def out as list of Entry;
-    def target as string init normDn($e.dn);
+    def target as list of string init rdnsOf($e.dn);
     def replaced as bool init false;
     for (def x in $entries) {
-        if (normDn($x.dn) == $target) {
+        if (rdnsOf($x.dn) == $target) {
             $out[] = $e;
             $replaced = true;
         } else {
@@ -1695,9 +1886,9 @@ export func deleteEntry(dir as Directory, dn as string) as null {
     defer channel.send($dir.lock, true);
     def entries as list of Entry init loadEntries($dir);
     def out as list of Entry;
-    def target as string init normDn($dn);
+    def target as list of string init rdnsOf($dn);
     for (def x in $entries) {
-        if (normDn($x.dn) != $target) {
+        if (rdnsOf($x.dn) != $target) {
             $out[] = $x;
         }
     }
@@ -1744,7 +1935,8 @@ export func setAttribute(
  * password hashes a plaintext password into an LDAP userPassword value. scheme
  * is "plain", "sha", "sha256", "ssha", "ssha256" (salted variants use a random
  * 8-byte salt), "pbkdf2" (PBKDF2-SHA256), or "pbkdf2-sha512". Store the result
- * as an entry's userPassword.
+ * as an entry's userPassword. A "plain" password that starts like a scheme name
+ * (`{x}...`) gets the prefix `{CLEARTEXT}`.
  * @param scheme {string} one of plain / sha / sha256 / ssha / ssha256 / pbkdf2 / pbkdf2-sha512
  * @param plain {string} the plaintext password to hash
  * @return {string} the encoded userPassword value (with its scheme prefix)
@@ -1753,6 +1945,9 @@ export func setAttribute(
 export func password(scheme as string, plain as string) as string {
     def s as string init strings.lower($scheme);
     if ($s == "plain") {
+        if (schemeOf($plain) != "") {
+            return '{CLEARTEXT}' + $plain;
+        }
         return $plain;
     }
     if ($s == "sha") {
@@ -1813,30 +2008,46 @@ func verifyPassword(stored as string, supplied as string) {
     try {
         return verifyPasswordInner($stored, $supplied);
     } catch (e) {
+        if (isSharedKind($e.kind)) {
+            throw $e;
+        }
         return false;
     }
 }
 
+# schemeOf is the scheme name a stored password starts with, in upper case (RFC
+# 2307 names match in any case), "" for none.
+func schemeOf(stored as string) {
+    def m as regex.Match init regex.find('^\{([^{}]+)\}', $stored);
+    if ($m.start < 0) {
+        return "";
+    }
+    return strings.upper($m.groups[0]);
+}
+
+# verifyPasswordInner compares by the stored value's scheme. A scheme the module
+# does not know fails: the stored text is a hash then, not the password.
 func verifyPasswordInner(stored as string, supplied as string) {
     if ($stored == "") {
         return false;
     }
-    if (strings.startsWith($stored, '{SSHA256}')) {
-        return checkSalted($stored, 9, "sha256", 32, $supplied);
+    def scheme as string init schemeOf($stored);
+    if ($scheme == "") {
+        return sameText($stored, $supplied);
     }
-    if (strings.startsWith($stored, '{SSHA}')) {
-        return checkSalted($stored, 6, "sha1", 20, $supplied);
+    match ($scheme) {
+        when "CLEARTEXT" { return sameText($stored[11..], $supplied); }
+        when "SSHA256" { return checkSalted($stored, 9, "sha256", 32, $supplied); }
+        when "SSHA" { return checkSalted($stored, 6, "sha1", 20, $supplied); }
+        when "SHA256" { return checkSimple($stored, 8, "sha256", $supplied); }
+        when "SHA" { return checkSimple($stored, 5, "sha1", $supplied); }
+        else { return strings.startsWith($scheme, "PBKDF2-") and checkPbkdf2($stored, $supplied); }
     }
-    if (strings.startsWith($stored, '{SHA256}')) {
-        return checkSimple($stored, 8, "sha256", $supplied);
-    }
-    if (strings.startsWith($stored, '{SHA}')) {
-        return checkSimple($stored, 5, "sha1", $supplied);
-    }
-    if (strings.startsWith($stored, '{PBKDF2-')) {
-        return checkPbkdf2($stored, $supplied);
-    }
-    return hash.equal(encoding.encode("utf-8", $stored), encoding.encode("utf-8", $supplied));
+}
+
+# sameText compares two texts in constant time.
+func sameText(a as string, b as string) {
+    return hash.equal(encoding.encode("utf-8", $a), encoding.encode("utf-8", $b));
 }
 
 # checkPbkdf2 verifies a {PBKDF2-<ALGO>}$iterations$salt$hash value by re-deriving
@@ -1920,44 +2131,76 @@ func checkSimple(stored as string, prefixLen as int, algo as string, supplied as
  * @throws {LdapError} if the socket cannot be opened
  */
 export func listen(address as string) as net.Listener {
-    return net.listen(ensurePort($address, DEFAULT_PORT));
+    return net.listen(listenAddress($address));
 }
 
 /**
- * serve binds address and serves dir until the process ends (blocks).
+ * serve binds address and serves dir until the process ends or the task is
+ * cancelled (blocks); its listener is closed then.
  * @param dir {Directory} the directory to answer queries from
  * @param address {string} the listen address "host:port" (port defaults to 389)
  * @throws {LdapError} if the socket cannot be opened
  */
 export func serve(dir as Directory, address as string) as null {
-    serveOn($dir, listen($address));
+    def listener as net.Listener init listen($address);
+    defer net.close($listener);
+    serveOn($dir, $listener);
 }
 
 /**
  * serveOn serves dir on an already-open listener, one spawn per connection,
  * until the listener is closed (which ends the accept loop). Close the listener
- * from another task for a graceful stop.
+ * from another task for a graceful stop. An accept that fails (no descriptor
+ * left, say) is tried again. At most 512 connections are answered at a time;
+ * one more is closed at once.
  * @param dir {Directory} the directory to answer queries from
  * @param listener {net.Listener} an open listener from listen
  */
 export func serveOn(dir as Directory, listener as net.Listener) as null {
-    def running as bool init true;
-    while ($running) {
+    serveUpTo($dir, $listener, MAX_CONNECTIONS);
+}
+
+# serveUpTo is serveOn with the connection cap as a parameter.
+func serveUpTo(dir as Directory, listener as net.Listener, cap as int) {
+    # One value per open connection; only this loop adds one, so a send after
+    # the size check never waits.
+    def slots as channel of bool init channel.make($cap);
+    def failing as bool init false;
+    while (true) {
+        def conn as net.Conn;
         try {
-            def conn as net.Conn init net.accept($listener);
-            spawn {
-                handleConn(
-                    $dir,
-                    Conn{
-                        handle: $conn,
-                        timeoutMs: SERVER_IDLE_MS,
-                        security: transport.Security.None,
-                        allowInsecureAuth: false
-                    });
-            };
+            $conn = net.accept($listener);
+            $failing = false;
         } catch (e) {
-            $running = false;
+            if ($e.kind == "closed") {
+                return;
+            }
+            if ($e.kind == "cancelled") {
+                throw $e;
+            }
+            if (not $failing) {
+                io.eprintf("ldap: accept failed, trying again: %s\n", $e.message);
+            }
+            $failing = true;
+            time.sleep(time.fromMilliseconds(ACCEPT_RETRY_MS));
+            continue;
         }
+        if (channel.size($slots) >= $cap) {
+            dropConn($conn);
+            continue;
+        }
+        channel.send($slots, true);
+        spawn {
+            defer channel.recv($slots);
+            handleConn(
+                $dir,
+                Conn{
+                    handle: $conn,
+                    timeoutMs: SERVER_IDLE_MS,
+                    security: transport.Security.None,
+                    allowInsecureAuth: false
+                });
+        };
     }
 }
 
@@ -1995,8 +2238,24 @@ func dispatch(dir as Directory, conn as Conn, req as asn1.Value) {
     def id as int init asn1.asInt($req, "/0");
     def op as asn1.Value init asn1.get($req, "/1");
     def tag as int init asn1.tagNumber($op);
+    if (hasCriticalControl($req) and $tag != APP_UNBIND and $tag != APP_ABANDON) {
+        # RFC 4511 4.1.11: the server knows no control, and one the client marks
+        # critical must not be ignored.
+        def answer as int init $tag + 1;
+        if ($tag == APP_SEARCH_REQ) {
+            $answer = APP_SEARCH_DONE;
+        }
+        writeAll(
+            $conn,
+            encodeResultResponse(
+                $id,
+                $answer,
+                R_UNAVAILABLE_CRITICAL_EXTENSION,
+                "no control is supported"));
+        return true;
+    }
     if ($tag == APP_BIND_REQ) {
-        net.writeBytes($conn.handle, respondBind($dir, $op, $id));
+        writeAll($conn, respondBind($dir, $op, $id));
         return true;
     }
     if ($tag == APP_SEARCH_REQ) {
@@ -2004,15 +2263,15 @@ func dispatch(dir as Directory, conn as Conn, req as asn1.Value) {
         return true;
     }
     if ($tag == APP_EXT_REQ) {
-        net.writeBytes($conn.handle, encodeExtResponse($id, R_PROTOCOL_ERROR));
+        writeAll($conn, encodeExtResponse($id, R_PROTOCOL_ERROR));
         return true;
     }
     # The directory is read-only over the wire: modify (6), add (8), delete (10),
     # modifyDN (12) and compare (14) get their response (the next application
     # tag) with unwillingToPerform, and the session goes on.
     if ($tag == 6 or $tag == 8 or $tag == 10 or $tag == 12 or $tag == 14) {
-        net.writeBytes(
-            $conn.handle,
+        writeAll(
+            $conn,
             encodeResultResponse(
                 $id,
                 $tag + 1,
@@ -2023,6 +2282,30 @@ func dispatch(dir as Directory, conn as Conn, req as asn1.Value) {
     # An abandon request (16) has no response; nothing runs long enough to abandon.
     if ($tag == APP_ABANDON) {
         return true;
+    }
+    return false;
+}
+
+# hasCriticalControl reports whether a request carries a control marked
+# critical: SEQUENCE \{ oid, criticality DEFAULT FALSE, value OPTIONAL \}.
+func hasCriticalControl(req as asn1.Value) {
+    for (def i in 2..math.max(asn1.length($req), 2)) {
+        def controls as asn1.Value init asn1.get($req, "/{$i}");
+        if (asn1.tagClass($controls) != "context" or asn1.tagNumber($controls) != 0) {
+            continue;
+        }
+        for (def k in 0..asn1.length($controls)) {
+            def control as asn1.Value init asn1.get($controls, "/{$k}");
+            if (asn1.length($control) < 2) {
+                continue;
+            }
+            def second as asn1.Value init asn1.get($control, "/1");
+            # Universal tag 1 is BOOLEAN; a value without a criticality is an
+            # OCTET STRING there.
+            if (asn1.tagNumber($second) == 1 and asn1.asBool($second)) {
+                return true;
+            }
+        }
     }
     return false;
 }
@@ -2041,8 +2324,24 @@ func respondBind(dir as Directory, op as asn1.Value, id as int) {
     if ($dn == "" and $supplied == "") {
         return encodeBindResponse($id, SUCCESS, "", "");
     }
-    def e as Entry init findEntry($dir, $dn);
-    if ($e.dn != "" and verifyPassword(firstValue($e, "userPassword"), $supplied)) {
+    # A DN without a password is checked against another entry's, and fails: an
+    # answer that skips the hash comes sooner and tells which DNs exist.
+    def stored as string init "";
+    def decoy as string init "";
+    def found as bool init false;
+    def target as list of string init rdnsOf($dn);
+    for (def e in loadEntries($dir)) {
+        if ($decoy == "") {
+            $decoy = firstValue($e, "userPassword");
+        }
+        if (not $found and rdnsOf($e.dn) == $target) {
+            $stored = firstValue($e, "userPassword");
+            $found = true;
+        }
+    }
+    if ($stored == "") {
+        verifyPassword($decoy, $supplied);
+    } elseif (verifyPassword($stored, $supplied)) {
         return encodeBindResponse($id, SUCCESS, $dn, "");
     }
     return encodeBindResponse($id, INVALID_CREDENTIALS, "", "invalid credentials");
@@ -2053,12 +2352,20 @@ func respondSearch(dir as Directory, op as asn1.Value, id as int, conn as Conn) 
     def scope as int init asn1.asInt($op, "/1");
     def filter as asn1.Value init asn1.get($op, "/6");
     def reqAttrs as list of string init decodeAttrList($op);
+    def sizeLimit as int init asn1.asInt($op, "/3"); # 0 = none
+    def sent as int init 0;
     for (def e in loadEntries($dir)) {
-        if (inScope($e.dn, $baseDn, $scope) and evalFilter($filter, $e)) {
-            net.writeBytes($conn.handle, encodeSearchEntry($id, $e, $reqAttrs));
+        if (not inScope($e.dn, $baseDn, $scope) or not evalFilter($filter, $e)) {
+            continue;
         }
+        if ($sizeLimit > 0 and $sent == $sizeLimit) {
+            writeAll($conn, encodeSearchDone($id, R_SIZE_LIMIT_EXCEEDED));
+            return;
+        }
+        writeAll($conn, encodeSearchEntry($id, $e, $reqAttrs));
+        $sent = $sent + 1;
     }
-    net.writeBytes($conn.handle, encodeSearchDone($id, SUCCESS));
+    writeAll($conn, encodeSearchDone($id, SUCCESS));
 }
 
 func decodeAttrList(op as asn1.Value) {
@@ -2074,9 +2381,9 @@ func decodeAttrList(op as asn1.Value) {
 }
 
 func findEntry(dir as Directory, dn as string) {
-    def target as string init normDn($dn);
+    def target as list of string init rdnsOf($dn);
     for (def e in loadEntries($dir)) {
-        if (normDn($e.dn) == $target) {
+        if (rdnsOf($e.dn) == $target) {
             return $e;
         }
     }
@@ -2085,25 +2392,19 @@ func findEntry(dir as Directory, dn as string) {
 }
 
 func inScope(dn as string, base as string, scope as int) {
-    def d as string init normDn($dn);
-    def b as string init normDn($base);
-    if ($scope == SCOPE_BASE) {
-        return $d == $b;
+    def d as list of string init rdnsOf($dn);
+    def b as list of string init rdnsOf($base);
+    def above as int init len($d) - len($b);
+    if ($above < 0 or $d[$above..] != $b) {
+        return false;
     }
-    if ($scope == SCOPE_SUB) {
-        if ($b == "") {
-            return true;
-        }
-        return $d == $b or strings.endsWith($d, "," + $b);
+    if ($scope == SCOPE_BASE) {
+        return $above == 0;
     }
     if ($scope == SCOPE_ONE) {
-        if ($b == "" or not strings.endsWith($d, "," + $b)) {
-            return false;
-        }
-        def rdn as string init $d[..len($d) - len($b) - 1];
-        return not strings.contains($rdn, ",");
+        return $above == 1 and len($b) > 0;
     }
-    return false;
+    return $scope == SCOPE_SUB;
 }
 
 # --- server: filter evaluation ---

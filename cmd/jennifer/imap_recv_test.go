@@ -57,7 +57,11 @@ func fakeIMAP(ln net.Listener) {
 			if strings.Contains(strings.ToUpper(line), "INTERNALDATE") {
 				// Both messages report the same arrival instant, for the
 				// sub-day since/before client-refinement test.
-				fmt.Fprintf(conn, "* 1 FETCH (UID %s INTERNALDATE \"15-Jan-2026 12:00:00 +0000\")\r\n%s OK FETCH completed\r\n", fields[3], tag)
+				// The client asks for a set of UIDs ("1,2") in one command.
+				for _, uid := range strings.Split(fields[3], ",") {
+					fmt.Fprintf(conn, "* %s FETCH (UID %s INTERNALDATE \"15-Jan-2026 12:00:00 +0000\")\r\n", uid, uid)
+				}
+				fmt.Fprintf(conn, "%s OK FETCH completed\r\n", tag)
 			} else {
 				fmt.Fprintf(conn, "* 1 FETCH (UID %s BODY[] {%d}\r\n%s)\r\n%s OK FETCH completed\r\n",
 					fields[3], len(msg), msg, tag)

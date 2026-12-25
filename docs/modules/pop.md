@@ -25,8 +25,8 @@ import "transport.j" as transport;
 
 def opts as pop.Options init pop.Options{host: "mail.example.com", port: 995,
     security: transport.Security.Tls, user: "me", pass: "secret"};
-for (def raw in pop.fetchAll($opts)) {
-    def msg as mime.Part init mime.parse($raw);
+for (def raw in pop.fetchAllBytes($opts)) {
+    def msg as mime.Part init mime.parseBytes($raw);
     io.printf("subject: %s\n", mime.headerValue($msg, "Subject"));
 }
 ```
@@ -40,7 +40,7 @@ the common "get every message" case.
 
 | Call / type                       | Notes                                                        |
 | --------------------------------- | ------------------------------------------------------------ |
-| `pop.Options`                     | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"pop"` before connecting), `security`, `user`, `pass`, `auth`, `allowInsecureAuth`. |
+| `pop.Options`                     | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"pop"` before connecting), `security`, `user`, `pass`, `auth`, `allowInsecureAuth`, and the [limits](#timeouts-and-limits) `timeoutMs`, `maxBytes`, `maxTotalBytes`. `host` may be an IPv6 address, bare or in brackets. |
 | `pop.Session`                     | A live session over one connection (from `connect`).         |
 | `pop.Stat`                        | `count` and total `size`, from `stat`.                       |
 | `pop.MessageId`                   | `number` (this session) + `id` (persistent UIDL id), from `uidl`. |
@@ -59,8 +59,9 @@ the common "get every message" case.
 | `pop.deleteMessage(session, n)`   | Mark message `n` for deletion (`DELE`); removed at `quit`.   |
 | `pop.reset(session)`              | `RSET` - unmark every message marked for deletion this session. |
 | `pop.noop(session)`               | `NOOP` - keep the connection alive (server resets its idle timer). |
-| `pop.quit(session)`               | End the session (commit deletions) and close.                |
-| `pop.fetchAll(opts)`              | Connect, retrieve every message (no delete), quit; `list of string`. A failure partway closes the connection. |
+| `pop.quit(session)`               | End the session (commit deletions) and close. A `-ERR` throws `"pop3"`: the server may not have removed the marked messages. On a closed session it does nothing. |
+| `pop.fetchAll(opts)`              | Connect, retrieve every message (no delete), quit; `list of string`. A message that is not valid UTF-8 throws; a failed `QUIT` keeps the result. |
+| `pop.fetchAllBytes(opts)`         | The same as `list of bytes`, for messages in any charset.    |
 
 `Options.security` is a [`transport.Security`](transport.md): `.None` (plaintext,
 port 110), `.Tls` (implicit TLS on connect, port 995), or `.Starttls` (STLS
@@ -82,7 +83,8 @@ Any other `auth`, `""` included, is refused by `connect` before it dials
 
 `USER` / `PASS` and XOAUTH2 send the password or token as it is, so over
 `.None` they are **refused** (a `PopError` of kind `"pop"`, before anything is
-sent) unless `allowInsecureAuth: true` is set. APOP, CRAM-MD5 and SCRAM never
+sent) unless `allowInsecureAuth: true` is set. A loopback host (`localhost`, `127.0.0.0/8`, `::1`) needs no
+opt-in. APOP, CRAM-MD5 and SCRAM never
 send the password and need no opt-in.
 
 ## Retrieval and dot-stuffing
@@ -114,10 +116,10 @@ Every error of kind `"pop"` or `"pop3"` is a `pop.PopError` with `command`
 | ------- | ---- |
 | a `-ERR` from the server | `"pop3"` |
 | a reply without the form its command needs (a bare `+OK` to `STAT`, a `LIST` / `UIDL` line that is not `<number> <size>` / `<number> <uid>`, a `UIDL n` answer for another message) - never a default count or a skipped line | `"pop3"` |
-| a local guard: a control character in an argument, plaintext credentials over `.None`, an unknown `auth`, a `port` outside 1 to 65535 | `"pop"` |
-| a response over 64 MiB | `"limit"` |
-| a read idle for 30 s | `"timeout"` |
-| the server closes the connection before a reply line or body is complete | `"closed"` |
+| a local guard: a control character in an argument, plaintext credentials over `.None`, an unknown `auth`, a `port` outside 1 to 65535, an empty or malformed `host`, a negative limit | `"pop"` |
+| a response over `maxBytes`, or a `fetchAll` over `maxTotalBytes` | `"limit"` |
+| a read or write idle for `timeoutMs` | `"timeout"` |
+| the server closes the connection before a reply line or body is complete, or an earlier call failed (see [Timeouts and limits](#timeouts-and-limits)) | `"closed"` |
 
 Certificate verification for `.Tls` / `.Starttls` is the `net` default.
 
@@ -168,13 +170,24 @@ An internationalized (IDN) host is IDNA-encoded to its `xn--` form (via
 
 ## Timeouts and limits
 
-Reads carry a 30 s idle timeout (a deadline re-armed before each read), so a hung
-server fails with a catchable error instead of blocking the caller. The
-initial connect (and a STARTTLS handshake) is bounded by its own
-connection-establishment timeout, so a slow or unreachable server fails the dial.
-A single accumulated response is capped at **64 MiB**, so a server that streams a
-status line or a dot-terminated body that never ends fails with a catchable error
-of kind `"limit"` rather than growing the buffer without bound.
+Limits in `Options`:
+
+| Field | `0` means | Bounds |
+| ----- | --------- | ------ |
+| `timeoutMs` | 30 s | the connect, and the idle time of each read and write |
+| `maxBytes` | 64 MiB | one response; past it kind `"limit"` |
+| `maxTotalBytes` | 256 MiB | all messages of one `fetchAll` / `fetchAllBytes`; past it kind `"limit"` |
+
+`math.MAX_INT` is no limit, and a negative value throws the module's kind before
+connecting.
+
+Each read re-arms the timeout. The connect and an STLS handshake have `timeoutMs`
+as one deadline.
+
+A call that fails while it reads or writes (`"timeout"`, `"limit"`, `"cancelled"`,
+a malformed reply) closes the connection, because the rest of the reply is still
+to come: the next call throws `"closed"` instead of taking it as its own answer.
+A `-ERR` is a complete reply and leaves the session usable.
 
 ## See also
 

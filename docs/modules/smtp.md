@@ -35,25 +35,26 @@ Runnable: [`examples/modules/smtp_demo.j`](https://github.com/jennifer-language/
 
 | Call / type                              | Notes                                                              |
 | ---------------------------------------- | ------------------------------------------------------------------ |
-| `smtp.Options`                           | `host`, `port`, `security`, `clientName`, `user`, `pass`, `auth`, `allowInsecureAuth`. |
+| `smtp.Options`                           | `host`, `port`, `security`, `clientName`, `user`, `pass`, `auth`, `allowInsecureAuth`, `timeoutMs`, `dataTimeoutMs`, `maxBytes`. |
 | `smtp.send(opts, from, recipients, message)` | One-shot: open a session, deliver `message`, close. Throws on a server rejection. |
 | `smtp.Session`                           | A live, authenticated connection (`conn`, `open`) for delivering many messages over one handshake. |
 | `smtp.open(opts)`                         | Connect, greet, STARTTLS, and authenticate once; returns a ready `Session`. |
 | `smtp.sendOn(session, from, recipients, message)` | Deliver one message over an open session (RSET + MAIL / RCPT / DATA); reusable afterwards. |
-| `smtp.close(session)`                     | QUIT (best-effort) and close the session's socket. |
+| `smtp.close(session)`                     | QUIT (best-effort) and close the session's socket. Closing it again does nothing. |
 
 `Options` fields:
 
 | Field        | Notes                                                                  |
 | ------------ | ---------------------------------------------------------------------- |
-| `host`       | Server hostname.                                                       |
+| `host`       | Server host name or IP address (an IPv6 one bare or in brackets). An empty or malformed one is an `SmtpError`. |
 | `port`       | Server port, 1 to 65535 (25 / 587 plaintext or STARTTLS, 465 implicit TLS); no default. Outside the range `open` / `send` throw `SmtpError` kind `"smtp"` before connecting. |
 | `security`   | A [`transport.Security`](transport.md): `.None` (plaintext), `.Starttls` (upgrade after EHLO), or `.Tls` (implicit TLS on connect). Needs `import "transport.j" as transport;`. |
 | `clientName` | The `EHLO` identity; default `"localhost"`. `""` is refused (`SmtpError`, kind `"smtp"`). |
 | `auth`       | SASL mechanism: `"plain"` (default), `"auto"` (negotiate the strongest mechanism `EHLO` advertises, falling back to PLAIN), `"login"`, `"xoauth2"`, `"cram"` (CRAM-MD5), `"scram-sha-1"`, or `"scram-sha-256"` (via [`sasl`](sasl.md); SASLprep is not applied). Any other value, `""` included, is refused (`SmtpError`, kind `"smtp"`) before connecting. |
 | `user`       | SASL username; `""` with `auth` `"plain"` or `"auto"` skips authentication; the other mechanisms run with it as given. |
 | `pass`       | SASL password.                                                         |
-| `allowInsecureAuth` | Force SASL `AUTH` over an unencrypted (`security: transport.Security.None`) connection. Default `false`: credentials are **refused** over plaintext (use `.Tls` / `.Starttls`, or set this to force). |
+| `allowInsecureAuth` | Force SASL `AUTH` over an unencrypted (`security: transport.Security.None`) connection. Default `false`: credentials are **refused** over plaintext (use `.Tls` / `.Starttls`, or set this to force). A loopback host needs no opt-in. |
+| `timeoutMs`, `dataTimeoutMs`, `maxBytes` | See [Timeouts and limits](#timeouts-and-limits). |
 
 ## What `send` does
 
@@ -94,7 +95,8 @@ cannot close its angle brackets and append ESMTP parameters
 When `auth` runs over an unencrypted (`security: transport.Security.None`)
 connection, `send` **refuses** to hand SASL credentials to the server unless
 `allowInsecureAuth: true` is set, so a password does not cross the wire in the
-clear by accident. `.Tls` and a completed `.Starttls` upgrade are encrypted
+clear by accident. A loopback host (`localhost`, `127.0.0.0/8`, `::1`) needs no
+opt-in. `.Tls` and a completed `.Starttls` upgrade are encrypted
 and unaffected.
 
 Certificate verification for `.Tls` / `.Starttls` is the `net` default (on;
@@ -120,8 +122,9 @@ The `Session` is value-semantic, but its `conn` is a shared `net.Conn` handle,
 so passing `$s` to each `sendOn` reuses the same socket. Each `sendOn` issues a
 `RSET` first, so a rejected message cannot bleed into the next. `close` sends a
 best-effort `QUIT` (a dead connection is closed regardless). It cannot change
-the caller's copy, so `$s.open` stays `true`; a `sendOn` on a closed session
-throws the generic kind `"closed"` (its socket is gone). A rejected `sendOn`
+the caller's copy, so `$s.open` stays `true`; a `sendOn` on a closed session,
+or on one whose connection an earlier failure closed, throws the generic kind
+`"closed"`. A rejected `sendOn`
 leaves the session open - `close` it (or keep sending) as you choose.
 
 ## Errors
@@ -177,15 +180,29 @@ server); a live send against a real daemon is the demo's job.
   **domain** in the host or an envelope address (`user@münchen.de`) is
   IDNA-encoded to its `xn--` form (via [`idna`](idna.md)).
 
-## Timeouts
+## Timeouts and limits
 
-Reads carry a 30 s idle timeout (a deadline re-armed before each read), so a hung
-server fails with a catchable error instead of blocking the caller. Writes carry
-the same 30 s bound, re-armed for every 64 KiB, so a server that stops reading
-the message after `354` throws kind `"timeout"` instead of blocking forever;
-the message is then cut off mid-`DATA`, so the connection is closed. The initial
-connect and the STARTTLS handshake are bounded by their own 30 s
-connection-establishment timeout, so a slow or unreachable server fails the dial.
+Limits in `Options`:
+
+| Field | `0` means | Bounds |
+| ----- | --------- | ------ |
+| `timeoutMs` | 30 s | the connect, and the idle time of each read and write |
+| `dataTimeoutMs` | 10 min | the reply to the message data |
+| `maxBytes` | 64 MiB | one reply; past it kind `"limit"` |
+
+`math.MAX_INT` is no limit, and a negative value throws the module's kind before
+connecting.
+
+Each read re-arms the timeout, and so does each 64 KiB of a write. The connect and
+the STARTTLS handshake have `timeoutMs` as one deadline. `dataTimeoutMs` is
+separate because a server may scan the message before it answers (RFC 5321
+4.5.3.2.6 asks a client to wait 10 minutes): a client that gives up on a message
+the server goes on to accept sends it twice.
+
+A call that fails while it reads or writes (`"timeout"`, `"limit"`, `"cancelled"`,
+a malformed reply) closes the connection, because the rest of the reply is still
+to come: the next call throws `"closed"` instead of taking it as its own answer.
+A rejection is a complete reply and leaves the session usable.
 
 ## See also
 

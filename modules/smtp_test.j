@@ -172,7 +172,7 @@ func cleartextAuth() {
     $o.pass = "secret";
     $o.auth = "plain";
     # allowInsecureAuth defaults false; the refusal must throw before any I/O.
-    authenticate(net.Conn{id: -1}, $o, "");
+    authenticate(Session{conn: net.Conn{id: -1}, open: true}, $o, "");
 }
 
 func testAuthForcedSkipsCleartextRefusal() {
@@ -184,7 +184,7 @@ func testAuthForcedSkipsCleartextRefusal() {
     $o.allowInsecureAuth = true;
     def refused as bool init false;
     try {
-        authenticate(net.Conn{id: -1}, $o, "");
+        authenticate(Session{conn: net.Conn{id: -1}, open: true}, $o, "");
     } catch (e) {
         # Still fails on the invalid conn, but NOT with the cleartext refusal.
         $refused = strings.contains($e.message, "refusing to send SASL");
@@ -282,7 +282,7 @@ func testScramWithoutServerFinalIsRefused() {
         allowInsecureAuth: true
     };
     try {
-        scramAuth($c, $opts, "scram-sha-256");
+        scramAuth(Session{conn: $c, open: true}, $opts, "scram-sha-256");
         throw Error{kind: "missed", message: "a SCRAM success without server-final"};
     } catch (e) {
         testing.assertEqual($e.kind, "smtp");
@@ -379,7 +379,7 @@ func readReplyFrom(chunks as list of bytes) {
     defer net.close($listener);
     defer task.wait($server);
     defer net.close($c);
-    return readReply($c);
+    return readReply(Session{conn: $c, open: true}, waitMs(0));
 }
 
 # A UTF-8 character split across two reads is decoded once whole.
@@ -438,11 +438,15 @@ func testStalledDataWriteTimesOut() {
         net.close($conn);
         return null;
     };
-    def s as Session init Session{conn: net.connect(net.address($listener)), open: true};
+    def s as Session init Session{
+        conn: net.connect(net.address($listener)),
+        open: true,
+        timeoutMs: 500
+    };
     def kind as string init "none";
     def start as time.Time init time.now();
     try {
-        sendWithin($s, "a@example.com", ["b@example.com"], strings.replicate("x", 33554432), 500);
+        sendOn($s, "a@example.com", ["b@example.com"], strings.replicate("x", 33554432));
     } catch (e) {
         $kind = $e.kind;
     }
@@ -585,4 +589,157 @@ func testDataPayloadTerminator() {
     testing.assertEqual(dataPayload("a\r\n\r\n"), "a\r\n\r\n.\r\n");
     testing.assertEqual(dataPayload(".x\r\n"), "..x\r\n.\r\n");
     testing.assertEqual(dataPayload(""), ".\r\n");
+}
+
+# --- timeouts, session state, options ---------------------------------------
+
+# kindOf returns the kind `call` throws, "none" when it does not.
+func kindOf(call as func()) {
+    try {
+        $call();
+    } catch (e) {
+        return $e.kind;
+    }
+    return "none";
+}
+
+# messageServer accepts one client, answers a transaction up to the message
+# data and, after `delayMs`, the data. It returns the commands it read.
+func messageServer(listener as net.Listener, delayMs as int) {
+    def conn as net.Conn init net.accept($listener);
+    net.setIdleTimeout($conn, 10000);
+    def got as list of string init [];
+    try {
+        while (true) {
+            def line as string init serverLine($conn);
+            if ($line == "") {
+                break;
+            }
+            $got[] = $line;
+            if ($line == "DATA") {
+                net.writeBytes($conn, encoding.encode("utf-8", "354 go\r\n"));
+                while (serverLine($conn) != ".") {
+                    continue;
+                }
+                time.sleep(time.fromMilliseconds($delayMs));
+            }
+            net.writeBytes($conn, encoding.encode("utf-8", "250 ok\r\n"));
+        }
+    } catch (e) {
+        testing.assertNotEqual($e.kind, "assertion");
+    }
+    net.close($conn);
+    return $got;
+}
+func sendHi(session as Session) {
+    sendOn($session, "a@example.com", ["b@example.com"], "hi");
+}
+# The reply to the message data has its own, longer wait. Reaching it closes the
+# session, so the late reply is not taken for the next command's.
+func testDataReplyTimeout() {
+    testing.assertEqual(dataWaitMs(0), 600000);
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of list of string init spawn {
+        return messageServer($listener, 300);
+    };
+    def s as Session init Session{
+        conn: net.connect(net.address($listener)),
+        open: true,
+        timeoutMs: 100
+    };
+    sendHi($s);
+    close($s);
+    close($s);
+    testing.assertEqual(task.wait($server)[4], "QUIT");
+    $server = spawn {
+        return messageServer($listener, 300);
+    };
+    $s = Session{conn: net.connect(net.address($listener)), open: true, dataTimeoutMs: 50};
+    testing.assertEqual(kindOf(func() {
+        sendHi($s);
+    }), "timeout");
+    testing.assertEqual(kindOf(func() {
+        sendHi($s);
+    }), "closed");
+    task.wait($server);
+    net.close($listener);
+}
+
+# LIMIT: a reply over the session's cap throws and closes the session.
+func testReplyCapClosesTheSession() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        return replyServer($listener, [encoding.encode("utf-8", "250-aaaaaaaaaaaaaaa\r\n")]);
+    };
+    def s as Session init Session{
+        conn: net.connect(net.address($listener)),
+        open: true,
+        maxBytes: 10
+    };
+    testing.assertEqual(kindOf(func() {
+        command($s, "RSET");
+    }), "limit");
+    testing.assertEqual(kindOf(func() {
+        command($s, "RSET");
+    }), "closed");
+    task.wait($server);
+    net.close($listener);
+}
+
+# Credentials go to a loopback host over plaintext without an opt-in (the
+# refusal would be kind "smtp"; the closed connection is "closed").
+func testLoopbackNeedsNoOptIn() {
+    def o as Options;
+    $o.user = "me@example.com";
+    $o.pass = "secret";
+    def s as Session init Session{conn: net.Conn{id: -1}, open: true};
+    for (def host in ["127.0.0.1", "127.255.0.1", "::1", "[::1]", "LOCALHOST"]) {
+        $o.host = $host;
+        testing.assertEqual(kindOf(func() {
+            authenticate($s, $o, "");
+        }), "closed");
+    }
+    for (def host in ["mail.example.org", "127.0.0.1.example.org", "1270.0.0.1", "10.0.0.1"]) {
+        $o.host = $host;
+        testing.assertEqual(kindOf(func() {
+            authenticate($s, $o, "");
+        }), "smtp");
+    }
+}
+
+# Bad option values and envelope domains are refused as "smtp" before
+# connecting.
+func testOptionsRefused() {
+    def good as Options;
+    $good.host = "127.0.0.1";
+    $good.port = 1;
+    for (def host in ["", "[::1", "a b"]) {
+        def o as Options init $good;
+        $o.host = $host;
+        testing.assertEqual($host + kindOf(func() {
+            open($o);
+        }), $host + "smtp");
+    }
+    def o as Options init $good;
+    $o.timeoutMs = -1;
+    testing.assertEqual(kindOf(func() {
+        open($o);
+    }), "smtp");
+    $o = $good;
+    $o.dataTimeoutMs = -1;
+    testing.assertEqual(kindOf(func() {
+        open($o);
+    }), "smtp");
+    $o = $good;
+    $o.maxBytes = -1;
+    testing.assertEqual(kindOf(func() {
+        open($o);
+    }), "smtp");
+    testing.assertEqual(hostPort("::1", 587), "[::1]:587");
+    testing.assertEqual(kindOf(func() {
+        asciiEnvelope("a@ü\u00a0x.org");
+    }), "smtp");
+    testing.assertEqual(kindOf(func() {
+        asciiEnvelope("a@" + strings.replicate("ü", 80));
+    }), "smtp");
 }

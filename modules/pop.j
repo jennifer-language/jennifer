@@ -23,8 +23,8 @@
  * import "transport.j" as transport;
  * def opts as pop.Options init pop.Options{host: "mail.example.com",
  *     port: 995, security: transport.Security.Tls, user: "me", pass: "secret"};
- * for (def raw in pop.fetchAll($opts)) {
- *     def msg as mime.Part init mime.parse($raw);
+ * for (def raw in pop.fetchAllBytes($opts)) {
+ *     def msg as mime.Part init mime.parseBytes($raw);
  *     io.printf("subject: %s\n", mime.headerValue($msg, "Subject"));
  * }
  */
@@ -36,15 +36,18 @@ use convert;
 use hash;
 use encoding;
 use lists;
+use math;
 import "./idna.j" as idna;
 import "./sasl.j" as sasl;
 import "./transport.j" as transport;
+include "mail_shared.inc.j";
 
 /**
  * Connection settings. USER / PASS and XOAUTH2 send the password or token as
- * it is, so over `transport.Security.None` they are refused unless
- * `allowInsecureAuth` is set; APOP, CRAM-MD5 and SCRAM never send the password.
- * @field host {string} the server hostname
+ * it is, so over `transport.Security.None` they are refused unless the host is a
+ * loopback one or `allowInsecureAuth` is set; APOP, CRAM-MD5 and SCRAM never send
+ * the password.
+ * @field host {string} the server's host name or IP address (an IPv6 one bare or in brackets)
  * @field port {int} the server port, 1-65535 (110 plaintext / STLS, 995 implicit TLS); no default
  * @field security {transport.Security} `transport.Security.None`, `.Tls`, or `.Starttls`
  * @field user {string} the account username
@@ -54,7 +57,13 @@ import "./transport.j" as transport;
  *   holds the access token), "cram" (CRAM-MD5), "scram-sha-1", or "scram-sha-256"; any other
  *   value (also "") is refused
  * @field allowInsecureAuth {bool} send USER / PASS or XOAUTH2 over an unencrypted (`.None`)
- *   connection (default false - the plaintext credentials are refused)
+ *   connection to another host (default false - the plaintext credentials are refused)
+ * @field timeoutMs {int} the connect's deadline and the idle timeout of each read and write, in
+ *   milliseconds (0 = the 30 s default, `math.MAX_INT` = none; a negative value throws)
+ * @field maxBytes {int} the most bytes one response may have (0 = the 64 MiB default,
+ *   `math.MAX_INT` = no cap; a negative value throws)
+ * @field maxTotalBytes {int} the most bytes `fetchAll` / `fetchAllBytes` collect over all messages
+ *   (0 = the 256 MiB default, `math.MAX_INT` = no cap; a negative value throws)
  */
 export def struct Options {
     host as string,
@@ -63,15 +72,22 @@ export def struct Options {
     user as string,
     pass as string,
     auth as string init "user",
-    allowInsecureAuth as bool
+    allowInsecureAuth as bool,
+    timeoutMs as int init 0,
+    maxBytes as int init 0,
+    maxTotalBytes as int init 0
 };
 
 /**
  * A live POP3 session over one connection.
  * @field conn {net.Conn} the underlying network connection
+ * @field timeoutMs {int} `Options.timeoutMs` of the session (0 = the default)
+ * @field maxBytes {int} `Options.maxBytes` of the session (0 = the default)
  */
 export def struct Session {
-    conn as net.Conn
+    conn as net.Conn,
+    timeoutMs as int init 0,
+    maxBytes as int init 0
 };
 
 /**
@@ -282,9 +298,10 @@ func expectOK(line as string, ctx as string) {
 
 # --- net dialogue (private) ----------------------------------------
 
-# The per-read idle timeout (ms), so a hung server fails instead of blocking
-# forever. Re-armed before each read.
-def const TIMEOUT_MS as int init 30000;
+# refuseOption throws the error for an option the module cannot use.
+func refuseOption(message as string) as null {
+    throw guardError("pop: " + $message);
+}
 
 # MAX_RESPONSE_BYTES caps a single accumulated response (a status line or a
 # multiline body). A malicious / compromised server could stream a line or a
@@ -292,13 +309,23 @@ def const TIMEOUT_MS as int init 30000;
 # limit fails the read with a catchable error instead.
 def const MAX_RESPONSE_BYTES as int init 67108864;
 
-# capResponse throws when an accumulated response has grown past the cap.
-func capResponse(n as int) {
-    if ($n > MAX_RESPONSE_BYTES) {
-        throw Error{
-            kind: "limit",
-            message: "pop: response exceeds the {MAX_RESPONSE_BYTES}-byte limit"
-        };
+# MAX_TOTAL_BYTES is the default cap on what fetchAll collects.
+def const MAX_TOTAL_BYTES as int init 268435456;
+
+# byteCap is a byte-cap option's value: 0 stands for `default`.
+func byteCap(n as int, default as int) as int {
+    if ($n == 0) {
+        return $default;
+    }
+    return $n;
+}
+
+# capResponse throws when a session's accumulated response has grown past the
+# cap.
+func capResponse(session as Session, n as int) {
+    def cap as int init byteCap($session.maxBytes, MAX_RESPONSE_BYTES);
+    if ($n > $cap) {
+        throw Error{kind: "limit", message: "pop: response exceeds the {$cap}-byte limit"};
     }
     return;
 }
@@ -320,22 +347,27 @@ def const DOT as bytes init encoding.encode("utf-8", ".");
 def const DOT_CRLF as bytes init encoding.encode("utf-8", ".\r\n");
 def const DOT_TERM as bytes init encoding.encode("utf-8", "\r\n.\r\n");
 
+# readChunk reads the next bytes; empty means the peer closed.
+func readChunk(session as Session) {
+    net.setReadDeadline($session.conn, waitMs($session.timeoutMs));
+    return net.readBytes($session.conn, READ_CHUNK);
+}
+
 # readHead reads chunks until one carries an LF and returns everything read so
 # far, joined once (a per-chunk concat would recopy the growing buffer). Only
 # the newest chunk is searched: earlier ones held no LF. Returns what was read
 # when the connection closes first; the caller finds the LF with binary.indexOf.
-func readHead(conn as net.Conn) {
+func readHead(session as Session) {
     def parts as list of bytes;
     def total as int init 0;
     while (true) {
-        net.setReadDeadline($conn, TIMEOUT_MS);
-        def chunk as bytes init net.readBytes($conn, READ_CHUNK);
+        def chunk as bytes init readChunk($session);
         if (len($chunk) == 0) {
             break;
         }
         $parts[] = $chunk;
         $total = $total + len($chunk);
-        capResponse($total);
+        capResponse($session, $total);
         if (binary.indexOf($chunk, LF) >= 0) {
             break;
         }
@@ -361,14 +393,28 @@ func decodeText(b as bytes, ctx as string) {
 
 # readLine reads one CRLF-terminated status line (single-line responses do not
 # over-read: the server sends the line and waits). A connection that closes
-# before the line ends is kind "closed": a partial "+OK" is no reply.
-func readLine(conn as net.Conn) {
-    def buf as bytes init readHead($conn);
-    def nl as int init binary.indexOf($buf, LF);
-    if ($nl < 0) {
+# before the line ends is kind "closed": a partial "+OK" is no reply. After a
+# failed read (a timeout, a cap, a cancelled task) the reply is still to come, so
+# the connection is closed: the next command throws "closed" instead of taking
+# it as its own.
+func readLine(session as Session) {
+    def buf as bytes;
+    try {
+        $buf = readStatus($session);
+    } catch (e) {
+        dropConn($session.conn);
+        throw $e;
+    }
+    return stripCR(decodeText($buf[..binary.indexOf($buf, LF)], "reply"));
+}
+
+# readStatus reads a status line and what came with it.
+func readStatus(session as Session) {
+    def buf as bytes init readHead($session);
+    if (binary.indexOf($buf, LF) < 0) {
         closedEarly();
     }
-    return stripCR(decodeText($buf[..$nl], "reply"));
+    return $buf;
 }
 
 # tail4 returns the last (up to) 4 bytes of b: enough to carry a partial
@@ -399,30 +445,61 @@ func closedEarly() {
     throw Error{kind: "closed", message: "pop: connection closed before the response completed"};
 }
 
-# command sends one line and returns the single-line status reply.
-func command(conn as net.Conn, line as string) {
+# sendLine sends one command line. A write that fails leaves the stream out of
+# step, so the connection is closed.
+func sendLine(session as Session, line as string) {
     rejectControl($line, "POP3 command");
-    net.writeBytes($conn, encoding.encode("utf-8", $line + "\r\n"));
-    return readLine($conn);
+    try {
+        net.setWriteDeadline($session.conn, waitMs($session.timeoutMs));
+        net.writeBytes($session.conn, encoding.encode("utf-8", $line + "\r\n"));
+    } catch (e) {
+        dropConn($session.conn);
+        throw $e;
+    }
+    return;
+}
+
+# command sends one line and returns the single-line status reply.
+func command(session as Session, line as string) {
+    sendLine($session, $line);
+    return readLine($session);
 }
 
 # readMultiline reads a multi-line response as text (readMultilineBytes,
 # decoded as UTF-8).
-func readMultiline(conn as net.Conn, ctx as string) {
-    return decodeText(readMultilineBytes($conn, $ctx), $ctx);
+func readMultiline(session as Session, ctx as string) {
+    return decodeText(readMultilineBytes($session, $ctx), $ctx);
 }
 
 # readMultilineBytes sends nothing; it reads a status line and, on "+OK", the
 # dot-terminated body that follows, returning the un-stuffed body bytes. A
-# "-ERR" status throws (no body follows, so it must not wait for a terminator).
-func readMultilineBytes(conn as net.Conn, ctx as string) {
-    def buf as bytes init readHead($conn);
-    def nl as int init binary.indexOf($buf, LF);
-    if ($nl < 0) {
-        closedEarly();
+# "-ERR" status throws (no body follows, so it must not wait for a terminator)
+# and leaves the session usable; a failed read closes the connection, as in
+# readLine.
+func readMultilineBytes(session as Session, ctx as string) {
+    def buf as bytes;
+    def nl as int init 0;
+    def status as string init "";
+    try {
+        $buf = readStatus($session);
+        $nl = binary.indexOf($buf, LF);
+        $status = stripCR(decodeText($buf[..$nl], $ctx));
+    } catch (e) {
+        dropConn($session.conn);
+        throw $e;
     }
-    expectOK(stripCR(decodeText($buf[..$nl], $ctx)), $ctx);
-    def body as bytes init $buf[$nl + 1..];
+    expectOK($status, $ctx);
+    try {
+        return readDotBody($session, $buf[$nl + 1..]);
+    } catch (e) {
+        dropConn($session.conn);
+        throw $e;
+    }
+}
+
+# readDotBody reads a dot-terminated body, starting from the bytes that came
+# with its status line.
+func readDotBody(session as Session, body as bytes) {
     # The body is complete once it holds the terminating "\r\n.\r\n" (or starts
     # with a lone "." line = empty body). Chunks collect in a list and join once;
     # each new chunk is searched together with the previous 4 bytes, so a
@@ -434,8 +511,7 @@ func readMultilineBytes(conn as net.Conn, ctx as string) {
         binary.indexOf($body, DOT_TERM) >= 0;
     def tail as bytes init tail4($body);
     while (not $found) {
-        net.setReadDeadline($conn, TIMEOUT_MS);
-        def chunk as bytes init net.readBytes($conn, READ_CHUNK);
+        def chunk as bytes init readChunk($session);
         if (len($chunk) == 0) {
             # Closed before the terminator: the body is cut off, and must not
             # be returned as a whole message.
@@ -443,7 +519,7 @@ func readMultilineBytes(conn as net.Conn, ctx as string) {
         }
         $parts[] = $chunk;
         $total = $total + len($chunk);
-        capResponse($total);
+        capResponse($session, $total);
         def window as bytes init binary.concat($tail, $chunk);
         $found = binary.indexOf($window, DOT_TERM) >= 0;
         if (not $found and $total - len($chunk) < 3) {
@@ -456,11 +532,12 @@ func readMultilineBytes(conn as net.Conn, ctx as string) {
 }
 
 func dial(opts as Options) {
-    def addr as string init idna.toAscii($opts.host) + ":{$opts.port}";
-    if ($opts.security == transport.Security.Tls) {
-        return net.connect($addr, net.ConnectOptions{timeoutMs: TIMEOUT_MS, tls: true});
-    }
-    return net.connect($addr, net.ConnectOptions{timeoutMs: TIMEOUT_MS});
+    return net.connect(
+        hostPort($opts.host, $opts.port),
+        net.ConnectOptions{
+            timeoutMs: $opts.timeoutMs,
+            tls: $opts.security == transport.Security.Tls
+        });
 }
 
 # --- session (exported) --------------------------------------------
@@ -470,8 +547,9 @@ func dial(opts as Options) {
  * @param opts {Options} the connection settings
  * @return {Session} a live authenticated session
  * @throws {PopError} kind "pop3" on a server "-ERR" reply, or a SCRAM "+OK" that skips the
- *   server-final (the server signature was never verified); kind "pop" on an unknown `auth` or
- *   a `port` outside 1-65535
+ *   server-final (the server signature was never verified); kind "pop" on an unknown `auth`, a
+ *   `port` outside 1-65535, an empty or malformed `host`, a negative `timeoutMs`, `maxBytes` or
+ *   `maxTotalBytes`, or credentials refused over an unencrypted connection
  */
 export func connect(opts as Options) as Session {
     if (not lists.contains(AUTH_MECHS, $opts.auth)) {
@@ -480,18 +558,27 @@ export func connect(opts as Options) as Session {
     if ($opts.port < 1 or $opts.port > 65535) {
         throw guardError("pop: port must be 1-65535, got {$opts.port}");
     }
+    waitMs($opts.timeoutMs);
+    if ($opts.maxBytes < 0 or $opts.maxTotalBytes < 0) {
+        throw guardError("pop: maxBytes and maxTotalBytes must be >= 0 (0 = the default)");
+    }
     def conn as net.Conn init dial($opts);
     # A greeting / STLS / auth failure must not leak the socket; on success the
     # caller owns the open connection. (The handle id survives net.startTLS.)
     errdefer net.close($conn);
-    def greeting as string init readLine($conn);
+    def session as Session init Session{
+        conn: $conn,
+        timeoutMs: $opts.timeoutMs,
+        maxBytes: $opts.maxBytes
+    };
+    def greeting as string init readLine($session);
     expectOK($greeting, "greeting");
     if ($opts.security == transport.Security.Starttls) {
-        expectOK(command($conn, "STLS"), "STLS");
-        $conn = net.startTLS($conn, net.ConnectOptions{timeoutMs: TIMEOUT_MS});
+        expectOK(command($session, "STLS"), "STLS");
+        $session.conn = net.startTLS($conn, net.ConnectOptions{timeoutMs: $opts.timeoutMs});
     }
-    authenticate($conn, $opts, $greeting);
-    return Session{conn: $conn};
+    authenticate($session, $opts, $greeting);
+    return $session;
 }
 
 # apopTimestamp extracts the "<...>" timestamp banner from a POP3 greeting
@@ -517,12 +604,14 @@ func apopDigest(stamp as string, pass as string) {
 # apopAuth runs POP3 APOP (RFC 1939): the shared secret is proved by sending
 # "APOP <user> <hex>", where <hex> is MD5(timestamp banner + password). The
 # password itself never crosses the wire.
-func apopAuth(conn as net.Conn, opts as Options, greeting as string) {
+func apopAuth(session as Session, opts as Options, greeting as string) {
     def stamp as string init apopTimestamp($greeting);
     if ($stamp == "") {
         throw popError("APOP: the server greeting carries no timestamp");
     }
-    expectOK(command($conn, "APOP " + $opts.user + " " + apopDigest($stamp, $opts.pass)), "APOP");
+    expectOK(
+        command($session, "APOP " + $opts.user + " " + apopDigest($stamp, $opts.pass)),
+        "APOP");
 }
 
 # popChallenge extracts the base64 payload from a "+ <base64>" SASL continuation.
@@ -538,11 +627,11 @@ func popChallenge(line as string) {
 # returning the names on the "SASL ..." capability line, or an empty list when
 # the server has no CAPA / no SASL line (the caller then uses USER / PASS). Only
 # a "-ERR" answer means no CAPA; a cap, a close or a timeout goes on.
-func popCapaMechs(conn as net.Conn) {
-    net.writeBytes($conn, encoding.encode("utf-8", "CAPA\r\n"));
+func popCapaMechs(session as Session) {
+    sendLine($session, "CAPA");
     def body as string init "";
     try {
-        $body = readMultiline($conn, "CAPA");
+        $body = readMultiline($session, "CAPA");
     } catch (e) {
         if ($e.kind != "pop3") {
             throw $e;
@@ -577,52 +666,54 @@ def const AUTH_MECHS as list of string init [
 # authenticate runs the POP3 auth exchange. "auto" probes CAPA and picks the
 # strongest mechanism (a SASL mechanism, else APOP when the greeting offers
 # it, else USER / PASS); any other opts.auth forces that mechanism.
-func authenticate(conn as net.Conn, opts as Options, greeting as string) {
+func authenticate(session as Session, opts as Options, greeting as string) {
     def mech as string init $opts.auth;
     if ($mech == "auto") {
-        $mech = sasl.negotiate(popCapaMechs($conn));
+        $mech = sasl.negotiate(popCapaMechs($session));
         if ($mech == "" and not (apopTimestamp($greeting) == "")) {
             $mech = "apop";
         }
     }
     match ($mech) {
         when "apop" {
-            apopAuth($conn, $opts, $greeting);
+            apopAuth($session, $opts, $greeting);
             return;
         }
         when "xoauth2" {
             refusePlaintext($opts, "XOAUTH2");
             expectOK(
-                command($conn, "AUTH XOAUTH2 " + sasl.bearer($opts.user, $opts.pass)),
+                command($session, "AUTH XOAUTH2 " + sasl.bearer($opts.user, $opts.pass)),
                 "AUTH XOAUTH2");
             return;
         }
         when "cram" {
-            def chal as string init command($conn, "AUTH CRAM-MD5");
+            def chal as string init command($session, "AUTH CRAM-MD5");
             if (not strings.startsWith(strings.trim($chal), "+ ")) {
                 throw popError("AUTH CRAM-MD5: " + strings.trim($chal));
             }
             expectOK(
-                command($conn, sasl.cram($opts.user, $opts.pass, popChallenge($chal))),
+                command($session, sasl.cram($opts.user, $opts.pass, popChallenge($chal))),
                 "CRAM-MD5 response");
             return;
         }
         when "scram-sha-1", "scram-sha-256" {
-            scramAuth($conn, $opts, $mech);
+            scramAuth($session, $opts, $mech);
             return;
         }
         else {
             refusePlaintext($opts, "USER / PASS");
-            expectOK(command($conn, "USER " + $opts.user), "USER");
-            expectOK(command($conn, "PASS " + $opts.pass), "PASS");
+            expectOK(command($session, "USER " + $opts.user), "USER");
+            expectOK(command($session, "PASS " + $opts.pass), "PASS");
         }
     }
 }
 
-# refusePlaintext throws unless the connection is encrypted or the caller set
-# allowInsecureAuth: USER / PASS and XOAUTH2 send the secret as it is.
+# refusePlaintext throws unless the connection is encrypted or stays on this
+# machine, or the caller set allowInsecureAuth: USER / PASS and XOAUTH2 send the
+# secret as it is.
 func refusePlaintext(opts as Options, mech as string) {
-    if (not transport.encrypted($opts.security) and not $opts.allowInsecureAuth) {
+    if (not transport.encrypted($opts.security) and not transport.isLoopback($opts.host) and
+        not $opts.allowInsecureAuth) {
         throw guardError("pop: refusing to send " + $mech +
             " credentials over an unencrypted connection (security .None); " +
             "use .Tls or .Starttls, or set allowInsecureAuth to force");
@@ -635,7 +726,7 @@ func refusePlaintext(opts as Options, mech as string) {
 # signature before accepting. A "+OK" straight after the client-final skips
 # the server-final, so the server never proved it knows the password (a MITM
 # can do that): the session is refused.
-func scramAuth(conn as net.Conn, opts as Options, mech as string) {
+func scramAuth(session as Session, opts as Options, mech as string) {
     def algo as string init "sha256";
     def wire as string init "SCRAM-SHA-256";
     if ($mech == "scram-sha-1") {
@@ -643,18 +734,18 @@ func scramAuth(conn as net.Conn, opts as Options, mech as string) {
         $wire = "SCRAM-SHA-1";
     }
     def sc as sasl.Scram init sasl.scramStart($algo, $opts.user);
-    def first as string init command($conn, "AUTH " + $wire + " " + sasl.scramClientFirst($sc));
+    def first as string init command($session, "AUTH " + $wire + " " + sasl.scramClientFirst($sc));
     if (not strings.startsWith(strings.trim($first), "+ ")) {
         throw popError($wire + " server-first: " + strings.trim($first));
     }
     $sc = sasl.scramClientFinal($sc, popChallenge($first), $opts.pass);
-    def final as string init command($conn, sasl.scramFinalToken($sc));
+    def final as string init command($session, sasl.scramFinalToken($sc));
     if (strings.startsWith(strings.trim($final), "+ ")) {
         if (not sasl.scramVerify($sc, popChallenge($final))) {
-            command($conn, "*");
+            command($session, "*");
             throw popError($wire + ": server signature verification failed");
         }
-        expectOK(command($conn, ""), $wire + " completion");
+        expectOK(command($session, ""), $wire + " completion");
         return;
     }
     expectOK($final, $wire);
@@ -669,7 +760,7 @@ func scramAuth(conn as net.Conn, opts as Options, mech as string) {
  * @throws {PopError} kind "pop3" on a server "-ERR" reply or a malformed STAT reply
  */
 export func stat(session as Session) as Stat {
-    def line as string init command($session.conn, "STAT");
+    def line as string init command($session, "STAT");
     expectOK($line, "STAT");
     return parseStat($line);
 }
@@ -693,8 +784,8 @@ export func count(session as Session) as int {
  * @throws {PopError} kind "pop3" on a server "-ERR" reply or a malformed LIST line
  */
 export func listSizes(session as Session) as list of MessageSize {
-    net.writeBytes($session.conn, encoding.encode("utf-8", "LIST\r\n"));
-    return parseList(readMultiline($session.conn, "LIST"));
+    sendLine($session, "LIST");
+    return parseList(readMultiline($session, "LIST"));
 }
 
 /**
@@ -737,9 +828,8 @@ export func retrieve(session as Session, n as int) as string {
  * @throws {PopError} kind "pop3" on a server "-ERR" reply
  */
 export func retrieveBytes(session as Session, n as int) as bytes {
-    def cmd as string init "RETR {$n}";
-    net.writeBytes($session.conn, encoding.encode("utf-8", $cmd + "\r\n"));
-    return readMultilineBytes($session.conn, "RETR");
+    sendLine($session, "RETR {$n}");
+    return readMultilineBytes($session, "RETR");
 }
 
 /**
@@ -754,8 +844,8 @@ export func retrieveBytes(session as Session, n as int) as bytes {
  *   malformed UIDL line
  */
 export func uidl(session as Session) as list of MessageId {
-    net.writeBytes($session.conn, encoding.encode("utf-8", "UIDL\r\n"));
-    return parseUidl(readMultiline($session.conn, "UIDL"));
+    sendLine($session, "UIDL");
+    return parseUidl(readMultiline($session, "UIDL"));
 }
 
 /**
@@ -767,7 +857,7 @@ export func uidl(session as Session) as list of MessageId {
  *   "+OK <n> <uid>" for this `n`
  */
 export func uidlOne(session as Session, n as int) as string {
-    def line as string init command($session.conn, "UIDL {$n}");
+    def line as string init command($session, "UIDL {$n}");
     expectOK($line, "UIDL");
     return parseUidlOne($line, $n);
 }
@@ -811,9 +901,8 @@ export func top(session as Session, n as int, lines as int) as string {
  * @throws {PopError} kind "pop3" on a server "-ERR" reply (or no TOP support)
  */
 export func topBytes(session as Session, n as int, lines as int) as bytes {
-    def cmd as string init "TOP {$n} {$lines}";
-    net.writeBytes($session.conn, encoding.encode("utf-8", $cmd + "\r\n"));
-    return readMultilineBytes($session.conn, "TOP");
+    sendLine($session, "TOP {$n} {$lines}");
+    return readMultilineBytes($session, "TOP");
 }
 
 /**
@@ -824,7 +913,7 @@ export func topBytes(session as Session, n as int, lines as int) as bytes {
  * @throws {PopError} kind "pop3" on a server "-ERR" reply
  */
 export func reset(session as Session) as null {
-    expectOK(command($session.conn, "RSET"), "RSET");
+    expectOK(command($session, "RSET"), "RSET");
     return;
 }
 
@@ -835,7 +924,7 @@ export func reset(session as Session) as null {
  * @throws {PopError} kind "pop3" on a server "-ERR" reply
  */
 export func noop(session as Session) as null {
-    expectOK(command($session.conn, "NOOP"), "NOOP");
+    expectOK(command($session, "NOOP"), "NOOP");
     return;
 }
 
@@ -846,37 +935,95 @@ export func noop(session as Session) as null {
  * @throws {PopError} kind "pop3" on a server "-ERR" reply
  */
 export func deleteMessage(session as Session, n as int) as null {
-    expectOK(command($session.conn, "DELE {$n}"), "DELE");
+    expectOK(command($session, "DELE {$n}"), "DELE");
 }
 
 /**
- * End the session (committing any deletions) and close the connection.
+ * End the session (committing any deletions) and close the connection. On a
+ * session that is closed (by an earlier `quit`, or by a failed call) it does
+ * nothing.
  * @param session {Session} the live session
+ * @throws {PopError} kind "pop3" on a server "-ERR" reply: messages marked for deletion may not
+ *   have been removed (RFC 1939 6); the connection is closed all the same
  */
 export func quit(session as Session) as null {
+    if (not isOpen($session.conn)) {
+        return;
+    }
     # The socket is shut even when the QUIT dialogue throws (a dead server
     # must not leak the fd).
     defer net.close($session.conn);
-    command($session.conn, "QUIT");
+    expectOK(command($session, "QUIT"), "QUIT");
 }
 
 /**
- * Connect, retrieve every message (without deleting), and quit.
+ * Connect, retrieve every message (without deleting), and quit. A message that
+ * is not valid UTF-8 throws; `fetchAllBytes` takes every one.
  * @param opts {Options} the connection settings
  * @return {list of string} every message as a raw string, in message order
- * @throws {PopError} kind "pop3" on a server "-ERR" reply (the connection is closed)
+ * @throws {PopError} kind "pop3" on a server "-ERR" reply or a message that is not valid UTF-8 (the
+ *   connection is closed); a failed QUIT after the last message does not discard the result
+ * @throws {Error} kind "limit" when the messages together pass `maxTotalBytes`
  */
 export func fetchAll(opts as Options) as list of string {
     def session as Session init connect($opts);
     # A STAT / RETR failure must not leak the socket.
     errdefer net.close($session.conn);
-    def n as int init stat($session).count;
     def msgs as list of string init [];
-    def i as int init 1;
-    while ($i <= $n) {
-        $msgs[] = retrieve($session, $i);
-        $i = $i + 1;
+    def total as int init 0;
+    for (def i in 0..stat($session).count) {
+        def raw as bytes init retrieveBytes($session, $i + 1);
+        $total = addTotal($total, len($raw), $opts);
+        $msgs[] = decodeText($raw, "RETR");
     }
-    quit($session);
+    goodbye($session);
     return $msgs;
+}
+
+/**
+ * Like `fetchAll`, but returns every message as its exact bytes, whatever its
+ * charset, e.g. for `mime.parseBytes`.
+ * @param opts {Options} the connection settings
+ * @return {list of bytes} every raw message, in message order
+ * @throws {PopError} kind "pop3" on a server "-ERR" reply (the connection is closed); a failed QUIT
+ *   after the last message does not discard the result
+ * @throws {Error} kind "limit" when the messages together pass `maxTotalBytes`
+ */
+export func fetchAllBytes(opts as Options) as list of bytes {
+    def session as Session init connect($opts);
+    errdefer net.close($session.conn);
+    def msgs as list of bytes init [];
+    def total as int init 0;
+    for (def i in 0..stat($session).count) {
+        def raw as bytes init retrieveBytes($session, $i + 1);
+        $total = addTotal($total, len($raw), $opts);
+        $msgs[] = $raw;
+    }
+    goodbye($session);
+    return $msgs;
+}
+
+# addTotal adds one message's size to fetchAll's total, up to the cap.
+func addTotal(total as int, size as int, opts as Options) as int {
+    def cap as int init byteCap($opts.maxTotalBytes, MAX_TOTAL_BYTES);
+    if ($size > $cap - $total) {
+        throw Error{
+            kind: "limit",
+            message: "pop: the messages of the mailbox together exceed the {$cap}-byte limit"
+        };
+    }
+    return $total + $size;
+}
+
+# goodbye quits after a complete fetch: the messages are there and none is
+# marked for deletion, so a server that fails the QUIT does not lose them.
+func goodbye(session as Session) as null {
+    try {
+        quit($session);
+    } catch (e) {
+        if ($e.kind == "cancelled") {
+            throw $e;
+        }
+    }
+    return;
 }
