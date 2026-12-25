@@ -23,7 +23,8 @@ func TestSpawnDiscardIsNullDevice(t *testing.T) {
 	_, code := spawnWaitBytes(t, spawnOptsWith(
 		runtime.StructField{Name: "stdout", Value: runtime.StringVal("discard")},
 		runtime.StructField{Name: "stderr", Value: runtime.StringVal("discard")},
-	), "sh", "-c", `readlink /proc/$$/fd/1 /proc/$$/fd/2 > "$0"`, path)
+		// Read before redirecting: dash runs the last command in its own process.
+	), "sh", "-c", `fds=$(readlink /proc/$$/fd/1 /proc/$$/fd/2); echo "$fds" > "$0"`, path)
 	got, err := stdos.ReadFile(path)
 	if err != nil || code != 0 {
 		t.Fatalf("exit %d, %v", code, err)
