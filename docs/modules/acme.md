@@ -39,11 +39,11 @@ def ch as acme.Challenge init acme.challenge("http-01", $authz);
 
 # --- publish the challenge response (see below), then: ---
 acme.accept($client, $ch.url);
-acme.pollAuthorization($client, $order.authorizations[0], 2000, 30);  # throws unless valid
+acme.waitAuthorization($client, $order.authorizations[0]);  # throws unless valid
 
 def certKey as bytes init crypto.keypair("p256").private;              # certificate key
 def csr as bytes init crypto.csr($certKey, ["example.com"]);
-def issued as acme.Order init acme.finalize($client, $order, $csr, 2000, 30);
+def issued as acme.Order init acme.finalizeOrder($client, $order, $csr);
 def pem as string init acme.downloadCertificate($client, $issued);     # the cert chain
 ```
 
@@ -73,10 +73,15 @@ then tell the CA it is ready with `accept`.
 | `acme.keyAuthorization(client, token)` | `string` | The HTTP-01 response body (`token.thumbprint`). Pure. |
 | `acme.dnsRecord(client, token)` | `string` | The DNS-01 TXT value. Pure. |
 | `acme.accept(client, challengeUrl)` | `null` | Tell the CA the response is published. |
-| `acme.pollAuthorization(client, authzUrl, intervalMs, maxTries)` | `Authorization` | Poll until the authorization settles; returns it when `valid`, throws when it settles otherwise or is still `pending` after `maxTries`. |
-| `acme.finalize(client, order, csrDer, intervalMs, maxTries)` | `Order` | Submit the CSR (DER) and poll until the certificate is issued; throws when the order turns `invalid` or is not issued after `maxTries`. |
+| `acme.waitAuthorization(client, authzUrl, opts?)` | `Authorization` | Poll until the authorization settles; returns it when `valid`, throws when it settles otherwise or is still `pending` after `maxTries`. |
+| `acme.finalizeOrder(client, order, csrDer, opts?)` | `Order` | Submit the CSR (DER) and poll until the certificate is issued; throws when the order turns `invalid` or is not issued after `maxTries`. |
 | `acme.downloadCertificate(client, order)` | `string` | The issued PEM certificate chain. |
 | `acme.fetchOrder(client, orderUrl)` | `Order` | Re-fetch an order's state. |
+
+`opts` is a `PollOptions`: the pause between two polls and the most polls, every
+2 s for a minute without it. `pollAuthorization` and `finalize`, which take the
+two as arguments, are deprecated and removed in 0.32.0, as is `AcmeError.retryAfter`, the former
+name of `retryAfterSec`.
 
 The structs (`Client`, `Order`, `Authorization`, `Challenge`) are value-semantic.
 `Client` holds the account key and the CA endpoints. Every signed request draws a fresh anti-replay
@@ -86,27 +91,30 @@ nonce from the CA before it is sent; a `badNonce` rejection is retried once.
 acme.Client        { directory, newNonce, newAccount, newOrder as string, accountKey as bytes,
                      alg, kid as string, allowInsecureHttp as bool }
 acme.Options       { allowInsecureHttp as bool }
+acme.PollOptions   { intervalMs as int init 2000, maxTries as int init 30 }
 acme.Order         { url, status as string, authorizations as list of string,
                      finalize, certificate as string }
 acme.Authorization { domain, status as string, challenges as list of acme.Challenge }
 acme.Challenge     { kind, url, token, status as string }
 acme.AcmeError     { kind, message as string, status as int, problemType, detail as string,
-                     retryAfter as int, problem as json.Value }
+                     retryAfterSec as int, problem as json.Value }
 ```
 
 An `Order`'s `status` moves `pending` -> `ready` -> `processing` -> `valid`, its
 `authorizations` are the per-domain authorization URLs, `finalize` takes the CSR,
 and `certificate` is the download URL once issued. An `Authorization` carries the
 `domain`, its `status`, and the offered `challenges`; each `Challenge` carries its
-`kind` (`http-01` / `dns-01` / `tls-alpn-01`), the `url` to `accept`, the `token`
-(base64url, checked by `authorization`, so it is safe as a file name), and its
-`status`.
+`kind` (`http-01`, `dns-01`, `tls-alpn-01` or another type the CA offers), the
+`url` to `accept`, the `token` (base64url, checked by `authorization`, so it is
+safe as a file name; `""` for another type sent without one), and its `status`.
 
-`pollAuthorization` returns only a `valid` authorization. One that settles
+`waitAuthorization` returns only a `valid` authorization. One that settles
 otherwise (`invalid`, `deactivated`, `expired`, `revoked`) throws an
 `AcmeError` whose `problem`, `problemType` and `detail` are the failed
 challenge's `error` document - why the CA could not validate the domain
 (`urn:ietf:params:acme:error:connection`, `...:dns`, `...:incorrectResponse`).
+`finalizeOrder` reports an order that turns `invalid` the same way, from the order's
+`error`.
 
 ## HTTPS only
 
@@ -145,14 +153,15 @@ directory and the orders.
   (`crypto.csr(certKey, domains)`). Generate a fresh one, or reuse per domain;
   a stored one is read with `fs.readSecretBytes` too.
 
-A CA's refusal or a malformed answer (not JSON, a required member missing or
-of the wrong type, a status RFC 8555 does not define) is an `acme.AcmeError`
+A CA's refusal, a malformed answer (not HTTP, not JSON, a required member
+missing or of the wrong type, a status RFC 8555 does not define), a malformed
+URL or a call with a client that is not registered is an `acme.AcmeError`
 (kind `"acme"`); a socket failure, a timeout or a reply over `http`'s cap goes on as `http` threw
 it (kind `"net"`, `"timeout"`, `"limit"`, ...). An error from the CA
 carries its RFC 7807 problem document: `problemType`
 (`urn:ietf:params:acme:error:rateLimited`, `...:badCSR`, `...:unauthorized`),
 `detail`, the HTTP `status`, the whole `problem` (with `subproblems`), and
-`retryAfter`, the `Retry-After` seconds of a rate limit (0 when absent or given
+`retryAfterSec`, the `Retry-After` seconds of a rate limit (0 when absent or given
 as a date).
 
 ```jennifer
@@ -163,7 +172,7 @@ try {
     $order = acme.order($client, ["example.com"]);
 } catch (e) {
     if ($e.kind == "acme" and strings.endsWith($e.problemType, ":rateLimited")) {
-        io.printf("rate limited; retry in %d s\n", $e.retryAfter);
+        io.printf("rate limited; retry in %d s\n", $e.retryAfterSec);
     } else {
         throw $e;
     }

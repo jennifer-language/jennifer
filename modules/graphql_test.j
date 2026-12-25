@@ -300,3 +300,73 @@ func testCredentialsOverLoopbackOrOptIn() {
         }
     }
 }
+
+# --- headers in any letter case, transport failures ---
+
+# A header replaces one of the same name in any letter case, so a replaced
+# credential is not sent.
+func testHeadersReplaceAnyCase() {
+    def c as Client init header(client("http://127.0.0.1/g"), "authorization", "old");
+    $c = header($c, "content-type", "x/y");
+    testing.assertEqual(
+        bearer($c, "new").rest.headers,
+        {"content-type": "x/y", "Authorization": "Bearer new"});
+    testing.assertEqual(len(basic($c, "u", "p").rest.headers), 2);
+    testing.assertEqual(
+        header($c, "AUTHORIZATION", "z").rest.headers,
+        {"content-type": "x/y", "AUTHORIZATION": "z"});
+}
+
+# One Content-Type goes out, whatever the caller's headers hold.
+func testOneContentTypeIsSent() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    defer net.close($listener);
+    def server as task of string init spawn {
+        def conn as net.Conn init net.accept($listener);
+        def got as string init encoding.decode("utf-8", net.readBytes($conn, 65536));
+        net.writeBytes(
+            $conn,
+            encoding.encode(
+                "utf-8",
+                "HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\n" +
+                    '{"data":{}}'));
+        net.close($conn);
+        return $got;
+    };
+    def c as Client init client("http://" + net.address($listener) + "/g");
+    query(header($c, "content-type", "x/y"), '{ a }', json.map());
+    def got as string init strings.lower(task.wait($server));
+    testing.assertEqual(len(strings.split($got, "content-type:")), 2);
+    testing.assertContains($got, "content-type: application/json");
+}
+
+# transportReason runs a query and returns the GraphqlError's reason.
+func transportReason(c as Client) {
+    try {
+        query($c, '{ a }', json.map());
+    } catch (e) {
+        testing.assertEqual($e.kind, "graphql");
+        def ge as GraphqlError init $e;
+        testing.assertEqual($ge.status, 0);
+        return $ge.reason;
+    }
+    return "";
+}
+
+func testTransportFailuresAreGraphqlErrors() {
+    testing.assertEqual(transportReason(client("htp://x")), "transport");
+    testing.assertEqual(transportReason(bearer(client("htp://x"), "t")), "transport");
+    # a malformed HTTP answer
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    defer net.close($listener);
+    def server as task of null init spawn {
+        def conn as net.Conn init net.accept($listener);
+        net.readBytes($conn, 65536);
+        net.writeBytes($conn, encoding.encode("utf-8", "nonsense\r\n\r\n"));
+        net.close($conn);
+    };
+    testing.assertEqual(
+        transportReason(client("http://" + net.address($listener) + "/g")),
+        "transport");
+    task.wait($server);
+}

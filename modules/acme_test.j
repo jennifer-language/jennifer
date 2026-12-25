@@ -159,13 +159,14 @@ func testProblemDocumentsReachTheError() {
     testing.assertEqual($e.status, 429);
     testing.assertEqual($e.problemType, "urn:ietf:params:acme:error:rateLimited");
     testing.assertEqual($e.detail, "too many certificates");
+    testing.assertEqual($e.retryAfterSec, 3600);
     testing.assertEqual($e.retryAfter, 3600);
     testing.assertEqual(json.asInt($e.problem, "/status"), 429);
     $resp.body = "<html>bad gateway</html>";
     $resp.headers = {"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"};
     $e = problemError("acme: request failed", $resp);
     testing.assertEqual($e.problemType, "");
-    testing.assertEqual($e.retryAfter, 0);
+    testing.assertEqual($e.retryAfterSec, 0);
     testing.assertTrue(json.isNull($e.problem, ""));
     testing.assertThrows("selectMissing", "acme");
 }
@@ -369,7 +370,10 @@ func testAnInvalidAuthorizationThrows() {
     def err as AcmeError;
     def threw as bool init false;
     try {
-        pollAuthorization($c, "http://" + httpd.address($srv) + "/authz/1", 1, 3);
+        waitAuthorization(
+            $c,
+            "http://" + httpd.address($srv) + "/authz/1",
+            PollOptions{intervalMs: 1, maxTries: 3});
     } catch (e) {
         $threw = true;
         testing.assertEqual($e.kind, "acme");
@@ -379,4 +383,154 @@ func testAnInvalidAuthorizationThrows() {
     testing.assertTrue($threw);
     testing.assertEqual($err.problemType, "urn:ietf:params:acme:error:connection");
     testing.assertEqual($err.detail, "timeout");
+}
+
+# --- other challenge types, the CA's reasons, an unregistered client ---
+
+# authzWith is an authorization with a good http-01 and one more challenge.
+func authzWith(more as string) {
+    return '{"identifier":{"type":"dns","value":"x.example"},"status":"pending","challenges":[' +
+        '{"type":"http-01","url":"https://ca/c/1","token":"abc","status":"pending"},' + $more +
+        ']}';
+}
+
+# Only the token challenges need a token; one that is there must be base64url
+# whatever the type.
+func testAChallengeWithoutATokenIsKept() {
+    def a as Authorization init parseAuthorization(
+        authzWith('{"type":"dns-persist-01","url":"https://ca/c/2","status":"pending",' +
+            '"issuer-domain-names":["ca.example"]}'),
+        200);
+    testing.assertEqual(len($a.challenges), 2);
+    testing.assertEqual(challenge("http-01", $a).token, "abc");
+    testing.assertEqual(challenge("dns-persist-01", $a).token, "");
+    for (def bad in [
+        '{"type":"dns-01","url":"https://ca/c/2","status":"pending"}',
+        '{"type":"tls-alpn-01","url":"https://ca/c/2","status":"pending"}',
+        '{"type":"dns-persist-01","url":"https://ca/c/2","status":"pending","token":"../x"}',
+        '{"type":"dns-persist-01","url":"https://ca/c/2","status":"pending","token":""}',
+        '{"type":"dns-persist-01","url":"https://ca/c/2","status":"pending","token":5}'
+    ]) {
+        testing.assertEqual(authzKind(authzWith($bad)), "acme");
+    }
+}
+
+# answerWith answers `count` requests: /nonce with status and headers, any other
+# path with `body`.
+func answerWith(srv as httpd.Server, count as int, nonceStatus as int, body as string) {
+    for (def i in 0..$count) {
+        def r as httpd.Request init httpd.accept($srv);
+        if (httpd.path($r) != "/nonce") {
+            httpd.respond($r, 200, $body);
+        } elseif ($nonceStatus == 200) {
+            httpd.setHeader($r, "Replay-Nonce", "abc");
+            httpd.respond($r, 200, "");
+        } else {
+            httpd.setHeader($r, "Retry-After", "120");
+            httpd.respond($r, $nonceStatus, "");
+        }
+    }
+    return null;
+}
+
+# registered is a client of the CA at `base`, with an account.
+func registered(base as string) {
+    def c as Client init client();
+    $c.newNonce = $base + "/nonce";
+    $c.newOrder = $base + "/order";
+    $c.kid = $base + "/acct/1";
+    return $c;
+}
+
+func testAnInvalidOrderCarriesTheReason() {
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    defer httpd.shutdown($srv);
+    def body as string init '{"status":"invalid","authorizations":["https://ca/a"],' +
+        '"finalize":"https://ca/f","error":{"type":"urn:ietf:params:acme:error:caa",' +
+        '"detail":"CAA forbids it"}}';
+    def server as task of null init spawn {
+        return answerWith($srv, 4, 200, $body);
+    };
+    def base as string init "http://" + httpd.address($srv);
+    def o as Order init Order{
+        url: $base + "/order/1",
+        status: "ready",
+        authorizations: [],
+        finalize: $base + "/fin",
+        certificate: ""
+    };
+    try {
+        finalizeOrder(
+            registered($base),
+            $o,
+            encoding.encode("utf-8", "csr"),
+            PollOptions{intervalMs: 1, maxTries: 3});
+        throw Error{kind: "missed", message: "an invalid order"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "acme");
+        def err as AcmeError init $e;
+        testing.assertEqual($err.problemType, "urn:ietf:params:acme:error:caa");
+        testing.assertEqual($err.detail, "CAA forbids it");
+        testing.assertEqual(json.asString($err.problem, "/detail"), "CAA forbids it");
+        testing.assertContains($err.message, "CAA forbids it");
+    }
+    task.wait($server);
+}
+
+func testARefusedNonceKeepsStatusAndRetryAfter() {
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    defer httpd.shutdown($srv);
+    def server as task of null init spawn {
+        return answerWith($srv, 1, 503, "");
+    };
+    try {
+        order(registered("http://" + httpd.address($srv)), ["x.example"]);
+        throw Error{kind: "missed", message: "a refused nonce"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "acme");
+        def err as AcmeError init $e;
+        testing.assertEqual($err.status, 503);
+        testing.assertEqual($err.retryAfterSec, 120);
+    }
+    task.wait($server);
+}
+
+# An unregistered client is refused before any request (its URLs are empty).
+func testAnUnregisteredClientIsRefused() {
+    try {
+        order(client(), ["x.example"]);
+        throw Error{kind: "missed", message: "an unregistered client"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "acme");
+        testing.assertContains($e.message, "acme.register");
+    }
+}
+
+# A malformed URL is an AcmeError with the cleartext opt-in too.
+func testAMalformedUrlIsAnAcmeError() {
+    testing.assertEqual(connectKind("ftp://x/dir"), "acme");
+    for (def opt in [false, true]) {
+        try {
+            requireHttps("ftp://x/nonce", $opt);
+            throw Error{kind: "missed", message: "a malformed URL"};
+        } catch (e) {
+            testing.assertEqual($e.kind, "acme");
+        }
+    }
+}
+
+func pollEvery(interval as int, tries as int) {
+    def c as Client;
+    waitAuthorization(
+        $c,
+        "http://127.0.0.1:1/a",
+        PollOptions{intervalMs: $interval, maxTries: $tries});
+}
+
+func testPollOptions() {
+    def o as PollOptions;
+    testing.assertEqual($o.intervalMs, 2000);
+    testing.assertEqual($o.maxTries, 30);
+    testing.assertThrowsArgs("pollEvery", [-1, 3], "acme");
+    testing.assertThrowsArgs("pollEvery", [1, 0], "acme");
 }

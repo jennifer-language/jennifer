@@ -70,8 +70,9 @@ use fs;
 use path;
 use time;
 use binary;
-use convert;
+use lists;
 use math;
+use task;
 import "./http.j" as http;
 import "./jsonrpc.j" as jsonrpc;
 
@@ -86,7 +87,8 @@ import "./jsonrpc.j" as jsonrpc;
  *   already registered, or `withHeader` was given a stdio client), `"rpc"` (the server answered
  *   with an error object), `"launch"` (the server could not be run), `"exit"` (it exited non-zero),
  *   `"protocol"` (its stdout carried something other than JSON-RPC 2.0 messages, a malformed reply,
- *   or a result without the members MCP gives it) or `"noreply"` (no reply for the request)
+ *   a result without the members MCP gives it, or a protocol version this client does not speak)
+ *   or `"noreply"` (no reply for the request)
  * @field code {int} the error object's `code` (such as -32602, invalid params); 0 unless `reason`
  *   is `"rpc"` or the object had none
  * @field data {json.Value} the error object's `data` member; JSON `null` when it has none or
@@ -117,6 +119,15 @@ func mcpError(reason as string, message as string, exitCode as int) {
 # The MCP protocol revision this module implements, sent in the `initialize`
 # handshake by both server and client.
 def const PROTOCOL_VERSION as string init "2025-06-18";
+
+# The revisions the client speaks: their requests and results are the same for
+# the calls it makes. `initialize` refuses a server that answers another one.
+def const CLIENT_VERSIONS as list of string init ["2025-06-18", "2025-03-26", "2024-11-05"];
+
+# The bounds on a list a server sends in pages: how many, and how much JSON text
+# in all (a server that always names a next page would never end).
+def const MAX_LIST_PAGES as int init 1000;
+def const MAX_LIST_CHARS as int init 67108864;
 
 # Identity the client reports in its `initialize` request's `clientInfo`.
 def const CLIENT_NAME as string init "jennifer-mcp";
@@ -366,7 +377,7 @@ export func property(
     def prop as json.Value init json.map();
     $prop = json.set($prop, "/type", $jsonType);
     $prop = json.set($prop, "/description", $description);
-    $s = json.set($s, "/properties/" + $name, $prop);
+    $s = json.set($s, "/properties" + ptrKey($name), $prop);
     if ($required) {
         $s = json.append($s, "/required", $name);
     }
@@ -387,13 +398,15 @@ export func property(
  * unknown protocol method is `-32601`. `tools/call` `arguments` that are not
  * an object, or do not match the tool's `inputSchema` (`type`, `required`,
  * `properties`, `additionalProperties: false`, `items`), are `-32602` and the
- * handler does not run. A
+ * handler does not run; so are `prompts/get` `arguments` that are not an
+ * object or lack one the prompt declares required. A
  * `tools/call` to an unknown tool, or a tool handler that throws, is a
  * successful reply carrying a tool result with `isError: true` (the thrown
  * message is never put on the wire).
  * @param server {Server} the server whose registries route the request
  * @param requestBody {string} the raw request JSON
  * @return {string} the reply JSON, or `""` when no reply is owed
+ * @throws {Error} kind "cancelled" when the calling task is cancelled while a handler runs
  */
 export func handle(server as Server, requestBody as string) as string {
     def req as json.Value;
@@ -436,7 +449,18 @@ export func handle(server as Server, requestBody as string) as string {
     try {
         return route($server, $method, $params, idValue($req));
     } catch (e) {
+        stopIfCancelled();
         return encodeError(idValue($req), INTERNAL_ERROR, "Internal error");
+    }
+}
+
+# stopIfCancelled throws kind "cancelled" when the task running the dispatcher is
+# cancelled: a handler's error then ends the call instead of becoming a reply.
+# A "cancelled" from a task the handler itself ran is a handler error like any
+# other.
+func stopIfCancelled() {
+    if (task.cancelled()) {
+        throw Error{kind: "cancelled", message: "task cancelled"};
     }
 }
 
@@ -582,6 +606,7 @@ func toolsCallReply(server as Server, params as json.Value, id as json.Value) {
         $ret = json.set($ret, "/v", $h($arguments));
         $text = valueText($ret, "/v");
     } catch (e) {
+        stopIfCancelled();
         return encodeResult($id, toolResult("Tool execution failed", true));
     }
     return encodeResult($id, toolResult($text, false));
@@ -756,6 +781,7 @@ func resourcesReadReply(server as Server, params as json.Value, id as json.Value
         $res = json.set($res, "/contents", $contents);
         return encodeResult($id, $res);
     } catch (e) {
+        stopIfCancelled();
         return encodeError($id, INTERNAL_ERROR, "Internal error");
     }
 }
@@ -787,7 +813,8 @@ func promptsListResult(server as Server) {
 
 # promptsGetReply resolves the requested prompt, runs its handler for the
 # messages, and returns the encoded reply (a -32602 error when the name is
-# unregistered, a -32603 when the handler throws).
+# unregistered, or the arguments are not an object or lack a required one; a
+# -32603 when the handler throws).
 func promptsGetReply(server as Server, params as json.Value, id as json.Value) {
     def name as string init stringParam($params, "/name");
     def idx as int init findPrompt($server, $name);
@@ -797,7 +824,18 @@ func promptsGetReply(server as Server, params as json.Value, id as json.Value) {
     def prompt as Prompt init $server.prompts[$idx];
     def arguments as json.Value init json.map();
     if (json.has($params, "/arguments")) {
+        if (json.typeOf($params, "/arguments") != "map") {
+            return encodeError($id, INVALID_PARAMS, "Invalid params: arguments must be an object");
+        }
         $arguments = json.get($params, "/arguments");
+    }
+    for (def a in $prompt.arguments) {
+        if ($a.required and not json.has($arguments, ptrKey($a.name))) {
+            return encodeError(
+                $id,
+                INVALID_PARAMS,
+                "Invalid params: missing required argument " + $a.name);
+        }
     }
     try {
         def h as func init $prompt.handler;
@@ -807,6 +845,7 @@ func promptsGetReply(server as Server, params as json.Value, id as json.Value) {
         $res = json.set($res, "/messages", $messages);
         return encodeResult($id, $res);
     } catch (e) {
+        stopIfCancelled();
         return encodeError($id, INTERNAL_ERROR, "Internal error");
     }
 }
@@ -932,13 +971,17 @@ func encodeError(id as json.Value, code as int, message as string) {
  * @field stdioTimeoutMs {int} how long one stdio exchange may take, launch to reply, before the
  *   server is killed (0 = 60 s, `math.MAX_INT` = no limit; a negative throws kind "mcp",
  *   reason "invalid")
+ * @field protocolVersion {string} the MCP revision named in the `MCP-Protocol-Version` header of
+ *   every request after `initialize` (HTTP transport; "" is `2025-06-18`): set it to the
+ *   `protocolVersion` of the `initialize` result when the server answered an older one
  */
 export def struct Client {
     rpc as jsonrpc.Client,
     argv as list of string,
     isStdio as bool,
     allowInsecureHttp as bool,
-    stdioTimeoutMs as int
+    stdioTimeoutMs as int,
+    protocolVersion as string init ""
 };
 
 /**
@@ -1010,11 +1053,17 @@ export func connectStdio(argv as list of string) as Client {
  * Perform the `initialize` handshake and return the server's result (its
  * protocol version, capabilities, and serverInfo). Per the MCP lifecycle, this
  * also sends the required `notifications/initialized` once the handshake
- * succeeds, so the session is ready for further requests. Throws a
+ * succeeds, so the session is ready for further requests. A server that
+ * answers another protocol version than `2025-06-18`, `2025-03-26` or
+ * `2024-11-05` is refused (reason `"protocol"`); over HTTP, pass an older one on
+ * in the client's `protocolVersion` field. Throws a
  * `jsonrpc.RpcError` (HTTP) or an `McpError` (stdio) on any transport or
  * protocol failure.
  * @param client {Client} the MCP client
  * @return {json.Value} the server's `initialize` result
+ * @example
+ * def info as json.Value init mcp.initialize($c);
+ * $c.protocolVersion = json.asString($info, "/protocolVersion");
  */
 export func initialize(client as Client) as json.Value {
     def params as json.Value init initParams();
@@ -1032,6 +1081,7 @@ export func initialize(client as Client) as json.Value {
         httpCall($client, "initialize", $params));
     # The notification carries the negotiated headers too; jsonrpc.notify
     # checks its status (MCP answers 202).
+    $client.protocolVersion = json.asString($result, "/protocolVersion");
     def rpc as jsonrpc.Client init $client.rpc;
     $rpc.headers = httpHeaders($client, "notifications/initialized");
     $rpc.allowInsecureHttp = $client.allowInsecureHttp;
@@ -1040,14 +1090,14 @@ export func initialize(client as Client) as json.Value {
 }
 
 /**
- * List the remote server's tools. Returns the `tools` array from the
- * `tools/list` result.
+ * List the remote server's tools: the `tools` arrays of every page of the
+ * `tools/list` result, as one.
  * @param client {Client} the MCP client
  * @return {json.Value} the array of tool descriptors
+ * @throws {Error} kind "limit" for a list of more than 1000 pages or 64 Mi characters
  */
 export func listTools(client as Client) as json.Value {
-    def res as json.Value init mcpCall($client, "tools/list", json.map());
-    return json.get($res, "/tools");
+    return listAll($client, "tools/list", "/tools");
 }
 
 /**
@@ -1066,14 +1116,14 @@ export func callTool(client as Client, name as string, arguments as json.Value) 
 }
 
 /**
- * List the remote server's resources. Returns the `resources` array from the
- * `resources/list` result.
+ * List the remote server's resources: the `resources` arrays of every page of
+ * the `resources/list` result, as one.
  * @param client {Client} the MCP client
  * @return {json.Value} the array of resource descriptors
+ * @throws {Error} kind "limit" for a list of more than 1000 pages or 64 Mi characters
  */
 export func listResources(client as Client) as json.Value {
-    def res as json.Value init mcpCall($client, "resources/list", json.map());
-    return json.get($res, "/resources");
+    return listAll($client, "resources/list", "/resources");
 }
 
 /**
@@ -1089,14 +1139,14 @@ export func readResource(client as Client, uri as string) as json.Value {
 }
 
 /**
- * List the remote server's prompts. Returns the `prompts` array from the
- * `prompts/list` result.
+ * List the remote server's prompts: the `prompts` arrays of every page of the
+ * `prompts/list` result, as one.
  * @param client {Client} the MCP client
  * @return {json.Value} the array of prompt descriptors
+ * @throws {Error} kind "limit" for a list of more than 1000 pages or 64 Mi characters
  */
 export func listPrompts(client as Client) as json.Value {
-    def res as json.Value init mcpCall($client, "prompts/list", json.map());
-    return json.get($res, "/prompts");
+    return listAll($client, "prompts/list", "/prompts");
 }
 
 /**
@@ -1142,6 +1192,45 @@ func mcpCall(client as Client, method as string, params as json.Value) {
     return checkedResult($client, $method, httpCall($client, $method, $params));
 }
 
+# listAll returns the array at `ptr` of a list method's result, following
+# `nextCursor` through every page (MCP "Pagination") up to MAX_LIST_PAGES and
+# MAX_LIST_CHARS. A server that names the page it just sent is refused.
+func listAll(client as Client, method as string, ptr as string) as json.Value {
+    def all as json.Value init json.list();
+    def params as json.Value init json.map();
+    def chars as int init 0;
+    for (def page in 0..MAX_LIST_PAGES) {
+        def res as json.Value init mcpCall($client, $method, $params);
+        def items as json.Value init json.get($res, $ptr);
+        def more as bool init json.has($res, "/nextCursor");
+        if ($page == 0 and not $more) {
+            return $items;
+        }
+        $chars = $chars + len(json.encode($items));
+        if ($chars > MAX_LIST_CHARS) {
+            throw Error{
+                kind: "limit",
+                message: "mcp: the {$method} pages hold more than {MAX_LIST_CHARS} characters"
+            };
+        }
+        for (def i in 0..json.length($items)) {
+            $all = json.append($all, "", json.get($items, "/{$i}"));
+        }
+        if (not $more) {
+            return $all;
+        }
+        def cursor as string init json.asString($res, "/nextCursor");
+        if ($page > 0 and json.asString($params, "/cursor") == $cursor) {
+            throw clientFailure($client, "protocol", "mcp: the server repeats a {$method} cursor");
+        }
+        $params = json.set($params, "/cursor", $cursor);
+    }
+    throw Error{
+        kind: "limit",
+        message: "mcp: the server's {$method} has more than {MAX_LIST_PAGES} pages"
+    };
+}
+
 # checkedResult returns a method's result when it has the shape the MCP
 # schema (2025-06-18) gives it, so the caller can read its members. A
 # malformed one is a protocol failure: an McpError with reason "protocol"
@@ -1151,11 +1240,16 @@ func checkedResult(client as Client, method as string, res as json.Value) as jso
     if (len($problem) == 0) {
         return $res;
     }
-    def msg as string init "mcp: malformed {$method} result: {$problem}";
+    throw clientFailure($client, "protocol", "mcp: malformed {$method} result: {$problem}");
+}
+
+# clientFailure is a failure without an error object as the client's transport
+# reports it: an McpError over stdio, a jsonrpc.RpcError over HTTP.
+func clientFailure(client as Client, reason as string, message as string) {
     if ($client.isStdio) {
-        throw mcpError("protocol", $msg, 0);
+        return mcpError($reason, $message, 0);
     }
-    throw rpcFailure("protocol", $msg, 0);
+    return rpcFailure($reason, $message, 0);
 }
 
 # resultProblem names what a method's result lacks of its MCP shape, or ""
@@ -1169,6 +1263,10 @@ func resultProblem(method as string, res as json.Value) as string {
             if (json.typeOf($res, "/protocolVersion") != "string") {
                 return "protocolVersion is not a string";
             }
+            if (not lists.contains(CLIENT_VERSIONS, json.asString($res, "/protocolVersion"))) {
+                return "protocol version " + json.encode(json.get($res, "/protocolVersion")) +
+                    " is not supported (" + strings.join(CLIENT_VERSIONS, ", ") + ")";
+            }
             if (json.typeOf($res, "/capabilities") != "map") {
                 return "capabilities is not an object";
             }
@@ -1177,9 +1275,9 @@ func resultProblem(method as string, res as json.Value) as string {
             }
             return "";
         }
-        when "tools/list" { return listMember($res, "tools"); }
-        when "resources/list" { return listMember($res, "resources"); }
-        when "prompts/list" { return listMember($res, "prompts"); }
+        when "tools/list" { return pageMember($res, "tools"); }
+        when "resources/list" { return pageMember($res, "resources"); }
+        when "prompts/list" { return pageMember($res, "prompts"); }
         when "resources/read" { return listMember($res, "contents"); }
         when "prompts/get" { return listMember($res, "messages"); }
         when "tools/call" {
@@ -1198,6 +1296,15 @@ func listMember(res as json.Value, name as string) as string {
         return $name + " is not an array";
     }
     return "";
+}
+
+# pageMember is listMember for one page of a list, whose `nextCursor`, when
+# there is one, must be a string.
+func pageMember(res as json.Value, name as string) as string {
+    if (json.has($res, "/nextCursor") and json.typeOf($res, "/nextCursor") != "string") {
+        return "nextCursor is not a string";
+    }
+    return listMember($res, $name);
 }
 
 # --- HTTP transport (private) ----------------------------------------
@@ -1230,14 +1337,24 @@ func hasHeader(headers as map of string to string, name as string) {
 
 # httpHeaders are the client's headers plus what the Streamable HTTP
 # transport (MCP 2025-06-18) asks of a client: an Accept naming both JSON
-# and an event stream, and after `initialize` the MCP-Protocol-Version.
+# and an event stream, and after `initialize` the MCP-Protocol-Version. The two
+# the client sets itself (http.post sets Content-Type) replace the caller's.
 func httpHeaders(client as Client, method as string) {
-    def h as map of string to string init $client.rpc.headers;
+    def h as map of string to string init {};
+    for (def k in $client.rpc.headers) {
+        if (not lists.contains(["content-type", "mcp-protocol-version"], strings.lower($k))) {
+            $h[$k] = $client.rpc.headers[$k];
+        }
+    }
     if (not hasHeader($h, "accept")) {
         $h["Accept"] = "application/json, text/event-stream";
     }
     if ($method != "initialize") {
-        $h["MCP-Protocol-Version"] = PROTOCOL_VERSION;
+        def version as string init $client.protocolVersion;
+        if ($version == "") {
+            $version = PROTOCOL_VERSION;
+        }
+        $h["MCP-Protocol-Version"] = $version;
     }
     return $h;
 }
@@ -1250,7 +1367,7 @@ func httpCall(client as Client, method as string, params as json.Value) {
     # Refuse to send credentials in the clear, before any connection.
     if (not $client.allowInsecureHttp and
         (hasHeader($headers, "authorization") or hasHeader($headers, "proxy-authorization")) and
-        http.isCleartextRemote($client.rpc.endpoint)) {
+        cleartextRemote($client.rpc.endpoint)) {
         throw rpcFailure(
             "insecure",
             "mcp: credentials need an https:// endpoint (http:// only with allowInsecureHttp)",
@@ -1278,20 +1395,30 @@ func httpCall(client as Client, method as string, params as json.Value) {
     return jsonrpc.parseReply($body, $r.status, HTTP_ID);
 }
 
+# cleartextRemote is http.isCleartextRemote with a malformed endpoint URL as the
+# HTTP transport's error.
+func cleartextRemote(endpoint as string) {
+    try {
+        return http.isCleartextRemote($endpoint);
+    } catch (e) {
+        throw rpcFailure("transport", "mcp: transport error: " + $e.message, 0);
+    }
+}
+
 # sseResponse finds the JSON-RPC response in an event stream
 # (the server closes the stream once it has sent it). Each event's `data`
 # lines, joined with newlines, are one JSON-RPC message; requests and
-# notifications the server sends before the response are passed over. Any
-# other content is a protocol failure.
+# notifications the server sends before the response are passed over, and so is
+# an event without data (one that only sets the stream's event id). Any other
+# content is a protocol failure.
 func sseResponse(body as string, status as int) {
     def text as string init strings.replace($body, "\r\n", "\n");
     $text = strings.replace($text, "\r", "\n");
     for (def event in strings.split($text, "\n\n")) {
-        def data as list of string init eventData($event);
-        if (len($data) == 0) {
+        def message as string init strings.join(eventData($event), "\n");
+        if ($message == "") {
             continue;
         }
-        def message as string init strings.join($data, "\n");
         def m as json.Value;
         try {
             $m = json.decode($message);
@@ -1437,6 +1564,7 @@ func stdioCall(argv as list of string, method as string, params as json.Value, t
     try {
         $scan = awaitReply($p, $outPath, $opId, $limitMs);
     } catch (e) {
+        # a cancelled task supersedes the error, once the server is told to stop
         stopServer($p);
         throw $e;
     }
@@ -1548,14 +1676,34 @@ func readLines(scan as StdioScan, outPath as string, opId as int, final as bool)
 
 # stopServer ends the exchange with a server: it gets EXIT_GRACE_MS to exit by
 # itself, then SIGTERM and as long again, then SIGKILL (the MCP stdio
-# shutdown). It reaps and releases the handle and reports how it ended.
+# shutdown). It reaps and releases the handle and reports how it ended. In a
+# cancelled task every wait throws at once: the server is sent SIGTERM right
+# away then, and a task of its own does the rest, so a server that ignores
+# SIGTERM is killed all the same.
 func stopServer(p as os.Process) {
+    try {
+        return endServer($p);
+    } catch (e) {
+        if ($e.kind != "cancelled") {
+            throw $e;
+        }
+        os.kill($p);
+        # Not waited for here, nor discarded: a program that ends waits for it.
+        def reaper as task of StdioExit init spawn { # lint-disable: L101
+            return endServer($p);
+        };
+        throw $e;
+    }
+}
+
+# endServer is stopServer for a task that is not cancelled.
+func endServer(p as os.Process) {
     def killed as bool init false;
     if (not waitExit($p, EXIT_GRACE_MS)) {
         $killed = true;
         os.kill($p);
         if (not waitExit($p, EXIT_GRACE_MS)) {
-            os.run(["kill", "-KILL", convert.toString($p.pid)]);
+            os.signal($p, "kill");
         }
     }
     def code as int init 0;
@@ -1626,7 +1774,7 @@ func stdioLine(text as string, opId as int) {
     }
     if ($hasError and
         (json.typeOf($m, "/error") != "map" or
-        json.typeOf($m, "/error/code") != "int" or json.typeOf($m, "/error/message") != "string")) {
+        not isInt($m, "/error/code") or json.typeOf($m, "/error/message") != "string")) {
         throw mcpError(
             "protocol",
             "mcp: a reply's error is not an object with a code and a message",
@@ -1636,7 +1784,7 @@ func stdioLine(text as string, opId as int) {
     if ($idType == "null" and $hasError) {
         return StdioLine{ours: true, reply: $m};
     }
-    if ($idType != "int") {
+    if (not isInt($m, "/id")) {
         throw mcpError("protocol", "mcp: a reply's id is not one this client sent", 0);
     }
     def id as int init json.asInt($m, "/id");
@@ -1647,6 +1795,20 @@ func stdioLine(text as string, opId as int) {
         return StdioLine{ours: false, reply: NULL_VALUE};
     }
     throw mcpError("protocol", "mcp: a reply's id is not one this client sent", 0);
+}
+
+# isInt reports whether the member at `ptr` is an integer that fits an int.
+# json.typeOf says "int" for one past int64 too, which json.asInt refuses.
+func isInt(v as json.Value, ptr as string) {
+    if (json.typeOf($v, $ptr) != "int") {
+        return false;
+    }
+    try {
+        json.asInt($v, $ptr);
+    } catch (e) {
+        return false;
+    }
+    return true;
 }
 
 # replyResult returns a checked reply's result, or throws its error object as

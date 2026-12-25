@@ -516,3 +516,68 @@ func testBadPatternFailsWhenBuilt() {
 func badPattern() {
     pattern("(");
 }
+
+# Only RFC 3986 characters, one "@" in the authority, one "#", and a valid IPv6
+# literal.
+func testUrlRefusesOtherCharactersAndBadLiterals() {
+    for (def bad in [
+        "http://[:::::]/",
+        "http://[1:2:3]/",
+        "http://a@b@c/",
+        'http://h/a\b',
+        'http://h/"x"',
+        "http://h/<b>",
+        "http://h/a|b",
+        "http://h/`",
+        'http://h/{x}',
+        "http://h/^",
+        "http://h/#a#b",
+        "http://h/\u00e4"
+    ]) {
+        testing.assertFalse(isUrl($bad));
+    }
+    for (def good in [
+        "http://[2001:db8::1]/x",
+        "http://[::ffff:1.2.3.4]/",
+        "http://u:p@h/",
+        "http://h/a@b?x[]=1&y='(z)'*;,+$!~#f/?",
+        "http://h/%C3%A4"
+    ]) {
+        testing.assertTrue(isUrl($good));
+    }
+}
+
+func unknownKind() {
+    ok({"a": "x"}, {"a": [baseRule("integr")]});
+}
+func unknownKindBlank() {
+    ok({}, {"a": [baseRule("")]});
+}
+
+# Every builder's kind is known; any other is an error, on a blank value too.
+func testUnknownRuleKindThrows() {
+    def anySchema as pw.Schema;
+    testing.assertThrows("unknownKind", "value");
+    testing.assertThrows("unknownKindBlank", "value");
+    def none as list of string init [];
+    for (def r in [
+        required(),
+        integer(),
+        number(),
+        boolean(),
+        min(1.0),
+        max(1.0),
+        minLen(1),
+        maxLen(1),
+        pattern("x"),
+        email(),
+        url(),
+        oneOf($none),
+        noneOf($none),
+        password($anySchema),
+        datetime("%Y"),
+        custom(alwaysTrue, "m")
+    ]) {
+        testing.assertTrue(lists.contains(RULE_KINDS, $r.kind));
+    }
+}

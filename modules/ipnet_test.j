@@ -532,7 +532,9 @@ func testScopeSpecialPurposeBlocks() {
         "2001:1::4",
         "3fff::1",
         "5f00::1",
-        "2001:db8::1"
+        "2001:db8::1",
+        "2002:7f00:1::1",
+        "2002:808:808::1"
     ]) {
         testing.assertEqual(scopeName(parseAddress($a)), "reserved");
         testing.assertFalse(isGlobal(parseAddress($a)));

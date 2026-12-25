@@ -34,6 +34,7 @@ use regex;
 use strings;
 use xml;
 use net;
+use task;
 import "./http.j" as http;
 
 /** The `kind` of every error the module throws. */
@@ -1117,16 +1118,16 @@ export func withSkipVerify(c as Client) as Client {
  * Set the idle timeout of each call.
  *
  * @param c {Client} the client
- * @param ms {int} milliseconds; 0 for the default, 30 s
+ * @param timeoutMs {int} milliseconds; 0 for the default, 30 s
  * @return {Client} the changed copy
- * @throws {Error} kind "soap" for a negative `ms`
+ * @throws {Error} kind "soap" for a negative `timeoutMs`
  */
-export func withTimeout(c as Client, ms as int) as Client {
-    if ($ms < 0) {
-        fail("timeout must not be negative, got {$ms}");
+export func withTimeout(c as Client, timeoutMs as int) as Client {
+    if ($timeoutMs < 0) {
+        fail("timeout must not be negative, got {$timeoutMs}");
     }
-    $c.timeoutMs = $ms;
-    if ($ms == 0) {
+    $c.timeoutMs = $timeoutMs;
+    if ($timeoutMs == 0) {
         $c.timeoutMs = DEFAULT_TIMEOUT_MS;
     }
     return $c;
@@ -1184,7 +1185,7 @@ export func send(c as Client, action as string, body as xml.Value) as Reply {
     # sends no reusable secret, but a listener can still crack its hash
     # offline, so it counts too.
     if (not $c.allowInsecureHttp and (hasCredentials($c.headers) or $c.digest.user != "") and
-        http.isCleartextRemote($c.endpoint)) {
+        cleartextRemote($c.endpoint)) {
         fail("credentials need an https:// endpoint (http:// only with allowInsecureHttp)");
     }
     def headers as map of string to string init $c.headers;
@@ -1202,19 +1203,17 @@ export func send(c as Client, action as string, body as xml.Value) as Reply {
         if ($c.digest.user == "") {
             $r = http.send("POST", $c.endpoint, $headers, $request, $o);
         } else {
-            $r = http.sendDigest(
+            $r = http.sendDigestAuth(
                 "POST",
                 $c.endpoint,
                 $headers,
                 $request,
-                $o,
                 $c.digest.user,
-                $c.digest.password);
+                $c.digest.password,
+                $o);
         }
     } catch (e) {
-        # Not the query: it may carry a key.
-        def why as string init "POST " + plain(strings.split($c.endpoint, "?")[0]) + ": " +
-            plain($e.message);
+        def why as string init sendFailure($c.endpoint, $e.message);
         # generic kinds stay generic: a reached cap "limit", a deadline
         # "timeout", a connection closed under the call "closed", with the
         # request in front; a cancelled task and a socket failure (http's
@@ -1284,6 +1283,22 @@ export func send(c as Client, action as string, body as xml.Value) as Reply {
     };
 }
 
+# sendFailure words a transport failure: the endpoint without its query, which
+# may carry a key, and what went wrong.
+func sendFailure(endpoint as string, why as string) {
+    return "POST " + plain(strings.split($endpoint, "?")[0]) + ": " + plain($why);
+}
+
+# cleartextRemote is http.isCleartextRemote with a malformed endpoint URL as this
+# module's error.
+func cleartextRemote(endpoint as string) {
+    try {
+        return http.isCleartextRemote($endpoint);
+    } catch (e) {
+        fail(sendFailure($endpoint, $e.message));
+    }
+}
+
 # hasCredentials reports whether the headers carry an Authorization or
 # Proxy-Authorization header, in any case.
 func hasCredentials(headers as map of string to string) {
@@ -1297,14 +1312,17 @@ func hasCredentials(headers as map of string to string) {
 }
 
 /**
- * Call an operation and return its result element.
+ * Call an operation and return its result element. The reply's header blocks
+ * are not returned (`send` has them), so a reply with one the receiver must
+ * understand (`mustUnderstand`, for this node) is an error.
  *
  * @param c {Client} the client
  * @param action {string} the SOAPAction URI from the WSDL; "" for none
  * @param body {xml.Value} the operation element (see `operation`)
  * @return {xml.Value} the reply's first Body child, e.g. `AddResponse`
  * @throws {SoapError} kind `"soap"` on a fault (`soap: fault CODE: REASON`,
- *   with `isFault` and the parsed `fault`), an empty reply Body, or as `send`
+ *   with `isFault` and the parsed `fault`), an empty reply Body, a header block
+ *   that must be understood, or as `send`
  */
 export func call(c as Client, action as string, body as xml.Value) as xml.Value {
     def r as Reply init send($c, $action, $body);
@@ -1317,10 +1335,39 @@ export func call(c as Client, action as string, body as xml.Value) as xml.Value 
             fault: $r.fault
         };
     }
+    refuseRequiredHeaders($r);
     if (len($r.envelope.body) == 0) {
         failStatus("the reply Body is empty", $r.status);
     }
     return $r.envelope.body[0];
+}
+
+# refuseRequiredHeaders throws for a reply whose header holds a block this node
+# must understand (SOAP 1.1 4.2.3, 1.2 part 1 2.4): `call` hands no headers on,
+# so nobody would learn of it.
+func refuseRequiredHeaders(r as Reply) {
+    def ns as string init namespaceOf($r.envelope.version);
+    for (def block in $r.envelope.headers) {
+        def must as bool init false;
+        try {
+            $must = mustUnderstand($block, $ns);
+        } catch (e) {
+            failStatus(
+                "the reply's header " + clarkOf($block) + " has a malformed mustUnderstand",
+                $r.status);
+        }
+        if ($must) {
+            failStatus(
+                "the reply's header " + clarkOf($block) +
+                    " must be understood; read it with soap.send",
+                $r.status);
+        }
+    }
+}
+
+# clarkOf is a header block's Clark name for an error message.
+func clarkOf(block as xml.Value) {
+    return plain("\{" + xml.namespace($block) + "\}" + xml.localName($block));
 }
 
 # --- server ----------------------------------------------------------------
@@ -1426,6 +1473,8 @@ export func handle(body as string, action as string, handler as func) as Respons
  *   by Clark name (`{ns}local`)
  * @return {Response} the response to send; status 200, or 400 / 500 for a
  *   fault
+ * @throws {Error} kind `"cancelled"` when the calling task is cancelled while
+ *   the handler runs
  * @example
  * def resp as soap.Response init soap.handleUnderstood(
  *     $body, $action, quote, ["\{urn:auth\}Token"]);
@@ -1481,6 +1530,10 @@ export func handleUnderstood(
     try {
         $result = $handler($req);
     } catch (e) {
+        # The caller's own task was cancelled: no reply, the call ends.
+        if (task.cancelled()) {
+            throw Error{kind: "cancelled", message: "task cancelled"};
+        }
         # A handler may throw any value; only senderFault's Error carries a
         # reason for the caller. Reading `kind` of a string would throw.
         def err as Error;
@@ -1639,6 +1692,11 @@ export def struct Wsdl {
     bindings as list of WsdlBinding
 };
 
+# MAX_WSDL_PARTS caps the message parts all operations of a description name
+# together: each operation holds its own copy, so a small text whose operations
+# share one long message would multiply it past any memory.
+def const MAX_WSDL_PARTS as int init 100000;
+
 /**
  * One operation at one endpoint: what `wsdlConnect`, `wsdlRequest` and `call`
  * need.
@@ -1706,9 +1764,11 @@ def struct WsdlDoc {
 };
 
 # WsdlParts is the merged messages and schema settings, read while the
-# bindings are resolved (a struct, so it is passed without a copy).
+# bindings are resolved (a struct, so it is passed without a copy). `index` is
+# each message's part positions by name.
 def struct WsdlParts {
     messages as map of string to list of WsdlPart,
+    index as map of string to map of string to int,
     qualified as map of string to bool
 };
 
@@ -2124,35 +2184,57 @@ func readWsdlDoc(root as xml.Value) {
     };
 }
 
-# partsOf looks up a message's parts and marks the qualified ones; "" (no
-# message) has none.
-func partsOf(all as WsdlParts, key as string, what as string) {
-    def out as list of WsdlPart init [];
-    if ($key == "") {
-        return $out;
-    }
-    if (not maps.has($all.messages, $key)) {
+# requireMessage refuses a key that names no message; "" stands for none.
+func requireMessage(all as WsdlParts, key as string, what as string) {
+    if ($key != "" and not maps.has($all.messages, $key)) {
         fail($what + " names the undefined message " + shown($key));
     }
-    for (def p in $all.messages[$key]) {
-        def part as WsdlPart init $p;
-        if ($part.element != "" and maps.has($all.qualified, $part.elementNamespace)) {
-            $part.qualified = true;
-        }
-        $out[] = $part;
-    }
-    return $out;
 }
 
-# bodyParts is the parts of a message that go in the Body: all of them, or
-# those the `soap:body parts` names, in that order.
-func bodyParts(parts as list of WsdlPart, io as RawIO, what as string) {
-    if (not $io.restricted) {
-        return $parts;
+# partCount is how many parts bodyParts and headerParts return for an input or
+# output: known before any is copied.
+func partCount(all as WsdlParts, key as string, io as RawIO, what as string) {
+    requireMessage($all, $key, $what);
+    if ($io.restricted) {
+        return len($io.parts) + len($io.headerParts);
     }
+    if ($key == "") {
+        return len($io.headerParts);
+    }
+    return len($all.messages[$key]) + len($io.headerParts);
+}
+
+# resolvedPart is a message's part at a position, marked when its element is
+# qualified.
+func resolvedPart(all as WsdlParts, key as string, at as int) {
+    def part as WsdlPart init $all.messages[$key][$at];
+    if ($part.element != "" and maps.has($all.qualified, $part.elementNamespace)) {
+        $part.qualified = true;
+    }
+    return $part;
+}
+
+# partNamed is a message's part named `name`.
+func partNamed(all as WsdlParts, key as string, name as string, what as string) {
+    requireMessage($all, $key, $what);
+    if ($key == "" or not maps.has($all.index[$key], $name)) {
+        fail($what + " names the part " + shown($name) + ", which its message does not have");
+    }
+    return resolvedPart($all, $key, $all.index[$key][$name]);
+}
+
+# bodyParts is the parts of a message ("" for none) that go in the Body: all of
+# them, or those the `soap:body parts` names, in that order.
+func bodyParts(all as WsdlParts, key as string, io as RawIO, what as string) {
     def out as list of WsdlPart init [];
-    for (def name in $io.parts) {
-        $out[] = $parts[partIndex($parts, $name, $what)];
+    if ($io.restricted) {
+        for (def name in $io.parts) {
+            $out[] = partNamed($all, $key, $name, $what);
+        }
+    } elseif ($key != "") {
+        for (def i in 0..len($all.messages[$key])) {
+            $out[] = resolvedPart($all, $key, $i);
+        }
     }
     return $out;
 }
@@ -2161,26 +2243,47 @@ func bodyParts(parts as list of WsdlPart, io as RawIO, what as string) {
 func headerParts(all as WsdlParts, io as RawIO, what as string) {
     def out as list of WsdlPart init [];
     for (def i in 0..len($io.headerMessages)) {
-        def parts as list of WsdlPart init partsOf($all, $io.headerMessages[$i], $what);
-        $out[] = $parts[partIndex($parts, $io.headerParts[$i], $what)];
+        $out[] = partNamed($all, $io.headerMessages[$i], $io.headerParts[$i], $what);
     }
     return $out;
 }
 
-# partIndex is the index of the part named `name`.
-func partIndex(parts as list of WsdlPart, name as string, what as string) {
-    for (def i in 0..len($parts)) {
-        if ($parts[$i].name == $name) {
-            return $i;
-        }
+# partIndex is the position of each part by its name.
+func partIndex(parts as list of WsdlPart) {
+    def out as map of string to int init {};
+    for (def p in $parts) {
+        $out[$p.name] = len($out);
     }
-    fail($what + " names the part " + shown($name) + ", which its message does not have");
-    return -1;
+    return $out;
 }
 
-# assemble merges the documents and resolves every reference.
-func assemble(docs as list of WsdlDoc) {
-    def all as WsdlParts init WsdlParts{messages: {}, qualified: {}};
+# opParts is how many parts an operation has in all, headers included.
+func opParts(all as WsdlParts, o as RawOp, io as PortOp) {
+    def what as string init "WSDL operation " + $o.name;
+    return partCount($all, $io.input, $o.input, $what) +
+        partCount($all, $io.output, $o.output, $what);
+}
+
+# resolveOp is a binding operation with the parts of its messages.
+func resolveOp(all as WsdlParts, o as RawOp, io as PortOp) {
+    def what as string init "WSDL operation " + $o.name;
+    return WsdlOperation{
+        name: $o.name,
+        action: $o.action,
+        style: $o.style,
+        bodyUse: $o.input.bodyUse,
+        namespace: $o.input.namespace,
+        input: bodyParts($all, $io.input, $o.input, $what),
+        output: bodyParts($all, $io.output, $o.output, $what),
+        inputHeaders: headerParts($all, $o.input, $what),
+        outputHeaders: headerParts($all, $o.output, $what)
+    };
+}
+
+# assemble merges the documents and resolves every reference, up to maxParts
+# parts over all operations.
+func assemble(docs as list of WsdlDoc, maxParts as int) {
+    def all as WsdlParts init WsdlParts{messages: {}, index: {}, qualified: {}};
     def portTypes as map of string to bool init {};
     def portOps as map of string to PortOp init {};
     def raw as list of RawBinding init [];
@@ -2191,6 +2294,7 @@ func assemble(docs as list of WsdlDoc) {
                 fail("the WSDL defines message " + shown($k) + " twice");
             }
             $all.messages[$k] = $d.messages[$k];
+            $all.index[$k] = partIndex($d.messages[$k]);
         }
         for (def k in $d.qualified) {
             $all.qualified[$k] = true;
@@ -2212,6 +2316,7 @@ func assemble(docs as list of WsdlDoc) {
         }
     }
     def bindings as list of WsdlBinding init [];
+    def named as int init 0;
     # binding key to its version: "1.1", "1.2", "" (not SOAP) or "other"
     def known as map of string to string init {};
     for (def b in $raw) {
@@ -2234,18 +2339,15 @@ func assemble(docs as list of WsdlDoc) {
                 fail("WSDL binding " + $b.name + " operation " + $o.name +
                     " is not in its port type");
             }
-            def what as string init "WSDL operation " + $o.name;
-            $ops[] = WsdlOperation{
-                name: $o.name,
-                action: $o.action,
-                style: $o.style,
-                bodyUse: $o.input.bodyUse,
-                namespace: $o.input.namespace,
-                input: bodyParts(partsOf($all, $portOps[$pkey].input, $what), $o.input, $what),
-                output: bodyParts(partsOf($all, $portOps[$pkey].output, $what), $o.output, $what),
-                inputHeaders: headerParts($all, $o.input, $what),
-                outputHeaders: headerParts($all, $o.output, $what)
-            };
+            def io as PortOp init $portOps[$pkey];
+            $named = $named + opParts($all, $o, $io);
+            if ($named > $maxParts) {
+                throw Error{
+                    kind: "limit",
+                    message: "soap: the WSDL's operations name more than {$maxParts} message parts"
+                };
+            }
+            $ops[] = resolveOp($all, $o, $io);
         }
         $bindings[] = WsdlBinding{
             name: $b.name,
@@ -2303,8 +2405,8 @@ func assemble(docs as list of WsdlDoc) {
  *   an overloaded operation, a reference to an undefined message, port type or
  *   binding, a style other than document or rpc, an import not in `o.imports`,
  *   or a `maxDocuments` below 0 or above `MAX_WSDL_DOCUMENTS`
- * @throws {Error} kind `"limit"` past `maxDocuments` documents or `xml`'s
- *   decoding caps
+ * @throws {Error} kind `"limit"` past `maxDocuments` documents, `xml`'s
+ *   decoding caps or 100000 message parts over all operations
  */
 export func parseWsdl(text as string, o? as WsdlOptions) as Wsdl {
     def maxDocs as int init $o.maxDocuments;
@@ -2349,7 +2451,7 @@ export func parseWsdl(text as string, o? as WsdlOptions) as Wsdl {
         }
         $i = $i + 1;
     }
-    return assemble($docs);
+    return assemble($docs, MAX_WSDL_PARTS);
 }
 
 /**

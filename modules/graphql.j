@@ -63,9 +63,9 @@ import "./rest.j" as rest;
  *   status and the start of the body
  * @field reason {string} `"graphql"` (the server answered with an `errors` array, at any status),
  *   `"http"` (a non-2xx without one), `"json"` (a 2xx whose body is not a JSON GraphQL response),
- *   or `"insecure"` (an `Authorization` header refused over plain `http://`; status 0, nothing was
- *   sent)
- * @field status {int} the HTTP status
+ *   `"transport"` (a malformed endpoint URL or HTTP answer; status 0) or `"insecure"` (an
+ *   `Authorization` header refused over plain `http://`; status 0, nothing was sent)
+ * @field status {int} the HTTP status; 0 when none was read
  * @field codes {list of string} each error's `extensions.code` (such as `UNAUTHENTICATED`), "" for
  *   one without; empty unless `reason` is `"graphql"`
  * @field errors {json.Value} the server's `errors` array, with `message`, `path`, `locations` and
@@ -115,19 +115,21 @@ export func client(endpoint as string) as Client {
 }
 
 /**
- * Return a copy of the client that sends `Authorization: Bearer <token>`.
+ * Return a copy of the client that sends `Authorization: Bearer <token>`,
+ * replacing an `Authorization` header set before, in any letter case.
  * @param c {Client} the client
  * @param token {string} the bearer token
  * @return {Client} a new client with the header set
  */
 export func bearer(c as Client, token as string) as Client {
     def nc as Client init $c;
-    $nc.rest = rest.withHeader($nc.rest, "Authorization", rest.bearer($token));
+    $nc.rest = setHeader($nc.rest, "Authorization", rest.bearer($token));
     return $nc;
 }
 
 /**
- * Return a copy of the client that sends HTTP Basic `Authorization`.
+ * Return a copy of the client that sends HTTP Basic `Authorization`, replacing
+ * an `Authorization` header set before, in any letter case.
  * @param c {Client} the client
  * @param user {string} the username
  * @param pass {string} the password
@@ -135,12 +137,14 @@ export func bearer(c as Client, token as string) as Client {
  */
 export func basic(c as Client, user as string, pass as string) as Client {
     def nc as Client init $c;
-    $nc.rest = rest.withHeader($nc.rest, "Authorization", rest.basic($user, $pass));
+    $nc.rest = setHeader($nc.rest, "Authorization", rest.basic($user, $pass));
     return $nc;
 }
 
 /**
- * Return a copy of the client with an arbitrary request header set.
+ * Return a copy of the client with an arbitrary request header set, replacing
+ * one of the same name in any letter case. `Content-Type` is always
+ * `application/json`.
  * @param c {Client} the client
  * @param name {string} the header name
  * @param value {string} the header value
@@ -148,8 +152,28 @@ export func basic(c as Client, user as string, pass as string) as Client {
  */
 export func header(c as Client, name as string, value as string) as Client {
     def nc as Client init $c;
-    $nc.rest = rest.withHeader($nc.rest, $name, $value);
+    $nc.rest = setHeader($nc.rest, $name, $value);
     return $nc;
+}
+
+# setHeader is the wrapped client with one header set, replacing one of the same
+# name in any letter case, so an old credential is not sent beside the new one.
+func setHeader(c as rest.Client, name as string, value as string) {
+    def nc as rest.Client init $c;
+    $nc.headers = withoutHeader($nc.headers, $name);
+    return rest.withHeader($nc, $name, $value);
+}
+
+# withoutHeader is headers without name, in any letter case.
+func withoutHeader(headers as map of string to string, name as string) {
+    def out as map of string to string init {};
+    def lower as string init strings.lower($name);
+    for (def k in $headers) {
+        if (strings.lower($k) != $lower) {
+            $out[$k] = $headers[$k];
+        }
+    }
+    return $out;
 }
 
 /**
@@ -458,13 +482,14 @@ func run(
     def headers as map of string to string init $c.rest.headers;
     # Refuse to send credentials in the clear, before any connection.
     if ((hasHeader($headers, "authorization") or hasHeader($headers, "proxy-authorization")) and
-        not $c.allowInsecureHttp and http.isCleartextRemote($c.rest.baseUrl)) {
+        not $c.allowInsecureHttp and cleartextRemote($c.rest.baseUrl)) {
         throw failure(
             "insecure",
             "graphql: credentials need an https:// endpoint (http:// only with allowInsecureHttp)",
             0);
     }
     def req as json.Value init buildRequest($query, $variables, $operationName);
+    $headers = withoutHeader($headers, "Content-Type");
     $headers["Content-Type"] = "application/json";
     # The GraphQL-over-HTTP media type first; a server that knows it answers a
     # bad request with a 4xx and a normal errors envelope.
@@ -479,12 +504,18 @@ func run(
     # POST to the endpoint URL verbatim (no path joining), through the same
     # policy-aware send rest uses - so the wrapped client's TLS (withCA /
     # withSkipVerify) and the timeout / retry policy apply here too.
-    def r as http.Response init http.send(
-        "POST",
-        $c.rest.baseUrl,
-        $headers,
-        json.encode($req),
-        $options);
+    def r as http.Response;
+    try {
+        $r = http.send("POST", $c.rest.baseUrl, $headers, json.encode($req), $options);
+    } catch (e) {
+        # The generic kinds (a socket failure, a reached cap, a deadline, a
+        # closed connection, a cancelled task) go on as http threw them.
+        if ($e.kind == "net" or $e.kind == "limit" or $e.kind == "timeout" or
+            $e.kind == "closed" or $e.kind == "cancelled") {
+            throw $e;
+        }
+        throw failure("transport", "graphql: transport error: " + flatten($e.message), 0);
+    }
     if ($r.status < 200 or $r.status >= 300) {
         # A 4xx carrying a GraphQL envelope (an invalid query, a refused key)
         # is a GraphQL answer: tryQuery returns it, query raises its messages.
@@ -519,6 +550,16 @@ func run(
         throw errorsOf("graphql: " + describeErrors($resp), $r.status, $resp);
     }
     return $resp;
+}
+
+# cleartextRemote is http.isCleartextRemote with a malformed endpoint URL as this
+# module's error.
+func cleartextRemote(endpoint as string) {
+    try {
+        return http.isCleartextRemote($endpoint);
+    } catch (e) {
+        throw failure("transport", "graphql: transport error: " + $e.message, 0);
+    }
 }
 
 # failure is the GraphqlError of an answer without an errors array.

@@ -276,7 +276,7 @@ func testVerifyWithMatchingIssAndAud() {
         "HS256",
         $tok,
         secret(),
-        Policy{iss: "good-iss", aud: "good-aud", requireExp: false, leeway: 0});
+        Policy{iss: "good-iss", aud: "good-aud", requireExp: false, leewaySec: 0});
     testing.assertEqual(json.asString($back, "/sub"), "ada");
 }
 
@@ -286,7 +286,7 @@ func testVerifyWithEmptyPolicyActsLikeVerify() {
         "HS256",
         $tok,
         secret(),
-        Policy{iss: "", aud: "", requireExp: false, leeway: 0});
+        Policy{iss: "", aud: "", requireExp: false, leewaySec: 0});
     testing.assertEqual(json.asString($back, "/iss"), "good-iss");
 }
 
@@ -296,7 +296,7 @@ func testVerifyWithAudienceArrayMatch() {
         "HS256",
         $tok,
         secret(),
-        Policy{iss: "", aud: "good-aud", requireExp: false, leeway: 0});
+        Policy{iss: "", aud: "good-aud", requireExp: false, leewaySec: 0});
     testing.assertEqual(json.asString($back, "/sub"), "ada");
 }
 
@@ -309,7 +309,7 @@ func verifyBadIss() {
         "HS256",
         $tok,
         secret(),
-        Policy{iss: "wrong-iss", aud: "", requireExp: false, leeway: 0});
+        Policy{iss: "wrong-iss", aud: "", requireExp: false, leewaySec: 0});
 }
 
 func testVerifyWithWrongAudienceRejected() {
@@ -321,7 +321,7 @@ func verifyBadAud() {
         "HS256",
         $tok,
         secret(),
-        Policy{iss: "", aud: "wrong-aud", requireExp: false, leeway: 0});
+        Policy{iss: "", aud: "wrong-aud", requireExp: false, leewaySec: 0});
 }
 
 # ---- verifyLeeway: clock-skew tolerance ----
@@ -343,7 +343,7 @@ func notYetBy(secondsAhead as int) {
 
 func testLeewayAcceptsRecentlyExpired() {
     # Expired 5s ago, but within a 60s leeway -> accepted.
-    def back as json.Value init verifyLeeway("HS256", expiredBy(5), secret(), 60);
+    def back as json.Value init verify("HS256", expiredBy(5), secret(), leewayPolicy(60));
     testing.assertEqual(json.asString($back, "/sub"), "x");
 }
 func testLeewayRejectsWellExpired() {
@@ -351,25 +351,25 @@ func testLeewayRejectsWellExpired() {
 }
 func verifyExpiredBeyondLeeway() {
     # Expired 300s ago, only 60s leeway -> still rejected.
-    verifyLeeway("HS256", expiredBy(300), secret(), 60);
+    verify("HS256", expiredBy(300), secret(), leewayPolicy(60));
 }
 func testZeroLeewayStillRejectsExpired() {
     testing.assertThrows("verifyExpiredZeroLeeway", "value");
 }
 func verifyExpiredZeroLeeway() {
-    verifyLeeway("HS256", expiredBy(5), secret(), 0);
+    verify("HS256", expiredBy(5), secret(), leewayPolicy(0));
 }
 
 func testLeewayAcceptsNotYetWithinLeeway() {
     # nbf 5s in the future, within a 60s leeway -> accepted.
-    def back as json.Value init verifyLeeway("HS256", notYetBy(5), secret(), 60);
+    def back as json.Value init verify("HS256", notYetBy(5), secret(), leewayPolicy(60));
     testing.assertEqual(json.asString($back, "/sub"), "y");
 }
 func testLeewayRejectsNotYetBeyondLeeway() {
     testing.assertThrows("verifyNotYetBeyondLeeway", "value");
 }
 func verifyNotYetBeyondLeeway() {
-    verifyLeeway("HS256", notYetBy(300), secret(), 60);
+    verify("HS256", notYetBy(300), secret(), leewayPolicy(60));
 }
 
 func testNegativeLeewayRejected() {
@@ -377,7 +377,7 @@ func testNegativeLeewayRejected() {
 }
 func verifyNegativeLeeway() {
     def tok as string init sign("HS256", sampleClaims(), secret());
-    verifyLeeway("HS256", $tok, secret(), -1);
+    verify("HS256", $tok, secret(), leewayPolicy(-1));
 }
 
 # ---- verifyWithKeys: kid-based key selection ----
@@ -530,7 +530,11 @@ func testVerifyWithRequireExpRejectsTokenWithoutExp() {
 }
 func verifyNoExpRequired() {
     def tok as string init sign("HS256", json.set(json.map(), "/sub", "1"), secret());
-    return verify("HS256", $tok, secret(), Policy{iss: "", aud: "", requireExp: true, leeway: 0});
+    return verify(
+        "HS256",
+        $tok,
+        secret(),
+        Policy{iss: "", aud: "", requireExp: true, leewaySec: 0});
 }
 func testVerifyWithRequireExpAcceptsTokenWithExp() {
     def claims as json.Value init json.set(json.map(), "/exp", time.unix(time.now()) + 600);
@@ -539,7 +543,7 @@ func testVerifyWithRequireExpAcceptsTokenWithExp() {
         "HS256",
         $tok,
         secret(),
-        Policy{iss: "", aud: "", requireExp: true, leeway: 0});
+        Policy{iss: "", aud: "", requireExp: true, leewaySec: 0});
     testing.assertTrue(json.has($back, "/exp"));
 }
 func testVerifyWithoutRequireExpStillAcceptsNoExp() {
@@ -548,14 +552,14 @@ func testVerifyWithoutRequireExpStillAcceptsNoExp() {
         "HS256",
         $tok,
         secret(),
-        Policy{iss: "", aud: "", requireExp: false, leeway: 0});
+        Policy{iss: "", aud: "", requireExp: false, leewaySec: 0});
     testing.assertFalse(json.has($back, "/exp"));
 }
 
 # ---- verifyWithKeys / verifyJwks: key sets with a claim policy ----
 
 func strictPolicy() {
-    return Policy{iss: "good-iss", aud: "good-aud", requireExp: true, leeway: 0};
+    return Policy{iss: "good-iss", aud: "good-aud", requireExp: true, leewaySec: 0};
 }
 # claimsFor builds claims with the given aud and, when withExp, an hour of life.
 func claimsFor(aud as string, withExp as bool) {
@@ -765,12 +769,12 @@ func testFractionalTimeClaimsAccepted() {
 # A non-string element of an `aud` array is skipped: a string element still
 # matches, and an array of only non-strings is a clean mismatch.
 func testAudienceArraySkipsNonStrings() {
-    def p as Policy init Policy{iss: "", aud: "svc", requireExp: false, leeway: 0};
+    def p as Policy init Policy{iss: "", aud: "svc", requireExp: false, leewaySec: 0};
     def tok as string init sign("HS256", json.decode('{"aud":[1,"svc"]}'), secret());
     testing.assertEqual(json.typeOf(verify("HS256", $tok, secret(), $p), "/aud"), "list");
 }
 func audOnlyNumbers() {
-    def p as Policy init Policy{iss: "", aud: "svc", requireExp: false, leeway: 0};
+    def p as Policy init Policy{iss: "", aud: "svc", requireExp: false, leewaySec: 0};
     verify("HS256", sign("HS256", json.decode('{"aud":[1,2]}'), secret()), secret(), $p);
 }
 func testAudienceArrayOfNumbersIsMismatch() {
@@ -784,7 +788,7 @@ func recentlyExpiredToken() {
     return signWithKid("HS256", $c, secret(), "k2");
 }
 func testPolicyLeewayAcceptsRecentlyExpired() {
-    def p as Policy init Policy{iss: "", aud: "", requireExp: true, leeway: 60};
+    def p as Policy init Policy{iss: "", aud: "", requireExp: true, leewaySec: 60};
     testing.assertEqual(
         json.asString(verify("HS256", recentlyExpiredToken(), secret(), $p), "/sub"),
         "ada");
@@ -792,11 +796,11 @@ func testPolicyLeewayAcceptsRecentlyExpired() {
     testing.assertEqual(json.asString($back, "/sub"), "ada");
 }
 func policyNoLeeway() {
-    def p as Policy init Policy{iss: "", aud: "", requireExp: true, leeway: 0};
+    def p as Policy init Policy{iss: "", aud: "", requireExp: true, leewaySec: 0};
     verify("HS256", recentlyExpiredToken(), secret(), $p);
 }
 func policyNegativeLeeway() {
-    def p as Policy init Policy{iss: "", aud: "", requireExp: false, leeway: -1};
+    def p as Policy init Policy{iss: "", aud: "", requireExp: false, leewaySec: -1};
     verify("HS256", sign("HS256", sampleClaims(), secret()), secret(), $p);
 }
 func testPolicyLeewayBounds() {
@@ -889,7 +893,11 @@ func testVerifyWithMissingIssRejected() {
 }
 func verifyNoIss() {
     def tok as string init sign("HS256", json.decode('{"sub":"ada"}'), secret());
-    verify("HS256", $tok, secret(), Policy{iss: "good-iss", aud: "", requireExp: false, leeway: 0});
+    verify(
+        "HS256",
+        $tok,
+        secret(),
+        Policy{iss: "good-iss", aud: "", requireExp: false, leewaySec: 0});
 }
 
 # A JWK without a kid is never selected; a JWKS without keys is rejected.
@@ -992,16 +1000,16 @@ func testEsPemKeyCurveMustMatch() {
 # ---- a leeway outside 0..86400 is a clean refusal, not an overflow ----
 
 func hugeLeeway() {
-    verifyLeeway("HS256", notYetBy(100), secret(), 9223372036854775000);
+    verify("HS256", notYetBy(100), secret(), leewayPolicy(9223372036854775000));
 }
 func negativeLeeway() {
-    verifyLeeway("HS256", expiredBy(5), secret(), -1);
+    verify("HS256", expiredBy(5), secret(), leewayPolicy(-1));
 }
 func testLeewayRange() {
     testing.assertThrows("hugeLeeway", "value");
     testing.assertThrows("negativeLeeway", "value");
     testing.assertEqual(
-        json.asString(verifyLeeway("HS256", notYetBy(100), secret(), MAX_LEEWAY), "/sub"),
+        json.asString(verify("HS256", notYetBy(100), secret(), leewayPolicy(MAX_LEEWAY)), "/sub"),
         "y");
 }
 
@@ -1041,4 +1049,101 @@ func testMalformedSegmentIsValueError() {
     testing.assertThrows("decodeBadJson", "value");
     testing.assertThrows("headerBadJson", "value");
     testing.assertThrows("verifyDeepJson", "limit");
+}
+
+# --- key sets: shared kids, malformed keys; time claims past int64 ---
+
+# withKid is the public JWK of a private key PEM, as JSON text with a kid.
+func withKid(priv as bytes, kid as string) {
+    return json.encode(json.set(json.decode(crypto.jwkPublic($priv)), "/kid", $kid));
+}
+
+# Keys of different types may share a kid (RFC 7517 4.5): the one fit for the
+# alg is used, wherever it stands.
+func testJwksWithASharedKid() {
+    def ec as bytes init crypto.keypair("p256").private;
+    def rsa as bytes init rsaKey();
+    def rsTok as string init signWithKid("RS256", sampleClaims(), $rsa, "k1");
+    def esTok as string init signWithKid("ES256", sampleClaims(), $ec, "k1");
+    for (def set in [
+        '{"keys":[' + withKid($ec, "k1") + "," + withKid($rsa, "k1") + ']}',
+        '{"keys":[' + withKid($rsa, "k1") + "," + withKid($ec, "k1") + ']}'
+    ]) {
+        testing.assertEqual(json.asString(verifyJwks("RS256", $rsTok, $set), "/sub"), "ada");
+        testing.assertEqual(json.asString(verifyJwks("ES256", $esTok, $set), "/sub"), "ada");
+    }
+    # with no usable one, the refusal of the first match stands
+    try {
+        verifyJwks("RS256", $rsTok, '{"keys":[' + withKid($ec, "k1") + ']}');
+        throw Error{kind: "missed", message: "an unusable key"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "value");
+        testing.assertContains($e.message, "needs a JWK of kty");
+    }
+}
+
+# setKind verifies an RS256 token against a set and returns the error kind.
+func setKind(token as string, set as string) {
+    try {
+        verifyJwks("RS256", $token, $set);
+    } catch (e) {
+        return $e.kind;
+    }
+    return "";
+}
+
+func badSetToKeys() {
+    jwksKeys("RS256", '{"keys":[{"kty":"RSA","kid":"k1","n":"!!","e":"AQAB"}]}');
+}
+
+func testMalformedKeySetsAreValueErrors() {
+    def tok as string init signWithKid("RS256", sampleClaims(), rsaKey(), "k1");
+    testing.assertEqual(setKind($tok, '<html>'), "value");
+    testing.assertEqual(setKind($tok, '{"keys":[{"kty":"RSA","kid":"k1"}]}'), "value");
+    testing.assertEqual(
+        setKind($tok, '{"keys":[{"kty":"RSA","kid":"k1","n":"!!","e":"AQAB"}]}'),
+        "value");
+    testing.assertThrows("badSetToKeys", "value");
+    # a decoding cap keeps its kind
+    testing.assertEqual(setKind($tok, strings.replicate("[", 1001)), "limit");
+    for (def bad in ['{"kty": ', '{"kty":"RSA"}']) {
+        try {
+            verifyWithKeys("RS256", $tok, {"k1": $bad});
+            throw Error{kind: "missed", message: "a malformed JWK"};
+        } catch (e) {
+            testing.assertEqual($e.kind, "value");
+        }
+    }
+}
+
+func testTimeClaimsPastInt64AreValueErrors() {
+    for (def c in ['{"exp":99999999999999999999999}', '{"nbf":-99999999999999999999999}']) {
+        def tok as string init sign("HS256", json.decode($c), secret());
+        try {
+            verify("HS256", $tok, secret());
+            throw Error{kind: "missed", message: "an out-of-range claim"};
+        } catch (e) {
+            testing.assertEqual($e.kind, "value");
+        }
+    }
+}
+
+func leewayPolicy(seconds as int) as Policy {
+    def p as Policy;
+    $p.leewaySec = $seconds;
+    return $p;
+}
+
+# The deprecated spellings of a clock tolerance work alike; two different
+# values are refused.
+func testDeprecatedLeeway() {
+    def old as Policy;
+    $old.leeway = 60;
+    testing.assertEqual(
+        json.asString(verify("HS256", expiredBy(5), secret(), $old), "/sub"),
+        json.asString(verifyLeeway("HS256", expiredBy(5), secret(), 60), "/sub"));
+    $old.leewaySec = 60;
+    verify("HS256", expiredBy(5), secret(), $old);
+    $old.leewaySec = 61;
+    testing.assertThrowsArgs("verify", ["HS256", expiredBy(5), secret(), $old], "value");
 }

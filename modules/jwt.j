@@ -72,16 +72,19 @@ def const SUPPORTED as list of string init [
  * @field iss {string} the expected issuer ("" skips the check)
  * @field aud {string} the expected audience, in a string or array `aud` ("" skips the check)
  * @field requireExp {bool} refuse a token that has no `exp` claim
- * @field leeway {int} clock-skew seconds for `exp` / `nbf`, as `verifyLeeway` (0..86400)
+ * @field leeway {int} deprecated, removed in 0.32.0: use `leewaySec`
+ * @field leewaySec {int} the clock difference allowed for `exp` / `nbf`, 0 to 86400 (one day): a token
+ *   is accepted while `now < exp + leewaySec` and `now >= nbf - leewaySec`
  */
 export def struct Policy {
     iss as string,
     aud as string,
     requireExp as bool,
-    leeway as int
+    leeway as int init 0,
+    leewaySec as int init 0
 };
 
-# MAX_LEEWAY bounds verifyLeeway's clock-skew window (one day). A skew is
+# MAX_LEEWAY bounds the clock-skew window (one day). A skew is
 # seconds to minutes; the bound also keeps `now + leeway` far from int64
 # overflow, so a huge caller value is a clean refusal, not a runtime error.
 def const MAX_LEEWAY as int init 86400;
@@ -264,7 +267,14 @@ func stringMember(fnName as string, node as json.Value, name as string) {
 func timeClaimPassed(claims as json.Value, name as string, now as int) {
     def kind as string init json.typeOf($claims, "/" + $name);
     if ($kind == "int") {
-        return $now >= json.asInt($claims, "/" + $name);
+        def at as int init 0;
+        try {
+            $at = json.asInt($claims, "/" + $name);
+        } catch (e) {
+            # an integer past int64
+            throw Error{kind: "value", message: "jwt.verify: \"" + $name + "\" is out of range"};
+        }
+        return $now >= $at;
     }
     if ($kind == "float") {
         return $now >= json.asFloat($claims, "/" + $name);
@@ -541,7 +551,7 @@ func signHeader(claims as json.Value, key as bytes, alg as string, headerJson as
  * `iss` must equal it, when `policy.aud` is non-empty the token's `aud` (a
  * string or an array of strings) must include it, and when
  * `policy.requireExp` is true the token must carry an `exp` claim; `exp` /
- * `nbf` are checked as in `verifyLeeway` with `policy.leeway`. Issuer,
+ * `nbf` allow for a clock difference of `policy.leewaySec`. Issuer,
  * audience, and a mandatory expiry are application policy the library cannot
  * assume, hence the explicit opt-in.
  * @param alg {string} the algorithm the caller requires (e.g. "HS256", "RS256")
@@ -554,36 +564,53 @@ func signHeader(claims as json.Value, key as bytes, alg as string, headerJson as
  *   not-yet-valid token, a mismatched issuer / audience, or a missing `exp` the policy requires
  */
 export func verify(alg as string, token as string, key as bytes, policy? as Policy) as json.Value {
-    def claims as json.Value init verifyLeeway($alg, $token, $key, $policy.leeway);
+    def claims as json.Value init verifyToken($alg, $token, $key, leewayOf($policy));
     return applyPolicy("jwt.verify", $claims, $policy);
 }
 
 /**
- * Verify a JWT exactly like `verify`, but widen the `exp` / `nbf` time-claim
- * checks by `leeway` seconds on each side, tolerating a small clock difference
- * between the token's issuer and this verifier. A token is accepted while
- * `now < exp + leeway` and `now >= nbf - leeway`; the signature, the header
- * algorithm, and the `crit` check are enforced exactly as in `verify`. `leeway`
- * must be 0..86400 (one day; a clock skew is seconds to minutes, and a larger
- * window is a configuration error). `verify(alg, token, key)` is
- * `verifyLeeway(alg, token, key, 0)`.
+ * `verify` with a clock tolerance and no other policy.
  * @param alg {string} the algorithm the caller requires (e.g. "HS256", "RS256")
  * @param token {string} the compact JWT
  * @param key {bytes} the verification key (HMAC secret / PEM public / Ed25519 public)
  * @param leeway {int} clock-skew tolerance in seconds (0..86400)
  * @return {json.Value} the verified claims
- * @throws {Error} kind "value" on a malformed token, an algorithm mismatch, a bad signature, an
- *   out-of-window token, or a leeway outside 0..86400
+ * @throws {Error} as `verify`
+ * @deprecated use `jwt.verify`; removed in 0.32.0
  */
 export func verifyLeeway(
     alg as string,
     token as string,
     key as bytes,
     leeway as int) as json.Value {
+    def policy as Policy;
+    $policy.leewaySec = $leeway;
+    return verify($alg, $token, $key, $policy);
+}
+
+# leewayOf is a policy's clock tolerance in seconds, by `leewaySec` or by its
+# deprecated name `leeway`; two different values are refused.
+func leewayOf(policy as Policy) as int {
+    if ($policy.leewaySec == 0) {
+        return $policy.leeway;
+    }
+    if ($policy.leeway != 0 and $policy.leeway != $policy.leewaySec) {
+        throw Error{
+            kind: "value",
+            message: "jwt: Policy.leewaySec ({$policy.leewaySec}) and leeway ({$policy.leeway}) " +
+                "differ; set leewaySec"
+        };
+    }
+    return $policy.leewaySec;
+}
+
+# verifyToken checks the signature, the header and the time claims, the last
+# widened by `leeway` seconds on each side.
+func verifyToken(alg as string, token as string, key as bytes, leeway as int) as json.Value {
     if ($leeway < 0 or $leeway > MAX_LEEWAY) {
         throw Error{
             kind: "value",
-            message: "jwt.verifyLeeway: leeway must be 0..{MAX_LEEWAY} seconds, got {$leeway}"
+            message: "jwt.verify: leewaySec must be 0..{MAX_LEEWAY}, got {$leeway}"
         };
     }
     requireAlg($alg);
@@ -745,7 +772,7 @@ export func verifyWithKeys(
     keysByKid as map of string to string,
     policy? as Policy) as json.Value {
     def fnName as string init "jwt.verifyWithKeys";
-    def claims as json.Value init keysVerify($fnName, $token, $keysByKid, $alg, $policy.leeway);
+    def claims as json.Value init keysVerify($fnName, $token, $keysByKid, $alg, leewayOf($policy));
     return applyPolicy($fnName, $claims, $policy);
 }
 
@@ -764,7 +791,7 @@ func keysVerify(
         };
     }
     def material as string init keyMaterialFor($fnName, $alg, $keysByKid[$kid]);
-    return verifyLeeway($alg, $token, encoding.encode("utf-8", $material), $leeway);
+    return verifyToken($alg, $token, encoding.encode("utf-8", $material), $leeway);
 }
 
 # headerKid reads the (unverified) header's `kid`, which must be present and a
@@ -790,11 +817,37 @@ func keyMaterialFor(fnName as string, alg as string, value as string) {
     }
     def t as string init strings.trim($value);
     if (strings.startsWith($t, '{') and strings.contains($t, "\"kty\"")) {
-        def jwk as json.Value init json.decode($t);
+        def jwk as json.Value init decodeKeys($fnName, $t, "JWK");
         requireJwkUsable($fnName, $jwk, $alg);
-        return encoding.decode("utf-8", crypto.jwkToPem($t));
+        return jwkPem($fnName, $t);
     }
     return $value;
+}
+
+# decodeKeys decodes a JWK or JWKS text; malformed JSON is kind "value", like
+# every other rejection (a decoding cap stays "limit").
+func decodeKeys(fnName as string, text as string, what as string) {
+    try {
+        return json.decode($text);
+    } catch (e) {
+        if ($e.kind != "json") {
+            throw $e;
+        }
+        throw Error{kind: "value", message: $fnName + ": the " + $what + " is not valid JSON"};
+    }
+}
+
+# jwkPem converts a JWK to PEM text; one with missing or malformed key members
+# is kind "value".
+func jwkPem(fnName as string, jwkText as string) {
+    try {
+        return encoding.decode("utf-8", crypto.jwkToPem($jwkText));
+    } catch (e) {
+        if ($e.kind != "crypto") {
+            throw $e;
+        }
+        throw Error{kind: "value", message: $fnName + ": unusable JWK: " + $e.message};
+    }
 }
 
 /**
@@ -819,7 +872,8 @@ export func verifyWithKeysWith(
 /**
  * Verify a JWT against a **JWKS** (a JSON Web Key Set), selecting the key by the
  * header's `kid`. Reads `kid` from the (unverified) header, finds the matching
- * JWK in the set's `keys` array, converts it to a PEM public key with
+ * JWK in the set's `keys` array (of keys sharing a `kid`, the first fit for
+ * `alg`), converts it to a PEM public key with
  * `crypto.jwkToPem`, and verifies. The JWK must be fit for the job: a `use`
  * other than "sig", an `alg` other than the expected one, or a `kty` of the
  * wrong family, or an EC key on another curve than the `alg`'s, is refused
@@ -855,7 +909,7 @@ export func verifyJwks(
     jwksJson as string,
     policy? as Policy) as json.Value {
     def fnName as string init "jwt.verifyJwks";
-    def claims as json.Value init jwksVerify($fnName, $token, $jwksJson, $alg, $policy.leeway);
+    def claims as json.Value init jwksVerify($fnName, $token, $jwksJson, $alg, leewayOf($policy));
     return applyPolicy($fnName, $claims, $policy);
 }
 
@@ -870,13 +924,27 @@ func jwksVerify(
     def kid as string init headerKid($fnName, $token);
     def set as json.Value init jwksSet($fnName, $jwksJson);
     def n as int init json.length($set, "/keys");
+    # RFC 7517 4.5: keys of different types may share a kid, so an unusable
+    # match is passed over; its error stands when no usable one follows.
+    def refused as Error;
     for (def i in 0..$n) {
         def jwk as json.Value init json.get($set, "/keys/{$i}");
-        if (json.typeOf($jwk) == "map" and jwkKid($jwk) == $kid) {
-            requireJwkUsable($fnName, $jwk, $alg);
-            def pem as bytes init crypto.jwkToPem(json.encode($jwk));
-            return verifyLeeway($alg, $token, $pem, $leeway);
+        if (json.typeOf($jwk) != "map" or jwkKid($jwk) != $kid) {
+            continue;
         }
+        try {
+            requireJwkUsable($fnName, $jwk, $alg);
+        } catch (e) {
+            if ($refused.kind == "") {
+                $refused = $e;
+            }
+            continue;
+        }
+        def pem as string init jwkPem($fnName, json.encode($jwk));
+        return verifyToken($alg, $token, encoding.encode("utf-8", $pem), $leeway);
+    }
+    if ($refused.kind != "") {
+        throw $refused;
     }
     throw Error{
         kind: "value",
@@ -886,7 +954,7 @@ func jwksVerify(
 
 # jwksSet decodes a JWKS and checks it has a `keys` array.
 func jwksSet(fnName as string, jwksJson as string) {
-    def set as json.Value init json.decode($jwksJson);
+    def set as json.Value init decodeKeys($fnName, $jwksJson, "JWKS");
     if (json.typeOf($set) != "map" or json.typeOf($set, "/keys") != "list") {
         throw Error{kind: "value", message: $fnName + ": JWKS has no \"keys\" array"};
     }
@@ -924,7 +992,7 @@ export func jwksKeys(alg as string, jwksJson as string) as map of string to stri
     for (def i in 0..$n) {
         def jwk as json.Value init json.get($set, "/keys/{$i}");
         if (json.typeOf($jwk) == "map" and jwkKid($jwk) != "" and jwkUsable($fnName, $jwk, $alg)) {
-            $out[jwkKid($jwk)] = encoding.decode("utf-8", crypto.jwkToPem(json.encode($jwk)));
+            $out[jwkKid($jwk)] = jwkPem($fnName, json.encode($jwk));
         }
     }
     return $out;

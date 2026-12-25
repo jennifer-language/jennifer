@@ -25,6 +25,7 @@ use convert;
 use strings;
 use os;
 use math;
+use channel;
 
 # --- handler func values `handle` dispatches to (registered by bare name) -----
 
@@ -1055,4 +1056,248 @@ func testReadLinesIsIncremental() {
     testing.assertTrue(json.asBool($scan.reply, "/result/ok"));
     fs.removeAll($dir);
     testing.assertTrue($bigRun.ms < 3 * $smallRun.ms + 250);
+}
+
+# --- pages, versions, empty events, escaped names, prompt arguments, cancel ---
+
+# answerAll answers one request after the other with the bodies, as JSON or an
+# event stream, and returns the requests.
+func answerAll(l as net.Listener, ctype as string, bodies as list of string) {
+    def seen as list of string init [];
+    for (def b in $bodies) {
+        $seen[] = answerHttp($l, 200, $ctype, $b);
+    }
+    return $seen;
+}
+
+# toolsPage is a tools/list reply with one tool; `more` is JSON added to it.
+func toolsPage(name as string, more as string) {
+    return '{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"' + $name + '"}]' + $more + '}}';
+}
+
+# listFrom lists the tools of a server sending these bodies: the names joined,
+# or the error's kind and reason.
+func listFrom(bodies as list of string) {
+    def l as net.Listener init net.listen("127.0.0.1:0");
+    defer net.close($l);
+    def t as task of list of string init spawn {
+        return answerAll($l, "application/json", $bodies);
+    };
+    def out as string init "";
+    try {
+        def tools as json.Value init listTools(connect("http://" + net.address($l) + "/mcp"));
+        for (def i in 0..json.length($tools)) {
+            $out = $out + json.asString($tools, "/{$i}/name") + " ";
+        }
+    } catch (e) {
+        testing.assertEqual($e.kind, "jsonrpc");
+        def re as jsonrpc.RpcError init $e;
+        $out = $re.reason;
+    }
+    def seen as list of string init task.waitTimeout($t, timeBudget(5000));
+    if (len($seen) > 1) {
+        testing.assertFalse(strings.contains($seen[0], '"cursor"'));
+        testing.assertContains($seen[1], '"params":{"cursor":"p2"}');
+    }
+    return $out;
+}
+
+func testListsFollowNextCursor() {
+    testing.assertEqual(
+        listFrom([
+            toolsPage("a", ',"nextCursor":"p2"'),
+            toolsPage("b", ',"nextCursor":"p3"'),
+            toolsPage("c", "")
+        ]),
+        "a b c ");
+    testing.assertEqual(listFrom([toolsPage("a", ',"nextCursor":5')]), "protocol");
+    # a server that names the page it just sent would never end
+    testing.assertEqual(
+        listFrom([toolsPage("a", ',"nextCursor":"p2"'), toolsPage("a", ',"nextCursor":"p2"')]),
+        "protocol");
+}
+
+# initReply is an initialize reply with a protocol version.
+func initReply(version as string) {
+    return '{"jsonrpc":"2.0","result":{"protocolVersion":"' + $version +
+        '","capabilities":{},"serverInfo":{"name":"s","version":"1"}},"id":1}';
+}
+
+# An older version the client speaks is named from then on; any other is refused.
+func testNegotiatedVersion() {
+    def l as net.Listener init net.listen("127.0.0.1:0");
+    defer net.close($l);
+    def t as task of list of string init spawn {
+        return answerAll(
+            $l,
+            "application/json",
+            [initReply("2025-03-26"), "", toolsPage("a", ""), initReply("1999-01-01")]);
+    };
+    def c as Client init withHeader(
+        connect("http://" + net.address($l) + "/mcp"),
+        "mcp-protocol-version",
+        "x");
+    def info as json.Value init initialize($c);
+    $c.protocolVersion = json.asString($info, "/protocolVersion");
+    listTools($c);
+    try {
+        initialize($c);
+        throw Error{kind: "missed", message: "an unsupported version"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "jsonrpc");
+        def re as jsonrpc.RpcError init $e;
+        testing.assertEqual($re.reason, "protocol");
+        testing.assertContains($re.message, "1999-01-01");
+    }
+    def seen as list of string init task.waitTimeout($t, timeBudget(5000));
+    for (def i in 1..3) {
+        def parts as list of string init strings.split(
+            strings.lower($seen[$i]),
+            "mcp-protocol-version: ");
+        testing.assertEqual(len($parts), 2);
+        testing.assertTrue(strings.startsWith($parts[1], "2025-03-26\r\n"));
+    }
+}
+
+# An event that only carries an id has empty data and is passed over.
+func testAnEventWithEmptyDataIsSkipped() {
+    testing.assertEqual(
+        sseResponse('id: 1' + "\ndata:\n\n" + 'data: {"id":1,"result":{}}' + "\n\n", 200),
+        '{"id":1,"result":{}}');
+}
+
+func testAMalformedEndpointIsATransportError() {
+    for (def c in [connect("htp://x"), withHeader(connect("htp://x"), "Authorization", "x")]) {
+        try {
+            listTools($c);
+            throw Error{kind: "missed", message: "a malformed endpoint"};
+        } catch (e) {
+            testing.assertEqual($e.kind, "jsonrpc");
+            def re as jsonrpc.RpcError init $e;
+            testing.assertEqual($re.reason, "transport");
+        }
+    }
+}
+
+func testStdioIntegersPastInt64() {
+    testing.assertEqual(
+        stdioReason('{"jsonrpc":"2.0","id":99999999999999999999999,"result":{}}'),
+        "protocol");
+    testing.assertEqual(
+        stdioReason('{"jsonrpc":"2.0","id":2,"error":{"code":99999999999999999999999,' +
+            '"message":"m"}}'),
+        "protocol");
+}
+
+# A property name with "/" or "~" is one key, and a call using it is accepted.
+func testSchemaPropertyNamesAreEscaped() {
+    for (def name in ["a/b", "a~1b", "~"]) {
+        def s as json.Value init property(schema(), $name, "string", "d", true);
+        testing.assertEqual(json.keys($s, "/properties"), [$name]);
+        testing.assertEqual(json.asString($s, "/required/0"), $name);
+    }
+}
+
+func promptReply(params as string) {
+    return handle(
+        buildServer(),
+        '{"jsonrpc":"2.0","id":1,"method":"prompts/get","params":' + $params + '}');
+}
+
+func testPromptsGetChecksArguments() {
+    for (def bad in [
+        '{"name":"greet","arguments":[1,2]}',
+        '{"name":"greet","arguments":null}',
+        '{"name":"greet","arguments":{}}',
+        '{"name":"greet"}'
+    ]) {
+        testing.assertContains(promptReply($bad), "-32602");
+    }
+    testing.assertContains(promptReply('{"name":"greet","arguments":{"who":"ada"}}'), "hi ada");
+}
+
+func blockingTool(args as json.Value) {
+    channel.recv(channel.make(0));
+    return "";
+}
+
+func cancelledTool(args as json.Value) {
+    throw Error{kind: "cancelled", message: "task cancelled"};
+}
+
+# Cancelling the task that runs handle ends it; a handler's own "cancelled" is
+# a failed tool.
+func testHandlePassesACancelledTaskOn() {
+    def s as Server init addTool(server("a", "1"), "block", "", schema(), blockingTool);
+    $s = addTool($s, "sub", "", schema(), cancelledTool);
+    $s = addResource($s, "r:1", "r", "", "text/plain", blockingTool);
+    $s = addPrompt($s, "p", "", [], blockingTool);
+    for (def req in [
+        '"tools/call","params":{"name":"block"}}',
+        '"resources/read","params":{"uri":"r:1"}}',
+        '"prompts/get","params":{"name":"p"}}'
+    ]) {
+        def t as task of string init spawn {
+            return handle($s, '{"jsonrpc":"2.0","id":1,"method":' + $req);
+        };
+        task.cancel($t);
+        try {
+            task.wait($t);
+            throw Error{kind: "missed", message: "a cancelled task"};
+        } catch (e) {
+            testing.assertEqual($e.kind, "cancelled");
+        }
+    }
+    testing.assertContains(
+        handle($s, '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"sub"}}'),
+        '"isError":true');
+}
+
+# isRunning reports whether a process exists.
+func isRunning(pid as string) {
+    return os.run(["kill", "-0", $pid]).exitCode == 0;
+}
+
+# waitGone waits at most ms for a process to end.
+func waitGone(pid as string, ms as int) {
+    def deadline as int init time.unixMilliseconds(time.now()) + $ms;
+    while (isRunning($pid) and time.unixMilliseconds(time.now()) < $deadline) {
+        time.sleep(time.fromMilliseconds(20));
+    }
+    return not isRunning($pid);
+}
+
+# Cancelling a stdio call stops the server, one that ignores SIGTERM too.
+func testACancelledStdioCallStopsTheServer() {
+    def dir as string init fs.makeTempDir();
+    defer fs.removeAll($dir);
+    def pidFile as string init path.join($dir, "pid");
+    def srv as string init writeServer(
+        $dir,
+        strings.join(
+            [
+                "trap '' TERM",
+                'echo $$ > "$1.tmp"',
+                'mv "$1.tmp" "$1"',
+                # ends with the test's directory at the latest
+                'while [ -e "$1" ]; do sleep 0.2; done'
+            ],
+            "\n"));
+    def t as task of null init spawn {
+        listTools(connectStdio([$srv, $pidFile]));
+    };
+    def deadline as int init time.unixMilliseconds(time.now()) + timeBudget(10000);
+    while (not fs.exists($pidFile) and time.unixMilliseconds(time.now()) < $deadline) {
+        time.sleep(time.fromMilliseconds(10));
+    }
+    def pid as string init strings.trim(fs.readString($pidFile));
+    testing.assertTrue(isRunning($pid));
+    task.cancel($t);
+    try {
+        task.wait($t);
+        throw Error{kind: "missed", message: "a cancelled call"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "cancelled");
+    }
+    testing.assertTrue(waitGone($pid, timeBudget(10000)));
 }

@@ -27,7 +27,7 @@ func testFormBody() {
 func testTokenFromNode() {
     def node as json.Value init json.decode('{"access_token":"abc","token_type":"Bearer",' +
         '"expires_in":3600,"refresh_token":"r1","scope":"mail"}');
-    def t as Token init tokenFromNode($node, 1000);
+    def t as Token init tokenFromNode($node, 1000, 200);
     testing.assertEqual($t.accessToken, "abc");
     testing.assertEqual($t.tokenType, "Bearer");
     testing.assertEqual($t.refreshToken, "r1");
@@ -37,7 +37,7 @@ func testTokenFromNode() {
 
 func testTokenFromNodeDefaults() {
     def node as json.Value init json.decode('{"access_token":"x","token_type":"Bearer"}');
-    def t as Token init tokenFromNode($node, 1000);
+    def t as Token init tokenFromNode($node, 1000, 200);
     testing.assertEqual($t.tokenType, "Bearer");
     testing.assertEqual($t.refreshToken, "");
     testing.assertEqual($t.expiresAt, 0); # no expires_in -> unknown
@@ -302,7 +302,7 @@ func testTokenKeepsIdTokenAndExtraFields() {
         '"id_token":"h.p.s",' +
         '"instance_url":"https://eu1.my.salesforce.com","ext_expires_in":7200,' +
         '"signed":true,"ratio":1.5,"nested":{"x":1},"list":[1],"none":null,"a/b~c":"k"}');
-    def t as Token init tokenFromNode($node, 1000);
+    def t as Token init tokenFromNode($node, 1000, 200);
     testing.assertEqual($t.idToken, "h.p.s");
     testing.assertEqual(
         $t.extra,
@@ -315,7 +315,8 @@ func testTokenKeepsIdTokenAndExtraFields() {
         });
     def plain as Token init tokenFromNode(
         json.decode('{"access_token":"a","token_type":"bearer"}'),
-        1000);
+        1000,
+        200);
     testing.assertEqual($plain.idToken, "");
     testing.assertEqual(len($plain.extra), 0);
 }
@@ -326,6 +327,7 @@ func testLoadReadsATokenFileFromBefore026() {
     fs.writeNew(
         $path,
         '{"accessToken":"a","tokenType":"Bearer","refreshToken":"r","scope":"","expiresAt":5}');
+    fs.chmod($path, 384);
     def t as Token init load($path);
     fs.removeAll($dir);
     testing.assertEqual($t.refreshToken, "r");
@@ -340,6 +342,7 @@ func testLoadPassesTheReadCapThrough() {
     def path as string init $dir + "/big.json";
     def r as os.Result init os.run(["truncate", "-s", "300M", $path]);
     testing.assertEqual($r.exitCode, 0);
+    fs.chmod($path, 384);
     def kind as string init "";
     try {
         load($path);
@@ -637,7 +640,8 @@ func testDeviceRepliesAreChecked() {
     def ok as DeviceAuth init deviceFromNode(
         json.decode('{"device_code":"d","user_code":"WDJB-MJHT",' +
             '"verification_url":"https://g.co/device"}'),
-        1000);
+        1000,
+        200);
     testing.assertEqual($ok.verificationUri, "https://g.co/device");
     testing.assertEqual($ok.userCode, "WDJB-MJHT");
     testing.assertEqual($ok.intervalSec, 5);
@@ -660,9 +664,11 @@ func testDeviceRepliesAreChecked() {
     ]) {
         def msg as string init "";
         try {
-            deviceFromNode(json.decode($bad), 1000);
+            deviceFromNode(json.decode($bad), 1000, 200);
         } catch (e) {
             $msg = $e.kind;
+            def oe as OAuthError init $e;
+            testing.assertEqual($oe.status, 200);
         }
         testing.assertEqual($msg, "oauth");
     }
@@ -852,6 +858,7 @@ func testLoadRefusesAMalformedFile() {
     def dir as string init fs.makeTempDir();
     def path as string init $dir + "/bad.json";
     fs.writeNew($path, '{"accessToken":5}');
+    fs.chmod($path, 384);
     def msg as string init "";
     try {
         load($path);
@@ -1003,6 +1010,7 @@ func testLoadRefusesAMissingFileAndAnUnusableToken() {
         '{"accessToken":"a","tokenType":"Bearer","refreshToken":"","scope":"","expiresAt":-5}'
     ]) {
         fs.writeString($dir + "/t.json", $bad);
+        fs.chmod($dir + "/t.json", 384);
         $msg = "";
         try {
             load($dir + "/t.json");
@@ -1319,4 +1327,165 @@ func testSaveTempFileIsNeverWorldReadable() {
     }
     channel.send($stop, true);
     testing.assertEqual(task.wait($watcher), 0);
+}
+
+# --- replies past int64, statuses, dropped polls ---
+
+# failureOf parses a token reply and returns its OAuthError.
+func failureOf(body as string, status as int) as OAuthError {
+    try {
+        parseTokenBody($body, $status, 1000);
+    } catch (e) {
+        testing.assertEqual($e.kind, "oauth");
+        return $e;
+    }
+    throw Error{kind: "missed", message: "an oauth error"};
+}
+
+func testExpiresInPastInt64IsAnOauthError() {
+    def e as OAuthError init failureOf(
+        '{"access_token":"a","token_type":"b","expires_in":99999999999999999999999}',
+        200);
+    testing.assertEqual($e.status, 200);
+}
+
+# A malformed reply reports its status, and a provider's code that was read.
+func testMalformedRepliesKeepStatusAndCode() {
+    for (def bad in ['[]', '{"token_type":"b"}', '{"access_token":"a","token_type":5}']) {
+        testing.assertEqual(failureOf($bad, 200).status, 200);
+    }
+    testing.assertEqual(failureOf('{"error":5}', 400).status, 400);
+    def body as string init '{"error":"invalid_grant","error_description":null}';
+    def e as OAuthError init failureOf($body, 400);
+    testing.assertEqual($e.status, 400);
+    testing.assertEqual($e.errorCode, "invalid_grant");
+    try {
+        pollOutcome($body, 400, 1000);
+        throw Error{kind: "missed", message: "a malformed description"};
+    } catch (p) {
+        testing.assertEqual($p.kind, "oauth");
+        def pe as OAuthError init $p;
+        testing.assertEqual($pe.errorCode, "invalid_grant");
+        testing.assertEqual($pe.status, 400);
+    }
+}
+
+# loopbackConfig is a Config whose token endpoint is `l`.
+func loopbackConfig(l as net.Listener) {
+    return Config{
+        tokenUrl: "http://" + net.address($l) + "/token",
+        deviceUrl: "",
+        authorizeUrl: "",
+        clientId: "id",
+        clientSecret: "",
+        scope: "",
+        tlsOptions: noTls()
+    };
+}
+
+# A poll whose connection is dropped does not end the wait: the next one gets
+# the token.
+func testDeviceWaitSurvivesADroppedConnection() {
+    def l as net.Listener init net.listen("127.0.0.1:0");
+    defer net.close($l);
+    def t as task of null init spawn {
+        def first as net.Conn init net.accept($l);
+        net.readBytes($first, 65536);
+        net.close($first);
+        def conn as net.Conn init net.accept($l);
+        net.readBytes($conn, 65536);
+        def body as string init '{"access_token":"tok","token_type":"bearer"}';
+        net.writeBytes(
+            $conn,
+            encoding.encode(
+                "utf-8",
+                "HTTP/1.1 200 OK\r\nContent-Length: " + convert.toString(len($body)) +
+                    "\r\nConnection: close\r\n\r\n" + $body));
+        net.close($conn);
+    };
+    def d as DeviceAuth init DeviceAuth{
+        deviceCode: "d",
+        userCode: "u",
+        verificationUri: "https://x",
+        intervalSec: 1,
+        expiresAt: nowUnix() + 120
+    };
+    testing.assertEqual(deviceWait(loopbackConfig($l), $d).accessToken, "tok");
+    task.wait($t);
+}
+
+# With no answer until the code expires, the error is the expiry and names the
+# cause.
+func testDeviceWaitNamesTheLastFailure() {
+    def l as net.Listener init net.listen("127.0.0.1:0");
+    def cfg as Config init loopbackConfig($l);
+    net.close($l);
+    def d as DeviceAuth init DeviceAuth{
+        deviceCode: "d",
+        userCode: "u",
+        verificationUri: "https://x",
+        intervalSec: 1,
+        expiresAt: nowUnix() + 1
+    };
+    try {
+        deviceWait($cfg, $d);
+        throw Error{kind: "missed", message: "an expired code"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "oauth");
+        testing.assertContains($e.message, "expired before approval; the last poll got no answer");
+    }
+}
+
+# --- a bare redirect query, a huge lifetime, the token file's mode ---
+
+func testBareRedirectQueryMayHoldAQuestionMark() {
+    def req as AuthRequest init AuthRequest{
+        url: "",
+        state: "s",
+        verifier: "",
+        redirectUri: "http://127.0.0.1:8080/cb"
+    };
+    testing.assertEqual(codeFromRedirect($req, "code=SECRET?x&state=s"), "SECRET?x");
+    testing.assertEqual(codeFromRedirect($req, "?code=a?b&state=s"), "a?b");
+    testing.assertEqual(codeFromRedirect($req, "http://127.0.0.1:8080/cb?code=a?b&state=s"), "a?b");
+    for (def other in [
+        "http://127.0.0.1:8080/x=y?code=SECRET&state=s",
+        "/cb?code=SECRET&state=s"
+    ]) {
+        try {
+            codeFromRedirect($req, $other);
+            throw Error{kind: "missed", message: "another target"};
+        } catch (e) {
+            testing.assertEqual($e.kind, "oauth");
+            testing.assertContains($e.message, "not to the redirect URI");
+            testing.assertFalse(strings.contains($e.message, "SECRET"));
+        }
+    }
+}
+
+func hugeLifetime() {
+    assertionClaims("i", "", "a", math.MAX_INT, json.map(), 1000);
+}
+
+func testAHugeAssertionLifetimeIsRefused() {
+    testing.assertThrows("hugeLifetime", "oauth");
+}
+
+func testLoadRefusesAFileOthersCanRead() {
+    def dir as string init fs.makeTempDir();
+    defer fs.removeAll($dir);
+    def path as string init $dir + "/t.json";
+    fs.writeNew(
+        $path,
+        '{"accessToken":"SECRET","tokenType":"b","refreshToken":"","scope":"","expiresAt":0}');
+    fs.chmod($path, 420);
+    try {
+        load($path);
+        throw Error{kind: "missed", message: "a readable token file"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "oauth");
+        testing.assertFalse(strings.contains($e.message, "SECRET"));
+    }
+    fs.chmod($path, 384);
+    testing.assertEqual(load($path).accessToken, "SECRET");
 }

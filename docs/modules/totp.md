@@ -47,7 +47,7 @@ supplied, so an app's grouped, unpadded secret (`JBSW Y3DP EHPK 3PXP`) decodes.
 | `totp.verifyAt(secret, code, unixSeconds, opts?)` | `bool` | True if `code` is valid for an explicit Unix time (+/-1-step skew). Deterministic. |
 | `totp.verifyWindow(secret, code, window, opts?)` | `bool` | Like `verify`, but accepts a `window`-step skew on each side of now. |
 | `totp.verifyWindowAt(secret, code, unixSeconds, window, opts?)` | `bool` | Like `verifyAt`, with an explicit `window`. Deterministic. |
-| `totp.uri(issuer, account, secret, opts?)` | `string` | The `otpauth://totp/...` provisioning URI (what a QR code encodes). |
+| `totp.keyUri(secret, issuer, account, opts?)` | `string` | The `otpauth://totp/...` provisioning URI (what a QR code encodes). `totp.uri`, with the secret last, is deprecated and removed in 0.32.0. |
 
 `verify` / `verifyAt` accept a **+/-1-step skew window**: a code from the
 immediately previous or next time step still passes, so a small clock drift
@@ -87,14 +87,14 @@ the RFC 6238 Appendix B test vectors pin the module against).
 
 ## Provisioning URI
 
-`totp.uri` builds the string an authenticator app enrols by scanning a QR code.
+`totp.keyUri` builds the string an authenticator app enrols by scanning a QR code.
 The label is `issuer:account`, and the issuer / account are percent-encoded:
 
 ```jennifer
 use io;
 import "totp.j" as totp;
 
-io.printf("%s\n", totp.uri("ACME Corp", "jane@acme.example", "JBSWY3DPEHPK3PXP"));
+io.printf("%s\n", totp.keyUri("JBSWY3DPEHPK3PXP", "ACME Corp", "jane@acme.example"));
 # otpauth://totp/ACME%20Corp:jane%40acme.example?secret=JBSWY3DPEHPK3PXP&issuer=ACME%20Corp&algorithm=SHA1&digits=6&period=30
 ```
 
@@ -107,7 +107,7 @@ Each of these throws `Error{kind: "totp"}`:
 
 | Input | Refused |
 | ----- | ------- |
-| a secret (in every call that takes one, `uri` included) | not base32, or fewer than 10 bytes (80 bits) decoded: an empty or tiny key gives codes anyone can compute |
+| a secret (in every call that takes one, `uri` included) | a character outside `A`-`Z`, `a`-`z`, `2`-`7`, `=` and the space, malformed base32, or fewer than 10 bytes (80 bits) decoded: an empty or tiny key gives codes anyone can compute |
 | `generateSecretN(nbytes)` | `nbytes` below 10 |
 | `digits` | outside 6..8 (0 included) |
 | `periodSec` | 0 or negative |

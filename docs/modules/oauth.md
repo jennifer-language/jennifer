@@ -65,12 +65,12 @@ Runnable: [`examples/modules/oauth_demo.j`](https://github.com/jennifer-language
 | `oauth.exchangeCodeRaw(config, code, verifier, redirectUri)` | `exchangeCode` with a verifier and redirect made elsewhere (a relaying server). |
 | `oauth.refresh(config, refreshToken)`         | Trade a refresh token for a new `Token` (keeps the refresh token when the server omits it). |
 | `oauth.deviceStart(config)`                   | Begin the Device Authorization grant -> `DeviceAuth` (show the user the URL + code). |
-| `oauth.deviceWait(config, deviceAuth)`        | Poll until the user approves -> `Token` (backs off on `slow_down`). |
+| `oauth.deviceWait(config, deviceAuth)`        | Poll until the user approves -> `Token` (backs off on `slow_down`; polls again after a network failure). |
 | `oauth.devicePoll(config, deviceAuth)`        | Poll once, without waiting -> `DevicePoll`. |
-| `oauth.jwtAssertion(alg, issuer, subject, audience, lifetime, extra, key, kid)` | Build a signed RFC 7523 assertion (`iss` / `sub` / `aud` / `iat` / `exp` plus the `extra` claims map) -> `string`. |
+| `oauth.jwtAssertion(alg, issuer, subject, audience, lifetimeSec, extra, key, kid)` | Build a signed RFC 7523 assertion (`iss` / `sub` / `aud` / `iat` / `exp` plus the `extra` claims map) -> `string`. |
 | `oauth.jwtBearer(config, assertion)`          | The JWT Bearer grant (RFC 7523): trade the assertion for a `Token`. |
 | `oauth.isExpired(token)`                      | Whether the token is past its expiry (30s skew buffer); `expiresAt` 0 (unknown) is never expired. |
-| `oauth.save(path, token)` / `oauth.load(path)` | Persist / reload a token as JSON (via `fs`). `save` writes an owner-only `0600` file and renames it into place. |
+| `oauth.save(path, token)` / `oauth.load(path)` | Persist / reload a token as JSON (via `fs`). `save` writes an owner-only `0600` file and renames it into place; `load` refuses a file that group or others may access. |
 
 `oauth` ships with Jennifer, so a literal of its structs (`oauth.Config{...}`)
 may leave a field out, which then takes its zero value.
@@ -196,7 +196,8 @@ catch the redirect. It answers the browser with a short page, ignores requests
 for another path or with another `state`, and returns the code, or raises the
 provider's error (`authorization refused: access_denied: ...`). A program that
 receives the redirect another way passes the URL to
-`oauth.codeFromRedirect(req, url)`. `oauth.exchangeCode(config, req, code)`
+`oauth.codeFromRedirect(req, url)`, which also takes the bare query
+(`code=...&state=...`, with or without the leading `?`). `oauth.exchangeCode(config, req, code)`
 then trades the code, with the verifier, for a `Token`.
 
 ```jennifer
@@ -305,7 +306,9 @@ file beside `path` (created with that mode by `fs.makeTempFile`, so it is never
 readable by others, not even for an instant), flushes it to the disk, renames it over `path` and flushes
 the directory (the file-permission model `gh` / `aws` use for their token
 stores). A crash or a power loss mid-write leaves the old file or the new one,
-and a symbolic link at `path` is replaced, not followed.
+and a symbolic link at `path` is replaced, not followed. `load` reads with
+`fs.readSecretString`: a file with any group or other permission is refused
+(kind `"oauth"`; the message names the `chmod 600` to run).
 
 ## Feeding mail auth
 
@@ -348,10 +351,13 @@ try {
 ```
 
 A non-terminal device-poll status (`authorization_pending`, `slow_down`) is
-handled internally by `deviceWait`, not surfaced; a poll answered by an HTML
-5xx page is retried, any other reply without JSON ends `deviceWait` (`the reply
+handled internally by `deviceWait`, not surfaced. A poll answered by an HTML
+5xx page is retried, and so is one that fails with kind `"net"`, `"timeout"`
+or `"closed"`: the interval doubles each time (RFC 8628 section 3.5), up to
+ten minutes. When the code expires after such a failure, the error names it.
+Any other reply without JSON ends `deviceWait` (`the reply
 is not JSON (HTTP 200)`) instead of polling on until the code expires. `load`
-refuses a missing or unreadable file, and a saved token with an empty access
+refuses a missing or unreadable file, one that others may access, and a saved token with an empty access
 token or type or a negative expiry (kind `"oauth"`); a generic kind from
 reading the file (`"limit"` for a file past `fs`'s read cap, `"timeout"`,
 `"closed"`, `"cancelled"`) passes through unchanged.

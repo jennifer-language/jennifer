@@ -46,6 +46,7 @@ use json;
 use strings;
 use lists;
 use meta;
+use task;
 import "./http.j" as http;
 
 /**
@@ -55,10 +56,11 @@ import "./http.j" as http;
  * @field message {string} `jsonrpc error <code>: <message>` for an error reply, else what went
  *   wrong
  * @field reason {string} `"rpc"` (the server answered with an error object), `"transport"` (a
- *   malformed HTTP answer), `"protocol"` (an answer that is not a JSON-RPC 2.0 response object: not
- *   JSON, a `jsonrpc` other than `"2.0"`, neither or both of result and error, a malformed error
- *   object, or another id), `"http"` (a notification answered with a non-2xx status) or
- *   `"insecure"` (an `Authorization` header refused over plain `http://`; nothing was sent)
+ *   malformed endpoint URL or HTTP answer), `"protocol"` (an answer that is not a JSON-RPC 2.0
+ *   response object: not JSON, a `jsonrpc` other than `"2.0"`, neither or both of result and error,
+ *   a malformed error object, or another id), `"http"` (a notification answered with a non-2xx
+ *   status) or `"insecure"` (an `Authorization` header refused over plain `http://`; nothing was
+ *   sent)
  * @field status {int} the HTTP status of the answer; 0 for `"transport"` and `"insecure"`
  * @field code {int} the error object's `code` (such as -32601, method not found); 0 unless `reason`
  *   is `"rpc"` or the object had none
@@ -160,16 +162,21 @@ export func client(endpoint as string) as Client {
  *     jsonrpc.client("https://rpc.example/api"), "Authorization", "Bearer " + $token);
  */
 export func withHeader(c as Client, name as string, value as string) as Client {
-    def h as map of string to string init {};
+    $c.headers = withoutHeader($c.headers, $name);
+    $c.headers[$name] = $value;
+    return $c;
+}
+
+# withoutHeader is headers without name, in any letter case.
+func withoutHeader(headers as map of string to string, name as string) {
+    def out as map of string to string init {};
     def lower as string init strings.lower($name);
-    for (def k in $c.headers) {
+    for (def k in $headers) {
         if (strings.lower($k) != $lower) {
-            $h[$k] = $c.headers[$k];
+            $out[$k] = $headers[$k];
         }
     }
-    $h[$name] = $value;
-    $c.headers = $h;
-    return $c;
+    return $out;
 }
 
 # --- request building (private, pure) ------------------------------
@@ -270,19 +277,34 @@ export func notify(client as Client, method as string, params as json.Value) as 
 func httpPost(client as Client, body as string) {
     # Refuse to send credentials in the clear, before any connection.
     if (not $client.allowInsecureHttp and hasCredentials($client.headers) and
-        http.isCleartextRemote($client.endpoint)) {
+        cleartextRemote($client.endpoint)) {
         throw rpcError(
             "insecure",
             "jsonrpc: credentials need an https:// endpoint (http:// only with allowInsecureHttp)",
             0);
     }
     try {
-        return http.post($client.endpoint, "application/json", $body, $client.headers);
+        # the body is JSON whatever Content-Type the client's headers name
+        return http.post(
+            $client.endpoint,
+            "application/json",
+            $body,
+            withoutHeader($client.headers, "Content-Type"));
     } catch (e) {
         if ($e.kind == "net" or $e.kind == "limit" or $e.kind == "timeout" or
             $e.kind == "closed" or $e.kind == "cancelled") {
             throw $e;
         }
+        throw rpcError("transport", "jsonrpc: transport error: " + $e.message, 0);
+    }
+}
+
+# cleartextRemote is http.isCleartextRemote with a malformed endpoint URL as this
+# module's error.
+func cleartextRemote(endpoint as string) {
+    try {
+        return http.isCleartextRemote($endpoint);
+    } catch (e) {
         throw rpcError("transport", "jsonrpc: transport error: " + $e.message, 0);
     }
 }
@@ -299,6 +321,20 @@ func hasCredentials(headers as map of string to string) {
     return false;
 }
 
+# isInt reports whether the member at `ptr` is an integer that fits an int.
+# json.typeOf says "int" for one past int64 too, which json.asInt refuses.
+func isInt(v as json.Value, ptr as string) {
+    if (json.typeOf($v, $ptr) != "int") {
+        return false;
+    }
+    try {
+        json.asInt($v, $ptr);
+    } catch (e) {
+        return false;
+    }
+    return true;
+}
+
 # errorObjectProblem checks a reply's error member (JSON-RPC 2.0 section 5.1):
 # an object with an int `code` and a string `message` (`data` is free). It
 # returns "" when it is one, or what is wrong.
@@ -306,8 +342,8 @@ func errorObjectProblem(reply as json.Value) {
     if (json.typeOf($reply, "/error") != "map") {
         return "the error member is not an object";
     }
-    if (json.typeOf($reply, "/error/code") != "int") {
-        return "the error object has no integer code";
+    if (not isInt($reply, "/error/code")) {
+        return "the error object has no 64-bit integer code";
     }
     if (json.typeOf($reply, "/error/message") != "string") {
         return "the error object has no string message";
@@ -367,7 +403,7 @@ func parseResult(body as string, status as int, expectId as int) {
         throw rpcError("protocol", "jsonrpc: reply carries neither result nor error", $status);
     }
     def idType as string init json.typeOf($reply, "/id");
-    def idMatches as bool init $idType == "int" and json.asInt($reply, "/id") == $expectId;
+    def idMatches as bool init isInt($reply, "/id") and json.asInt($reply, "/id") == $expectId;
     if ($hasError) {
         if (not $idMatches and $idType != "null") {
             throw rpcError("protocol", "jsonrpc: reply id does not match the request", $status);
@@ -425,6 +461,7 @@ export func parseReply(body as string, status as int, id as int) as json.Value {
  * internal detail does not leak.
  * @param requestBody {string} the raw request JSON
  * @return {string} the reply JSON, or `""` when no reply is owed
+ * @throws {Error} kind "cancelled" when the calling task is cancelled while a handler runs
  */
 export func handle(requestBody as string) as string {
     def req as json.Value;
@@ -482,9 +519,20 @@ func handleOne(req as json.Value) {
         $resp = json.set($resp, "/id", idValue($req));
         return json.encode($resp);
     } catch (e) {
+        stopIfCancelled();
         # A handler error becomes a generic internal-error reply; the thrown
         # message stays server-side (never on the wire) so nothing leaks.
         return replyFor($hasId, $req, INTERNAL_ERROR, "Internal error", false);
+    }
+}
+
+# stopIfCancelled throws kind "cancelled" when the task running the dispatcher is
+# cancelled: a handler's error then ends the call instead of becoming a reply.
+# A "cancelled" from a task the handler itself ran is a handler error like any
+# other.
+func stopIfCancelled() {
+    if (task.cancelled()) {
+        throw Error{kind: "cancelled", message: "task cancelled"};
     }
 }
 

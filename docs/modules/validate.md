@@ -63,13 +63,19 @@ Two conventions to know:
 | `validate.maxLen(n)`          | is at most `n` characters                            |
 | `validate.pattern(re)`        | matches the RE2 source `re` (anchor with `^`/`$`); a bad `re` throws when the rule is built |
 | `validate.email()`            | looks like an email address: one `@`, a dot in the domain, no whitespace (Unicode's too), control character or Unicode format character (`\p{Cf}`: bidi controls such as U+202E / U+200E, zero-width characters, U+FEFF) |
-| `validate.url()`              | is an absolute URL: a well-formed scheme and host (an IP literal closed by `]` and followed only by the port or the path), a port of digits up to 65535, every `%` starting a two-hex-digit escape, no whitespace (Unicode's too), control character or Unicode format character (`\p{Cf}`) |
+| `validate.url()`              | is an absolute URL: a well-formed scheme and host (an IPv6 literal valid and followed only by the port or the path), a port of digits up to 65535, every `%` starting a two-hex-digit escape, no character outside RFC 3986 (below) |
 | `validate.datetime(format)`   | is a real date/time in the `strftime` `format`       |
 | `validate.oneOf(allowed)`     | is one of `allowed` (a whitelist)                    |
 | `validate.noneOf(blocked)`    | is **not** one of `blocked` (a blacklist)            |
 | `validate.password(policy)`   | meets a `password.Schema` policy (length + classes)  |
 | `validate.custom(fn, msg)`    | the predicate `fn(value)` returns true (else `msg`)  |
 | `validate.withMessage(r, m)`  | (modifier) replaces rule `r`'s message with `m`      |
+
+`url` accepts only the characters of RFC 3986: ASCII without spaces, `"`,
+`<` `>` `\` `^` `` ` `` `{` `|` `}`; percent-encode the rest (`%C3%A4` for
+`ä`) and write an international host name in its `xn--` form. An authority has
+at most one `@`, a bracketed host is a valid IPv6 address, and there is one
+`#`.
 
 `url` accepts any scheme, `javascript://` included. For a link you will put
 in a page, also require the scheme: `validate.pattern("(?i)^https?://")`.
@@ -104,6 +110,9 @@ because they are not about the value:
 - the generic kinds `"limit"`, `"timeout"`, `"closed"`, `"cancelled"` and
   `"net"` (a predicate that looks something up hit a cap or the network);
 - a predicate returning anything but a `bool` throws kind `"value"`.
+
+A hand-built `Rule` whose `kind` is none of the builders' throws kind `"value"`
+as well, on a blank field too.
 
 `validate.datetime(format)` uses the `time` library's `strftime` codes, and checks
 both the format and calendar validity (month 13 / day 32 fail):

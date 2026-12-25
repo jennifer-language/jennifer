@@ -186,7 +186,7 @@ func testCounterBytesBigEndian() {
 func testUriDefault() {
     def o as Options;
     testing.assertEqual(
-        uri("ACME", "jane@acme.example", "JBSWY3DPEHPK3PXP", $o),
+        keyUri("JBSWY3DPEHPK3PXP", "ACME", "jane@acme.example", $o),
         "otpauth://totp/ACME:jane%40acme.example?secret=JBSWY3DPEHPK3PXP&issuer=ACME&algorithm=SH" +
             "A1&digits=6&period=30");
 }
@@ -197,7 +197,7 @@ func testUriCustom() {
     $o.periodSec = 60;
     $o.algorithm = Algorithm.Sha256;
     testing.assertEqual(
-        uri("A B", "u", "JBSWY3DPEHPK3PXP", $o),
+        keyUri("JBSWY3DPEHPK3PXP", "A B", "u", $o),
         "otpauth://totp/A%20B:u?secret=JBSWY3DPEHPK3PXP" +
             "&issuer=A%20B&algorithm=SHA256&digits=8&period=60");
 }
@@ -258,19 +258,19 @@ func testOptionsDefaults() {
 
 func uriBadSecret() {
     def o as Options;
-    return uri("A", "x", "not base32 !!", $o);
+    return keyUri("not base32 !!", "A", "x", $o);
 }
 
 func uriShortSecret() {
     def o as Options;
-    return uri("A", "x", "S", $o);
+    return keyUri("S", "A", "x", $o);
 }
 
 func hotpNegativeCounter() {
     return hotp("JBSWY3DPEHPK3PXP", -5);
 }
 
-# A negative digits / period is refused, not replaced by the defaults; uri()
+# A negative digits / period is refused, not replaced by the defaults; keyUri()
 # refuses a secret no authenticator (nor verify) could use; a negative HOTP
 # counter is refused, not encoded as a huge unsigned one.
 func testInvalidOptionsAndSecretsRejected() {
@@ -293,7 +293,7 @@ func testOptionsArgumentOptional() {
     testing.assertEqual(verifyWindowAt($s, $code, 89, 1), verifyWindowAt($s, $code, 89, 1, $o));
     testing.assertTrue(verifyWindowAt($s, $code, 89, 1));
     testing.assertFalse(verifyWindowAt($s, $code, 89, 0));
-    testing.assertEqual(uri("Acme", "a@b", $s), uri("Acme", "a@b", $s, $o));
+    testing.assertEqual(keyUri($s, "Acme", "a@b"), keyUri($s, "Acme", "a@b", $o));
     # The clock may cross a step between two calls: the code without options
     # equals the one with them taken just before or just after.
     def before as string init generate($s, $o);
@@ -302,4 +302,24 @@ func testOptionsArgumentOptional() {
     testing.assertTrue($plain == $before or $plain == $after);
     testing.assertTrue(verify($s, $plain) and verify($s, $plain, $o));
     testing.assertTrue(verifyWindow($s, $plain, 1) and verifyWindow($s, $plain, 1, $o));
+}
+
+func longS() {
+    generateAt("JB\u017fWY3DPEHPK3PXP", 0);
+}
+func dotlessI() {
+    keyUri("\u0131BSWY3DPEHPK3PXP", "A", "b");
+}
+
+# U+017F and U+0131 upper-case to ASCII letters; they are no base32.
+func testNonAsciiSecretLettersRefused() {
+    testing.assertThrows("longS", "totp");
+    testing.assertThrows("dotlessI", "totp");
+    testing.assertEqual(generateAt("jbsw y3dp ehpk 3pxp", 0), generateAt("JBSWY3DPEHPK3PXP", 0));
+}
+
+func testDeprecatedUri() {
+    testing.assertEqual(
+        uri("Acme", "a@b", "JBSWY3DPEHPK3PXP"),
+        keyUri("JBSWY3DPEHPK3PXP", "Acme", "a@b"));
 }

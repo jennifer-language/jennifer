@@ -160,7 +160,10 @@ if ($reply == "") {
 | `prompts/list` | `{prompts: [{name, description, arguments?}]}` (`arguments` present when the prompt declares any) |
 | `prompts/get` | `{description, messages}` (params `{name, arguments}`) |
 
-The protocol version reported is `2025-06-18`. An unknown protocol method is a
+The protocol version reported is `2025-06-18`. `prompts/get` checks that
+`arguments`, when present, are an object and hold every argument declared
+`required`; anything else is `-32602`. When the task that runs `handle` is
+cancelled, `handle` throws kind `"cancelled"` instead of answering. An unknown protocol method is a
 `-32601` (method not found) reply; an unparseable body is `-32700` (parse
 error); an unknown resource / prompt, or tool `arguments` that do not match
 the tool's `inputSchema`, is `-32602` (invalid params). A request
@@ -189,15 +192,25 @@ object are `-32602`.
 endpoint and headers in a [`jsonrpc.Client`](jsonrpc.md)). Every call POSTs a
 JSON-RPC request, as the Streamable HTTP transport of MCP `2025-06-18` asks:
 with `Accept: application/json, text/event-stream` (unless you set your own
-`Accept`), and on every request after `initialize` with `MCP-Protocol-Version:
-2025-06-18`. The server may answer with one JSON object or with an event
-stream carrying the response (requests and notifications it sends first are
-passed over). Any failure - a JSON-RPC error reply, a transport error, or a
+`Accept`), and on every request after `initialize` with an
+`MCP-Protocol-Version` header. The server may answer with one JSON object or with an event
+stream carrying the response (requests and notifications it sends first, and
+events with empty data, are passed over). Any failure - a JSON-RPC error reply, a transport error, or a
 reply that is not a JSON-RPC 2.0 response - throws a catchable
 [`jsonrpc.RpcError`](jsonrpc.md) (kind `"jsonrpc"`) with the reply's `code`
 and `data`; a socket failure is a `net.NetError` (kind `"net"`). A result
 without the members MCP gives it (below) is a `jsonrpc.RpcError` with reason
 `"protocol"`.
+
+`initialize` asks for `2025-06-18` and accepts an answer of `2025-06-18`,
+`2025-03-26` or `2024-11-05`; any other version is a `jsonrpc.RpcError` with
+reason `"protocol"`. When the server answers with an older one, set it on the
+client, so the header of later calls names it:
+
+```jennifer
+def info as json.Value init mcp.initialize($c);
+$c.protocolVersion = json.asString($info, "/protocolVersion");
+```
 
 A client whose headers carry `Authorization` or `Proxy-Authorization` refuses
 an `http://` endpoint on a host other than loopback (`127.0.0.0/8`, `[::1]`,
@@ -228,7 +241,8 @@ struct mcp.Client {
     argv as list of string,      # the stdio server command line
     isStdio as bool,
     allowInsecureHttp as bool,   # credentials over plain http:// to another host
-    stdioTimeoutMs as int        # one stdio exchange, launch to reply; 0 = 60 s, math.MAX_INT none
+    stdioTimeoutMs as int,       # one stdio exchange, launch to reply; 0 = 60 s, math.MAX_INT none
+    protocolVersion as string    # the negotiated version, sent over HTTP; "" = 2025-06-18
 }
 ```
 
@@ -238,11 +252,11 @@ struct mcp.Client {
 | `mcp.withHeader(client, name, value)` | `Client` | a copy of an HTTP client that sends one more header (auth, ...) with every request, replacing one of the same name in any letter case; set it before `initialize`. A stdio client throws `McpError` (reason `"invalid"`) |
 | `mcp.connectStdio(argv)` | `Client` | launch an MCP server subprocess and talk to it over stdio (needs a POSIX `/bin/sh`) |
 | `mcp.initialize(client)` | `json.Value` | run the `initialize` handshake (and send the required `notifications/initialized` on success); returns the server's result |
-| `mcp.listTools(client)` | `json.Value` | the `tools` array |
+| `mcp.listTools(client)` | `json.Value` | the `tools` array, all pages |
 | `mcp.callTool(client, name, arguments)` | `json.Value` | call a tool; returns the whole result (check `isError`) |
-| `mcp.listResources(client)` | `json.Value` | the `resources` array |
+| `mcp.listResources(client)` | `json.Value` | the `resources` array, all pages |
 | `mcp.readResource(client, uri)` | `json.Value` | read a resource; returns the whole `resources/read` result |
-| `mcp.listPrompts(client)` | `json.Value` | the `prompts` array |
+| `mcp.listPrompts(client)` | `json.Value` | the `prompts` array, all pages |
 | `mcp.getPrompt(client, name, arguments)` | `json.Value` | get a prompt; returns the whole `prompts/get` result |
 
 Each result is checked before it is returned: it must be an object, and
@@ -250,10 +264,15 @@ Each result is checked before it is returned: it must be an object, and
 | Method | Must hold |
 | ------ | --------- |
 | `initialize` | `protocolVersion` a string, `capabilities` and `serverInfo` objects |
-| `tools/list` / `resources/list` / `prompts/list` | `tools` / `resources` / `prompts` an array |
+| `tools/list` / `resources/list` / `prompts/list` | `tools` / `resources` / `prompts` an array; `nextCursor`, when present, a string |
 | `tools/call` | `content` an array; `isError`, when present, a boolean |
 | `resources/read` | `contents` an array |
 | `prompts/get` | `messages` an array |
+
+The list calls follow `nextCursor` until a page has none. A cursor the server
+has already sent is reason `"protocol"`; more than 1000 pages, or 64 Mi
+characters of items, is kind `"limit"`. Over stdio each page is a launch of
+the server.
 
 ```jennifer
 def c as mcp.Client init mcp.connect("http://127.0.0.1:8080/");
@@ -288,7 +307,7 @@ io.printf("isError=%t text=%s\n",
   the reply is in, a server that does not exit on stdin's end gets 2 s, then
   SIGTERM and 2 s more, then SIGKILL - the shutdown the MCP stdio transport
   describes; only the server's own process is signalled, not children it
-  started. A stateless server sees a complete short session each call; a
+  started. When the calling task is cancelled, the server gets SIGKILL at once. A stateless server sees a complete short session each call; a
   persistent session (many calls over one launched process) is not possible
   without a persistent child pipe in `os`. `connectStdio` needs the default
   binary (`os.spawn`).

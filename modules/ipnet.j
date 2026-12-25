@@ -988,7 +988,8 @@ func inAnyCidr(addr as Address, cidrs as list of string) {
 }
 
 # The IANA IPv4 and IPv6 Special-Purpose Address Registries' blocks that are not
-# globally reachable and have no named Scope of their own: classified Reserved.
+# globally reachable (or, for 6to4, not said to be) and have no named Scope of
+# their own: classified Reserved.
 # 192.0.0.0/24 and 2001::/23 are IETF protocol assignments; inside them only the
 # GLOBAL_EXCEPTIONS blocks are globally reachable.
 def const RESERVED_V4 as list of string init [
@@ -1005,6 +1006,7 @@ def const RESERVED_V4 as list of string init [
 def const RESERVED_V6 as list of string init [
     "2001::/23", # IETF protocol assignments (Teredo, benchmarking, ORCHID)
     "2001:db8::/32", # documentation
+    "2002::/16", # 6to4 (deprecated): embeds any IPv4 address, private ones too
     "3fff::/20", # documentation
     "5f00::/16" # segment routing (SRv6) SIDs
 ];

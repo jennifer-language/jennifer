@@ -42,12 +42,12 @@ made.
 | `soap.withVersion(c, version)` | `Client` | `"1.1"` or `"1.2"` |
 | `soap.withBasicAuth(c, user, password)` | `Client` | HTTP Basic |
 | `soap.withToken(c, token)` | `Client` | `Authorization: Bearer` |
-| `soap.withDigestAuth(c, user, password)` | `Client` | HTTP Digest (RFC 7616): each call answers the endpoint's `401` challenge, one extra round trip (`http.sendDigest`) |
+| `soap.withDigestAuth(c, user, password)` | `Client` | HTTP Digest (RFC 7616): each call answers the endpoint's `401` challenge, one extra round trip (`http.sendDigestAuth`) |
 | `soap.withHeader(c, name, value)` | `Client` | another HTTP header on every call |
 | `soap.withSoapHeader(c, block)` | `Client` | a header block (an `xml.Value`) in every envelope, e.g. WS-Security |
 | `soap.withCA(c, pem)` | `Client` | trust a certificate (PEM bytes) |
 | `soap.withSkipVerify(c)` | `Client` | accept any certificate |
-| `soap.withTimeout(c, ms)` | `Client` | the idle timeout; 0 for 30 s, negative throws `"soap"` |
+| `soap.withTimeout(c, timeoutMs)` | `Client` | the idle timeout; 0 for 30 s, negative throws `"soap"` |
 | `soap.withMaxBytes(c, n)` | `Client` | the response-body cap; 0 for 16 MiB, negative throws `"soap"` |
 | `soap.call(c, action, body)` | `xml.Value` | post `body` and return the reply's first Body child; a fault throws |
 | `soap.send(c, action, body)` | `Reply` | post `body` and return the reply, a fault included |
@@ -65,6 +65,12 @@ if ($r.isFault) {
     io.printf("%s: %s\n%s\n", $r.fault.code, $r.fault.reason, $r.fault.detail);
 }
 ```
+
+`call` returns the Body only, so a reply header block for this node with a true
+or malformed `mustUnderstand` throws `SoapError` (SOAP 1.1 section 4.2.3: a
+receiver that does not process it must fail). Services that sign their replies
+send such a block (`wsse:Security`); read it with `send`, which returns every
+header in `envelope`.
 
 `Reply` is `{status, envelope, isFault, fault}`. A 2xx reply with no body (a
 one-way operation, often `202 Accepted`) gives an envelope with an empty
@@ -134,6 +140,10 @@ part, and an import missing from `imports` all throw `SoapError` kind
 SOAP encoding), a document operation whose Body is not one element part, and
 an element in no namespace; build those bodies with the `xml` builders. XML Schema imports (`xs:import`) are not followed.
 
+Operations may share a message, so the parts of all operations (Body and
+header, input and output) are counted together: more than 100000 in one
+description is kind `"limit"`.
+
 ## Server
 
 `soap.handle(body, action, handler)` turns a request body into a
@@ -193,6 +203,9 @@ while (true) {
 `actor` (1.1) / `role` (1.2), the 1.1 `next` actor, or the 1.2 `next` or
 `ultimateReceiver` role. A block for another node, or the 1.2 `none` role, is
 left alone.
+
+When the task that runs `handle` is cancelled, `handle` throws kind
+`"cancelled"` instead of answering.
 
 The handler's own error message never reaches the caller; log it in the
 handler. A handler that returns something other than an `xml.Value`, or has

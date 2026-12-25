@@ -53,6 +53,7 @@ use hash;
 use httpd;
 use lists;
 use maps;
+use math;
 use regex;
 use strings;
 use task;
@@ -232,8 +233,8 @@ func formBody(params as map of string to string) {
  * @field errorCode {string} the provider's `error`, "" when the failure is not a provider's OAuth
  *   error
  * @field description {string} the provider's `error_description`, "" when it sent none
- * @field status {int} the HTTP status of the provider's reply; 0 when no reply was involved (a
- *   redirect, a local check)
+ * @field status {int} the HTTP status of the provider's reply; 0 when no reply was read (a
+ *   redirect, a local check, a malformed HTTP reply)
  * @example
  * try {
  *     $token = oauth.refresh($config, $token.refreshToken);
@@ -257,6 +258,11 @@ export def struct OAuthError {
 
 func fail(message as string) {
     failWith($message, "", "", 0);
+}
+
+# failReply is fail for a reply that was read: with its HTTP status.
+func failReply(message as string, status as int) {
+    failWith($message, "", "", $status);
 }
 
 # failWith throws an OAuthError carrying a provider's error code, description
@@ -285,14 +291,19 @@ func shown(s as string) {
 # `error_description`, both strings), with the reply's HTTP status.
 func providerError(node as json.Value, status as int) {
     if (json.typeOf($node, "/error") != "string") {
-        fail("malformed error response: error is not a string");
+        failReply("malformed error response: error is not a string", $status);
     }
     def code as string init json.asString($node, "/error");
     def description as string init "";
     def msg as string init shown($code);
     if (json.has($node, "/error_description")) {
         if (json.typeOf($node, "/error_description") != "string") {
-            fail("malformed error response: error_description is not a string");
+            # the code was read, and a caller may act on it
+            failWith(
+                "malformed error response: error_description is not a string",
+                $code,
+                "",
+                $status);
         }
         $description = json.asString($node, "/error_description");
         $msg = $msg + ": " + shown($description);
@@ -301,67 +312,90 @@ func providerError(node as json.Value, status as int) {
 }
 
 # textField reads a string field of a response: "" when absent and optional;
-# missing when required, or not a string, is an error.
-func textField(node as json.Value, what as string, name as string, required as bool) {
+# missing when required, or not a string, is an error with the reply's status.
+func textField(
+    node as json.Value,
+    what as string,
+    name as string,
+    required as bool,
+    status as int) {
     if (not json.has($node, "/" + $name)) {
         if ($required) {
-            fail("the " + $what + " has no " + $name);
+            failReply("the " + $what + " has no " + $name, $status);
         }
         return "";
     }
     if (json.typeOf($node, "/" + $name) != "string") {
-        fail("the " + $what + "'s " + $name + " is not a string");
+        failReply("the " + $what + "'s " + $name + " is not a string", $status);
     }
     return json.asString($node, "/" + $name);
 }
 
 # positiveField reads an optional integer field (seconds): `absent` when the
 # field is missing, an error when it is not a whole number from 1 to `most`.
-func positiveField(node as json.Value, what as string, name as string, absent as int, most as int) {
+func positiveField(
+    node as json.Value,
+    what as string,
+    name as string,
+    absent as int,
+    most as int,
+    status as int) {
     if (not json.has($node, "/" + $name)) {
         return $absent;
     }
-    if (json.typeOf($node, "/" + $name) != "int" or json.asInt($node, "/" + $name) <= 0 or
-        json.asInt($node, "/" + $name) > $most) {
-        fail("the " + $what + "'s " + $name + " must be a whole number of seconds from 1 to " +
-            convert.toString($most) + ", got " + shown(json.encode(json.get($node, "/" + $name))));
+    def n as int init intField($node, "/" + $name);
+    if ($n <= 0 or $n > $most) {
+        failReply(
+            "the " + $what + "'s " + $name + " must be a whole number of seconds from 1 to " +
+                convert.toString($most) + ", got " +
+                shown(json.encode(json.get($node, "/" + $name))),
+            $status);
     }
-    return json.asInt($node, "/" + $name);
+    return $n;
+}
+
+# intField is an integer member, or -1 for one of another type or past int64
+# (json.typeOf says "int" for that too; json.asInt refuses it).
+func intField(node as json.Value, ptr as string) {
+    if (json.typeOf($node, $ptr) != "int") {
+        return -1;
+    }
+    try {
+        return json.asInt($node, $ptr);
+    } catch (e) {
+        return -1;
+    }
 }
 
 # tokenFromNode builds a Token from a decoded success response; `nowUnix` fixes
-# the clock so the expiry computation is testable. `access_token` and
+# the clock so the expiry computation is testable, `status` goes into an error. `access_token` and
 # `token_type` are required and not empty (RFC 6749 section 5.1), every field
 # must have its type, and `expires_in` must be from 1 s to ten years.
-func tokenFromNode(node as json.Value, nowUnix as int) {
+func tokenFromNode(node as json.Value, nowUnix as int, status as int) {
+    def what as string init "token response";
     if (json.typeOf($node) != "map") {
-        fail("the token response is not a JSON object");
+        failReply("the token response is not a JSON object", $status);
     }
-    def accessToken as string init textField($node, "token response", "access_token", true);
+    def accessToken as string init textField($node, $what, "access_token", true, $status);
     if ($accessToken == "") {
-        fail("the token response's access_token is empty");
+        failReply("the token response's access_token is empty", $status);
     }
-    def tokenType as string init textField($node, "token response", "token_type", true);
+    def tokenType as string init textField($node, $what, "token_type", true, $status);
     if ($tokenType == "") {
-        fail("the token response's token_type is empty");
+        failReply("the token response's token_type is empty", $status);
     }
     def expiresAt as int init 0;
-    def secs as int init positiveField(
-        $node,
-        "token response",
-        "expires_in",
-        0,
-        MAX_TOKEN_LIFETIME);
+    def secs as int init positiveField($node, $what, "expires_in", 0, MAX_TOKEN_LIFETIME, $status);
     if ($secs > 0) {
         $expiresAt = $nowUnix + $secs;
     }
     return Token{
         accessToken: $accessToken,
         tokenType: $tokenType,
-        refreshToken: textField($node, "token response", "refresh_token", false),
-        scope: textField($node, "token response", "scope", false),
+        refreshToken: textField($node, $what, "refresh_token", false, $status),
+        scope: textField($node, $what, "scope", false, $status),
         expiresAt: $expiresAt,
-        idToken: textField($node, "token response", "id_token", false),
+        idToken: textField($node, $what, "id_token", false, $status),
         extra: extraFields($node)
     };
 }
@@ -423,7 +457,7 @@ func parseTokenBody(body as string, status as int, nowUnix as int) {
     if ($status != 200) {
         failWith("the token endpoint answered HTTP " + convert.toString($status), "", "", $status);
     }
-    return tokenFromNode($node, $nowUnix);
+    return tokenFromNode($node, $nowUnix, $status);
 }
 
 # tokenRequest posts a token request and parses the answer.
@@ -462,9 +496,14 @@ func pollOutcome(body as string, status as int, nowUnix as int) {
         };
     }
     if (json.typeOf($node) == "map" and json.has($node, "/error")) {
-        def code as string init textField($node, "token response", "error", true);
+        def code as string init textField($node, "token response", "error", true, $status);
         if (not regex.matches('^[\x20-\x21\x23-\x5b\x5d-\x7e]{1,128}$', $code)) {
-            fail("the token response's error is not an error code: " + shown($code));
+            failReply("the token response's error is not an error code: " + shown($code), $status);
+        }
+        if (json.has($node, "/error_description") and
+            json.typeOf($node, "/error_description") != "string") {
+            # throws, with the code
+            providerError($node, $status);
         }
         def state as string init "failed";
         if ($code == "authorization_pending") {
@@ -476,7 +515,7 @@ func pollOutcome(body as string, status as int, nowUnix as int) {
             state: $state,
             token: $none,
             errorCode: $code,
-            description: textField($node, "token response", "error_description", false),
+            description: textField($node, "token response", "error_description", false, $status),
             status: $status
         };
     }
@@ -491,7 +530,7 @@ func pollOutcome(body as string, status as int, nowUnix as int) {
     }
     return DevicePoll{
         state: "ok",
-        token: tokenFromNode($node, $nowUnix),
+        token: tokenFromNode($node, $nowUnix, $status),
         errorCode: "",
         description: "",
         status: $status
@@ -524,6 +563,9 @@ func assertionClaims(
     }
     if ($lifetime <= 0) {
         fail("jwtAssertion: lifetime must be positive, got " + convert.toString($lifetime));
+    }
+    if ($lifetime > math.MAX_INT - $nowUnix) {
+        fail("jwtAssertion: lifetime is too large, got " + convert.toString($lifetime));
     }
     if (json.typeOf($extra) != "map") {
         fail("jwtAssertion: extra claims must be a JSON map");
@@ -721,7 +763,7 @@ export func refresh(config as Config, refreshToken as string) as Token {
 /**
  * Build a signed JWT assertion for the JWT Bearer grant (RFC 7523). The claims
  * are `iss` = issuer, `sub` = subject (left out when ""), `aud` = audience
- * (usually the token endpoint URL), `iat` = now, and `exp` = now + lifetime,
+ * (usually the token endpoint URL), `iat` = now, and `exp` = now + lifetimeSec,
  * plus any `extra` claims the provider wants (a `scope`, a `jti`, ...). `extra`
  * may not set the five claims above. Providers bound the lifetime differently
  * (often 1 to 60 minutes), so it is the caller's choice.
@@ -729,7 +771,7 @@ export func refresh(config as Config, refreshToken as string) as Token {
  * @param issuer {string} the `iss` claim (the client or service-account id)
  * @param subject {string} the `sub` claim ("" to leave it out)
  * @param audience {string} the `aud` claim
- * @param lifetime {int} seconds from now until the assertion expires (> 0)
+ * @param lifetimeSec {int} seconds from now until the assertion expires (> 0)
  * @param extra {json.Value} additional claims, a JSON map (`json.map()` for none)
  * @param key {bytes} the signing key: a PEM private key for RS* / ES*, an HMAC secret for HS*
  * @param kid {string} the key id for the JWT header ("" for none)
@@ -742,7 +784,7 @@ export func jwtAssertion(
     issuer as string,
     subject as string,
     audience as string,
-    lifetime as int,
+    lifetimeSec as int,
     extra as json.Value,
     key as bytes,
     kid as string) as string {
@@ -750,7 +792,7 @@ export func jwtAssertion(
         $issuer,
         $subject,
         $audience,
-        $lifetime,
+        $lifetimeSec,
         $extra,
         nowUnix());
     return jwt.signWithKid($alg, $claims, $key, $kid);
@@ -795,7 +837,7 @@ export func deviceStart(config as Config) as DeviceAuth {
             "",
             $r.status);
     }
-    return deviceFromNode($node, nowUnix());
+    return deviceFromNode($node, nowUnix(), $r.status);
 }
 
 # deviceFromNode builds a DeviceAuth from a device-authorization response
@@ -804,42 +846,52 @@ export func deviceStart(config as Config) as DeviceAuth {
 # at most MAX_USER_CODE characters without control characters, the URI an https
 # endpoint; `interval` (at most ten minutes) and `expires_in` (at most a day)
 # are 5 s and 15 minutes when absent.
-func deviceFromNode(node as json.Value, nowUnix as int) {
+func deviceFromNode(node as json.Value, nowUnix as int, status as int) {
     if (json.typeOf($node) != "map") {
-        fail("the device response is not a JSON object");
+        failReply("the device response is not a JSON object", $status);
     }
     def what as string init "device response";
     def vuri as string init "";
     if (json.has($node, "/verification_uri")) {
-        $vuri = textField($node, $what, "verification_uri", true);
+        $vuri = textField($node, $what, "verification_uri", true, $status);
     } else {
-        $vuri = textField($node, $what, "verification_url", true);
+        $vuri = textField($node, $what, "verification_url", true, $status);
     }
-    def deviceCode as string init textField($node, $what, "device_code", true);
-    def userCode as string init textField($node, $what, "user_code", true);
+    def deviceCode as string init textField($node, $what, "device_code", true, $status);
+    def userCode as string init textField($node, $what, "user_code", true, $status);
     if ($deviceCode == "" or $userCode == "" or $vuri == "") {
-        fail("the device response has an empty device_code, user_code or verification URI");
+        failReply(
+            "the device response has an empty device_code, user_code or verification URI",
+            $status);
     }
     if (len($userCode) > MAX_USER_CODE or regex.matches(CONTROL, $userCode)) {
-        fail("the device response's user_code is over " + convert.toString(MAX_USER_CODE) +
-            " characters or holds a control character: " + shown($userCode));
+        failReply(
+            "the device response's user_code is over " + convert.toString(MAX_USER_CODE) +
+                " characters or holds a control character: " + shown($userCode),
+            $status);
     }
     if (len($vuri) > MAX_VERIFICATION_URI or not endpointOk($vuri)) {
-        fail("the device response's verification URI is not an https URL: " + shown($vuri));
+        failReply(
+            "the device response's verification URI is not an https URL: " + shown($vuri),
+            $status);
     }
     return DeviceAuth{
         deviceCode: $deviceCode,
         userCode: $userCode,
         verificationUri: $vuri,
-        intervalSec: positiveField($node, $what, "interval", 5, MAX_POLL_INTERVAL),
-        expiresAt: $nowUnix + positiveField($node, $what, "expires_in", 900, MAX_DEVICE_LIFETIME)
+        intervalSec: positiveField($node, $what, "interval", 5, MAX_POLL_INTERVAL, $status),
+        expiresAt: $nowUnix +
+            positiveField($node, $what, "expires_in", 900, MAX_DEVICE_LIFETIME, $status)
     };
 }
 
 /**
  * Poll the token endpoint until the user approves (or a terminal error),
  * returning the token. Sleeps `intervalSec` seconds between polls, backing off on
- * `slow_down` (to at most ten minutes), and never past the code's expiry.
+ * `slow_down` (to at most ten minutes), and never past the code's expiry. A
+ * poll that gets no answer (kind "net", "timeout" or "closed") doubles the wait
+ * and goes on (RFC 8628 section 3.5); when the code expires after one, the
+ * error names the cause.
  * @param config {Config} the client settings
  * @param deviceAuth {DeviceAuth} the handle from `deviceStart`
  * @return {Token} the issued access token
@@ -856,17 +908,32 @@ export func deviceWait(config as Config, deviceAuth as DeviceAuth) as Token {
         fail("deviceWait: the handle has no expiry (expiresAt " +
             convert.toString($deviceAuth.expiresAt) + ")");
     }
+    # why the last poll got no answer, "" when it got one
+    def lost as string init "";
     while (true) {
         # Stop polling once the device code has expired instead of looping
         # forever against a lenient endpoint that keeps returning pending.
         if (nowUnix() >= $deviceAuth.expiresAt) {
-            fail("device authorization expired before approval");
+            failExpired($lost);
         }
-        def p as DevicePoll init devicePoll($config, $deviceAuth);
-        if ($p.state == "ok") {
+        def p as DevicePoll;
+        $lost = "";
+        try {
+            $p = devicePoll($config, $deviceAuth);
+        } catch (e) {
+            if ($e.kind != "net" and $e.kind != "timeout" and $e.kind != "closed") {
+                throw $e;
+            }
+            $lost = shown($e.message);
+        }
+        if ($lost != "") {
+            $interval = $interval * 2;
+            if ($interval > MAX_POLL_INTERVAL) {
+                $interval = MAX_POLL_INTERVAL;
+            }
+        } elseif ($p.state == "ok") {
             return $p.token;
-        }
-        if ($p.state == "slow_down") {
+        } elseif ($p.state == "slow_down") {
             $interval = $interval + 5;
             if ($interval > MAX_POLL_INTERVAL) {
                 $interval = MAX_POLL_INTERVAL;
@@ -885,7 +952,7 @@ export func deviceWait(config as Config, deviceAuth as DeviceAuth) as Token {
         def pause as int init $interval;
         def left as int init $deviceAuth.expiresAt - nowUnix();
         if ($left <= 0) {
-            fail("device authorization expired before approval");
+            failExpired($lost);
         }
         if ($left < $pause) {
             $pause = $left;
@@ -901,6 +968,16 @@ export func deviceWait(config as Config, deviceAuth as DeviceAuth) as Token {
         idToken: "",
         extra: {}
     };
+}
+
+# failExpired reports a device code that expired, with the reason the last poll
+# got no answer ("" when it got one).
+func failExpired(lost as string) {
+    def message as string init "device authorization expired before approval";
+    if ($lost != "") {
+        $message = $message + "; the last poll got no answer: " + $lost;
+    }
+    fail($message);
 }
 
 # pollFailure renders a failed poll for an error message: the error code and
@@ -1028,21 +1105,27 @@ func metadataUrls(issuer as string) {
     ];
 }
 
+# METADATA_STATUS is the HTTP status a metadata document is read from.
+def const METADATA_STATUS as int init 200;
+
 # metadataEndpoint reads an endpoint from a metadata document: "" when absent
-# and optional, else it must be an https (or loopback http) URL.
+# and optional, else it must be an https (or loopback http) URL. The document
+# came with METADATA_STATUS.
 func metadataEndpoint(node as json.Value, name as string, required as bool) {
     if (not json.has($node, "/" + $name)) {
         if ($required) {
-            fail("discover: the metadata has no " + $name);
+            failReply("discover: the metadata has no " + $name, METADATA_STATUS);
         }
         return "";
     }
     if (json.typeOf($node, "/" + $name) != "string") {
-        fail("discover: " + $name + " is not a string");
+        failReply("discover: " + $name + " is not a string", METADATA_STATUS);
     }
     def url as string init json.asString($node, "/" + $name);
     if (not endpointOk($url)) {
-        fail("discover: " + $name + " must be an https URL, got " + shown($url));
+        failReply(
+            "discover: " + $name + " must be an https URL, got " + shown($url),
+            METADATA_STATUS);
     }
     return $url;
 }
@@ -1148,9 +1231,11 @@ export func discoverMetadata(
     def found as bool init false;
     def body as string init "";
     def tried as list of string init [];
+    def status as int init 0;
     for (def url in metadataUrls($issuer)) {
         def r as http.Response init fetch("GET", $url, {"Accept": "application/json"}, "", $tls);
-        if ($r.status == 200) {
+        $status = $r.status;
+        if ($status == METADATA_STATUS) {
             $found = true;
             $body = $r.body;
             break;
@@ -1158,7 +1243,7 @@ export func discoverMetadata(
         $tried[] = $url + " (HTTP " + convert.toString($r.status) + ")";
     }
     if (not $found) {
-        fail("discover: no metadata at " + shown(strings.join($tried, " or ")));
+        failReply("discover: no metadata at " + shown(strings.join($tried, " or ")), $status);
     }
     def node as json.Value;
     try {
@@ -1167,13 +1252,13 @@ export func discoverMetadata(
         if ($e.kind == "limit") {
             throw $e;
         }
-        fail("discover: the metadata is not JSON");
+        failReply("discover: the metadata is not JSON", $status);
     }
     if (json.typeOf($node) != "map") {
-        fail("discover: the metadata is not a JSON object");
+        failReply("discover: the metadata is not a JSON object", $status);
     }
     if (json.typeOf($node, "/issuer") != "string" or json.asString($node, "/issuer") != $issuer) {
-        fail("discover: the metadata does not name the issuer " + shown($issuer));
+        failReply("discover: the metadata does not name the issuer " + shown($issuer), $status);
     }
     def cfg as Config init Config{
         tokenUrl: metadataEndpoint($node, "token_endpoint", true),
@@ -1490,8 +1575,12 @@ export func codeFromRedirect(req as AuthRequest, redirected as string) as string
     if ($hashAt >= 0) {
         $q = $q[0..$hashAt];
     }
+    # A query may hold a "?" itself (RFC 3986 3.4): the text before the first one
+    # is a URL when it has a scheme or no parameter in it.
     def qm as int init strings.indexOf($q, "?");
-    if ($qm >= 0) {
+    if ($qm >= 0 and
+        (regex.matches('^[A-Za-z][A-Za-z0-9+.-]*:/', $q) or
+        not strings.contains($q[0..$qm], "="))) {
         def target as string init $q[0..$qm];
         if ($target != "" and not sameEndpoint($target, $req.redirectUri)) {
             fail("authorization: the redirect goes to " + shown($target) +
@@ -1664,17 +1753,19 @@ func writeSynced(path as string, text as string) {
 
 /**
  * Read a token previously written by save. A file without `idToken` / `extra`
- * loads with them empty.
+ * loads with them empty. The file must pass the checks of `fs.readSecretBytes`
+ * (owned by the user, no group or other permissions), as one from `save` does.
  * @param path {string} the file path to read
  * @return {Token} the loaded token
- * @throws {OAuthError} kind "oauth" if the file is unreadable or not a saved token
+ * @throws {OAuthError} kind "oauth" if the file is unreadable, others may access it (mode 0644), or
+ *   it is not a saved token
  * @throws {Error} kind "limit" for a file past `fs`'s read cap (other generic kinds pass through
  *   too)
  */
 export func load(path as string) as Token {
     def text as string init "";
     try {
-        $text = fs.readString($path);
+        $text = fs.readSecretString($path);
     } catch (e) {
         # a generic kind (fs's read cap "limit", ...) passes through unchanged
         if ($e.kind == "limit" or $e.kind == "timeout" or $e.kind == "closed" or

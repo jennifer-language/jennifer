@@ -27,7 +27,7 @@
  * answer carries its RFC 7807 problem document: the `problemType`
  * (`urn:ietf:params:acme:error:rateLimited`, `...:unauthorized`, ...), the
  * `detail`, the HTTP `status`, the whole `problem` (with `subproblems`), and
- * `retryAfter`, the seconds a rate-limited client must wait. An answer that is
+ * `retryAfterSec`, the seconds a rate-limited client must wait. An answer that is
  * not the JSON object RFC 8555 defines (not JSON, a required member missing or
  * of the wrong type, an unknown status) is an `AcmeError` too.
  *
@@ -125,7 +125,8 @@ export def struct Authorization {
  * One challenge within an authorization.
  * @field kind {string} the challenge type (`http-01` / `dns-01` / `tls-alpn-01`)
  * @field url {string} the challenge URL (POST to it to accept / tell the CA it is ready)
- * @field token {string} the challenge token
+ * @field token {string} the challenge token (base64url); "" for a type other than those three that
+ *   has none (`dns-persist-01`)
  * @field status {string} `pending` / `valid` / `invalid`
  */
 export def struct Challenge {
@@ -186,8 +187,14 @@ func jsonEsc(s as string) {
 
 # fetchNonce gets a fresh anti-replay nonce (a HEAD to the newNonce endpoint).
 func fetchNonce(client as Client) {
-    requireHttps($client.newNonce, $client.allowInsecureHttp);
-    def resp as http.Response init http.head($client.newNonce, {});
+    def resp as http.Response init exchange(
+        $client.allowInsecureHttp,
+        "HEAD",
+        $client.newNonce,
+        "");
+    if ($resp.status >= 400) {
+        throw problemError("acme: the newNonce request failed ({$resp.status})", $resp);
+    }
     def nonce as string init http.header($resp, "Replay-Nonce");
     if (len($nonce) == 0) {
         throw acmeError("acme: no Replay-Nonce from " + $client.newNonce, 0);
@@ -234,6 +241,9 @@ func signInput(client as Client, input as bytes) {
 # POST-as-GET form). `useJwk` embeds the account public JWK (account creation);
 # otherwise the account `kid` is used. Returns the http.Response.
 func jws(client as Client, url as string, payload as string, useJwk as bool) {
+    if (not $useJwk and $client.kid == "") {
+        throw acmeError("acme: the client has no account; call acme.register first", 0);
+    }
     requireHttps($url, $client.allowInsecureHttp);
     def nonce as string init fetchNonce($client);
     def protected as string init '{"alg":"' + $client.alg + "\",\"nonce\":\"" + jsonEsc($nonce) +
@@ -250,7 +260,26 @@ func jws(client as Client, url as string, payload as string, useJwk as bool) {
     def sig as bytes init signInput($client, encoding.encode("utf-8", $signingInput));
     def jwsBody as string init '{"protected":"' + $head + "\",\"payload\":\"" + $body +
         "\",\"signature\":\"" + encodeSeg($sig) + '"}';
-    return http.post($url, "application/jose+json", $jwsBody, {});
+    return exchange($client.allowInsecureHttp, "POST", $url, $jwsBody);
+}
+
+# exchange sends one request to the CA, over https only (see requireHttps). A
+# malformed HTTP answer is an AcmeError; the generic kinds (a socket failure, a
+# deadline, a cap, ...) go on as http threw them.
+func exchange(allowInsecureHttp as bool, method as string, url as string, body as string) {
+    requireHttps($url, $allowInsecureHttp);
+    def headers as map of string to string init {};
+    if ($method == "POST") {
+        $headers["Content-Type"] = "application/jose+json";
+    }
+    try {
+        return http.request($method, $url, $headers, $body);
+    } catch (e) {
+        if ($e.kind != "http") {
+            throw $e;
+        }
+        throw acmeError("acme: malformed answer from the CA: " + $e.message, 0);
+    }
 }
 
 # PROBLEM_MAX caps how much of a CA's error body an exception quotes.
@@ -266,8 +295,9 @@ def const PROBLEM_MAX as int init 1024;
  * (`urn:ietf:params:acme:error:rateLimited`, `...:badCSR`, `...:unauthorized`, ...), "" when the
  * answer had none
  * @field detail {string} the problem document's `detail`, "" when none
- * @field retryAfter {int} the `Retry-After` header in seconds (a rate limit, or a pending order); 0
- * when absent or given as a date
+ * @field retryAfter {int} deprecated, removed in 0.32.0: use `retryAfterSec`
+ * @field retryAfterSec {int} the `Retry-After` header (a rate limit, or a pending order); 0 when
+ * absent or given as a date
  * @field problem {json.Value} the whole problem document (with `subproblems` and `identifier`);
  * JSON `null` when the answer was not one
  * @example
@@ -278,7 +308,7 @@ def const PROBLEM_MAX as int init 1024;
  *     $order = acme.order($client, ["example.com"]);
  * } catch (e) {
  *     if ($e.kind == "acme" and strings.endsWith($e.problemType, ":rateLimited")) {
- *         io.printf("rate limited; retry in %d s\n", $e.retryAfter);
+ *         io.printf("rate limited; retry in %d s\n", $e.retryAfterSec);
  *     } else {
  *         throw $e;
  *     }
@@ -290,7 +320,8 @@ export def struct AcmeError {
     status as int,
     problemType as string,
     detail as string,
-    retryAfter as int,
+    retryAfter as int init 0,
+    retryAfterSec as int init 0,
     problem as json.Value
 };
 
@@ -303,6 +334,7 @@ func acmeError(message as string, status as int) {
         problemType: "",
         detail: "",
         retryAfter: 0,
+        retryAfterSec: 0,
         problem: json.decode("null")
     };
 }
@@ -314,13 +346,7 @@ func problemError(message as string, resp as http.Response) {
     try {
         def doc as json.Value init json.decode($resp.body);
         if (json.typeOf($doc, "") == "map") {
-            $err.problem = $doc;
-            if (json.typeOf($doc, "/type") == "string") {
-                $err.problemType = json.asString($doc, "/type");
-            }
-            if (json.typeOf($doc, "/detail") == "string") {
-                $err.detail = json.asString($doc, "/detail");
-            }
+            $err = withProblem($err, $doc);
         }
     } catch (e) {
         $err.problem = json.decode("null");
@@ -329,18 +355,53 @@ func problemError(message as string, resp as http.Response) {
         if (strings.lower($k) == "retry-after") {
             def ra as string init strings.trim($resp.headers[$k]);
             if (regex.matches('^[0-9]{1,9}$', $ra)) {
-                $err.retryAfter = convert.toInt($ra);
+                $err.retryAfterSec = convert.toInt($ra);
+                $err.retryAfter = $err.retryAfterSec;
             }
         }
     }
     return $err;
 }
 
+# withProblem fills an error's problem fields from a problem document (a JSON
+# object).
+func withProblem(err as AcmeError, doc as json.Value) {
+    $err.problem = $doc;
+    if (json.typeOf($doc, "/type") == "string") {
+        $err.problemType = json.asString($doc, "/type");
+    }
+    if (json.typeOf($doc, "/detail") == "string") {
+        $err.detail = json.asString($doc, "/detail");
+    }
+    return $err;
+}
+
+# settledError is the AcmeError of an order or authorization that settled
+# badly, with the problem document at `ptr` of its JSON when there is one.
+func settledError(message as string, v as json.Value, ptr as string) {
+    def err as AcmeError init acmeError($message, 0);
+    if (json.typeOf($v, $ptr) != "map") {
+        return $err;
+    }
+    $err = withProblem($err, json.get($v, $ptr));
+    if ($err.detail != "") {
+        $err.message = $err.message + ": " + $err.detail;
+    }
+    return $err;
+}
+
 # requireHttps refuses a URL that would carry an ACME request in the clear:
 # RFC 8555 6.1 requires HTTPS, so `http://` is allowed only to a loopback host
-# or with the client's explicit opt-in. The message leaves the URL out.
+# or with the client's explicit opt-in. A malformed URL is refused either way.
+# The message leaves the URL out.
 func requireHttps(url as string, allowInsecureHttp as bool) {
-    if (not $allowInsecureHttp and http.isCleartextRemote($url)) {
+    def clear as bool init false;
+    try {
+        $clear = http.isCleartextRemote($url);
+    } catch (e) {
+        throw acmeError("acme: malformed URL: " + $e.message, 0);
+    }
+    if ($clear and not $allowInsecureHttp) {
         throw acmeError(
             "acme: refusing plain http:// to a non-loopback host (RFC 8555 requires https; " +
                 "Options.allowInsecureHttp allows it for a test CA)",
@@ -468,7 +529,7 @@ func algForKey(accountKey as bytes) {
 export func connect(directoryUrl as string, accountKey as bytes, options? as Options) as Client {
     requireHttps($directoryUrl, $options.allowInsecureHttp);
     def alg as string init algForKey($accountKey);
-    def resp as http.Response init http.get($directoryUrl, {});
+    def resp as http.Response init exchange($options.allowInsecureHttp, "GET", $directoryUrl, "");
     if ($resp.status != 200) {
         throw problemError("acme.connect: directory fetch failed ({$resp.status})", $resp);
     }
@@ -606,11 +667,16 @@ export func authorization(client as Client, authzUrl as string) as Authorization
     return parseAuthorization($resp.body, $resp.status);
 }
 
+# TOKEN_CHALLENGES are the challenge types whose response is built from a token
+# (RFC 8555 8.3 / 8.4, RFC 8737 3).
+def const TOKEN_CHALLENGES as list of string init ["http-01", "dns-01", "tls-alpn-01"];
+
 # parseAuthorization reads an authorization object. A challenge token must be
 # base64url (RFC 8555 8.3): the caller serves it as a file name under
 # `/.well-known/acme-challenge/`, so a `/` or `..` from the CA is refused. The
-# members RFC 8555 7.1.4 / 8 require must be there with their types, and the
-# statuses must be ones it defines.
+# TOKEN_CHALLENGES need one; a challenge of another type may have none ("").
+# The members RFC 8555 7.1.4 / 8 require must be there with their types, and
+# the statuses must be ones it defines.
 func parseAuthorization(body as string, status as int) {
     def v as json.Value init decodeAnswer($body, "authorization", $status);
     if (json.typeOf($v, "/challenges") != "list") {
@@ -623,15 +689,17 @@ func parseAuthorization(body as string, status as int) {
         if (json.typeOf($v, $base) != "map") {
             throw acmeError("acme: the authorization's challenge {$i} is not an object", $status);
         }
+        def kind as string init member($v, $base + "/type", "authorization", $status);
         def token as string init "";
         if (json.typeOf($v, $base + "/token") == "string") {
             $token = json.asString($v, $base + "/token");
         }
-        if (not isNonceSafe($token)) {
+        if ((json.has($v, $base + "/token") or lists.contains(TOKEN_CHALLENGES, $kind)) and
+            not isNonceSafe($token)) {
             throw acmeError("acme.authorization: challenge token is not base64url", $status);
         }
         $challenges[] = Challenge{
-            kind: member($v, $base + "/type", "authorization", $status),
+            kind: $kind,
             url: member($v, $base + "/url", "authorization", $status),
             token: $token,
             status: oneOf(
@@ -656,27 +724,17 @@ func parseAuthorization(body as string, status as int) {
 # than `valid`. RFC 8555 8 puts the reason in the failed challenge's `error`
 # problem document, which becomes the error's problem.
 func failedAuthorization(body as string, a as Authorization) {
-    def err as AcmeError init acmeError(
-        "acme.pollAuthorization: the authorization for " + jsonQuote($a.domain) + " is " +
-            $a.status,
-        0);
+    def message as string init "acme.waitAuthorization: the authorization for " +
+        jsonQuote($a.domain) + " is " + $a.status;
     def v as json.Value init json.decode($body);
     def n as int init json.length($v, "/challenges");
     for (def i in 0..$n) {
         def ptr as string init "/challenges/{$i}/error";
         if (json.typeOf($v, $ptr) == "map") {
-            $err.problem = json.get($v, $ptr);
-            if (json.typeOf($v, $ptr + "/type") == "string") {
-                $err.problemType = json.asString($v, $ptr + "/type");
-            }
-            if (json.typeOf($v, $ptr + "/detail") == "string") {
-                $err.detail = json.asString($v, $ptr + "/detail");
-                $err.message = $err.message + ": " + $err.detail;
-            }
-            return $err;
+            return settledError($message, $v, $ptr);
         }
     }
-    return $err;
+    return acmeError($message, 0);
 }
 
 /**
@@ -741,25 +799,45 @@ export func accept(client as Client, challengeUrl as string) as null {
 }
 
 /**
- * Poll an authorization until it leaves `pending`, waiting `intervalMs`
- * between attempts up to `maxTries`. It returns once the authorization is
+ * How `waitAuthorization` and `finalizeOrder` poll the CA.
+ * @field intervalMs {int} the pause between two polls (>= 0)
+ * @field maxTries {int} the most polls (>= 1)
+ */
+export def struct PollOptions {
+    intervalMs as int init 2000,
+    maxTries as int init 30
+};
+
+# checkPoll refuses poll options no wait could honour, before a request is sent.
+func checkPoll(opts as PollOptions) {
+    if ($opts.intervalMs < 0 or $opts.maxTries < 1) {
+        throw acmeError(
+            "acme: PollOptions needs intervalMs >= 0 and maxTries >= 1, got " +
+                "{$opts.intervalMs} and {$opts.maxTries}",
+            0);
+    }
+}
+
+/**
+ * Poll an authorization until it leaves `pending`, waiting `opts.intervalMs`
+ * between attempts up to `opts.maxTries`. It returns once the authorization is
  * `valid`; one that settles otherwise (`invalid`, `deactivated`, `expired`,
  * `revoked`) throws, with the failed challenge's `error` problem document
  * (why the CA could not validate) as the error's `problem`, `problemType` and
  * `detail`.
  * @param client {Client} a registered client
  * @param authzUrl {string} the authorization URL
- * @param intervalMs {int} milliseconds between polls
- * @param maxTries {int} maximum number of polls
+ * @param opts? {PollOptions} the pause and the number of polls; left out, every 2 s for a minute
  * @return {Authorization} the `valid` authorization
- * @throws {AcmeError} if it settles other than `valid`, or is still pending after `maxTries`
+ * @throws {AcmeError} if it settles other than `valid`, or is still pending after `opts.maxTries`,
+ *   or an option is out of range
  */
-export func pollAuthorization(
+export func waitAuthorization(
     client as Client,
     authzUrl as string,
-    intervalMs as int,
-    maxTries as int) as Authorization {
-    for (def i as int init 0; $i < $maxTries; $i = $i + 1) {
+    opts? as PollOptions) as Authorization {
+    checkPoll($opts);
+    for (def i as int init 0; $i < $opts.maxTries; $i = $i + 1) {
         def resp as http.Response init jwsOk($client, $authzUrl, "", false);
         def a as Authorization init parseAuthorization($resp.body, $resp.status);
         if ($a.status == "valid") {
@@ -768,9 +846,30 @@ export func pollAuthorization(
         if ($a.status != "pending") {
             throw failedAuthorization($resp.body, $a);
         }
-        time.sleep(time.fromMilliseconds($intervalMs));
+        time.sleep(time.fromMilliseconds($opts.intervalMs));
     }
-    throw acmeError("acme.pollAuthorization: still pending after {$maxTries} tries", 0);
+    throw acmeError("acme.waitAuthorization: still pending after {$opts.maxTries} tries", 0);
+}
+
+/**
+ * `waitAuthorization` with the polling as two arguments.
+ * @param client {Client} a registered client
+ * @param authzUrl {string} the authorization URL
+ * @param intervalMs {int} milliseconds between polls
+ * @param maxTries {int} maximum number of polls
+ * @return {Authorization} the `valid` authorization
+ * @throws {AcmeError} as `waitAuthorization`
+ * @deprecated use `acme.waitAuthorization`; removed in 0.32.0
+ */
+export func pollAuthorization(
+    client as Client,
+    authzUrl as string,
+    intervalMs as int,
+    maxTries as int) as Authorization {
+    return waitAuthorization(
+        $client,
+        $authzUrl,
+        PollOptions{intervalMs: $intervalMs, maxTries: $maxTries});
 }
 
 /**
@@ -780,10 +879,47 @@ export func pollAuthorization(
  * @param client {Client} a registered client
  * @param order {Order} the (ready) order
  * @param csrDer {bytes} the DER CSR
+ * @param opts? {PollOptions} the pause and the number of polls; left out, every 2 s for a minute
+ * @return {Order} the finalized order (`certificate` set when valid)
+ * @throws {AcmeError} on a finalize error, if issuance does not complete, or when the order turns
+ *   `invalid`, with the order's `error` document as `problem`, `problemType` and `detail`
+ */
+export func finalizeOrder(
+    client as Client,
+    order as Order,
+    csrDer as bytes,
+    opts? as PollOptions) as Order {
+    checkPoll($opts);
+    def payload as string init '{"csr":"' + encodeSeg($csrDer) + '"}';
+    jwsOk($client, $order.finalize, $payload, false);
+    for (def i as int init 0; $i < $opts.maxTries; $i = $i + 1) {
+        def resp as http.Response init jwsOk($client, $order.url, "", false);
+        def o as Order init parseOrder($order.url, $resp);
+        if ($o.status == "valid") {
+            return $o;
+        }
+        if ($o.status == "invalid") {
+            # RFC 8555 7.1.3: the order's `error` says why
+            throw settledError(
+                "acme.finalizeOrder: order became invalid",
+                json.decode($resp.body),
+                "/error");
+        }
+        time.sleep(time.fromMilliseconds($opts.intervalMs));
+    }
+    throw acmeError("acme.finalizeOrder: certificate not issued after {$opts.maxTries} tries", 0);
+}
+
+/**
+ * `finalizeOrder` with the polling as two arguments.
+ * @param client {Client} a registered client
+ * @param order {Order} the (ready) order
+ * @param csrDer {bytes} the DER CSR
  * @param intervalMs {int} milliseconds between status polls
  * @param maxTries {int} maximum number of polls
  * @return {Order} the finalized order (`certificate` set when valid)
- * @throws {AcmeError} on a finalize error or if issuance does not complete
+ * @throws {AcmeError} as `finalizeOrder`
+ * @deprecated use `acme.finalizeOrder`; removed in 0.32.0
  */
 export func finalize(
     client as Client,
@@ -791,19 +927,11 @@ export func finalize(
     csrDer as bytes,
     intervalMs as int,
     maxTries as int) as Order {
-    def payload as string init '{"csr":"' + encodeSeg($csrDer) + '"}';
-    jwsOk($client, $order.finalize, $payload, false);
-    for (def i as int init 0; $i < $maxTries; $i = $i + 1) {
-        def o as Order init fetchOrder($client, $order.url);
-        if ($o.status == "valid") {
-            return $o;
-        }
-        if ($o.status == "invalid") {
-            throw acmeError("acme.finalize: order became invalid", 0);
-        }
-        time.sleep(time.fromMilliseconds($intervalMs));
-    }
-    throw acmeError("acme.finalize: certificate not issued after {$maxTries} tries", 0);
+    return finalizeOrder(
+        $client,
+        $order,
+        $csrDer,
+        PollOptions{intervalMs: $intervalMs, maxTries: $maxTries});
 }
 
 /**

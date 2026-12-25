@@ -346,7 +346,9 @@ func testParseResultIsStrict() {
         '{"jsonrpc":"2.0","result":5,"error":{"code":1,"message":"x"},"id":1}',
         '[{"jsonrpc":"2.0","result":5,"id":1}]',
         '5',
-        '{"jsonrpc":"2.0","result":5,"id":"1"}'
+        '{"jsonrpc":"2.0","result":5,"id":"1"}',
+        '{"jsonrpc":"2.0","result":5,"id":99999999999999999999999}',
+        '{"jsonrpc":"2.0","error":{"code":99999999999999999999999,"message":"x"},"id":1}'
     ]) {
         testing.assertEqual(reasonOf($bad), "protocol");
     }
@@ -520,4 +522,47 @@ func testCredentialsOverLoopbackOrOptIn() {
         # the name does not resolve; what matters is that it was tried
         testing.assertNotEqual($e.kind, "jsonrpc");
     }
+}
+
+# A malformed endpoint is the module's own error, with credentials or without.
+func testAMalformedEndpointIsATransportError() {
+    def plain as Client init client("htp://x");
+    for (def c in [$plain, withHeader($plain, "Authorization", "x")]) {
+        try {
+            call($c, "m", json.list());
+            throw Error{kind: "missed", message: "a malformed endpoint"};
+        } catch (e) {
+            testing.assertEqual($e.kind, "jsonrpc");
+            def re as RpcError init $e;
+            testing.assertEqual($re.reason, "transport");
+        }
+    }
+}
+
+func blockingHandler(params as json.Value) {
+    channel.recv(channel.make(0));
+    return 1;
+}
+
+# cancelledChild waits for a task of its own that was cancelled: an error of the
+# handler, not of the task that runs it.
+func cancelledChild(params as json.Value) {
+    throw Error{kind: "cancelled", message: "task cancelled"};
+}
+
+# Cancelling the task that runs handle ends it; it is no error reply.
+func testHandlePassesACancelledTaskOn() {
+    def t as task of string init spawn {
+        return handle('{"jsonrpc":"2.0","id":1,"method":"blockingHandler","params":[]}');
+    };
+    task.cancel($t);
+    try {
+        task.wait($t);
+        throw Error{kind: "missed", message: "a cancelled task"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "cancelled");
+    }
+    testing.assertContains(
+        handle('{"jsonrpc":"2.0","id":1,"method":"cancelledChild","params":[]}'),
+        "-32603");
 }

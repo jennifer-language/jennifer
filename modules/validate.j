@@ -48,6 +48,7 @@ use time;
 use json;
 import "./uri.j" as uri;
 import "./password.j" as pw;
+import "./ipnet.j" as ipnet;
 
 /**
  * One validation rule (descriptor). Built by the rule family (`required` /
@@ -96,6 +97,32 @@ export def const ERROR_KIND as string init "validation";
 # bracketed IPv6 literal.
 def const URL_HOST as string init "^([A-Za-z0-9._~%!$&'()*+,;=-]+|" +
     "\\[[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*\\])$";
+
+# URL_CHARS is a URL of RFC 3986 characters only (section 2), with at most one
+# "#", which starts the fragment.
+def const URL_CHARS as string init "^[A-Za-z0-9._~:/?@!$&'()*+,;=%\\[\\]-]*" +
+    "(#[A-Za-z0-9._~:/?@!$&'()*+,;=%\\[\\]-]*)?$";
+
+# RULE_KINDS are the kinds the rule builders make; a hand-built Rule of any
+# other kind is a programmer error, not a rule that always passes.
+def const RULE_KINDS as list of string init [
+    "required",
+    "integer",
+    "number",
+    "boolean",
+    "min",
+    "max",
+    "minLen",
+    "maxLen",
+    "pattern",
+    "email",
+    "url",
+    "oneOf",
+    "noneOf",
+    "password",
+    "datetime",
+    "custom"
+];
 
 # alwaysTrue is the default `fn` for every non-custom rule, so a Rule literal has a
 # real func value for the field; only a `custom` rule actually calls `fn`.
@@ -380,13 +407,14 @@ func isEmail(v as string) {
         $v);
 }
 
-# isUrl wants a well-formed scheme and host (RFC 3986 characters, or an IPv6
-# literal closed by "]"), a numeric port up to 65535, every "%" starting a
-# two-hex-digit escape, and no whitespace or control character anywhere.
+# isUrl wants a well-formed scheme and host (RFC 3986 characters, or a valid
+# IPv6 literal closed by "]"), at most one "@" before the host, a numeric port
+# up to 65535, every "%" starting a two-hex-digit escape, and only RFC 3986
+# characters anywhere (so no whitespace, quote, "<", backslash or non-ASCII letter).
 # `uri.parse` rejects a malformed port or IP literal (kind "uri"); the scheme
 # and host are checked here.
 func isUrl(v as string) {
-    if (regex.matches('[\s\p{Z}\p{Cc}\p{Cf}]', $v)) {
+    if (not regex.matches(URL_CHARS, $v)) {
         return false;
     }
     if (strings.contains(regex.replace('%[0-9A-Fa-f]{2}', $v, ""), "%")) {
@@ -404,13 +432,29 @@ func isUrl(v as string) {
     if (not regex.matches('^[A-Za-z][A-Za-z0-9+.-]*$', $u.scheme)) {
         return false;
     }
-    if (not regex.matches(URL_HOST, $u.host)) {
+    if (not regex.matches(URL_HOST, $u.host) or strings.contains($u.user, "@")) {
+        return false;
+    }
+    if (strings.startsWith($u.host, "[") and not isIp($u.host[1..len($u.host) - 1])) {
         return false;
     }
     if ($u.port != "") {
         if (not regex.matches('^[0-9]{1,5}$', $u.port) or convert.toInt($u.port) > 65535) {
             return false;
         }
+    }
+    return true;
+}
+
+# isIp reports whether text is an IP address.
+func isIp(text as string) {
+    try {
+        ipnet.parseAddress($text);
+    } catch (e) {
+        if ($e.kind == "ipnet") {
+            return false;
+        }
+        throw $e;
     }
     return true;
 }
@@ -455,7 +499,11 @@ func callPredicate(fn as func, value as string) {
 # applyRule runs one rule against a field's value, returning an error message or
 # "" when the rule passes. `required` is the only rule that fires on an absent or
 # blank field; every other rule treats absent-or-blank as "nothing to validate".
+# A kind no builder makes throws, on a blank value too.
 func applyRule(r as Rule, value as string, present as bool) {
+    if (not lists.contains(RULE_KINDS, $r.kind)) {
+        throw Error{kind: "value", message: "validate: unknown rule kind \"" + $r.kind + "\""};
+    }
     if ($r.kind == "required") {
         if (not $present or $value == "") {
             return msgOr($r, "is required");

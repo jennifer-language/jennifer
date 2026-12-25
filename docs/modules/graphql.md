@@ -59,7 +59,8 @@ not followed: a redirected POST would come back as a GET without its body.
 
 Each request sends `Accept: application/graphql-response+json,
 application/json` (the GraphQL-over-HTTP media type first) unless you set your
-own with `header`.
+own with `header`. `header`, `bearer` and `basic` replace a header of the same
+name in any letter case. `Content-Type` is always `application/json`.
 
 A client carrying an `Authorization` or `Proxy-Authorization` header (from
 `bearer`, `basic` or `header`) refuses an `http://` endpoint on a host other
@@ -147,10 +148,13 @@ fields are safe to read once the kind matches:
 |---|---|
 | `kind` | always `"graphql"` |
 | `message` | as above |
-| `reason` | `"graphql"` (an `errors` array, at any status), `"http"` (a non-2xx without one), `"json"` (a 2xx body that is not a GraphQL response) or `"insecure"` (credentials refused over plain `http://`; nothing was sent) |
-| `status` | the HTTP status (0 for `"insecure"`) |
+| `reason` | `"graphql"` (an `errors` array, at any status), `"http"` (a non-2xx without one), `"json"` (a 2xx body that is not a GraphQL response) `"transport"` (a malformed endpoint URL or HTTP answer) or `"insecure"` (credentials refused over plain `http://`; nothing was sent) |
+| `status` | the HTTP status (0 for `"transport"` and `"insecure"`) |
 | `codes` | each error's `extensions.code`, `""` where an error has none; empty unless `reason` is `"graphql"` |
 | `errors` | the server's `errors` array (`message`, `path`, `locations`, `extensions`); JSON `null` unless `reason` is `"graphql"` |
+
+A socket failure is a `net.NetError` (kind `"net"`); `"limit"`, `"timeout"`,
+`"closed"` and `"cancelled"` pass through.
 
 A successful return has no `errors`, so `/data` is present and complete. Catch
 with `try` / `catch`:

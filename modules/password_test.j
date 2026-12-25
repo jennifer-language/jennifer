@@ -211,3 +211,14 @@ func testSchemaFieldDefaults() {
     testing.assertEqual(len($p), 16);
     testing.assertTrue(validate($s, $p).valid);
 }
+
+func overflowingMinimums() {
+    def s as Schema init base();
+    $s.minLower = 9223372036854775807;
+    generate($s);
+}
+
+# Minimums whose sum is past int64 are an infeasible schema.
+func testHugeMinimumsAreRefused() {
+    testing.assertThrows("overflowingMinimums", "password");
+}

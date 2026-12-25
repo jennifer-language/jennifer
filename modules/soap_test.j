@@ -1871,3 +1871,125 @@ func testNegativeOptionsThrow() {
     testing.assertThrows("negativeTimeout", "soap");
     testing.assertThrows("negativeMaxBytes", "soap");
 }
+
+# --- resolved WSDL parts, malformed endpoints, required reply headers, cancel ---
+
+# wideWsdl has `ops` operations sharing one message of `parts` parts; `io` is
+# what each binding input holds.
+func wideWsdl(parts as int, ops as int, io as string) {
+    def x as list of string init [
+        '<definitions xmlns="http://schemas.xmlsoap.org/wsdl/"
+            xmlns:s="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:t="urn:t"
+            targetNamespace="urn:t"><message name="m">'
+    ];
+    for (def i in 0..$parts) {
+        $x[] = '<part name="p' + convert.toString($i) + '" type="t:a"/>';
+    }
+    $x[] = '</message><portType name="P">';
+    for (def i in 0..$ops) {
+        $x[] = '<operation name="o' + convert.toString($i) +
+            '"><input message="t:m"/></operation>';
+    }
+    $x[] = '</portType><binding name="B" type="t:P">' +
+        '<s:binding transport="http://schemas.xmlsoap.org/soap/http"/>';
+    for (def i in 0..$ops) {
+        $x[] = '<operation name="o' + convert.toString($i) + '"><input>' + $io +
+            '</input></operation>';
+    }
+    $x[] = '</binding></definitions>';
+    return strings.join($x, "");
+}
+
+func tooManyParts() {
+    parseWsdl(wideWsdl(320, 320, ""));
+}
+
+# partsKind assembles a description under a cap and returns the error kind.
+func partsKind(text as string, cap as int) {
+    try {
+        assemble([readWsdlDoc(wsdlRoot($text))], $cap);
+    } catch (e) {
+        return $e.kind;
+    }
+    return "";
+}
+
+# Operations sharing a long message multiply it: the total is capped, header
+# parts and named body parts included.
+func testWsdlPartsAreCapped() {
+    testing.assertThrows("tooManyParts", "limit");
+    testing.assertEqual(partsKind(wideWsdl(3, 4, ""), 12), "");
+    testing.assertEqual(partsKind(wideWsdl(3, 4, ""), 11), "limit");
+    def io as string init '<s:body parts="p2 p0"/><s:header message="t:m" part="p1"/>';
+    testing.assertEqual(partsKind(wideWsdl(3, 4, $io), 12), "");
+    testing.assertEqual(partsKind(wideWsdl(3, 4, $io), 11), "limit");
+    def op as WsdlOperation init parseWsdl(wideWsdl(3, 1, $io)).bindings[0].operations[0];
+    testing.assertEqual(len($op.input), 2);
+    testing.assertEqual($op.input[0].name, "p2");
+    testing.assertEqual($op.input[1].name, "p0");
+    testing.assertEqual($op.inputHeaders[0].name, "p1");
+}
+
+func testAMalformedEndpointIsASoapError() {
+    def c as Client init connect("http://host:abc/?key=SECRET");
+    for (def one in [$c, withToken($c, "t"), withDigestAuth($c, "u", "p")]) {
+        try {
+            send($one, "", addOp());
+            missed();
+        } catch (e) {
+            testing.assertEqual($e.kind, "soap");
+            testing.assertFalse(strings.contains($e.message, "SECRET"));
+        }
+    }
+}
+
+# headerReply calls a service whose reply has one header block and returns the
+# error message ("" when the call succeeded).
+func headerReply(attr as string, value as string) {
+    def block as xml.Value init xml.setText(xml.elementNS("urn:auth", "a:Token"), "t");
+    if ($attr != "") {
+        $block = xml.setAttrNS($block, SOAP11_NS, "soap:" + $attr, $value);
+    }
+    def f as Fake init fake([
+        canned(200, envelope("1.1", [$block], [xml.elementNS("urn:x", "m:R")]))
+    ]);
+    def msg as string init "";
+    try {
+        call(connect($f.url), "", addOp());
+    } catch (e) {
+        $msg = messageOf($e);
+        def se as SoapError init $e;
+        testing.assertEqual($se.status, 200);
+    }
+    finish($f);
+    return $msg;
+}
+
+# call drops the reply's headers, so one that must be understood is an error.
+func testCallRefusesARequiredReplyHeader() {
+    testing.assertEqual(headerReply("", ""), "");
+    testing.assertEqual(headerReply("mustUnderstand", "0"), "");
+    testing.assertContains(
+        headerReply("mustUnderstand", "1"),
+        "\{urn:auth\}Token must be understood");
+    testing.assertContains(headerReply("mustUnderstand", "yes"), "malformed mustUnderstand");
+}
+
+func blockingHandler(req as Request) {
+    channel.recv(channel.make(0));
+    return $req.body;
+}
+
+# Cancelling the task that runs handle ends it; it is no fault.
+func testHandlePassesACancelledTaskOn() {
+    def t as task of string init spawn {
+        return handle(envelope("1.1", [], [addOp()]), "", blockingHandler).body;
+    };
+    task.cancel($t);
+    try {
+        task.wait($t);
+        missed();
+    } catch (e) {
+        testing.assertEqual($e.kind, "cancelled");
+    }
+}

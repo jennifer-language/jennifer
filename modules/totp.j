@@ -29,6 +29,7 @@ use crypto;
 use encoding;
 use time;
 use strings;
+use regex;
 use convert;
 import "./uri.j" as urilib;
 
@@ -122,6 +123,11 @@ func padCode(code as int, digits as int) {
 # authenticators issue; RFC 4226 asks for 128) is refused: an empty or tiny key
 # gives codes anyone can compute or brute-force.
 func decodeSecret(secret as string) {
+    # Checked before the upper-casing: Unicode folds some non-ASCII letters
+    # (U+017F, U+0131) to ASCII ones, which would give one key two spellings.
+    if (not regex.matches('\A[A-Za-z2-7= ]*\z', $secret)) {
+        throw Error{kind: "totp", message: "totp: secret is not valid base32"};
+    }
     def s as string init strings.upper(strings.replace($secret, " ", ""));
     def key as bytes;
     try {
@@ -337,15 +343,19 @@ func normalizedSecret(secret as string) {
 /**
  * Build the `otpauth://totp/...` provisioning URI an authenticator app scans
  * (as a QR code) to enrol an account. The label is `issuer:account`.
+ * @param secret {string} the base32 shared secret
  * @param issuer {string} the service name (e.g. "ACME")
  * @param account {string} the account name (e.g. "jane@acme.example")
- * @param secret {string} the base32 shared secret
  * @param opts? {Options} digits / periodSec / algorithm; left out, the defaults (`Options{}`)
  * @return {string} the otpauth provisioning URI
  * @throws {Error} kind "totp" on a secret that is not valid base32 or too short,
  *   or on invalid digits / period
  */
-export func uri(issuer as string, account as string, secret as string, opts? as Options) as string {
+export func keyUri(
+    secret as string,
+    issuer as string,
+    account as string,
+    opts? as Options) as string {
     def label as string init urilib.encode($issuer) + ":" + urilib.encode($account);
     def query as string init "secret=" + normalizedSecret($secret) +
         "&issuer=" + urilib.encode($issuer) +
@@ -353,4 +363,19 @@ export func uri(issuer as string, account as string, secret as string, opts? as 
         "&digits=" + convert.toString(digitsOf($opts)) +
         "&period=" + convert.toString(periodOf($opts));
     return "otpauth://totp/" + $label + "?" + $query;
+}
+
+/**
+ * `keyUri` with the secret last.
+ * @param issuer {string} the service name (e.g. "ACME")
+ * @param account {string} the account name (e.g. "jane@acme.example")
+ * @param secret {string} the base32 shared secret
+ * @param opts? {Options} digits / periodSec / algorithm; left out, the defaults (`Options{}`)
+ * @return {string} the otpauth provisioning URI
+ * @throws {Error} kind "totp" on a secret that is not valid base32 or too short,
+ *   or on invalid digits / period
+ * @deprecated use `totp.keyUri`; removed in 0.32.0
+ */
+export func uri(issuer as string, account as string, secret as string, opts? as Options) as string {
+    return keyUri($secret, $issuer, $account, $opts);
 }

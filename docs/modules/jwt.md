@@ -39,9 +39,9 @@ Runnable: [`examples/modules/jwt_demo.j`](https://github.com/jennifer-language/j
 | ----------------------------- | ------------ | --------------------------------------------------------------------- |
 | `jwt.sign(alg, claims, key)`  | `string`     | Sign `claims` (a `json.Value`) into a compact JWT.                     |
 | `jwt.signWithKid(alg, claims, key, kid)` | `string` | Like `sign`, with a `kid` (key id) in the header so the verifier can select the key; an empty `kid` is the same as `sign`. |
-| `jwt.verify(alg, token, key, policy?)` | `json.Value` | Verify the signature, the header algorithm, and `exp` / `nbf`; return the claims. A `jwt.Policy` adds the claim checks (issuer / audience / required `exp`) and its `leeway`. Throws on any failure. |
-| `jwt.verifyLeeway(alg, token, key, leeway)` | `json.Value` | Like `verify`, but widen the `exp` / `nbf` checks by `leeway` seconds each way for clock skew. `verify` is `verifyLeeway(..., 0)`. |
-| `jwt.Policy`                  | struct       | `{iss, aud, requireExp, leeway}`: the expected issuer and audience (`""` skips a check), whether `exp` is required, and the clock-skew leeway in seconds. |
+| `jwt.verify(alg, token, key, policy?)` | `json.Value` | Verify the signature, the header algorithm, and `exp` / `nbf`; return the claims. A `jwt.Policy` adds the claim checks (issuer / audience / required `exp`) and its `leewaySec`. Throws on any failure. |
+| `jwt.verifyLeeway(alg, token, key, leeway)` | `json.Value` | Deprecated for `verify` with `Policy{leewaySec}`, removed in 0.32.0. |
+| `jwt.Policy`                  | struct       | `{iss, aud, requireExp, leewaySec}`: the expected issuer and audience (`""` skips a check), whether `exp` is required, and the clock-skew leeway in seconds (0 to 86400). The field `leeway` is its deprecated name, removed in 0.32.0. |
 | `jwt.verifyWithKeys(alg, token, keysByKid, policy?)` | `json.Value` | Select the verification key by the header's `kid` from a `map of string to string` (secret, PEM text, or a JWK), then `verify` with the policy. |
 | `jwt.verifyJwks(alg, token, jwksJson, policy?)` | `json.Value` | Verify against a **JWKS** (`{"keys":[...]}`): select the JWK by the header's `kid`, check it is meant for this `alg`, convert it with `crypto.jwkToPem`, then `verify` with the policy - with one, the form to use for an OIDC issuer's tokens. RS\* / PS\* / ES\* only; needs the default binary. |
 | `jwt.jwksKeys(alg, jwksJson)` | `map of string to string` | Convert a JWKS once into `kid -> PEM` for the keys usable with `alg`, for `verifyWithKeys` - no per-token parse. RS\* / PS\* / ES\* only; needs the default binary. |
@@ -75,13 +75,11 @@ aliases, removed in 0.32.0.
   token and `nbf` (not-before) rejects one that is not yet valid, both against
   the current time. `NumericDate` claims are Unix seconds, an integer or a
   fractional number (`1700000000.5`); any other type is malformed.
-- **Clock skew is a `leeway`.** `jwt.verifyLeeway($alg, $token, $key, $leeway)`
-  widens each time check by `leeway` seconds: a token is accepted while
-  `now < exp + leeway` and `now >= nbf - leeway`. `jwt.verify` is
-  `verifyLeeway(..., 0)`; use a small leeway (30-60 s is typical) only where
-  clock drift is real. `leeway` must be 0..86400 (one day); anything else is an
-  `Error` of kind `"value"`. Given a policy, the verifiers take it from
-  `jwt.Policy.leeway`.
+- **Clock skew is `jwt.Policy.leewaySec`.** It widens each time check: a token is
+  accepted while `now < exp + leewaySec` and `now >= nbf - leewaySec`. Without it
+  there is no tolerance; use a small one (30-60 s is typical) only where clock
+  drift is real. It must be 0..86400 (one day); anything else is an `Error` of
+  kind `"value"`.
 - **HMAC comparison is constant-time** (`hash.equal`): a wrong MAC leaks
   nothing through timing.
 - **Segments must be canonical base64url.** A segment with stray `=` padding or
@@ -93,12 +91,16 @@ aliases, removed in 0.32.0.
   bad signature, an expired token, a malformed segment (not base64url, not
   UTF-8, not JSON), a member of the wrong type - so one `catch` that answers
   `401` covers them all. Only a size cap keeps its generic kind `"limit"` (a
-  segment nested deeper than `json`'s limit).
+  segment nested deeper than `json`'s limit). An `exp` or `nbf` past the 64-bit
+  range, a JWKS that is not JSON and a malformed JWK are kind `"value"` too.
+  The exception is the caller's own key: `jwt.verify` given bytes that are no
+  usable key fails with the kind of the `crypto` call (`"crypto"`, or
+  `"runtime"` for EdDSA key bytes of the wrong length).
 - **Issuer / audience are application policy.** `jwt.verify` checks the
   signature, algorithm, and time claims; it does not check `iss` or `aud`,
   because the expected values are the application's, not the library's. Use
   `jwt.verify($alg, $token, $key, jwt.Policy{iss: "https://issuer.example",
-  aud: "my-api", requireExp: true, leeway: 30})` to additionally require them. An
+  aud: "my-api", requireExp: true, leewaySec: 30})` to additionally require them. An
   empty `iss` (or `aud`) skips that check; a non-empty one must match. `aud` may
   be a JSON string or an array of strings (RFC 7519), and the check passes when
   the expected audience is present.
@@ -192,6 +194,10 @@ algorithm (RFC 8725 3.1). An EC key must also be on the curve of the algorithm
 Otherwise members the key does not carry are not checked. The same rule
 applies to a JWK held in a `verifyWithKeys` map.
 
+Keys of different types may share a `kid` (RFC 7517 4.5): `verifyJwks` uses the
+first one with that `kid` that fits `alg`, and reports the first refusal when
+none does.
+
 **Convert the set once when verifying many tokens.** `verifyJwks` parses the
 JWKS and converts the key on every call. A service checking each request should
 convert the set when it fetches it, with `jwt.jwksKeys`, and verify against the
@@ -215,7 +221,7 @@ def policy as jwt.Policy init jwt.Policy{
     iss: "https://token.actions.githubusercontent.com",
     aud: "https://registry.example.com",
     requireExp: true,
-    leeway: 30
+    leewaySec: 30
 };
 def claims as json.Value init jwt.verifyJwks("RS256", $token, $jwks, $policy);
 ```

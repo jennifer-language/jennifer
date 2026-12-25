@@ -145,6 +145,7 @@ normal global address nor one of the named categories:
 | benchmarking | `198.18.0.0/15` | `2001:2::/48` |
 | IETF protocol assignments | `192.0.0.0/24` | `2001::/23` (Teredo, ORCHID) |
 | shared CGNAT | `100.64.0.0/10` | |
+| 6to4 (embeds an IPv4 address, `2002:7f00:1::` is `127.0.0.1`) | | `2002::/16` |
 | other | `0.0.0.0/8`, `192.88.99.0/24`, `240.0.0.0/4` | `5f00::/16`, everything outside `2000::/3` not named above |
 
 The globally reachable blocks inside the IETF protocol assignments stay

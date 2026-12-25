@@ -344,6 +344,13 @@ export func generate(s as Schema) as string {
     if ($minSym > 0 and len(classPool($s, "symbols")) == 0) {
         fail("minimum symbols required but the symbol pool is empty");
     }
+    # Each minimum is held to maxLength (at most MAX_LENGTH) first, so their sum
+    # cannot overflow.
+    for (def m in [$minLo, $minUp, $minDig, $minSym]) {
+        if ($m > $s.maxLength) {
+            fail("class minimum ({$m}) exceeds maxLength ({$s.maxLength})");
+        }
+    }
     def required as int init $minLo + $minUp + $minDig + $minSym;
     # Reject an infeasible schema up front (deterministically), then draw the
     # target length from the feasible window [max(minLength, required),

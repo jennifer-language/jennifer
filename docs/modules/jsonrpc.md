@@ -10,7 +10,7 @@ binary.
 
 `params` and a call's result are [`json.Value`](../libraries/json.md)s: you build
 params with the `json` write API and read the result with the `json` accessors.
-A JSON-RPC error reply, a transport error (malformed HTTP) and a malformed
+A JSON-RPC error reply, a transport error (a malformed endpoint URL or HTTP answer) and a malformed
 reply all throw a `jsonrpc.RpcError` (kind `"jsonrpc"`). The generic kinds are passed on as `http`
 or `json` threw them: a reply over `http`'s body cap or past `json`'s decoding
 caps is `"limit"`, a deadline `"timeout"`, a reply cut short `"closed"`, a
@@ -21,7 +21,7 @@ cancelled task `"cancelled"`, and a socket failure (refused, reset, DNS, TLS)
 |---|---|
 | `kind` | always `"jsonrpc"` |
 | `message` | `jsonrpc error <code>: <message>` for an error reply, else what went wrong |
-| `reason` | `"rpc"` (an error object), `"transport"` (a malformed HTTP answer), `"protocol"` (not a JSON-RPC 2.0 response: not JSON, `jsonrpc` not `"2.0"`, neither or both of result and error, a malformed error object, or another id), `"http"` (a notification answered with a non-2xx status) or `"insecure"` (credentials refused over plain `http://`; nothing was sent) |
+| `reason` | `"rpc"` (an error object), `"transport"` (a malformed endpoint URL or HTTP answer), `"protocol"` (not a JSON-RPC 2.0 response: not JSON, `jsonrpc` not `"2.0"`, neither or both of result and error, a malformed error object, or another id), `"http"` (a notification answered with a non-2xx status) or `"insecure"` (credentials refused over plain `http://`; nothing was sent) |
 | `status` | the HTTP status of the answer; 0 for `"transport"` and `"insecure"` |
 | `code` | the error object's `code` (`-32601` method not found, ...); 0 otherwise |
 | `data` | the error object's `data` member; JSON `null` when there is none |
@@ -142,7 +142,8 @@ not a JSON-RPC 2.0 request object is `-32600` (invalid request): not an
 object, a `jsonrpc` member other than `"2.0"` (or none), a `method` that is not
 a string, `params` that are neither an array nor an object, or an `id` that is
 not a string, a number or `null` (that reply's `id` is `null`). Such a request
-is answered even without an `id`. A handler must take exactly one `json.Value`
+is answered even without an `id`. When the task that runs `handle` is
+cancelled, `handle` throws kind `"cancelled"` instead of answering. A handler must take exactly one `json.Value`
 parameter.
 
 > **Security - the whole top-level namespace is exposed.** `handle` resolves a
