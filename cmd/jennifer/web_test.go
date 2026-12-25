@@ -377,7 +377,7 @@ def opts as web.CorsOptions;
 $opts.allowOrigin = "*";
 $opts.allowMethods = "GET, POST, OPTIONS";
 $opts.allowHeaders = "Content-Type";
-$opts.maxAge = 600;
+$opts.maxAgeSec = 600;
 
 def app as web.App init web.new();
 $app = web.cors($app, $opts);

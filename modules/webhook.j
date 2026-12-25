@@ -104,7 +104,7 @@ func macText(secret as string, base as string, algo as string, enc as string) {
 }
 
 # fresh is the replay defence: the delivery is fresh only if its timestamp is
-# within toleranceSeconds of now (in either direction), so a captured request
+# within the tolerance of now (in either direction), so a captured request
 # replayed after the window is rejected even with a still-valid signature.
 # The timestamp comes from the request, so it is range-checked first: outside
 # 0..MAX_TIMESTAMP (year ~36812) it is stale, and the subtraction cannot overflow.
@@ -133,35 +133,47 @@ func parseIntOr(s as string, fallback as int) {
  * Sign a payload the Stripe way: the signed base string is
  * `<timestamp> + "." + <body>`, HMAC-SHA256, hex-encoded, and the returned
  * header value is `t=<timestamp>,v1=<hexsig>` (the `Stripe-Signature` shape).
- * @param secret {string} the endpoint signing secret
  * @param body {string} the exact request body
+ * @param secret {string} the endpoint signing secret
  * @param timestamp {int} the unix timestamp (seconds) to stamp and sign
  * @return {string} the header value, e.g. "t=1492774800,v1=5257a8..."
  */
-export func stripeSign(secret as string, body as string, timestamp as int) as string {
+export func signStripe(body as string, secret as string, timestamp as int) as string {
     def ts as string init convert.toString($timestamp);
     def sig as string init macText($secret, $ts + "." + $body, "sha256", "hex");
     return "t=" + $ts + ",v1=" + $sig;
 }
 
 /**
+ * `signStripe` with the secret first.
+ * @param secret {string} the endpoint signing secret
+ * @param body {string} the exact request body
+ * @param timestamp {int} the unix timestamp (seconds) to stamp and sign
+ * @return {string} the header value, e.g. "t=1492774800,v1=5257a8..."
+ * @deprecated use `webhook.signStripe`; removed in 0.32.0
+ */
+export func stripeSign(secret as string, body as string, timestamp as int) as string {
+    return signStripe($body, $secret, $timestamp);
+}
+
+/**
  * Verify a Stripe `t=...,v1=...` signature header against a body and secret.
  * Parses the timestamp and the (possibly several) `v1=` signatures, recomputes
  * the HMAC-SHA256 over `<t>.<body>`, and constant-time compares. Returns true
- * only if a signature matches AND the timestamp is within toleranceSeconds of
+ * only if a signature matches AND the timestamp is within toleranceSec of
  * `now` (replay protection).
- * @param secret {string} the endpoint signing secret
  * @param body {string} the exact request body received
  * @param header {string} the received `t=...,v1=...` header value
- * @param toleranceSeconds {int} the freshness window in seconds (e.g. 300)
+ * @param secret {string} the endpoint signing secret
+ * @param toleranceSec {int} the freshness window in seconds (e.g. 300)
  * @param now {int} the current unix time (seconds)
  * @return {bool} true if a signature is valid and the timestamp is fresh
  */
-export func stripeVerify(
-    secret as string,
+export func verifyStripe(
     body as string,
     header as string,
-    toleranceSeconds as int,
+    secret as string,
+    toleranceSec as int,
     now as int) as bool {
     checkSecret($secret);
     def haveT as bool init false;
@@ -194,7 +206,26 @@ export func stripeVerify(
         }
     }
     def ts as int init parseIntOr($tstr, -1);
-    return $matched and fresh($now, $ts, $toleranceSeconds);
+    return $matched and fresh($now, $ts, $toleranceSec);
+}
+
+/**
+ * `verifyStripe` with the secret first.
+ * @param secret {string} the endpoint signing secret
+ * @param body {string} the exact request body received
+ * @param header {string} the received `t=...,v1=...` header value
+ * @param toleranceSeconds {int} the freshness window in seconds (e.g. 300)
+ * @param now {int} the current unix time (seconds)
+ * @return {bool} true if a signature is valid and the timestamp is fresh
+ * @deprecated use `webhook.verifyStripe`; removed in 0.32.0
+ */
+export func stripeVerify(
+    secret as string,
+    body as string,
+    header as string,
+    toleranceSeconds as int,
+    now as int) as bool {
+    return verifyStripe($body, $header, $secret, $toleranceSeconds, $now);
 }
 
 /**
@@ -202,14 +233,26 @@ export func stripeVerify(
  * `"v0:" + <timestamp> + ":" + <body>`, HMAC-SHA256, hex-encoded, and the
  * returned value is `v0=<hexsig>` (the `X-Slack-Signature` shape). The
  * timestamp travels separately in `X-Slack-Request-Timestamp`.
+ * @param body {string} the exact request body
+ * @param secret {string} the Slack signing secret
+ * @param timestamp {int} the unix timestamp (seconds), the request timestamp
+ * @return {string} the signature, e.g. "v0=a2114d57..."
+ */
+export func signSlack(body as string, secret as string, timestamp as int) as string {
+    def base as string init "v0:{$timestamp}:{$body}";
+    return "v0=" + macText($secret, $base, "sha256", "hex");
+}
+
+/**
+ * `signSlack` with the secret first.
  * @param secret {string} the Slack signing secret
  * @param body {string} the exact request body
  * @param timestamp {int} the unix timestamp (seconds), the request timestamp
  * @return {string} the signature, e.g. "v0=a2114d57..."
+ * @deprecated use `webhook.signSlack`; removed in 0.32.0
  */
 export func slackSign(secret as string, body as string, timestamp as int) as string {
-    def base as string init "v0:{$timestamp}:{$body}";
-    return "v0=" + macText($secret, $base, "sha256", "hex");
+    return signSlack($body, $secret, $timestamp);
 }
 
 /**
@@ -217,7 +260,29 @@ export func slackSign(secret as string, body as string, timestamp as int) as str
  * timestamp (from `X-Slack-Request-Timestamp`). Recomputes the HMAC-SHA256
  * over `"v0:" + <timestamp> + ":" + <body>` and constant-time compares.
  * Returns true only if the signature matches AND the timestamp is within
- * toleranceSeconds of `now` (replay protection, e.g. 300s).
+ * toleranceSec of `now` (replay protection, e.g. 300s).
+ * @param body {string} the exact request body received
+ * @param signature {string} the received `v0=...` header value
+ * @param secret {string} the Slack signing secret
+ * @param timestamp {int} the request timestamp (seconds) from the header
+ * @param toleranceSec {int} the freshness window in seconds (e.g. 300)
+ * @param now {int} the current unix time (seconds)
+ * @return {bool} true if the signature is valid and the timestamp is fresh
+ */
+export func verifySlack(
+    body as string,
+    signature as string,
+    secret as string,
+    timestamp as int,
+    toleranceSec as int,
+    now as int) as bool {
+    def expected as string init signSlack($body, $secret, $timestamp);
+    def matched as bool init equalConstantTime($expected, strings.lower($signature));
+    return $matched and fresh($now, $timestamp, $toleranceSec);
+}
+
+/**
+ * `verifySlack` with the secret first.
  * @param secret {string} the Slack signing secret
  * @param body {string} the exact request body received
  * @param timestamp {int} the request timestamp (seconds) from the header
@@ -225,6 +290,7 @@ export func slackSign(secret as string, body as string, timestamp as int) as str
  * @param toleranceSeconds {int} the freshness window in seconds (e.g. 300)
  * @param now {int} the current unix time (seconds)
  * @return {bool} true if the signature is valid and the timestamp is fresh
+ * @deprecated use `webhook.verifySlack`; removed in 0.32.0
  */
 export func slackVerify(
     secret as string,
@@ -233,9 +299,7 @@ export func slackVerify(
     signature as string,
     toleranceSeconds as int,
     now as int) as bool {
-    def expected as string init slackSign($secret, $body, $timestamp);
-    def matched as bool init equalConstantTime($expected, strings.lower($signature));
-    return $matched and fresh($now, $timestamp, $toleranceSeconds);
+    return verifySlack($body, $signature, $secret, $timestamp, $toleranceSeconds, $now);
 }
 
 /**
@@ -244,10 +308,30 @@ export func slackVerify(
  * and hex/base64 schemes from one composable primitive.
  * @param algo {string} the HMAC digest: "sha1" or "sha256"
  * @param encoding {string} the text encoding: "hex" or "base64"
+ * @param body {string} the exact request body
+ * @param secret {string} the shared secret
+ * @param timestamp {int} the unix timestamp (seconds) to stamp and sign
+ * @return {string} the encoded signature (no scheme prefix)
+ */
+export func signTimestamped(
+    algo as string,
+    encoding as string,
+    body as string,
+    secret as string,
+    timestamp as int) as string {
+    def base as string init "{$timestamp}.{$body}";
+    return macText($secret, $base, $algo, $encoding);
+}
+
+/**
+ * `signTimestamped` with the secret first.
+ * @param algo {string} the HMAC digest: "sha1" or "sha256"
+ * @param encoding {string} the text encoding: "hex" or "base64"
  * @param secret {string} the shared secret
  * @param body {string} the exact request body
  * @param timestamp {int} the unix timestamp (seconds) to stamp and sign
  * @return {string} the encoded signature (no scheme prefix)
+ * @deprecated use `webhook.signTimestamped`; removed in 0.32.0
  */
 export func timestampedSign(
     algo as string,
@@ -255,15 +339,45 @@ export func timestampedSign(
     secret as string,
     body as string,
     timestamp as int) as string {
-    def base as string init "{$timestamp}.{$body}";
-    return macText($secret, $base, $algo, $encoding);
+    return signTimestamped($algo, $encoding, $body, $secret, $timestamp);
 }
 
 /**
- * Verify a generic timestamped HMAC signature (see `timestampedSign`) with a
+ * Verify a generic timestamped HMAC signature (see `signTimestamped`) with a
  * constant-time compare and a replay-protecting freshness check. Returns true
- * only if the signature matches AND the timestamp is within toleranceSeconds of
+ * only if the signature matches AND the timestamp is within toleranceSec of
  * `now`.
+ * @param algo {string} the HMAC digest: "sha1" or "sha256"
+ * @param encoding {string} the text encoding: "hex" or "base64"
+ * @param body {string} the exact request body received
+ * @param signature {string} the received signature (encoded, no prefix)
+ * @param secret {string} the shared secret
+ * @param timestamp {int} the request timestamp (seconds)
+ * @param toleranceSec {int} the freshness window in seconds
+ * @param now {int} the current unix time (seconds)
+ * @return {bool} true if the signature is valid and the timestamp is fresh
+ */
+export func verifyTimestamped(
+    algo as string,
+    encoding as string,
+    body as string,
+    signature as string,
+    secret as string,
+    timestamp as int,
+    toleranceSec as int,
+    now as int) as bool {
+    def expected as string init signTimestamped($algo, $encoding, $body, $secret, $timestamp);
+    # Hex is case-insensitive (sign emits lowercase); base64 is compared exactly.
+    def got as string init $signature;
+    if ($encoding == "hex") {
+        $got = strings.lower($signature);
+    }
+    def matched as bool init equalConstantTime($expected, $got);
+    return $matched and fresh($now, $timestamp, $toleranceSec);
+}
+
+/**
+ * `verifyTimestamped` with the secret first.
  * @param algo {string} the HMAC digest: "sha1" or "sha256"
  * @param encoding {string} the text encoding: "hex" or "base64"
  * @param secret {string} the shared secret
@@ -273,6 +387,7 @@ export func timestampedSign(
  * @param toleranceSeconds {int} the freshness window in seconds
  * @param now {int} the current unix time (seconds)
  * @return {bool} true if the signature is valid and the timestamp is fresh
+ * @deprecated use `webhook.verifyTimestamped`; removed in 0.32.0
  */
 export func timestampedVerify(
     algo as string,
@@ -283,14 +398,15 @@ export func timestampedVerify(
     signature as string,
     toleranceSeconds as int,
     now as int) as bool {
-    def expected as string init timestampedSign($algo, $encoding, $secret, $body, $timestamp);
-    # Hex is case-insensitive (sign emits lowercase); base64 is compared exactly.
-    def got as string init $signature;
-    if ($encoding == "hex") {
-        $got = strings.lower($signature);
-    }
-    def matched as bool init equalConstantTime($expected, $got);
-    return $matched and fresh($now, $timestamp, $toleranceSeconds);
+    return verifyTimestamped(
+        $algo,
+        $encoding,
+        $body,
+        $signature,
+        $secret,
+        $timestamp,
+        $toleranceSeconds,
+        $now);
 }
 
 # --- delivery headers (pure) -----------------------------------------------

@@ -38,6 +38,14 @@ def d as json.Value init jwt.verifyWithKeys("HS256", "t", {});`, []string{
 			"`jwt.verifyWith` is deprecated: use `jwt.verify`; removed in 0.32.0",
 			"`jwt.verifyWithKeysWith` is deprecated: use `jwt.verifyWithKeys`; removed in 0.32.0",
 		}},
+		{"screen", "scr", `def a as scr.Buffer init scr.newScreen(2, 5);
+def b as scr.Buffer init scr.buffer(5, 2);`, []string{
+			"`scr.newScreen` is deprecated: use `screen.buffer`; removed in 0.32.0",
+		}},
+		{"ratelimit", "rl", `def r as rl.Result;
+def a as int init $r.retryAfter + $r.retryAfterSec;`, []string{
+			"`rl.Result.retryAfter` is deprecated and removed in 0.32.0; use `retryAfterSec`",
+		}},
 	}
 	for _, c := range cases {
 		t.Run(c.stem, func(t *testing.T) {

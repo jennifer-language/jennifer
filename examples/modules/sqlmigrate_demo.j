@@ -41,7 +41,7 @@ def m2 as mig.Migration init mig.Migration{
         orm.createIndex($usersV2, "idxUsersEmail", ["email"], true)
     ],
     down: [
-        orm.dropIndex("idxUsersEmail", "users", orm.Dialect.Postgres),
+        orm.dropIndexOn("users", "idxUsersEmail", orm.Dialect.Postgres),
         orm.dropColumn("users", "email", orm.Dialect.Postgres)
     ]
 };

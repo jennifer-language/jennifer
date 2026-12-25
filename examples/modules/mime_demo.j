@@ -15,7 +15,7 @@ def parts as list of mime.Part init [];
 $parts[] = $plain;
 $parts[] = $html;
 
-def msg as mime.Part init mime.multipart("alternative", "=_boundary_42", $parts);
+def msg as mime.Part init mime.multipartOf("alternative", $parts, "=_boundary_42");
 $msg = mime.withHeader($msg, "From", mime.address("Ada Lovelace", "ada@example.com"));
 $msg = mime.withHeader($msg, "To", mime.address("", "team@example.com"));
 $msg = mime.withHeader($msg, "Subject", "Bonjour");
@@ -42,10 +42,10 @@ $raw[] = 0x4E;
 $raw[] = 0x47;
 $raw[] = 0xff;
 $raw[] = 0x00;
-def withFile as mime.Part init mime.multipart(
+def withFile as mime.Part init mime.multipartOf(
     "mixed",
-    "=_mixed_7",
-    [$plain, mime.attachmentBytes("logo.png", "image/png", $raw)]);
+    [$plain, mime.attachmentBytes("logo.png", "image/png", $raw)],
+    "=_mixed_7");
 
 # Round-trip through the wire, then pull the parts apart with the accessors.
 def parsed as mime.Part init mime.parse(mime.encode($withFile));

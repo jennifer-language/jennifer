@@ -27,7 +27,7 @@ io.printf("%s\n", $url);
 | ---- | - |
 | `Client` | `endpoint`, `region`, `accessKey`, `secretKey`, `timeoutMs`, `allowInsecureHttp`: the shape of `s3.Client`; the last two only matter to `s3`'s requests |
 | `connect(endpoint, region, accessKey, secretKey)` | validates the endpoint (`http(s)://host[:port]`, one trailing `/` dropped) and builds a `Client`; contacts nothing |
-| `presign(client, method, bucket, key, expiresSeconds)` | the presigned URL (`X-Amz-*` query, `UNSIGNED-PAYLOAD`), stamped with the current UTC time; `method` must be an uppercase token (`"GET"`) |
+| `presign(client, method, bucket, key, expiresSec)` | the presigned URL (`X-Amz-*` query, `UNSIGNED-PAYLOAD`), stamped with the current UTC time; `method` must be an uppercase token (`"GET"`) |
 | `S3Error` | `kind` (`"s3"`), `message`, `status` (0), `code` (""), `requestId` (""): every error the module throws |
 
 ## Errors
@@ -37,7 +37,7 @@ Each refusal is an `S3Error` of kind `"s3"`, a local check:
 | Cause | |
 | ----- | - |
 | malformed endpoint (`connect`) | a path, query, fragment, userinfo, bad host or port |
-| `expiresSeconds` outside 1..604800 | SigV4 query signing allows 1 s to 7 days |
+| `expiresSec` outside 1..604800 | SigV4 query signing allows 1 s to 7 days |
 | invalid method | not an uppercase token (`GET`, `PUT`, ...) |
 | invalid bucket name | outside `[A-Za-z0-9._-]{1,255}`, or `.` / `..` |
 | empty key | `/{bucket}/` would address the bucket itself |

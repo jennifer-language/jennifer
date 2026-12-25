@@ -34,7 +34,7 @@ def code as string init totp.generateAt(%q, 1234567890, $o);
 testing.assertTrue(totp.verifyAt(%q, $code, 1234567890, $o));
 testing.assertTrue(totp.verifyAt(%q, $code, 1234567920, $o));
 testing.assertFalse(totp.verifyAt(%q, $code, 1234568000, $o));
-testing.assertEqual(totp.uri("ACME", "jane@acme.example", %q, $o),
+testing.assertEqual(totp.keyUri(%q, "ACME", "jane@acme.example", $o),
     "otpauth://totp/ACME:jane%%40acme.example?secret=%s&issuer=ACME&algorithm=SHA1&digits=6&period=30");`,
 		totpMod, secret, secret, secret, secret, secret, secret, secret)
 	progPath := filepath.Join(dir, "totp.j")

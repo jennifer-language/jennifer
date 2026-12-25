@@ -1,0 +1,73 @@
+# The functions and fields 0.31.0 deprecates for ones that follow the
+# argument-order and duration-naming stances.
+use fs;
+import "acme.j" as acme;
+import "bloom.j" as bloom;
+import "http.j" as http;
+import "jwt.j" as jwt;
+import "label.j" as label;
+import "mime.j" as mime;
+import "mqtt.j" as mqtt;
+import "orm.j" as orm;
+import "plot.j" as plot;
+import "ratelimit.j" as ratelimit;
+import "screen.j" as scr;
+import "totp.j" as totp;
+import "web.j" as web;
+import "webhook.j" as hook;
+
+def body as string init fs.readString("body");
+def sent as string init hook.signStripe($body, "secret", 1700000000);
+def ok as bool init hook.verifyStripe($body, $sent, "secret", 300, 1700000000);
+$sent = hook.signSlack($body, "secret", 5);
+$ok = hook.verifySlack($body, $sent, "secret", 5, 300, 5);
+$sent = hook.signTimestamped("sha256", "hex", $body, "secret", 5);
+$ok = hook.verifyTimestamped("sha256", "hex", $body, $sent, "secret", 5, 300, 5);
+# Two calls would run in the other order: listed.
+$sent = hook.stripeSign(fs.readString("key"), fs.readString("body"), 5);
+
+def page as http.Response init http.sendDigestAuth(
+    "GET",
+    "https://example.test/",
+    {},
+    "",
+    "user",
+    "password",
+    http.defaultOptions());
+
+def l as label.Label init label.new(50.0, 30.0);
+$l = label.textAt($l, "Hello", 5.0, 6.0, label.TextOptions{points: 10});
+$l = label.barcodeAt($l, "code128", "12345678", 5.0, 15.0, label.BarcodeOptions{});
+
+def parts as list of mime.Part init [mime.text("text/plain", "a")];
+def mail as mime.Part init mime.multipartOf("mixed", $parts, "b1");
+def drop as string init orm.dropIndexOn("people", "by_name", orm.Dialect.Postgres);
+def written as string init plot.writeFile("a.svg", plot.line([1.0, 2.0], [3.0, 4.0]));
+def buf as scr.Buffer init scr.buffer(80, 24);
+def uri as string init totp.keyUri("JBSWY3DPEHPK3PXP", "ACME", "me");
+$uri = totp.keyUri("JBSWY3DPEHPK3PXP", "ACME", "me", totp.Options{digits: 8});
+
+def c as acme.Client;
+def authz as acme.Authorization init acme.waitAuthorization($c, "https://ca.test/a", acme.PollOptions{intervalMs: 2000, maxTries: 30});
+def order as acme.Order init acme.finalizeOrder($c, acme.Order{}, fs.readBytes("csr"), acme.PollOptions{intervalMs: 2000, maxTries: 30});
+
+def m as mqtt.Client init mqtt.connect(mqtt.Options{host: "localhost"});
+mqtt.publish($m, "a", "on", mqtt.PublishOptions{retain: true});
+mqtt.publishBytes($m, "a", fs.readBytes("x"), mqtt.PublishOptions{retain: true});
+mqtt.publishBytes($m, "a", fs.readBytes("x"), mqtt.PublishOptions{qos: 1, retain: false});
+
+def seen as bloom.Filter init bloom.union(bloom.new(64, 3), bloom.new(64, 3));
+
+def key as bytes init fs.readBytes("key");
+jwt.verify("HS256", "token", $key, jwt.Policy{leewaySec: 60});
+def policy as jwt.Policy init jwt.Policy{iss: "me", leewaySec: 30};
+$policy.leewaySec = 60;
+
+def cookie as web.CookieOptions init web.CookieOptions{path: "/", maxAgeSec: 3600};
+def cors as web.CorsOptions init web.CorsOptions{maxAgeSec: 600};
+$cors.maxAgeSec = 60;
+
+func hit(lim as ratelimit.Limiter) as int {
+    def r as ratelimit.Result init ratelimit.check($lim, "k");
+    return $r.retryAfterSec + $r.resetSec + $lim.windowSec;
+}

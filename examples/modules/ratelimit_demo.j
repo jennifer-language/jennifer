@@ -26,7 +26,7 @@ for (def i in 1..6) {
         $i,
         $r.allowed,
         $r.remaining,
-        $r.retryAfter);
+        $r.retryAfterSec);
 }
 
 # The Result carries everything a 429 needs: on a denied request, set
@@ -36,4 +36,4 @@ io.printf(
     "peek -> allowed=%t remaining=%d reset=%d\n",
     $peek.allowed,
     $peek.remaining,
-    $peek.resetSeconds);
+    $peek.resetSec);

@@ -35,7 +35,7 @@ bloom.Filter { bits as bytes, size as int, hashes as int }
 | `bloom.serialize(f)` | `bytes` | encode a filter to bytes (4-byte `size`, 4-byte `hashes`, then the bit array) |
 | `bloom.deserialize(b)` | `Filter` | reconstruct a filter from `serialize` output (identical filter, membership preserved) |
 | `bloom.union(a, b)` | `Filter` | `a` with the members of `b` added (same `size` and `hashes` required) |
-| `bloom.merge(a, b)` | `Filter` | alias for `bloom.union` |
+| `bloom.merge(a, b)` | `Filter` | deprecated alias of `bloom.union`, removed in 0.32.0 |
 
 The `hashes` bit positions per item come from **double-hashing one SHA-256
 digest**: `pos_i = (h1 + i*h2) mod size`, where `h1` / `h2` are the first two
@@ -73,7 +73,7 @@ A size or hash count below 1, a bad `fpr` and a malformed blob throw
 `Error{kind: "bloom"}`; a size above 2^29 or a hash count above 255 (from `new`,
 `optimal` or a blob's header) is a reached cap and throws `Error{kind: "limit"}`.
 
-`bloom.union` (alias `bloom.merge`) bitwise-ORs two filters of the **same `size`
+`bloom.union` bitwise-ORs two filters of the **same `size`
 and `hashes`**: an item present in either input is present in
 the union. Filters that disagree on `size` or `hashes` cannot be combined and
 throw an `Error{kind: "bloom"}`.

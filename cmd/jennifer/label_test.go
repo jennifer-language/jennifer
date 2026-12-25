@@ -43,7 +43,7 @@ func TestLabelSend(t *testing.T) {
 	prog := fmt.Sprintf(`use io;
 import %q as label;
 def l as label.Label init label.new(50.0, 30.0);
-$l = label.text($l, 5.0, 5.0, label.TextOptions{height: 4.0, points: 0, rotation: 0, bold: false}, "HELLO");
+$l = label.textAt($l, "HELLO", 5.0, 5.0, label.TextOptions{height: 4.0, points: 0, rotation: 0, bold: false});
 def zpl as string init label.render($l, label.zpl(203));
 label.send("127.0.0.1", %d, $zpl);`, labelMod, port)
 	progPath := filepath.Join(dir, "print.j")

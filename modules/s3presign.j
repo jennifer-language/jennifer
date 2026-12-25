@@ -125,7 +125,7 @@ export func connect(
  * @param method {string} the HTTP method the URL authorizes (e.g. "GET", "PUT")
  * @param bucketName {string} the bucket
  * @param key {string} the object key
- * @param expiresSeconds {int} the validity window in seconds (1 to 604800 = 7 days)
+ * @param expiresSec {int} the validity window in seconds (1 to 604800 = 7 days)
  * @return {string} the presigned URL
  * @throws {S3Error} kind "s3" for an expiry outside 1..604800, a method that is
  *   not an uppercase token, a bad bucket name or an empty key
@@ -135,7 +135,7 @@ export func presign(
     method as string,
     bucketName as string,
     key as string,
-    expiresSeconds as int) as string {
+    expiresSec as int) as string {
     def isoDate as string init time.format(time.utc(), "%Y%m%dT%H%M%SZ");
-    return presignAt($client, $method, $bucketName, $key, $expiresSeconds, $isoDate);
+    return presignAt($client, $method, $bucketName, $key, $expiresSec, $isoDate);
 }

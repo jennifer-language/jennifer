@@ -124,7 +124,7 @@ def o as mqtt.Options;
 $o.host = "127.0.0.1";
 $o.port = %d;
 $o.clientId = "t";
-$o.keepalive = 30;
+$o.keepaliveSec = 30;
 $o.security = transport.Security.None;
 def c as mqtt.Client init mqtt.connect($o);
 mqtt.subscribe($c, "test/topic");
@@ -190,7 +190,7 @@ func fakeBrokerQos1(ln net.Listener, ackCh chan int) {
 		switch hb >> 4 {
 		case 1: // CONNECT -> CONNACK (accepted)
 			_, _ = conn.Write([]byte{0x20, 0x02, 0x00, 0x00})
-		case 3: // QoS-1 PUBLISH from publishQos1 -> PUBACK for its packet id
+		case 3: // QoS-1 PUBLISH from publishBytes -> PUBACK for its packet id
 			tlen := int(body[0])<<8 | int(body[1])
 			idx := 2 + tlen
 			pid := int(body[idx])<<8 | int(body[idx+1])
@@ -211,7 +211,7 @@ func fakeBrokerQos1(ln net.Listener, ackCh chan int) {
 }
 
 // TestMqttQos1 drives the mqtt client's QoS-1 surface against a fake broker that
-// speaks the PUBACK handshakes: publishQos1 (a QoS-1 PUBLISH that blocks for the
+// speaks the PUBACK handshakes: publishBytes with qos 1 (a QoS-1 PUBLISH that blocks for the
 // matching PUBACK) must return without throwing, and subscribeQos1 + receive
 // must return the broker-pushed QoS-1 message and answer it with a PUBACK. The
 // broker reports the acknowledged packet id so the test confirms the client's
@@ -240,11 +240,11 @@ def o as mqtt.Options;
 $o.host = "127.0.0.1";
 $o.port = %d;
 $o.clientId = "t";
-$o.keepalive = 30;
+$o.keepaliveSec = 30;
 $o.security = transport.Security.None;
 def c as mqtt.Client init mqtt.connect($o);
 def pl as bytes init encoding.encode("utf-8", "q1payload");
-mqtt.publishQos1($c, "q1/pub", $pl, false);
+mqtt.publishBytes($c, "q1/pub", $pl, mqtt.PublishOptions{qos: 1});
 $c = mqtt.subscribeQos1($c, "q1/sub");
 def m as mqtt.Message init mqtt.receive($c);
 testing.assertEqual($m.topic, "q1/sub");

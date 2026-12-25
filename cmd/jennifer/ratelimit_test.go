@@ -57,7 +57,7 @@ testing.assertTrue($r3.allowed);
 testing.assertEqual($r3.remaining, 0);
 def r4 as ratelimit.Result init ratelimit.check($lim, "ip:a");
 testing.assertFalse($r4.allowed);
-testing.assertTrue($r4.retryAfter > 0);
+testing.assertTrue($r4.retryAfterSec > 0);
 # a different key has its own budget
 def rb as ratelimit.Result init ratelimit.check($lim, "ip:b");
 testing.assertTrue($rb.allowed);

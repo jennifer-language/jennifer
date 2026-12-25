@@ -123,6 +123,8 @@ $names[] = "date";
 $svgs[] = plot.line($times, $values, $dateOpts);
 
 for (def i in 0..len($names)) {
-    def p as string init plot.save($svgs[$i], path.join($dir, "jennifer-" + $names[$i] + ".svg"));
+    def p as string init plot.writeFile(
+        path.join($dir, "jennifer-" + $names[$i] + ".svg"),
+        $svgs[$i]);
     io.printf("wrote %s (%d bytes)\n", $p, len($svgs[$i]));
 }

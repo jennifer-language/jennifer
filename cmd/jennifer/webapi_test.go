@@ -68,16 +68,16 @@ func verifyToken(token as string) {
 }
 
 # countHit counts per key and limit (one bucket per route limit) and denies past
-# the limit with a fixed retryAfter, so the test can assert the Retry-After
+# the limit with a fixed retryAfterSec, so the test can assert the Retry-After
 # header the guard derives from it.
 func countHit(key as string, limit as int) {
     def bucket as string init $key + "|" + convert.toString($limit);
     kv.add($store, $bucket, "0", 0);
     def n as int init kv.incr($store, $bucket, 1);
     if ($n <= $limit) {
-        return ratelimit.Result{allowed: true, remaining: $limit - $n, retryAfter: 0, resetSeconds: 60};
+        return ratelimit.Result{allowed: true, remaining: $limit - $n, retryAfterSec: 0, resetSec: 60};
     }
-    return ratelimit.Result{allowed: false, remaining: 0, retryAfter: 42, resetSeconds: 42};
+    return ratelimit.Result{allowed: false, remaining: 0, retryAfterSec: 42, resetSec: 42};
 }
 
 # clientKey keys an anonymous request on a test header when present (standing in

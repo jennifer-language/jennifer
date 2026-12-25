@@ -21,7 +21,7 @@ def const STEPS as int init 20;
 
 # frame builds the dashboard buffer for a given progress step (0..STEPS).
 func frame(step as int) {
-    def buf as screen.Buffer init screen.newScreen(ROWS, COLS);
+    def buf as screen.Buffer init screen.buffer(COLS, ROWS);
     $buf = screen.box($buf, 0, 0, COLS, ROWS);
     $buf = screen.textColor($buf, 2, 1, "screen module - live dashboard", "cyan");
     $buf = screen.text($buf, 2, 3, "Progress");

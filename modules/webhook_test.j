@@ -76,63 +76,63 @@ def const BODY as string init '{"event":"payment"}';
 def const TOL as int init 300;
 
 func testStripeRoundTrip() {
-    def h as string init stripeSign(SECRET, BODY, TS);
+    def h as string init signStripe(BODY, SECRET, TS);
     testing.assertTrue(strings.startsWith($h, "t=1492774800,v1="));
-    testing.assertTrue(stripeVerify(SECRET, BODY, $h, TOL, NOW));
+    testing.assertTrue(verifyStripe(BODY, $h, SECRET, TOL, NOW));
 }
 
 func testStripeTamperedBody() {
-    def h as string init stripeSign(SECRET, BODY, TS);
-    testing.assertFalse(stripeVerify(SECRET, '{"event":"refund"}', $h, TOL, NOW));
+    def h as string init signStripe(BODY, SECRET, TS);
+    testing.assertFalse(verifyStripe('{"event":"refund"}', $h, SECRET, TOL, NOW));
 }
 
 func testStripeWrongSecret() {
-    def h as string init stripeSign(SECRET, BODY, TS);
-    testing.assertFalse(stripeVerify("wrong", BODY, $h, TOL, NOW));
+    def h as string init signStripe(BODY, SECRET, TS);
+    testing.assertFalse(verifyStripe(BODY, $h, "wrong", TOL, NOW));
 }
 
 func testStripeReplayRejected() {
     # A correct signature whose timestamp is beyond tolerance is still rejected.
-    def h as string init stripeSign(SECRET, BODY, TS);
-    testing.assertFalse(stripeVerify(SECRET, BODY, $h, TOL, OLD));
+    def h as string init signStripe(BODY, SECRET, TS);
+    testing.assertFalse(verifyStripe(BODY, $h, SECRET, TOL, OLD));
 }
 
 func testStripeMultipleV1() {
     # Extra v1= entries: valid if any matches; malformed / missing parts fail.
-    def h as string init stripeSign(SECRET, BODY, TS);
-    testing.assertTrue(stripeVerify(SECRET, BODY, $h + ",v1=deadbeef", TOL, NOW));
-    testing.assertFalse(stripeVerify(SECRET, BODY, "v1=deadbeef", TOL, NOW)); # no t=
-    testing.assertFalse(stripeVerify(SECRET, BODY, "t=1492774800", TOL, NOW)); # no v1=
+    def h as string init signStripe(BODY, SECRET, TS);
+    testing.assertTrue(verifyStripe(BODY, $h + ",v1=deadbeef", SECRET, TOL, NOW));
+    testing.assertFalse(verifyStripe(BODY, "v1=deadbeef", SECRET, TOL, NOW)); # no t=
+    testing.assertFalse(verifyStripe(BODY, "t=1492774800", SECRET, TOL, NOW)); # no v1=
 }
 
 func testSlackRoundTrip() {
-    def sig as string init slackSign(SECRET, BODY, TS);
+    def sig as string init signSlack(BODY, SECRET, TS);
     testing.assertTrue(strings.startsWith($sig, "v0="));
-    testing.assertTrue(slackVerify(SECRET, BODY, TS, $sig, TOL, NOW));
+    testing.assertTrue(verifySlack(BODY, $sig, SECRET, TS, TOL, NOW));
 }
 
 func testSlackTamperedBody() {
-    def sig as string init slackSign(SECRET, BODY, TS);
-    testing.assertFalse(slackVerify(SECRET, '{"event":"refund"}', TS, $sig, TOL, NOW));
+    def sig as string init signSlack(BODY, SECRET, TS);
+    testing.assertFalse(verifySlack('{"event":"refund"}', $sig, SECRET, TS, TOL, NOW));
 }
 
 func testSlackReplayRejected() {
-    def sig as string init slackSign(SECRET, BODY, TS);
-    testing.assertFalse(slackVerify(SECRET, BODY, TS, $sig, TOL, OLD));
+    def sig as string init signSlack(BODY, SECRET, TS);
+    testing.assertFalse(verifySlack(BODY, $sig, SECRET, TS, TOL, OLD));
 }
 
 func testGenericSha1Hex() {
-    def sig as string init timestampedSign("sha1", "hex", SECRET, BODY, TS);
-    testing.assertTrue(timestampedVerify("sha1", "hex", SECRET, BODY, TS, $sig, TOL, NOW));
-    testing.assertFalse(timestampedVerify("sha1", "hex", SECRET, "x", TS, $sig, TOL, NOW));
-    testing.assertFalse(timestampedVerify("sha1", "hex", SECRET, BODY, TS, $sig, TOL, OLD));
+    def sig as string init signTimestamped("sha1", "hex", BODY, SECRET, TS);
+    testing.assertTrue(verifyTimestamped("sha1", "hex", BODY, $sig, SECRET, TS, TOL, NOW));
+    testing.assertFalse(verifyTimestamped("sha1", "hex", "x", $sig, SECRET, TS, TOL, NOW));
+    testing.assertFalse(verifyTimestamped("sha1", "hex", BODY, $sig, SECRET, TS, TOL, OLD));
 }
 
 func testGenericSha256Base64() {
-    def sig as string init timestampedSign("sha256", "base64", SECRET, BODY, TS);
-    testing.assertTrue(timestampedVerify("sha256", "base64", SECRET, BODY, TS, $sig, TOL, NOW));
-    testing.assertFalse(timestampedVerify("sha256", "base64", SECRET, "x", TS, $sig, TOL, NOW));
-    testing.assertFalse(timestampedVerify("sha256", "base64", SECRET, BODY, TS, $sig, TOL, OLD));
+    def sig as string init signTimestamped("sha256", "base64", BODY, SECRET, TS);
+    testing.assertTrue(verifyTimestamped("sha256", "base64", BODY, $sig, SECRET, TS, TOL, NOW));
+    testing.assertFalse(verifyTimestamped("sha256", "base64", "x", $sig, SECRET, TS, TOL, NOW));
+    testing.assertFalse(verifyTimestamped("sha256", "base64", BODY, $sig, SECRET, TS, TOL, OLD));
 }
 
 func testFreshHelper() {
@@ -145,13 +145,13 @@ func emptySecretVerify() {
     return verify("body", sign("body", "x"), "");
 }
 func emptySecretSign() {
-    return stripeSign("", "body", 1);
+    return signStripe("body", "", 1);
 }
 func emptySecretVerifyBadSig() {
     return verify("body", "bogus", "");
 }
 func emptySecretStripeNoSig() {
-    return stripeVerify("", "body", "t=1", 300, 1);
+    return verifyStripe("body", "t=1", "", 300, 1);
 }
 # An empty secret is a configuration error, not a key anyone can sign with.
 # It throws even when the signature is malformed or missing, so a receiver
@@ -166,9 +166,9 @@ func testEmptySecretRefused() {
 # An extreme timestamp from the header is stale, not an integer overflow.
 func testExtremeTimestampIsStale() {
     def ts as int init -9223372036854775807 - 1;
-    def sig as string init timestampedSign("sha256", "hex", "k", "b", $ts);
-    testing.assertFalse(timestampedVerify("sha256", "hex", "k", "b", $ts, $sig, 300, 1700000000));
-    testing.assertFalse(stripeVerify("k", "b", "t=-9223372036854775808,v1=00", 300, 1700000000));
+    def sig as string init signTimestamped("sha256", "hex", "b", "k", $ts);
+    testing.assertFalse(verifyTimestamped("sha256", "hex", "b", $sig, "k", $ts, 300, 1700000000));
+    testing.assertFalse(verifyStripe("b", "t=-9223372036854775808,v1=00", "k", 300, 1700000000));
 }
 
 # signedHeaders carries sign()'s value under the GitHub header name, alone.
@@ -188,14 +188,30 @@ func testSignedHeadersRefusesEmptySecret() {
 
 # Hex signatures are case-insensitive on every scheme; base64 is exact.
 func testUppercaseHexAccepted() {
-    def h as string init stripeSign(SECRET, BODY, TS);
+    def h as string init signStripe(BODY, SECRET, TS);
     def sig as string init $h[strings.indexOf($h, "v1=") + 3..];
-    testing.assertTrue(stripeVerify(SECRET, BODY, "t={TS},v1=" + strings.upper($sig), TOL, NOW));
-    def hex as string init timestampedSign("sha256", "hex", SECRET, BODY, TS);
+    testing.assertTrue(verifyStripe(BODY, "t={TS},v1=" + strings.upper($sig), SECRET, TOL, NOW));
+    def hex as string init signTimestamped("sha256", "hex", BODY, SECRET, TS);
     testing.assertTrue(
-        timestampedVerify("sha256", "hex", SECRET, BODY, TS, strings.upper($hex), TOL, NOW));
-    def b64 as string init timestampedSign("sha256", "base64", SECRET, BODY, TS);
-    testing.assertTrue(timestampedVerify("sha256", "base64", SECRET, BODY, TS, $b64, TOL, NOW));
+        verifyTimestamped("sha256", "hex", BODY, strings.upper($hex), SECRET, TS, TOL, NOW));
+    def b64 as string init signTimestamped("sha256", "base64", BODY, SECRET, TS);
+    testing.assertTrue(verifyTimestamped("sha256", "base64", BODY, $b64, SECRET, TS, TOL, NOW));
     testing.assertFalse(
-        timestampedVerify("sha256", "base64", SECRET, BODY, TS, strings.lower($b64), TOL, NOW));
+        verifyTimestamped("sha256", "base64", BODY, strings.lower($b64), SECRET, TS, TOL, NOW));
+}
+
+# The names 0.31.0 deprecates give the same answers.
+func testDeprecatedNames() {
+    def h as string init signStripe(BODY, SECRET, TS);
+    testing.assertEqual(stripeSign(SECRET, BODY, TS), $h);
+    testing.assertTrue(stripeVerify(SECRET, BODY, $h, TOL, NOW));
+    testing.assertFalse(stripeVerify(SECRET, BODY, $h, TOL, OLD));
+    def s as string init signSlack(BODY, SECRET, TS);
+    testing.assertEqual(slackSign(SECRET, BODY, TS), $s);
+    testing.assertTrue(slackVerify(SECRET, BODY, TS, $s, TOL, NOW));
+    testing.assertFalse(slackVerify(SECRET, BODY, TS, $s, TOL, OLD));
+    def t as string init signTimestamped("sha1", "hex", BODY, SECRET, TS);
+    testing.assertEqual(timestampedSign("sha1", "hex", SECRET, BODY, TS), $t);
+    testing.assertTrue(timestampedVerify("sha1", "hex", SECRET, BODY, TS, $t, TOL, NOW));
+    testing.assertFalse(timestampedVerify("sha1", "hex", SECRET, BODY, TS, $t, TOL, OLD));
 }

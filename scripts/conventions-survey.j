@@ -404,7 +404,8 @@ func exportRules(exports as list of Export) {
             }
         }
         if (strings.contains(strings.lower($e.name), "insecure") and
-            not strings.startsWith($e.name, "allowInsecure")) {
+            not strings.startsWith($e.name, "allowInsecure") and
+            not strings.startsWith($e.name, "withAllowInsecure")) {
             $out[] = Finding{
                 rule: "Security opt-outs say so",
                 where: $where,

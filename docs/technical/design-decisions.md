@@ -869,6 +869,20 @@ optional like `binary.join`'s;
   in 0.18.0; its sibling `csv.fromJson(v, header)` (0.29.0) follows the
   catalogue and takes the data first. `fromRecords` stays until a rename can
   go through a deprecation; no new `csv` function puts the header first.
+- **Argument order in `http.post` / `put` / `patch`: the headers come last.**
+  `(url, contentType, body, headers)` is the catalogue's order: the content type
+  is the body's format, the headers refine the call. `http.request` and `send`
+  take the message as it is written, method, URL, headers, body.
+- **Argument order in `orm`'s statement builders: the dialect comes last**
+  (`orm.dropColumn(table, name, dialect)`), before an options struct. It selects
+  a spelling of the statement as a format would, but the calls of one migration
+  read by what they change; every builder that takes a dialect does so.
+- **Argument order in `ansi`: the text comes first, then the colour or style**
+  (`ansi.color(s, "red")`, `ansi.rgb(s, r, g, b)`). The name says how the text
+  is shown, like the channels of `rgb`; the whole family reads alike.
+- **`smtp.send(opts, ...)` and the mail fetch calls take the options first.**
+  Their `Options` names the server and the login: it stands for the connection
+  and is the handle, not tuning.
 - **`math.round` rounds half away from zero, `decimal.round` half to even.**
   Floats are measurements, where schoolbook rounding is expected; decimals are
   money, where banker's rounding avoids a bias over many sums.

@@ -43,7 +43,7 @@ how many leading characters of the signature were correct. It returns `false`
 The GitHub-style `sign` / `verify` above authenticate the body but carry no
 timestamp, so a captured request can be replayed forever. The schemes below
 fold a **unix timestamp** into the signed data and reject a delivery whose
-timestamp drifts more than `toleranceSeconds` from `now` - the timestamp
+timestamp drifts more than `toleranceSec` seconds from `now` - the timestamp
 tolerance **is** the replay defence. All of them constant-time compare, run on
 **both** binaries, and are pure: pass `now` and `timestamp` as explicit `int`
 unix seconds (a script reads the clock from `time` and passes it in), which
@@ -51,12 +51,16 @@ keeps the functions testable and deterministic.
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `webhook.stripeSign(secret, body, timestamp)` | `string` | Stripe `t=<ts>,v1=<hexsig>` header; signs `<ts>.<body>` HMAC-SHA256, hex. |
-| `webhook.stripeVerify(secret, body, header, toleranceSeconds, now)` | `bool` | Parse `t` + the `v1=` sig(s), recompute, constant-time compare; true only if a sig matches **and** `\|now - t\| <= tolerance`. |
-| `webhook.slackSign(secret, body, timestamp)` | `string` | Slack `v0=<hexsig>`; signs `"v0:" + <ts> + ":" + <body>` HMAC-SHA256, hex. |
-| `webhook.slackVerify(secret, body, timestamp, signature, toleranceSeconds, now)` | `bool` | Recompute over the `X-Slack-Request-Timestamp` value; true only if it matches **and** the timestamp is fresh (e.g. 300s). |
-| `webhook.timestampedSign(algo, encoding, secret, body, timestamp)` | `string` | Generic: sign `<ts>.<body>` with `algo` (any `hash.hmac` name: `"sha1"`, `"sha256"`, `"sha512"`, ...) and `encoding` (`"hex"`/`"base64"`). |
-| `webhook.timestampedVerify(algo, encoding, secret, body, timestamp, signature, toleranceSeconds, now)` | `bool` | Constant-time compare + freshness check for the generic scheme. |
+| `webhook.signStripe(body, secret, timestamp)` | `string` | Stripe `t=<ts>,v1=<hexsig>` header; signs `<ts>.<body>` HMAC-SHA256, hex. |
+| `webhook.verifyStripe(body, header, secret, toleranceSec, now)` | `bool` | Parse `t` + the `v1=` sig(s), recompute, constant-time compare; true only if a sig matches **and** `\|now - t\| <= tolerance`. |
+| `webhook.signSlack(body, secret, timestamp)` | `string` | Slack `v0=<hexsig>`; signs `"v0:" + <ts> + ":" + <body>` HMAC-SHA256, hex. |
+| `webhook.verifySlack(body, signature, secret, timestamp, toleranceSec, now)` | `bool` | Recompute over the `X-Slack-Request-Timestamp` value; true only if it matches **and** the timestamp is fresh (e.g. 300s). |
+| `webhook.signTimestamped(algo, encoding, body, secret, timestamp)` | `string` | Generic: sign `<ts>.<body>` with `algo` (any `hash.hmac` name: `"sha1"`, `"sha256"`, `"sha512"`, ...) and `encoding` (`"hex"`/`"base64"`). |
+| `webhook.verifyTimestamped(algo, encoding, body, signature, secret, timestamp, toleranceSec, now)` | `bool` | Constant-time compare + freshness check for the generic scheme. |
+
+The 0.30.0 names (`stripeSign`, `stripeVerify`, `slackSign`, `slackVerify`,
+`timestampedSign`, `timestampedVerify`), which take the secret before the body,
+are deprecated and removed in 0.32.0; `jennifer fix` rewrites them.
 
 ```jennifer
 import "webhook.j" as webhook;
@@ -67,16 +71,16 @@ def secret as string init "whsec_...";
 def now as int init time.unix(time.now());
 
 # Sign (sender side): stamp with the current time.
-def header as string init webhook.stripeSign($secret, $body, $now);
+def header as string init webhook.signStripe($body, $secret, $now);
 # -> "t=...,v1=..."  (put this in the Stripe-Signature header)
 
 # Verify (receiver side): recompute, constant-time compare, reject stale.
-def ok as bool init webhook.stripeVerify($secret, $body, $header, 300, $now);
+def ok as bool init webhook.verifyStripe($body, $header, $secret, 300, $now);
 ```
 
 **Stripe** (`t=,v1=`): the signed payload is `<timestamp> + "." + <body>`,
 HMAC-SHA256, hex. A header may carry several `v1=` values (a signing-secret
-rotation); `stripeVerify` accepts the delivery if **any** matches and the `t`
+rotation); `verifyStripe` accepts the delivery if **any** matches and the `t`
 value is fresh. Other parts (such as `v0=`) are ignored. A missing `t=` or
 `v1=` part, or a non-numeric timestamp, yields `false` rather than throwing.
 
@@ -85,7 +89,7 @@ HMAC-SHA256, hex; the timestamp travels separately in
 `X-Slack-Request-Timestamp` (parse it to an `int` and pass it in). Slack's own
 guidance is a 5-minute (`300`) tolerance.
 
-**Generic** (`timestampedSign` / `timestampedVerify`): the composable core;
+**Generic** (`signTimestamped` / `verifyTimestamped`): the composable core;
 signs `<timestamp> + "." + <body>` with any supported digest and encoding, so
 a GitHub-style `sha1`/`sha256` scheme or a base64 scheme is one call. Hex is
 case-folded on every scheme; base64 is compared exactly.

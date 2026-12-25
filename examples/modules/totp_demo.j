@@ -26,4 +26,4 @@ io.printf("verify (wrong code):   %t\n", totp.verifyAt($secret, "000000", $at));
 io.printf("code now:              %s\n", totp.generate($secret));
 
 # The otpauth:// URI an authenticator app enrols by scanning a QR code.
-io.printf("%s\n", totp.uri("ACME Corp", "jane@acme.example", $secret));
+io.printf("%s\n", totp.keyUri($secret, "ACME Corp", "jane@acme.example"));

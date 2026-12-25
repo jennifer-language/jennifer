@@ -20,7 +20,7 @@ def opts as mqtt.Options;
 $opts.host = "127.0.0.1";
 $opts.port = 1883;
 $opts.clientId = "jennifer-demo";
-$opts.keepalive = 30;
+$opts.keepaliveSec = 30;
 $opts.security = transport.Security.None;
 
 try {

@@ -55,13 +55,20 @@ func getCertificate(directoryUrl as string, email as string, domains as list of 
         # Publish acme.keyAuthorization($session, $ch.token) at
         # /.well-known/acme-challenge/$ch.token on http://$authz.domain, then:
         acme.accept($session, $ch.url);
-        acme.pollAuthorization($session, $authzUrl, 2000, 30);
+        acme.waitAuthorization(
+            $session,
+            $authzUrl,
+            acme.PollOptions{intervalMs: 2000, maxTries: 30});
     }
 
     # A separate certificate key, and a CSR for the domains.
     def certKey as bytes init crypto.keypair("p256").private;
     def request as bytes init crypto.csr($certKey, $domains);
-    def issued as acme.Order init acme.finalize($session, $order, $request, 2000, 30);
+    def issued as acme.Order init acme.finalizeOrder(
+        $session,
+        $order,
+        $request,
+        acme.PollOptions{intervalMs: 2000, maxTries: 30});
     return acme.downloadCertificate($session, $issued);
 }
 

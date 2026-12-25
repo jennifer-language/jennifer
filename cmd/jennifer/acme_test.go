@@ -528,12 +528,12 @@ testing.assertTrue(strings.startsWith($ka, $ch.token + "."));
 fs.writeString(%q, $ka);
 
 acme.accept($client, $ch.url);
-def settled as acme.Authorization init acme.pollAuthorization($client, $order.authorizations[0], 1, 5);
+def settled as acme.Authorization init acme.waitAuthorization($client, $order.authorizations[0], acme.PollOptions{intervalMs: 1, maxTries: 5});
 testing.assertEqual($settled.status, "valid");
 
 def certKey as bytes init crypto.keypair("p256").private;
 def csr as bytes init crypto.csr($certKey, ["example.com"]);
-def issued as acme.Order init acme.finalize($client, $order, $csr, 1, 5);
+def issued as acme.Order init acme.finalizeOrder($client, $order, $csr, acme.PollOptions{intervalMs: 1, maxTries: 5});
 testing.assertEqual($issued.status, "valid");
 
 def chain as string init acme.downloadCertificate($client, $issued);

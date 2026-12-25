@@ -700,6 +700,13 @@ func planMqttConnect(c *planCtx) ([]Edit, error) {
 
 func planFieldRename(to string) func(*planCtx) ([]Edit, error) {
 	return func(c *planCtx) ([]Edit, error) {
+		if c.site.Lit != nil {
+			for _, f := range c.site.Lit.Fields {
+				if f.Name == to {
+					return nil, unplaceable("the literal sets `%s` too; remove `%s` by hand", to, c.site.Rule.Field)
+				}
+			}
+		}
 		a, err := c.fieldNameAt()
 		if err != nil {
 			return nil, err

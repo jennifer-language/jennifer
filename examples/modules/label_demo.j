@@ -19,30 +19,30 @@ $l = label.box($l, 1.0, 1.0, 98.0, 48.0, 0.4);
 def title as label.TextOptions;
 $title.height = 6.0;
 $title.bold = true;
-$l = label.text($l, 5.0, 5.0, $title, "ACME LOGISTICS");
+$l = label.textAt($l, "ACME LOGISTICS", 5.0, 5.0, $title);
 def small as label.TextOptions;
 $small.height = 3.0;
-$l = label.text($l, 5.0, 14.0, $small, "Order 4711");
+$l = label.textAt($l, "Order 4711", 5.0, 14.0, $small);
 # A point-sized caption turned on its side (rotation is portable across dialects).
 def side as label.TextOptions;
 $side.points = 7;
 $side.rotation = 90;
-$l = label.text($l, 96.0, 20.0, $side, "PICK");
+$l = label.textAt($l, "PICK", 96.0, 20.0, $side);
 # Most barcodes need no options; a zero-value BarcodeOptions is "no options".
 def noopts as label.BarcodeOptions;
-$l = label.barcode($l, "code128", 5.0, 22.0, $noopts, "4711000512");
+$l = label.barcodeAt($l, "code128", "4711000512", 5.0, 22.0, $noopts);
 # EAN-8 (7 data digits + check) with its own text line suppressed and a tight
 # narrow-element width.
 def ean as label.BarcodeOptions;
 $ean.hideText = true;
 $ean.height = 6.0;
 $ean.moduleWidth = 0.25;
-$l = label.barcode($l, "ean8", 5.0, 38.0, $ean, "93125192");
+$l = label.barcodeAt($l, "ean8", "93125192", 5.0, 38.0, $ean);
 # A GS1-128 logistics code (SSCC) and a 2D DataMatrix with a chosen error level.
-$l = label.barcode($l, "gs1-128", 55.0, 22.0, $noopts, "(00)340123450000000012");
+$l = label.barcodeAt($l, "gs1-128", "(00)340123450000000012", 55.0, 22.0, $noopts);
 def dmopts as label.BarcodeOptions;
 $dmopts.errorLevel = "M";
-$l = label.barcode($l, "datamatrix", 80.0, 33.0, $dmopts, "https://mplx.eu/4711");
+$l = label.barcodeAt($l, "datamatrix", "https://mplx.eu/4711", 80.0, 33.0, $dmopts);
 # A company logo already stored on the printer (cab: images/ folder).
 $l = label.image($l, 82.0, 5.0, "LOGO");
 $l = label.quantity($l, 3);

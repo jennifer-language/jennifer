@@ -30,7 +30,7 @@ func TestScreenModule(t *testing.T) {
 import %q as screen;
 
 # Buffer drawing: box corners + text + clip.
-def base as screen.Buffer init screen.newScreen(3, 6);
+def base as screen.Buffer init screen.buffer(6, 3);
 def drawn as screen.Buffer init screen.text(screen.box($base, 0, 0, 6, 3), 1, 1, "hi");
 testing.assertEqual(screen.get($drawn, 0, 0), "┌");     # box corner
 testing.assertEqual(screen.get($drawn, 1, 1), "h");
