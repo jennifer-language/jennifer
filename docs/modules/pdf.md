@@ -190,6 +190,11 @@ encoding, `FontFile2` font program) over the [`font`](font.md) module: each
 character maps through the font's cmap to a glyph, so any script the font covers
 renders. A **ToUnicode** map is written too, so the text stays selectable and
 copyable in a viewer. The whole font file is embedded (no glyph subsetting).
+A character the font lacks is drawn as the font's missing-glyph box (glyph 0)
+and copies as nothing; [`font.glyphId`](font.md) returns 0 for it, so check
+first where that matters. `render` refuses one in a document that claims PDF/UA
+or PDF/A. `render` also refuses a page that draws in a font `addFont` did not
+register.
 `loadFont` accepts a TrueType (`glyf`) font; a CFF / OpenType-PostScript
 (`.otf`) font throws (`FontFile3` embedding is not supported), and so does a
 standard-14 name (`"Courier"`), which would share the page's font key.
@@ -204,7 +209,9 @@ distinct glyph once, as a `pdf.GlyphUse` (font, glyph id, code point) in its
 `glyphUses` (`textUnicode` records every glyph drawn), so it stays small
 however much text it holds; the rendered PDF is the same bytes as with
 `textUnicode` for the same glyphs. A malformed name, a glyph id outside
-0..65535 or `cps` of another length than `gids` throws `Error{kind: "pdf"}`.
+0..65535, an entry of `cps` that is no Unicode code point (a surrogate
+included) or `cps` of another length than `gids` throws `Error{kind: "pdf"}`;
+so does `render` for a glyph id the font does not have.
 [`doctree`](doctree.md) draws its embedded faces this way.
 
 ## Images
@@ -233,12 +240,12 @@ Supported inputs:
 
 | Format | Handling |
 | ------ | -------- |
-| **JPEG** (baseline / progressive) | embedded as-is via `DCTDecode`; greyscale / RGB / CMYK (an Adobe CMYK file gets an inverting `/Decode`) |
+| **JPEG** (baseline, extended sequential or progressive Huffman; 8 bits per component) | embedded as-is via `DCTDecode`; greyscale / RGB / CMYK (an Adobe CMYK file gets an inverting `/Decode`) |
 | **PNG** greyscale / RGB / palette (non-interlaced, no `tRNS`) | embedded directly - the raw `zlib` image data with a `FlateDecode` PNG predictor, so no pixel decode happens (1 / 2 / 4 / 8 / 16-bit). The bit depth must be one the colour type allows, the image data must inflate to exactly the rows the size implies, and the size is held to `images.decode`'s pixel cap (`limit`) |
 | **PNG** with alpha (greyscale+alpha / RGBA, any depth), interlaced (Adam7) or with `tRNS` transparency; **GIF** (first frame) | decoded natively by the [`images`](../libraries/images.md) library and embedded as 8-bit RGB, plus an 8-bit greyscale **soft mask** (`/SMask`) when any pixel is translucent (a `tRNS` colour key or palette transparency included), so transparency renders. The decoder reads no more pixel data than the dimensions imply; a file past `images.decode`'s pixel cap (64 Mpx, 8 Mpx on `jennifer-tiny`) is a `limit` error |
 
 Headers are walked with bounds, so a crafted file cannot keep the parser busy:
-more than 4096 JPEG markers before the frame header, more than 4096 PNG chunks
+more than 4096 JPEG markers before the image data, more than 4096 PNG chunks
 that carry no image data, or PNG image data split into more than 4096 chunks
 averaging under 256 bytes, is a `limit` error, like every reached cap.
 
@@ -248,8 +255,8 @@ other file - not a PNG, JPEG or GIF, or a malformed one - throws
 `Error{kind: "pdf"}` with a reason. An image larger than `images.decode`'s pixel
 cap throws `Error{kind: "limit"}` instead, like any reached cap, and the other
 generic kinds (`"timeout"`, `"closed"`, `"cancelled"`) pass through unchanged
-too. `addImage` the image before you `drawImage` it, so the `/name` resolves
-(the same rule as `addFont` / `textUnicode`).
+too. A page that draws an image `addImage` did not register is refused at
+`render`.
 
 ### From an `images.Image`
 
@@ -466,9 +473,9 @@ text, else its target). A running header or footer is a pagination artifact.
 
 | Claim (`conformance`) | `render` writes | `render` refuses (`Error{kind: "pdf"}`) |
 | --------------------- | --------------- | --------------------------------------- |
-| a structure tree (`structure`) | the above | an MCID a page begins that no element claims or two claim, MCIDs on a page not running 0, 1, 2, ..., a claimed MCID or annotation the page does not have, an annotation no `Link` claims, a running header or footer link |
-| PDF/UA-1 (`ua`) | XMP metadata with the title and `pdfuaid:part` 1 | no structure tree, no `Title`, no language; a standard-14 font on any page (header and footer included) |
-| PDF/A-2b (`a` `"2b"`) | XMP metadata mirroring every Info entry (a PDF date as an XMP date), the sRGB output intent with an embedded ICC profile, a file identifier (a digest of the file, so the output stays reproducible), `/F 4` on every link | a standard-14 font, a CMYK image, a malformed `CreationDate` / `ModDate`, an Info value XML cannot hold |
+| a structure tree (`structure`) | the above | an MCID a page begins that no element claims or two claim, MCIDs on a page not running 0, 1, 2, ..., a claimed MCID or annotation the page does not have, an annotation no `Link` claims (`structure` refuses one claimed by another type), a running header or footer link |
+| PDF/UA-1 (`ua`) | XMP metadata with the title and `pdfuaid:part` 1 | no structure tree, no `Title`, no language; a `Note` without an ID of its own; a standard-14 font on any page (header and footer included), a character its font lacks |
+| PDF/A-2b (`a` `"2b"`) | XMP metadata mirroring every Info entry (a PDF date as an XMP date), the sRGB output intent with an embedded ICC profile, a file identifier (a digest of the file, so the output stays reproducible), `/F 4` on every link | a standard-14 font, a character its font lacks, a CMYK image, a malformed `CreationDate` / `ModDate`, an Info value XML cannot hold |
 
 Both claims together add the XMP extension schema PDF/A needs for the PDF/UA
 property. The ICC profile is `sRGB-v4.icc` from

@@ -14,6 +14,26 @@ func mmToDots(mm as float, dpi as int) {
     return math.round($mm * $dpi / 25.4);
 }
 
+# zplDots converts millimetres to dots and refuses a result outside lo..hi, the
+# range the ZPL parameter `what` takes: written anyway, the printer would reject
+# it or print another size.
+func zplDots(what as string, mm as float, lo as int, hi as int, dpi as int) {
+    def dots as int init mmToDots($mm, $dpi);
+    if ($dots < $lo or $dots > $hi) {
+        fail("{$what} {$mm} mm is {$dots} dots at {$dpi} dpi; zpl takes {$lo} to {$hi}");
+    }
+    return $dots;
+}
+
+# ZPL_MAX_DOTS is the largest size ^GB, ^A0 and the bar heights take.
+def const ZPL_MAX_DOTS as int init 32000;
+
+# QR_MAX_DOTS is ^BQ's largest magnification.
+def const QR_MAX_DOTS as int init 10;
+
+# ZPL_RATIO is the wide:narrow ratio of ITF and Code 39 when none is given.
+def const ZPL_RATIO as float init 3.0;
+
 # zplEscape hex-escapes the ZPL command characters (^ ~ _) and any non-printable
 # or non-ASCII byte as `_XX`, to be used after a `^FH` field-hex indicator.
 func zplEscape(s as string) {
@@ -32,13 +52,41 @@ func zplEscape(s as string) {
     return strings.join($parts, "");
 }
 
-# zplBarcode renders the barcode command body (after the ^FO origin). `h` is the
-# bar height in dots for linear codes, or the module size in dots for 2D codes.
+# zplCode128 is Code 128 / GS1-128 field data. ^BC reads `>` and the character
+# after it as a subset or function code (`>8` is FNC1), before and after ^FH, so
+# a data `>` is written as its own code, `>0`.
+func zplCode128(s as string) {
+    return zplEscape(strings.replace($s, ">", ">0"));
+}
+
+# zplModule is a barcode's ^BY: the narrow-element (module) width in dots, default
+# 2, and for the ratio-based codes the wide:narrow ratio in steps of 0.1. The
+# ratio is always written for those, since ^BY keeps the last one it was given.
+func zplModule(f as Field, dpi as int) {
+    def mw as int init 2;
+    if ($f.moduleWidth > 0.0) {
+        $mw = zplDots("barcode moduleWidth", $f.moduleWidth, 1, 10, $dpi);
+    }
+    if ($f.barcodeType != "itf" and $f.barcodeType != "code39") {
+        return "^BY{$mw}";
+    }
+    def ratio as float init ZPL_RATIO;
+    if ($f.ratio > 0.0) {
+        $ratio = $f.ratio;
+    }
+    if ($ratio < 2.0 or $ratio > 3.0) {
+        fail("barcode ratio {$ratio}: zpl takes 2.0 to 3.0");
+    }
+    $ratio = math.round($ratio * 10.0) / 10;
+    return "^BY{$mw},{$ratio}";
+}
+
+# zplBarcode renders the barcode command body (after the ^FO origin). The field's
+# `h` is the bar height for linear codes, or the module size for 2D codes.
 # Options: `hideText` toggles the human-readable interpretation line, `checkDigit`
 # turns on a symbology's native check digit (Code 39 / ITF; other codes carry it
 # in the data), `errorLevel` sets the QR error-correction level.
-func zplBarcode(f as Field, h as int, dpi as int) {
-    def hs as string init convert.toString($h);
+func zplBarcode(f as Field, dpi as int) {
     def btype as string init $f.barcodeType;
     def data as string init $f.data;
     def hri as string init "Y";
@@ -49,24 +97,22 @@ func zplBarcode(f as Field, h as int, dpi as int) {
     if (not ($f.checkDigit == "")) {
         $chk = "Y";
     }
-    # ^BY sets the narrow-element (module) width in dots; default 2. ZPL takes
-    # 1 to 10, so a moduleWidth rounding outside that at this dpi is refused, not
-    # sent as a ^BY the printer would reject or misread.
-    def by as string init "^BY2";
-    if ($f.moduleWidth > 0.0) {
-        def mw as int init mmToDots($f.moduleWidth, $dpi);
-        if ($mw < 1 or $mw > 10) {
-            fail("barcode moduleWidth {$f.moduleWidth} mm is {$mw} dots at {$dpi} dpi; " +
-                "zpl takes 1 to 10");
-        }
-        $by = "^BY{$mw}";
-    }
     # Every ^FD goes through ^FH and zplEscape, so no data, whatever its
     # symbology, can carry a ZPL metacharacter (^ ~ _) or a control into the
     # stream: the escaped hex runs are decoded by the printer.
     def esc as string init "^FH^FD" + zplEscape($data);
+    if ($btype == "qr") {
+        return zplQr($f, $dpi);
+    }
+    if ($btype == "datamatrix") {
+        # ^BX: module height in dots, quality 200 = ECC200.
+        def module as int init zplDots("barcode module size", $f.h, 1, ZPL_MAX_DOTS, $dpi);
+        return "^BXN,{$module},200" + $esc + "^FS";
+    }
+    def hs as string init convert.toString(zplDots("barcode height", $f.h, 1, ZPL_MAX_DOTS, $dpi));
+    def by as string init zplModule($f, $dpi);
     if ($btype == "code128") {
-        return $by + "^BCN," + $hs + "," + $hri + ",N,N" + $esc + "^FS";
+        return $by + "^BCN," + $hs + "," + $hri + ",N,N^FH^FD" + zplCode128($data) + "^FS";
     }
     if ($btype == "ean13") {
         return $by + "^BEN," + $hs + "," + $hri + ",N" + $esc + "^FS";
@@ -80,30 +126,25 @@ func zplBarcode(f as Field, h as int, dpi as int) {
     if ($btype == "code39") {
         return $by + "^B3N," + $chk + "," + $hs + "," + $hri + ",N" + $esc + "^FS";
     }
-    if ($btype == "gs1-128") {
-        # ^BC mode D = UCC/EAN (GS1-128); parenthesised AI data is parsed.
-        return $by + "^BCN," + $hs + "," + $hri + ",N,N,D" + $esc + "^FS";
-    }
-    if ($btype == "datamatrix") {
-        # ^BX: module height in dots, quality 200 = ECC200.
-        return "^BXN," + $hs + ",200" + $esc + "^FS";
-    }
+    # gs1-128: ^BC mode D = UCC/EAN (GS1-128); parenthesised AI data is parsed.
+    return $by + "^BCN," + $hs + "," + $hri + ",N,N,D^FH^FD" + zplCode128($data) + "^FS";
+}
+
+# zplQr renders a QR code (after the ^FO origin). The magnification is the module
+# size in dots. The default module size stands for "1 mm, or the largest the
+# printer has": at 300 dpi and above it is over ^BQ's limit.
+func zplQr(f as Field, dpi as int) {
     # errorLevel goes raw into the ^FD data prefix; `barcode` has validated it as
     # L / M / Q / H, and "" means the default M.
     def lvl as string init "M";
     if (not ($f.errorLevel == "")) {
         $lvl = $f.errorLevel;
     }
-    # QR magnification (1..10) comes from the module size in dots (`h`), so the
-    # symbol honours BarcodeOptions.height / DPI instead of a hard-coded 5.
-    def mag as int init $h;
-    if ($mag < 1) {
-        $mag = 1;
+    def mag as int init QR_MAX_DOTS;
+    if ($f.h != DEFAULT_MODULE_SIZE or mmToDots($f.h, $dpi) < QR_MAX_DOTS) {
+        $mag = zplDots("qr module size", $f.h, 1, QR_MAX_DOTS, $dpi);
     }
-    if ($mag > 10) {
-        $mag = 10;
-    }
-    return "^BQN,2,{$mag}^FH^FD" + $lvl + "A," + zplEscape($data) + "^FS";
+    return "^BQN,2,{$mag}^FH^FD" + $lvl + "A," + zplEscape($f.data) + "^FS";
 }
 
 # zplOrient maps a rotation in degrees to a ZPL field orientation letter. The
@@ -128,11 +169,11 @@ func zplField(f as Field, dpi as int) {
         convert.toString(mmToDots($f.y, $dpi));
     if ($f.kind == "text") {
         # A point size (1/72 inch) wins over a millimetre height when set.
-        def dots as int init mmToDots($f.h, $dpi);
+        def mm as float init $f.h;
         if ($f.points > 0) {
-            $dots = math.round(convert.toFloat($f.points) * convert.toFloat($dpi) / 72.0);
+            $mm = $f.points * 25.4 / 72.0;
         }
-        def h as string init convert.toString($dots);
+        def h as string init convert.toString(zplDots("text height", $mm, 1, ZPL_MAX_DOTS, $dpi));
         # `bold` has no effect: ^A0, the one scalable font every ZPL printer has,
         # is CG Triumvirate Bold Condensed (already bold), and ZPL has no standard
         # regular counterpart to switch between.
@@ -140,23 +181,22 @@ func zplField(f as Field, dpi as int) {
             zplEscape($f.data) + "^FS";
     }
     if ($f.kind == "box") {
-        return $origin + "^GB" + convert.toString(mmToDots($f.w, $dpi)) + "," +
-            convert.toString(mmToDots($f.h, $dpi)) + "," +
-            convert.toString(mmToDots($f.thickness, $dpi)) + "^FS";
+        def w as int init zplDots("box width", $f.w, 1, ZPL_MAX_DOTS, $dpi);
+        def h as int init zplDots("box height", $f.h, 1, ZPL_MAX_DOTS, $dpi);
+        def line as int init zplDots("box thickness", $f.thickness, 1, ZPL_MAX_DOTS, $dpi);
+        return $origin + "^GB{$w},{$h},{$line}^FS";
     }
     if ($f.kind == "image") {
         # Recall a stored graphic by name at native size. The name goes raw into
-        # ^XG, so strip ZPL metacharacters (^ ~), CR/LF and the parameter
-        # separator `,`: a crafted name could otherwise inject a command or set
-        # the magnification.
-        def nm as string init strings.replace($f.data, "^", "");
-        $nm = strings.replace($nm, "~", "");
-        $nm = strings.replace($nm, ",", "");
-        $nm = strings.replace($nm, "\r", "");
-        $nm = strings.replace($nm, "\n", "");
-        return $origin + "^XG" + $nm + ",1,1^FS";
+        # ^XG, so one holding a ZPL metacharacter (^ ~), the parameter separator
+        # `,` or a control is refused: it could inject a command or set the
+        # magnification.
+        if (regex.matches('[\x00-\x1f\x7f^~,]', $f.data)) {
+            fail("zpl image name must not hold ^, ~, a comma or a control character: " + $f.data);
+        }
+        return $origin + "^XG" + $f.data + ",1,1^FS";
     }
-    return $origin + zplBarcode($f, mmToDots($f.h, $dpi), $dpi);
+    return $origin + zplBarcode($f, $dpi);
 }
 
 # renderZpl renders a whole label as a ZPL command stream.

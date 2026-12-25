@@ -1773,3 +1773,169 @@ func timeBudget(ms as int) as int {
     testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
     return math.ceil($ms * $f);
 }
+
+# --- JPEG headers --------------------------------------------------------
+
+# jpegOf loads a JPEG given as the hex between its SOI and EOI markers.
+func jpegOf(hex as string) {
+    return loadImage("J", encoding.fromText("hex", "ffd8" + $hex + "ffd9"));
+}
+
+# JSOF is an RGB frame header of 200 x 100 without its first marker byte, JSOS a
+# scan header.
+def const JSOF as string init "c0001108006400c803012200021101031101";
+def const JSOS as string init "ffda0002";
+
+# A fill byte before a marker made the parser step over the marker: an Exif
+# thumbnail's own frame header was then taken for the image's.
+func testJpegFillBytes() {
+    def exif as string init "e1001c45786966000000ffd8ffc0000b08000a0014010111000000ffd9";
+    for (def fill in ["ff", "ffff", "ffffff", "ffffffff"]) {
+        for (def lead in ["", $fill + $exif]) {
+            def img as Image init jpegOf($lead + $fill + JSOF + JSOS);
+            testing.assertEqual(
+                [$img.width, $img.height, $img.bits, $img.colors],
+                [200, 100, 8, 3]);
+        }
+    }
+}
+
+# Only the frames DCTDecode shows are taken, whole and with a scan after them.
+func testJpegFrameIsChecked() {
+    def rest as string init "0011" + "08006400c803012200021101031101";
+    for (def sof in ["c0", "c1", "c2"]) {
+        testing.assertEqual(jpegOf("ff" + $sof + $rest + JSOS).width, 200);
+    }
+    for (def sof in ["c3", "c5", "c9", "cf"]) {
+        testing.assertThrowsArgs("jpegOf", ["ff" + $sof + $rest + JSOS], "pdf");
+    }
+    def frames as list of string init [
+        "ffc0001100006400c803012200021101031101", # 0 bits
+        "ffc000110c006400c803012200021101031101", # 12 bits
+        "ffc0000e08006400c803012200021101", # one component short
+        "ffc0000208006400c8"
+    ];
+    for (def f in $frames) {
+        testing.assertThrowsArgs("jpegOf", [$f + JSOS], "pdf");
+    }
+    testing.assertThrowsArgs("jpegOf", ["ff" + JSOF], "pdf"); # no scan
+    testing.assertThrowsArgs("jpegOf", ["ff" + JSOF + "ff" + JSOF + JSOS], "pdf");
+    testing.assertThrowsArgs("jpegOf", ["ff" + JSOF + "ffc400ff00"], "pdf"); # cut segment
+}
+
+# --- what a page draws must be in the document -----------------------------
+
+func renderUnregisteredFont() {
+    def lf as LoadedFont init loadFont("Body", ttfBytes());
+    return render(addPage(document(), textUnicode(page(100, 100), 1, 1, $lf, 9, "A")));
+}
+func renderUnregisteredImage(viaDraw as bool) {
+    def img as Image init loadImage("Rgb", rgbPng());
+    def pg as Page init page(100, 100);
+    if ($viaDraw) {
+        $pg = draw($pg, [DrawOp.Image{img: $img, x: 0, y: 0, width: 9, height: 9}]);
+    } else {
+        $pg = drawImage($pg, $img, 0, 0, 9, 9);
+    }
+    return render(addPage(document(), $pg));
+}
+func renderGlyph(gid as int) {
+    def doc as Document init addFont(document(), loadFont("Body", ttfBytes()));
+    return render(addPage($doc, textGlyphs(page(100, 100), 1, 1, "Body", 9, [$gid], [65])));
+}
+func glyphFor(cp as int) {
+    return textGlyphs(page(100, 100), 1, 1, "Body", 9, [1], [$cp]);
+}
+func testDrawnResourcesAreRegistered() {
+    testing.assertThrows("renderUnregisteredFont", "pdf");
+    testing.assertThrowsArgs("renderUnregisteredImage", [false], "pdf");
+    testing.assertThrowsArgs("renderUnregisteredImage", [true], "pdf");
+    testing.assertTrue(len(renderGlyph(3)) > 0);
+    testing.assertThrowsArgs("renderGlyph", [4], "pdf"); # the font has glyphs 0 to 3
+}
+func testTextGlyphsChecksCodePoints() {
+    for (def cp in [-1, 0xD800, 0xDFFF, 0x110000]) {
+        testing.assertThrowsArgs("glyphFor", [$cp], "pdf");
+    }
+    testing.assertEqual(glyphFor(0x10FFFF).glyphUses[0].cp, 0x10FFFF);
+}
+
+# Every character a font lacks shares glyph 0, so all of them copied as the
+# first one.
+func testMissingGlyphHasNoText() {
+    testing.assertFalse(strings.contains(
+        buildToUnicode([0, 1], {0: 0x65E5, 1: 65}),
+        "<0000> <65E5>"));
+    testing.assertContains(
+        buildToUnicode([0, 1], {0: 0x65E5, 1: 65}),
+        "1 beginbfchar\n<0001> <0041>");
+    testing.assertFalse(strings.contains(buildToUnicode([0], {0: 0x65E5}), "beginbfchar"));
+}
+
+# A font without a family name wrote an empty /BaseFont and /FontName.
+func testNamelessFontUsesTheResourceName() {
+    def b as bytes init ttfBytes();
+    $b[595] = 0; # the name table's record count
+    def lf as LoadedFont init loadFont("Body", $b);
+    testing.assertEqual(font.name($lf.f), "");
+    def pg as Page init textUnicode(page(100, 100), 1, 1, $lf, 9, "A");
+    def out as string init pdfText(render(addFont(addPage(document(), $pg), $lf)));
+    testing.assertContains($out, "/BaseFont /Body ");
+    testing.assertContains($out, "/FontName /Body ");
+}
+
+# Each page listed every image, so the file grew as pages x images.
+func testImagesAreListedOnce() {
+    def img as Image init loadImage("Rgb", rgbPng());
+    def imgs as list of Image init [];
+    def pgs as list of Page init [];
+    for (def i in 0..20) {
+        $img.name = "Img{$i}";
+        $imgs[] = $img;
+        $pgs[] = drawImage(page(100, 100), $img, 0, 0, 9, 9);
+    }
+    def out as string init pdfText(render(addPages(addImages(document(), $imgs), $pgs)));
+    testing.assertEqual(len(strings.split($out, "/Img7 ")), 3); # resource, drawing
+    testing.assertEqual(len(strings.split($out, "/XObject ")), 41); # 20 pages, 20 images
+}
+
+func testHandWrittenContentKeepsItsImages() {
+    def pg as Page init page(100, 100);
+    $pg.content = "q 9 0 0 9 0 0 cm /Rgb Do Q\n";
+    def doc as Document init addImage(document(), loadImage("Rgb", rgbPng()));
+    testing.assertContains(pdfText(render(addPage($doc, $pg))), "/XObject << /Rgb ");
+}
+
+# --- claims ---------------------------------------------------------------
+
+# claimed is a one-page PDF/UA document of one element of type `tag` with the ID
+# `id`, drawing `str`; with `linked`, the element also claims a link annotation.
+func claimed(tag as string, id as string, str as string, linked as bool) {
+    def lf as LoadedFont init loadFont("Body", ttfBytes());
+    def pg as Page init beginTag(page(100, 100), "P", 0);
+    $pg = endTag(textUnicode($pg, 1, 1, $lf, 9, $str));
+    def kids as list of StructKid init [StructKid{elem: 0, kind: "mcid", ref: 0, page: 0}];
+    if ($linked) {
+        $pg = link($pg, 0, 0, 9, 9, "https://a.example/");
+        $kids[] = StructKid{elem: 0, kind: "annot", ref: 0, page: 0};
+    }
+    def doc as Document init addFont(addPage(document(), $pg), $lf);
+    $doc = structure($doc, [StructElem{tag: $tag, alt: "", id: $id, lang: "", attrs: {}}], $kids);
+    return render(conformance(setLang(info($doc, "Title", "x"), "en"), true, ""));
+}
+func noteIds(first as string, second as string) {
+    checkNoteIds([
+        StructElem{tag: "Note", alt: "", id: $first, lang: "", attrs: {}},
+        StructElem{tag: "P", alt: "", id: $second, lang: "", attrs: {}}
+    ]);
+}
+func testClaimsAreChecked() {
+    testing.assertTrue(len(claimed("P", "", "ABC", false)) > 0);
+    testing.assertThrowsArgs("claimed", ["P", "", "A?", false], "pdf"); # no glyph for "?"
+    testing.assertTrue(len(claimed("Link", "", "ABC", true)) > 0);
+    testing.assertThrowsArgs("claimed", ["P", "", "ABC", true], "pdf");
+    testing.assertTrue(len(claimed("Note", "n1", "ABC", false)) > 0);
+    testing.assertThrowsArgs("claimed", ["Note", "", "ABC", false], "pdf");
+    noteIds("a", "b");
+    testing.assertThrowsArgs("noteIds", ["a", "a"], "pdf");
+}

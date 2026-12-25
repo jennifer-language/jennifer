@@ -197,6 +197,8 @@ func cffContext(f as Font) {
 }
 
 # fdSelectLookup maps a glyph id to its font-DICT index (FDSelect format 0 / 3).
+# Another format, or a glyph in no range, is kind "font": a guessed font DICT
+# would run the glyph's charstring with the subroutines of another.
 func fdSelectLookup(b as bytes, off as int, gid as int) {
     def fmt as int init $b[$off];
     if ($fmt == 0) {
@@ -212,8 +214,15 @@ func fdSelectLookup(b as bytes, off as int, gid as int) {
                 return $b[$base + $i * 3 + 2];
             }
         }
+        throw Error{
+            kind: "font",
+            message: "font.glyph: glyph " + convert.toString($gid) + " is in no FDSelect range"
+        };
     }
-    return 0;
+    throw Error{
+        kind: "font",
+        message: "font.glyph: unknown FDSelect format " + convert.toString($fmt)
+    };
 }
 
 # cffLocalSubr returns the local-subr INDEX offset for a glyph (the shared subrs
@@ -226,7 +235,11 @@ func cffLocalSubr(f as Font, ctx as Cff, gid as int) {
     def fd as int init fdSelectLookup($b, $ctx.fdselect, $gid);
     def fdRanges as list of list of int init cffIndex($b, $ctx.fdarray);
     if ($fd >= len($fdRanges)) {
-        return 0;
+        throw Error{
+            kind: "font",
+            message: "font.glyph: glyph " + convert.toString($gid) + " selects font DICT " +
+                convert.toString($fd) + ", which does not exist"
+        };
     }
     def fdDict as map of int to list of int init parseDict(
         $b,
@@ -353,6 +366,10 @@ func appendCubicAsQuads(
 def const CFF_MAX_OPS as int init 200000;
 def const CFF_MAX_STACK as int init 48;
 
+# CS_ONE is 1.0 in a charstring's 16.16 fixed-point numbers, CS_HALF 0.5.
+def const CS_ONE as int init 65536;
+def const CS_HALF as int init 32768;
+
 # csFail throws kind "font" for a malformed charstring.
 func csFail(message as string) {
     throw Error{kind: "font", message: "font.glyph: charstring " + $message};
@@ -383,6 +400,9 @@ func isDrawOp(b as bytes, pos as int) {
 # the first moveto, a reserved or arithmetic operator, a call to a subroutine
 # that does not exist, `seac` (accented-glyph composition) and a charstring
 # without endchar are kind "font", never an empty or partial outline.
+# Operands and the current point are 16.16 fixed-point ints: operands are relative,
+# so rounding each one would shift every later point. The finished absolute
+# points are rounded to font units.
 func runCharstring(f as Font, ctx as Cff, gid as int) {
     def b as bytes init $f.data;
     if ($gid >= cffIndexCount($b, $ctx.charStrings)) {
@@ -443,25 +463,24 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
         def b0 as int init $b[$pos];
 
         if ($b0 == 28) {
-            $stack[] = sshort($b, $pos + 1);
+            $stack[] = sshort($b, $pos + 1) * CS_ONE;
             $frames[$ti][1] = $pos + 3;
             continue;
         }
         if ($b0 == 255) {
-            def fx as int init slong($b, $pos + 1);
-            $stack[] = ($fx + 32768) // 65536; # 16.16 fixed, rounded to int
+            $stack[] = slong($b, $pos + 1); # 16.16 fixed
             $frames[$ti][1] = $pos + 5;
             continue;
         }
         if ($b0 >= 32) {
             if ($b0 <= 246) {
-                $stack[] = $b0 - 139;
+                $stack[] = ($b0 - 139) * CS_ONE;
                 $frames[$ti][1] = $pos + 1;
             } elseif ($b0 <= 250) {
-                $stack[] = ($b0 - 247) * 256 + $b[$pos + 1] + 108;
+                $stack[] = (($b0 - 247) * 256 + $b[$pos + 1] + 108) * CS_ONE;
                 $frames[$ti][1] = $pos + 2;
             } else {
-                $stack[] = -($b0 - 251) * 256 - $b[$pos + 1] - 108;
+                $stack[] = (-($b0 - 251) * 256 - $b[$pos + 1] - 108) * CS_ONE;
                 $frames[$ti][1] = $pos + 2;
             }
             continue;
@@ -692,7 +711,10 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
         } elseif ($b0 == 10 or $b0 == 29) {
             # callsubr (local) / callgsubr (global)
             csArgs("callsubr", $ns, $ns >= 1);
-            def idx as int init $stack[len($stack) - 1];
+            if ($stack[len($stack) - 1] % CS_ONE != 0) {
+                csFail("calls a subroutine by a fractional number");
+            }
+            def idx as int init $stack[len($stack) - 1] // CS_ONE;
             $stack = $stack[..len($stack) - 1];
             $frames[$ti][1] = $pos + 1;
             def subOff as int init $lsubrOff;
@@ -837,7 +859,20 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
     if ($open) {
         $contours[] = $cur;
     }
-    return $contours;
+    # Round the absolute points to font units.
+    def out as list of list of list of int init [];
+    for (def ct in $contours) {
+        def cmds as list of list of int init [];
+        for (def cmd in $ct) {
+            def units as list of int init [$cmd[0]];
+            for (def i in 1..len($cmd)) {
+                $units[] = ($cmd[$i] + CS_HALF) // CS_ONE;
+            }
+            $cmds[] = $units;
+        }
+        $out[] = $cmds;
+    }
+    return $out;
 }
 
 # cffGlyphPath renders CFF glyph `gid` as an SVG path with native cubic (`C`)

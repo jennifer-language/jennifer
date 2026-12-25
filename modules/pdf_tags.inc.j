@@ -22,7 +22,8 @@
  *   (`"P"`, `"H1"`, `"Table"`, `"Link"`, ...)
  * @field alt {string} the alternative text (`/Alt`; "" for none); a `Link`'s
  *   is also its annotations' `/Contents`
- * @field id {string} the element's `/ID` ("" for none); a `Note` needs one
+ * @field id {string} the element's `/ID` ("" for none); PDF/UA needs a
+ *   unique one on each `Note`
  * @field lang {string} the element's language, a BCP 47 tag ("" inherits the
  *   document's)
  * @field attrs {map of string to string} standard attributes: `Scope`
@@ -146,7 +147,8 @@ def const PDFA_LEVELS as list of string init ["", "2b"];
  * @throws {Error} kind "pdf" for a tag outside `STRUCT_TAGS`, an unknown
  *   attribute or value, a malformed language tag, a child naming an element
  *   out of range or not after its parent, an element with two parents, a kind
- *   other than "elem", "mcid" or "annot", or a negative MCID, page or index
+ *   other than "elem", "mcid" or "annot", a negative MCID, page or index, or
+ *   an "annot" child of an element other than a `Link`
  * @throws {Error} kind "limit" for more than 4,000,000 elements or children
  */
 export func structure(
@@ -178,10 +180,11 @@ export func setLang(doc as Document, lang as string) as Document {
  * Claim conformance to PDF/UA-1 (`ua`) and / or a PDF/A level (`a`: "2b",
  * or "" for none). `render` then writes the XMP metadata that identifies it
  * and refuses a document that breaks a requirement this writer can check:
- * PDF/UA needs a structure tree, a `Title` and a language; both need every
- * font embedded (a standard-14 font is refused, in a running header or
- * footer too). PDF/A adds the sRGB output intent and the file identifier,
- * and refuses a CMYK image.
+ * PDF/UA needs a structure tree, a `Title`, a language and a unique ID on each
+ * `Note`; both need every font embedded (a standard-14 font is refused, in a
+ * running header or footer too) and a glyph for every character drawn. PDF/A
+ * adds the sRGB output intent and the file identifier, and refuses a CMYK
+ * image.
  * @param doc {Document} the document
  * @param ua {bool} claim PDF/UA-1
  * @param a {string} the PDF/A level: "2b", or ""
@@ -323,6 +326,10 @@ func checkStructLists(elems as list of StructElem, kids as list of StructKid) {
                 if ($k.ref < 0 or $k.page < 0) {
                     fail("structure: element {$k.elem} has a " + $k.kind + " child with a " +
                         "negative page or number");
+                }
+                if ($k.kind == "annot" and $elems[$k.elem].tag != "Link") {
+                    fail("structure: element {$k.elem} claims a link annotation, but is a '" +
+                        $elems[$k.elem].tag + "', not a 'Link'");
                 }
             }
             else {
@@ -554,9 +561,9 @@ func parentTreeObj(plan as TagPlan, elemNum as list of int) as string {
 # --- PDF/UA and PDF/A ---
 
 # checkClaims refuses a document that breaks a requirement of what it claims
-# that render can check: PDF/UA needs structure, a title and a language;
-# both need every font embedded; PDF/A has no CMYK image (its output intent
-# is sRGB).
+# that render can check: PDF/UA needs structure, a title, a language and IDs on
+# its notes; both need every font embedded and holding each character; PDF/A
+# has no CMYK image (its output intent is sRGB).
 func checkClaims(doc as Document) {
     if (not $doc.pdfua and $doc.pdfa == "") {
         return;
@@ -576,12 +583,19 @@ func checkClaims(doc as Document) {
         if ($doc.lang == "") {
             fail("render: PDF/UA-1 needs the document's language (pdf.setLang)");
         }
+        checkNoteIds($doc.structure);
     }
     def p as int init 1;
     for (def pg in $doc.pages) {
         for (def f in $pg.fonts) {
             fail("render: " + $claim + " needs every font embedded; page {$p} draws in the " +
                 "standard-14 font " + $f + " (draw with an embedded font, loadFont)");
+        }
+        for (def gu in $pg.glyphUses) {
+            if ($gu.gid == 0) {
+                fail("render: " + $claim + " needs a glyph for every character; page {$p} draws " +
+                    codepointName($gu.cp) + ", which the font '" + $gu.font + "' does not have");
+            }
         }
         $p = $p + 1;
     }
@@ -592,6 +606,24 @@ func checkClaims(doc as Document) {
                     $img.name + "' is CMYK");
             }
         }
+    }
+}
+
+# checkNoteIds refuses a Note without an ID, or with one another element has.
+func checkNoteIds(elems as list of StructElem) {
+    def uses as map of string to int init {};
+    for (def e in $elems) {
+        if ($e.id != "") {
+            $uses[$e.id] = maps.get($uses, $e.id, 0) + 1;
+        }
+    }
+    def i as int init 0;
+    for (def e in $elems) {
+        if ($e.tag == "Note" and maps.get($uses, $e.id, 0) != 1) {
+            fail("render: PDF/UA-1 needs a unique id on each Note; element {$i} has '" +
+                $e.id + "'");
+        }
+        $i = $i + 1;
     }
 }
 

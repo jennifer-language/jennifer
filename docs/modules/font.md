@@ -69,7 +69,8 @@ around the whole word does it).
 (quadratic Bezier) for TrueType curves, and `C` (cubic Bezier) for CFF curves -
 each backend's native curve type. For the raw outline, `font.glyph` returns a
 `Glyph` (whose points are always quadratic - a CFF cubic is approximated as two
-quadratics there, while `glyphPath` keeps the exact cubic):
+quadratics there, while `glyphPath` keeps the cubic). Points are rounded to whole
+font units; the fractions a CFF charstring holds are summed before rounding:
 
 | Struct | Fields |
 |---|---|

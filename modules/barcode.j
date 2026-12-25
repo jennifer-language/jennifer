@@ -70,7 +70,8 @@ export def struct Symbol {
  * Rendering options; `Options{}` holds the defaults.
  * @field scale {int} pixels (PNG) or units (SVG) per module / narrow bar (default 8)
  * @field height {int} bar height for 1D codes (module units, default 40)
- * @field quiet {int} quiet-zone width in modules / narrow bars (default 4)
+ * @field quiet {int} quiet-zone width in modules / narrow bars (default 4, which is
+ *     QR's; the 1D symbologies ask for 7 to 11, so set it for them)
  * @field ecLevel {string} QR error-correction level: "L", "M" (the default), "Q", or "H"
  * @field foreground {string} the dark colour (SVG only; PNG is always black), default
  *     "#000000"; not empty
@@ -1596,9 +1597,9 @@ export func encode(symbology as string, data as string, opts? as Options) as Sym
         when "code128" { return linearSymbol($data, code128Bars($data)); }
         # Code 39 has no lowercase: the data is encoded uppercased, and the
         # symbol's text (the human-readable line) says what scans.
-        when "code39" { return linearSymbol(strings.upper($data), code39Bars($data)); }
+        when "code39" { return linearSymbol(asciiUpper($data), code39Bars($data)); }
         # Code 93 likewise encodes the data uppercased.
-        when "code93" { return linearSymbol(strings.upper($data), code93Bars($data)); }
+        when "code93" { return linearSymbol(asciiUpper($data), code93Bars($data)); }
         # EAN / UPC: the human-readable text is the full number with its check
         # digit (computed when the data leaves it out), as printed under the bars.
         when "ean13" {
@@ -1687,10 +1688,29 @@ func charToCode(ch as string) {
     return -1;
 }
 
+# asciiUpper uppercases a to z alone. strings.upper also maps characters outside
+# ASCII onto A to Z (the dotless i, the long s), which would encode another
+# character than the data holds; such a character is kept, for the caller's
+# character set check to refuse.
+func asciiUpper(s as string) {
+    if (len(encoding.encode("utf-8", $s)) == len($s)) {
+        return strings.upper($s);
+    }
+    def out as list of string init [];
+    for (def ch in strings.chars($s)) {
+        if (convert.toCodepoint($ch) < 128) {
+            $out[] = strings.upper($ch);
+        } else {
+            $out[] = $ch;
+        }
+    }
+    return strings.join($out, "");
+}
+
 # code39Bars encodes Code 39 (with start / stop `*`, no check digit).
 func code39Bars(data as string) {
     def parts as list of string init [code39Char("*")];
-    def cs as list of string init strings.chars(strings.upper($data));
+    def cs as list of string init strings.chars(asciiUpper($data));
     for (def ch in $cs) {
         # `*` is the Code 39 start/stop delimiter; in the payload it would encode
         # a stop mid-symbol and truncate the scan, so reject it.
@@ -2248,7 +2268,7 @@ func code93Check(values as list of int, maxWeight as int) {
 func code93Bars(data as string) {
     def widths as list of string init code93Widths();
     def values as list of int init [];
-    for (def ch in strings.chars(strings.upper($data))) {
+    for (def ch in strings.chars(asciiUpper($data))) {
         def v as int init code93Value($ch);
         if ($v < 0) {
             fail("code93: unsupported character '" + $ch + "'");

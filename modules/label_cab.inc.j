@@ -5,7 +5,7 @@
 # label_cab.j - the cab JScript encoder for the `label` module. This file is
 # spliced into label.j via `include` and is not a standalone module: it declares
 # no `use` of its own and relies on label.j's imports (strings / convert) and
-# its Field / Label structs.
+# its Field / Label / CabSetup structs.
 #
 # cab JScript references (keep for extending cab support - QR/DataMatrix options,
 # fonts, the S sensor type and gap, heat/speed, applicator, etc.):
@@ -66,14 +66,30 @@ func cabBarcodeType(btype as string) {
     return "QRCODE";
 }
 
-# cabEscape flattens a newline to a space (a newline would terminate the command
-# line; the data runs from the final `;` to the end of the line).
-func cabEscape(s as string) {
-    # Flatten CR and LF to a space: either would terminate the command line and let
-    # a field value inject a following command (the data runs from the final `;` to
-    # the end of the line).
-    def out as string init strings.replace($s, "\r", " ");
-    return strings.replace($out, "\n", " ");
+# cabText is a value on a command line. CR and LF become a space: either would end
+# the line and let the value inject a following command. Any other control is
+# refused, ESC above all, which starts an immediate printer command.
+func cabText(s as string) {
+    def out as string init regex.replace('[\r\n]', $s, " ");
+    cabRefuseControls($out);
+    return $out;
+}
+
+# cabRefuseControls refuses a value holding a control character.
+func cabRefuseControls(s as string) {
+    if (regex.matches('[\x00-\x1f\x7f]', $s)) {
+        fail("a control character in a cab field: " + regex.replace('[\x00-\x1f\x7f]', $s, "?"));
+    }
+}
+
+# cabData checks a field's content. A `[` opens a special field the printer
+# replaces (`[DATE]`, a counter, an input prompt), so it is refused unless
+# the setup allows it.
+func cabData(s as string, setup as CabSetup) {
+    if (strings.contains($s, "[") and not $setup.allowSpecialFields) {
+        fail("`[` starts a cab special field; set CabSetup.allowSpecialFields to use them: " + $s);
+    }
+    return $s;
 }
 
 # cabBarcodeName builds the cab type token with its options: lowercase suppresses
@@ -85,21 +101,25 @@ func cabBarcodeName(f as Field) {
         $name = strings.lower($name);
     }
     if (not ($f.checkDigit == "")) {
-        $name = $name + "+" + cabEscape(strings.upper($f.checkDigit));
+        $name = $name + "+" + strings.upper($f.checkDigit);
     }
     if (not ($f.errorLevel == "")) {
-        $name = $name + "+EL" + cabEscape($f.errorLevel);
+        $name = $name + "+EL" + $f.errorLevel;
     }
     return $name;
 }
 
 # cabBarcode renders the barcode `B` command for one field. A 2D code (QR /
 # DataMatrix) takes a single module-size value (carried in `h`); the linear codes
-# take height,ne, and the ratio-oriented ones (2 of 5, Code 39) also a ratio.
-func cabBarcode(f as Field) {
+# take height,ne, and the ratio-oriented ones (2 of 5, Code 39) also a ratio. A
+# line break in the data is refused, not flattened: the symbol would hold other
+# data than asked for.
+func cabBarcode(f as Field, setup as CabSetup) {
+    def data as string init cabData($f.data, $setup);
+    cabRefuseControls($data);
     def head as string init "B {$f.x},{$f.y},0," + cabBarcodeName($f);
     if ($f.barcodeType == "qr" or $f.barcodeType == "datamatrix") {
-        return $head + ",{$f.h};" + cabEscape($f.data);
+        return $head + ",{$f.h};" + $data;
     }
     def ne as float init BARCODE_NARROW;
     if ($f.moduleWidth > 0.0) {
@@ -113,11 +133,11 @@ func cabBarcode(f as Field) {
         }
         $size = $size + "," + $ratioStr;
     }
-    return $head + $size + ";" + cabEscape($f.data);
+    return $head + $size + ";" + $data;
 }
 
 # cabField renders one field as a cab JScript command.
-func cabField(f as Field) {
+func cabField(f as Field, setup as CabSetup) {
     def x as string init convert.toString($f.x);
     def y as string init convert.toString($f.y);
     if ($f.kind == "text") {
@@ -131,16 +151,34 @@ func cabField(f as Field) {
         if ($f.points > 0) {
             $size = "pt{$f.points}";
         }
-        return "T {$x},{$y},{$f.rotation},{$font},{$size};" + cabEscape($f.data);
+        return "T {$x},{$y},{$f.rotation},{$font},{$size};" + cabText(cabData($f.data, $setup));
     }
     if ($f.kind == "box") {
         return "G {$x},{$y},0;R:{$f.w},{$f.h},{$f.thickness},{$f.thickness}";
     }
     if ($f.kind == "image") {
         # Autoload a stored image (mag 1,1) from the printer's images/ folder.
-        return "I " + $x + "," + $y + ",0,1,1,a;" + cabEscape($f.data);
+        return "I " + $x + "," + $y + ",0,1,1,a;" + cabText(cabData($f.data, $setup));
     }
-    return cabBarcode($f);
+    return cabBarcode($f, $setup);
+}
+
+# checkCabGeometry refuses an `S` line the printer cannot use: with a width set,
+# the height and pitch are written as given, so they must be set too, and a
+# multi-up die needs its column pitch.
+func checkCabGeometry(setup as CabSetup) {
+    if ($setup.width < 0.0) {
+        fail("CabSetup.width must not be negative");
+    }
+    if ($setup.width == 0.0) {
+        return;
+    }
+    if ($setup.height <= 0.0 or $setup.pitch <= 0.0) {
+        fail("CabSetup with a width needs a positive height and pitch");
+    }
+    if ($setup.columns > 1 and $setup.columnPitch <= 0.0) {
+        fail("CabSetup with several columns needs a positive columnPitch");
+    }
 }
 
 # renderCab renders a whole label as a cab JScript job. `setup` carries the
@@ -149,29 +187,30 @@ func cabField(f as Field) {
 # label size with gap 0 (dy = height - adjust the geometry if your media has a
 # gap between labels).
 func renderCab(label as Label, setup as CabSetup) {
+    checkCabGeometry($setup);
     def out as string init "m m\nJ";
     if (not ($setup.jobName == "")) {
-        $out = $out + " " + cabEscape($setup.jobName);
+        $out = $out + " " + cabText($setup.jobName);
     }
     $out = $out + "\n";
     # H (heat/speed): emitted only when something is set.
     if (not ($setup.mode == "") or not ($setup.heat == 0) or not ($setup.speed == 0)) {
         $out = $out + "H {$setup.heat},{$setup.speed}";
         if (not ($setup.mode == "")) {
-            $out = $out + "," + cabEscape($setup.mode);
+            $out = $out + "," + cabText($setup.mode);
         }
         $out = $out + "\n";
     }
     # O (orientation): emitted only when set.
     if (not ($setup.orientation == "")) {
-        $out = $out + "O " + cabEscape($setup.orientation) + "\n";
+        $out = $out + "O " + cabText($setup.orientation) + "\n";
     }
     # S (label geometry): an explicit width means "use these dimensions"; width 0
     # derives a single-up, gap-0 geometry from the label size. The optional column
     # pitch + count are emitted only for a multi-up die (columns > 1).
     $out = $out + "S ";
     if (not ($setup.sensor == "")) {
-        $out = $out + cabEscape($setup.sensor) + ";";
+        $out = $out + cabText($setup.sensor) + ";";
     }
     if ($setup.width == 0.0) {
         $out = $out + "0,0,{$label.height},{$label.height},{$label.width}";
@@ -185,7 +224,7 @@ func renderCab(label as Label, setup as CabSetup) {
     $out = $out + "\n";
     def parts as list of string init [$out];
     for (def f in $label.fields) {
-        $parts[] = cabField($f) + "\n";
+        $parts[] = cabField($f, $setup) + "\n";
     }
     # `render` has checked the quantity is within 1..99,999,999.
     $parts[] = "A {$label.quantity}\n";

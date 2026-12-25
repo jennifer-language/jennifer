@@ -68,7 +68,7 @@ variable-length value from the next AI; a predefined-length one needs none.
 | --------------- | ---- | ------- | ------- |
 | `scale` | `int` | 8 | pixels (PNG) or units (SVG) per module / narrow bar, 1-100 (0 is refused) |
 | `height` | `int` | 40 | bar height of a 1D code in modules, 1-1000 (0 is refused) |
-| `quiet` | `int` | 4 | the light border (quiet zone) in modules, 0-16 |
+| `quiet` | `int` | 4 | the light border (quiet zone) in modules, 0-16; set it for a 1D code (see below) |
 | `ecLevel` | `string` | `"M"` | QR error-correction level: `"L"`, `"M"`, `"Q"` or `"H"` (`""` is refused) |
 | `foreground` | `string` | `"#000000"` | the dark SVG colour (a PNG is always black) |
 | `background` | `string` | `"#ffffff"` | the light SVG colour (a PNG is always white) |
@@ -81,6 +81,17 @@ that leaves `opts` out uses them, and a literal names only what differs
 it is deprecated and removed in 0.32.0. Scale 8 keeps a code scannable by
 a phone camera off a screen; a smaller render can defeat autofocus or pick up
 screen moire. Lower `opts.scale` for a more compact image.
+
+The default `quiet` of 4 is what QR asks for (Data Matrix needs 1). The 1D
+symbologies ask for more, and a scanner may miss a symbol whose border is too
+narrow. Where the page around the image does not supply the space, set at least:
+
+| Symbology | `quiet` |
+| --------- | ------- |
+| `ean13` | 11 |
+| `code128`, `gs1-128`, `code39`, `code93`, `itf` | 10 |
+| `upca`, `upce` | 9 |
+| `ean8` | 7 |
 
 | Call | Returns | |
 | ---- | ------- | - |

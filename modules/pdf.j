@@ -274,6 +274,8 @@ export def struct LinkAnnot {
  * @field openTags {int} the marked-content sequences and artifacts begun and
  *   not yet ended; `endTag` refuses to end one more than were begun, and
  *   `render` a page that leaves any open
+ * @field images {map of string to bool} the resource names of the images drawn
+ *   on this page, which `render` lists as its resources
  */
 export def struct Page {
     width as int,
@@ -283,7 +285,8 @@ export def struct Page {
     glyphUses as list of GlyphUse,
     glyphSeen as map of string to bool,
     annots as list of LinkAnnot,
-    openTags as int
+    openTags as int,
+    images as map of string to bool init {}
 };
 
 /**
@@ -365,6 +368,19 @@ func winAnsi(s as string) {
     return $raw;
 }
 
+# codepointName writes a code point as U+XXXX.
+func codepointName(cp as int) {
+    def b as bytes;
+    $b[] = ($cp >> 16) & 0xff;
+    $b[] = ($cp >> 8) & 0xff;
+    $b[] = $cp & 0xff;
+    def digits as string init strings.upper(encoding.toText("hex", $b));
+    while (len($digits) > 4 and strings.startsWith($digits, "0")) {
+        $digits = $digits[1..];
+    }
+    return "U+" + $digits;
+}
+
 # winAnsiMiss is the message for text that does not encode: the first character
 # windows-1252 lacks, as U+XXXX, and the two ways out.
 func winAnsiMiss(s as string) {
@@ -373,15 +389,8 @@ func winAnsiMiss(s as string) {
             encoding.encode("windows-1252", $ch);
         } catch (e) {
             def cp as int init convert.toCodepoint($ch);
-            def b as bytes;
-            $b[] = ($cp >> 16) & 0xff;
-            $b[] = ($cp >> 8) & 0xff;
-            $b[] = $cp & 0xff;
-            def digits as string init strings.upper(encoding.toText("hex", $b));
-            while (len($digits) > 4 and strings.startsWith($digits, "0")) {
-                $digits = $digits[1..];
-            }
-            return "character U+" + $digits + " is outside WinAnsi, which the standard-14 " +
+            return "character " + codepointName($cp) +
+                " is outside WinAnsi, which the standard-14 " +
                 "fonts encode (use toWinAnsi or an embedded font)";
         }
     }
@@ -654,7 +663,8 @@ export func page(width as int, height as int) as Page {
         glyphUses: $noGlyphs,
         glyphSeen: {},
         annots: $noAnnots,
-        openTags: 0
+        openTags: 0,
+        images: {}
     };
 }
 
@@ -807,7 +817,10 @@ export func draw(pg as Page, ops as list of DrawOp) as Page {
             when Line(l) { $parts[] = lineChunk($l.fromX, $l.fromY, $l.toX, $l.toY); }
             when Rect(r) { $parts[] = rectChunk($r.x, $r.y, $r.width, $r.height, $r.filled); }
             when Color(c) { $parts[] = colorChunk($c.red, $c.green, $c.blue); }
-            when Image(im) { $parts[] = imageChunk($im.img, $im.x, $im.y, $im.width, $im.height); }
+            when Image(im) {
+                $pg.images[$im.img.name] = true;
+                $parts[] = imageChunk($im.img, $im.x, $im.y, $im.width, $im.height);
+            }
             when Link(lk) {
                 $pg.annots[] = LinkAnnot{
                     x: $lk.x,
@@ -1080,7 +1093,10 @@ func hexGid(gid as int) {
  * Draw Unicode text at (x, y) in an embedded font (from `loadFont` + `addFont`)
  * at the given point size. Each character maps through the font's cmap to a
  * glyph, so any script the font covers - including CJK - renders and stays
- * selectable / copyable in a viewer.
+ * selectable / copyable in a viewer. A character the font lacks is drawn as its
+ * missing-glyph box (glyph 0) and has no text to copy; test for it with
+ * `font.glyphId`, which is 0 for one. A document claiming PDF/UA or PDF/A may
+ * not hold one (`conformance`).
  * @param pg {Page} the page
  * @param x {int} the x position (points from the left)
  * @param y {int} the y position (points from the bottom)
@@ -1143,7 +1159,8 @@ func glyphRun(lf as LoadedFont, str as string) {
  * @param cps {list of int} the code point each glyph stands for, one per glyph
  * @return {Page} a fresh page with the glyphs added
  * @throws {Error} kind "pdf" for a malformed resource name, a glyph id outside
- *   0..65535, or `cps` not the same length as `gids`
+ *   0..65535, `cps` not the same length as `gids`, or an entry of `cps` that
+ *   is no Unicode code point (a surrogate included)
  */
 export func textGlyphs(
     pg as Page,
@@ -1172,6 +1189,11 @@ func glyphRunOf(font as string, gids as list of int, cps as list of int) {
     checkName($font, "font");
     if (len($gids) != len($cps)) {
         fail("textGlyphs: {len($gids)} glyph ids but {len($cps)} code points");
+    }
+    for (def cp in $cps) {
+        if ($cp < 0 or $cp > 0x10FFFF or ($cp >= 0xD800 and $cp <= 0xDFFF)) {
+            fail("textGlyphs: {$cp} is not a Unicode code point");
+        }
     }
     def hex as list of string init [];
     def uses as list of GlyphUse init [];
@@ -1300,58 +1322,70 @@ def const MAX_JPEG_SEGMENTS as int init 4096;
 def const MAX_PNG_CHUNKS as int init 4096;
 def const JPEG_MARK as bytes init binary.make(1, 0xFF);
 
-# parseJpeg reads a baseline / progressive JPEG's frame header for dimensions,
-# component count, and precision, and wraps the file bytes as a DCTDecode image.
+# parseJpeg reads a JPEG's frame header for dimensions and component count, and
+# wraps the file bytes as a DCTDecode image. The frame must be one DCTDecode
+# takes (baseline, extended sequential or progressive Huffman, 8 bits a
+# component), its header whole, and a scan must follow it.
 func parseJpeg(name as string, data as bytes) {
     def n as int init len($data);
     def i as int init 2;
     def width as int init 0;
     def height as int init 0;
     def comps as int init 0;
-    def bits as int init 8;
     def adobe as bool init false;
+    def scan as bool init false;
     def segments as int init 0;
-    while ($i + 1 < $n) {
+    while (not $scan and $i + 1 < $n) {
         if ($data[$i] != 0xFF) {
             # skip to the next marker in one native search
             $i = binary.indexOf($data, JPEG_MARK, $i);
             if ($i < 0) {
                 $i = $n;
             }
+            continue;
+        }
+        $segments = $segments + 1;
+        if ($segments > MAX_JPEG_SEGMENTS) {
+            throw Error{
+                kind: "limit",
+                message: "loadImage: '" + $name +
+                    "' has more than {MAX_JPEG_SEGMENTS} JPEG markers before its image data"
+            };
+        }
+        def marker as int init $data[$i + 1];
+        if ($marker == 0xFF) {
+            $i = $i + 1; # a fill byte: the marker is still to come
+        } elseif ($marker == 0xD8 or ($marker >= 0xD0 and $marker <= 0xD7) or $marker == 0x01) {
+            $i = $i + 2;
+        } elseif ($marker == 0xD9) {
+            $i = $n; # the end of the image
+        } elseif ($marker == 0xDA) {
+            $scan = true;
         } else {
-            $segments = $segments + 1;
-            if ($segments > MAX_JPEG_SEGMENTS) {
-                throw Error{
-                    kind: "limit",
-                    message: "loadImage: '" + $name +
-                        "' has more than {MAX_JPEG_SEGMENTS} JPEG markers before its frame header"
-                };
+            def seg as int init beU16($data, $i + 2);
+            if ($i + 2 + $seg > $n) {
+                fail("loadImage: '" + $name + "' is a truncated JPEG");
             }
-            def marker as int init $data[$i + 1];
-            if ($marker == 0xD8 or $marker == 0xD9 or ($marker >= 0xD0 and $marker <= 0xD7) or
-                $marker == 0x01 or $marker == 0xFF) {
-                $i = $i + 2;
-            } else {
-                def seg as int init beU16($data, $i + 2);
-                if (($marker >= 0xC0 and $marker <= 0xCF) and $marker != 0xC4 and
-                    $marker != 0xC8 and
-                    $marker != 0xCC) {
-                    $bits = $data[$i + 4];
-                    $height = beU16($data, $i + 5);
-                    $width = beU16($data, $i + 7);
-                    $comps = $data[$i + 9];
-                    $i = $n;
-                } else {
-                    if ($marker == 0xEE) {
-                        $adobe = true;
-                    }
-                    $i = $i + 2 + $seg;
+            if ($marker >= 0xC0 and $marker <= 0xCF and $marker != 0xC4 and $marker != 0xC8 and
+                $marker != 0xCC) {
+                if ($comps > 0) {
+                    fail("loadImage: '" + $name + "' has two JPEG frame headers");
                 }
+                checkJpegFrame($name, $data, $i, $seg);
+                $height = beU16($data, $i + 5);
+                $width = beU16($data, $i + 7);
+                $comps = $data[$i + 9];
+            } elseif ($marker == 0xEE) {
+                $adobe = true;
             }
+            $i = $i + 2 + $seg;
         }
     }
     if ($width == 0 or $height == 0 or $comps == 0) {
         fail("loadImage: '" + $name + "' is not a supported JPEG (no frame header found)");
+    }
+    if (not $scan) {
+        fail("loadImage: '" + $name + "' is a truncated JPEG (no image data)");
     }
     def cs as string init "/DeviceRGB";
     def dec as string init "";
@@ -1373,7 +1407,7 @@ func parseJpeg(name as string, data as bytes) {
         name: $name,
         width: $width,
         height: $height,
-        bits: $bits,
+        bits: 8,
         colorSpace: $cs,
         filter: "DCTDecode",
         predictor: 0,
@@ -1383,6 +1417,24 @@ func parseJpeg(name as string, data as bytes) {
         smask: $none,
         hasSmask: false
     };
+}
+
+# checkJpegFrame refuses a frame header at `at`, `seg` bytes long, that
+# DCTDecode cannot show: a lossless, hierarchical or arithmetic-coded frame,
+# a precision other than 8 bits, or a header not as long as its components need.
+func checkJpegFrame(name as string, data as bytes, at as int, seg as int) {
+    def marker as int init $data[$at + 1];
+    if ($marker > 0xC2) {
+        fail("loadImage: '" + $name + "' is a lossless, hierarchical or arithmetic-coded JPEG " +
+            "(only baseline, extended sequential and progressive Huffman are supported)");
+    }
+    if ($seg < 8 or $seg != 8 + 3 * $data[$at + 9]) {
+        fail("loadImage: '" + $name + "' has a malformed JPEG frame header");
+    }
+    if ($data[$at + 4] != 8) {
+        fail("loadImage: '" + $name + "' has {$data[$at + 4]} bits a component; " +
+            "a JPEG must have 8");
+    }
 }
 
 # parsePng reads a PNG. Opaque colour types (grey / RGB / palette) embed the raw
@@ -1727,7 +1779,8 @@ export func addImages(doc as Document, imgs as list of Image) as Document {
  * Draw a registered image scaled into the rectangle at (x, y) of the given width
  * and height (points). The image keeps no aspect ratio of its own - it fills the
  * box - so pass a width / height in the image's own proportion to avoid stretching.
- * `addImage` the image into the document first so the resource name resolves.
+ * `addImage` the image into the document too: `render` refuses a page that draws
+ * an image the document does not hold.
  * @param pg {Page} the page
  * @param img {Image} the image (from `loadImage`)
  * @param x {int} the lower-left x in points
@@ -1743,6 +1796,7 @@ export func drawImage(
     y as int,
     width as int,
     height as int) as Page {
+    $pg.images[$img.name] = true;
     $pg.content = $pg.content + imageChunk($img, $x, $y, $width, $height);
     return $pg;
 }
@@ -2589,8 +2643,13 @@ func toUnicodeHex(cp as int) {
 }
 
 # buildToUnicode builds the ToUnicode CMap stream body mapping each glyph id to
-# its Unicode value, so a viewer can extract / copy the embedded text.
-func buildToUnicode(gids as list of int, m as map of int to int) {
+# its Unicode value, so a viewer can extract / copy the embedded text. Glyph 0
+# stands for every character the font lacks, so it gets no value.
+func buildToUnicode(used as list of int, m as map of int to int) {
+    def gids as list of int init $used; # ascending
+    if (len($gids) > 0 and $gids[0] == 0) {
+        $gids = $gids[1..];
+    }
     # Chars (each mapping line) collect and join once: growing `out` with `+`
     # per mapping is O(N^2) over the glyph count of a long document.
     def lines as list of string init [
@@ -3023,11 +3082,11 @@ func applyHeadersFooters(doc as Document) {
 
 # checkResources vets every value render writes into a PDF dictionary from a
 # caller-reachable field, since Page, LoadedFont and Image are plain structs a
-# caller can edit after the builders checked them: the standard-14 fonts the
-# pages drew with, each embedded font's and image's resource name (unique, a
-# letter then letters / digits, a font's not a standard-14 name), and each
-# image's colour space, filter and decode array, which must be ones loadImage /
-# imageFrom produce.
+# caller can edit after the builders checked them: the standard-14 fonts, the
+# embedded fonts and the images the pages drew with (checkDrawn), each embedded
+# font's and image's resource name (unique, a letter then letters / digits, a
+# font's not a standard-14 name), and each image's colour space, filter and
+# decode array, which must be ones loadImage / imageFrom produce.
 func checkResources(doc as Document) {
     for (def pg in $doc.pages) {
         for (def fn in $pg.fonts) {
@@ -3037,6 +3096,7 @@ func checkResources(doc as Document) {
         }
     }
     def seen as map of string to bool init {};
+    def glyphCount as map of string to int init {};
     for (def lf in $doc.embedded) {
         checkName($lf.name, "render: embedded font");
         if (isStandardFont($lf.name)) {
@@ -3046,6 +3106,7 @@ func checkResources(doc as Document) {
             fail("render: two embedded fonts are named '" + $lf.name + "'");
         }
         $seen[$lf.name] = true;
+        $glyphCount[$lf.name] = $lf.f.numGlyphs;
     }
     def seenImg as map of string to bool init {};
     for (def img in $doc.images) {
@@ -3062,6 +3123,36 @@ func checkResources(doc as Document) {
         }
         if ($img.decode != "" and $img.decode != CMYK_INVERT_DECODE) {
             fail("render: image '" + $img.name + "' has an unknown decode array");
+        }
+    }
+    def p as int init 1;
+    for (def pg in $doc.pages) {
+        checkDrawn($pg, $p, $glyphCount, $seenImg);
+        $p = $p + 1;
+    }
+}
+
+# checkDrawn refuses a page that draws in an embedded font or an image the
+# document does not hold, or a glyph its font does not have.
+func checkDrawn(
+    pg as Page,
+    p as int,
+    glyphCount as map of string to int,
+    images as map of string to bool) {
+    for (def gu in $pg.glyphUses) {
+        if (not maps.has($glyphCount, $gu.font)) {
+            fail("render: page {$p} draws in the font '" + $gu.font +
+                "', which is not registered (addFont)");
+        }
+        if ($gu.gid < 0 or $gu.gid >= $glyphCount[$gu.font]) {
+            fail("render: page {$p} draws glyph {$gu.gid} of the font '" + $gu.font +
+                "', which has {$glyphCount[$gu.font]} glyphs");
+        }
+    }
+    for (def name in $pg.images) {
+        if (not maps.has($images, $name)) {
+            fail("render: page {$p} draws the image '" + $name +
+                "', which is not registered (addImage)");
         }
     }
 }
@@ -3097,6 +3188,10 @@ func validColorSpace(cs as string) {
  *   font or image name that is malformed or repeated, an embedded font named like
  *   a standard-14 font, or an image colour space, filter or decode array that
  *   loadImage / imageFrom do not write
+ * @throws {Error} kind "pdf" for a page that draws in an embedded font or an
+ *   image the document does not hold, or a glyph id its font does not have
+ * @throws {Error} kind "pdf" for a claimed conformance the document breaks
+ *   (`conformance`)
  * @throws {Error} kind "pdf" for a destination name that is empty, over 32767
  *   bytes or repeated, a destination past the last page, a link to a name the
  *   document has no destination for, or a link with both a URI and a
@@ -3179,8 +3274,10 @@ export func render(doc as Document) as bytes {
     # per image: the image XObject, plus a soft-mask XObject when it has alpha.
     def imgNum as list of int init [];
     def smaskNum as list of int init [];
+    def imgIndex as map of string to int init {};
     def im as int init 0;
     while ($im < $numImages) {
+        $imgIndex[$doc.images[$im].name] = $im;
         $imgNum[] = $next;
         $next = $next + 1;
         if ($doc.images[$im].hasSmask) {
@@ -3329,12 +3426,21 @@ export func render(doc as Document) as bytes {
             $ei = $ei + 1;
         }
         def res as string init "/Font << " + $fontDict + ">>";
-        if ($numImages > 0) {
+        # only the images the page draws, in registration order: every image on
+        # every page would grow as pages x images
+        def drawn as list of int init [];
+        for (def name in $pg.images) {
+            $drawn[] = $imgIndex[$name];
+        }
+        if (len($drawn) == 0 and strings.contains($pg.content, " Do")) {
+            for (def xi in 0..$numImages) { # content the caller wrote: any image may be in it
+                $drawn[] = $xi;
+            }
+        }
+        if (len($drawn) > 0) {
             def xobjDict as string init "";
-            def xi as int init 0;
-            while ($xi < $numImages) {
+            for (def xi in lists.sort($drawn)) {
                 $xobjDict = $xobjDict + "/" + $doc.images[$xi].name + " {$imgNum[$xi]} 0 R ";
-                $xi = $xi + 1;
             }
             $res = $res + " /XObject << " + $xobjDict + ">>";
         }
@@ -3388,6 +3494,9 @@ export func render(doc as Document) as bytes {
         def fe as font.Font init $lf.f;
         def upem as int init font.unitsPerEm($fe);
         def base as string init pdfName(font.name($fe));
+        if ($base == "") {
+            $base = $lf.name; # the font has no family name
+        }
         def gmap as map of int to int init aggregateGlyphs($doc.pages, $lf.name);
         def gids as list of int init sortedGids($gmap);
 

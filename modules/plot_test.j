@@ -15,6 +15,7 @@ use os;
 use path;
 use time;
 use convert;
+use regex;
 
 # base is the default Options, `plot.Options{}` to a caller; here the overlay
 # makes Options a local struct, whose literal must name its fields.
@@ -359,7 +360,7 @@ func testConfigurableMargins() {
 func testSaveWritesFile() {
     def p as string init path.join(os.tempDir(), "jennifer-plot-test.svg");
     def svg as string init line([1.0, 2.0], [1.0, 2.0]);
-    def ret as string init save($svg, $p);
+    def ret as string init writeFile($p, $svg);
     testing.assertEqual($ret, $p);
     testing.assertTrue(fs.exists($p));
     testing.assertEqual(fs.readString($p), $svg);
@@ -537,12 +538,14 @@ func testDF005EmptyFirstSeriesFriendly() {
     testing.assertTrue(strings.contains($msg, "non-empty"));
 }
 
-func testDF006RefLineLogSkipped() {
+# A log axis has no place for a line at or below 0.
+func testRefLineOnLogAxisMustBePositive() {
     def o as Options;
     $o.yLog = true;
     $o.refLines = [hline(0.0, "z")];
-    def svg as string init line([1.0, 2.0], [10.0, 100.0], $o);
-    testing.assertTrue(strings.startsWith($svg, "<svg xmlns="));
+    testing.assertThrowsArgs("lineOpts", [$o], "plot");
+    $o.refLines = [vline(-1.0, "z")]; # the x axis is linear
+    lineOpts($o);
 }
 
 # throwsPlot returns "kind|message" of what calling fnName with the given options
@@ -999,4 +1002,195 @@ func ganttOpts(o as Options) {
 
 func lineOpts(o as Options) {
     line([0.0, DAY], [1.0, 2.0], $o);
+}
+
+# textsOf lists the texts of an SVG document, in order.
+func textsOf(svg as string) {
+    def out as list of string init [];
+    for (def m in regex.findAll('<text [^>]*>[^<]*</text>', $svg)) {
+        $out[] = regex.replace('<[^>]*>', $m.text, "");
+    }
+    return $out;
+}
+
+func labelsOf(lo as float, hi as float) {
+    return strings.join(linearAxis($lo, $hi).labels, " ");
+}
+
+# A label carries the decimals the tick spacing needs, so no two are alike.
+func testTickLabelsKeepSmallSpacings() {
+    testing.assertEqual(labelsOf(0.0, 0.0045), "0 0.001 0.002 0.003 0.004 0.005");
+    testing.assertEqual(labelsOf(1.0, 1.0009), "1.0000 1.0002 1.0004 1.0006 1.0008 1.0010");
+    testing.assertEqual(labelsOf(0.0, 0.000045), "0 1e-05 2e-05 3e-05 4e-05 5e-05");
+    testing.assertEqual(labelsOf(-0.00002, 0.00002), "-2e-05 -1e-05 0 1e-05 2e-05");
+    # Spacings two decimals suffice for keep their form.
+    testing.assertEqual(labelsOf(0.0, 10.0), "0 2 4 6 8 10");
+    testing.assertEqual(labelsOf(0.0, 1.0), "0 0.20 0.40 0.60 0.80 1");
+    testing.assertEqual(
+        strings.join(logAxis(0.00001, 1.0).labels, " "),
+        "1e-05 0.0001 0.001 0.01 0.10 1");
+}
+
+func testSmallValuesInTooltips() {
+    def ax as Axis init linearAxis(1.0, 1.0009);
+    testing.assertEqual(valueText(1.00045, $ax), "1.00045");
+    testing.assertEqual(valueText(1.0009, $ax), "1.0009");
+    testing.assertEqual(valueText(0.0000021, linearAxis(0.0, 0.000004)), "2.1e-06");
+    testing.assertEqual(valueText(0.00012, logAxis(0.0001, 10.0)), "0.00012");
+    testing.assertEqual(valueText(2.5, linearAxis(0.0, 10.0)), "2.50");
+}
+
+# A log axis over many decades labels some of them, not each.
+func testLogAxisLabelCount() {
+    def ax as Axis init logAxis(1e-200, 1e200);
+    testing.assertTrue(len($ax.ticks) <= 13);
+    testing.assertTrue($ax.hi >= 1e200);
+}
+
+# refLineAt is the attribute `name` of the dashed line an SVG holds.
+func refLineAt(svg as string, name as string) {
+    def m as regex.Match init regex.find('<line [^>]*stroke-dasharray[^>]*>', $svg);
+    def v as string init regex.find($name + '="[^"]*"', $m.text).text;
+    return convert.toFloat($v[len($name) + 2..len($v) - 1]);
+}
+
+# Every chart widens its axis to a reference line beyond the data.
+func testRefLinesWidenTheAxis() {
+    def o as Options;
+    $o.refLines = [hline(100.0, "target")];
+    for (def svg in [
+        bar(["a", "b"], [10.0, 20.0], $o),
+        histogram([1.0, 2.0, 3.0], 3, $o),
+        line([0.0, 1.0], [10.0, 20.0], $o)
+    ]) {
+        testing.assertTrue(refLineAt($svg, "y1") >= 38.0);
+    }
+    $o.refLines = [vline(100.0, "limit")];
+    testing.assertTrue(refLineAt(histogram([1.0, 2.0, 3.0], 3, $o), "x1") <= 622.0);
+    $o.refLines = [hline(-5.0, "")];
+    testing.assertTrue(refLineAt(histogram([1.0, 2.0, 3.0], 3, $o), "y1") <= 354.0);
+    # A log and a date axis widen too.
+    $o.refLines = [hline(1000000.0, "")];
+    $o.yLog = true;
+    testing.assertTrue(refLineAt(line([0.0, 1.0], [1.0, 10.0], $o), "y1") >= 38.0);
+    $o.refLines = [vline(10.0 * DAY, "")];
+    $o.yLog = false;
+    $o.xDate = true;
+    testing.assertTrue(refLineAt(line([0.0, DAY], [1.0, 10.0], $o), "x1") <= 622.0);
+}
+
+func barOpts(o as Options) {
+    bar(["a", "b"], [1.0, 1000.0], $o);
+}
+func histogramOpts(o as Options) {
+    histogram([1.0, 2.0], 2, $o);
+}
+
+# A bar chart and a histogram refuse options that would change nothing.
+func testBarsAndHistogramRefuseAxisModes() {
+    def x as Options;
+    $x.xLog = true;
+    def y as Options;
+    $y.yLog = true;
+    def d as Options;
+    $d.xDate = true;
+    for (def o in [$x, $y, $d]) {
+        testing.assertThrowsArgs("barOpts", [$o], "plot");
+        testing.assertThrowsArgs("histogramOpts", [$o], "plot");
+    }
+    def v as Options;
+    $v.refLines = [vline(1.0, "")];
+    testing.assertThrowsArgs("barOpts", [$v], "plot");
+}
+
+func lineOf(lo as float, hi as float) {
+    return line([0.0, 1.0], [$lo, $hi]);
+}
+func histogramOf(lo as float, hi as float) {
+    return histogram([$lo, $hi], 3);
+}
+func barOf(a as float, b as float) {
+    def o as Options;
+    $o.barMode = "stacked";
+    return bars(["x"], [series("a", [], [$a]), series("b", [], [$b])], $o);
+}
+
+func testExtremeRanges() {
+    # Equal values, at any size, are a range of their own.
+    def big as float init 18014398509481984.0;
+    testing.assertContains(histogramOf($big, $big), "<rect");
+    testing.assertContains(lineOf(0.0, 1e300), "<polyline");
+    testing.assertThrowsArgs("lineOf", [-1e308, 1e308], "plot");
+    testing.assertThrowsArgs("histogramOf", [-1e308, 1e308], "plot");
+    testing.assertThrowsArgs("barOf", [1e308, 1e308], "plot");
+    testing.assertThrowsArgs("lineOf", [1e16, 1e16 + 4.0], "plot");
+    testing.assertThrowsArgs("histogramOf", [1e16, 1e16 + 4.0], "plot");
+    testing.assertThrowsArgs("lineOf", [0.0, 1e-310], "plot");
+}
+
+func dateLabels(lo as string, hi as string) {
+    def a as float init convert.toFloat(time.unix(time.fromIso($lo)));
+    def b as float init convert.toFloat(time.unix(time.fromIso($hi)));
+    return strings.join(dateAxis($a, $b, 6, "").labels, " ");
+}
+
+# Date ticks lie on calendar boundaries and no two labels are alike.
+func testDateTicksAreCalendarBoundaries() {
+    testing.assertEqual(
+        dateLabels("2026-01-01T00:00:00Z", "2028-12-31T00:00:00Z"),
+        "2026-01 2026-07 2027-01 2027-07 2028-01 2028-07");
+    testing.assertEqual(
+        dateLabels("2023-12-15T00:00:00Z", "2024-05-10T00:00:00Z"),
+        "2024-01 2024-02 2024-03 2024-04 2024-05");
+    testing.assertEqual(
+        dateLabels("2026-01-01T00:00:00Z", "2026-01-01T00:00:30Z"),
+        "00:00:00 00:00:05 00:00:10 00:00:15 00:00:20 00:00:25 00:00:30");
+    # Weeks start on Mondays.
+    testing.assertEqual(
+        dateLabels("2026-01-01T00:00:00Z", "2026-02-02T00:00:00Z"),
+        "2026-01-05 2026-01-12 2026-01-19 2026-01-26 2026-02-02");
+    testing.assertEqual(
+        dateLabels("1700-01-01T00:00:00Z", "2250-01-01T00:00:00Z"),
+        "1700-01 1800-01 1900-01 2000-01 2100-01 2200-01");
+}
+
+func testMonthStart() {
+    for (def d in [
+        "1678-03-01",
+        "1900-02-01",
+        "1970-01-01",
+        "2000-03-01",
+        "2024-02-01",
+        "2100-12-01"
+    ]) {
+        def at as time.Time init time.fromIso($d + "T00:00:00Z");
+        testing.assertEqual(monthStart(time.year($at) * 12 + time.month($at) - 1), time.unix($at));
+    }
+}
+
+# XML 1.0 forbids U+FFFE and U+FFFF as it does the C0 controls.
+func titled(title as string) {
+    def o as Options;
+    $o.title = $title;
+    lineOpts($o);
+}
+func testNoncharactersRefused() {
+    testing.assertThrowsArgs("titled", ["a\ufffeb"], "plot");
+    testing.assertThrowsArgs("titled", ["a\uffffb"], "plot");
+    titled("a\ufffdb");
+}
+
+func chartErr(yErr as list of float) {
+    def s as Series init series("s", [1.0, 2.0], [1.0, 2.0]);
+    $s.yErr = $yErr;
+    chart([$s]);
+}
+
+func testBadErrorsAndBackgroundRefused() {
+    testing.assertThrowsArgs("chartErr", [[1.0]], "plot");
+    testing.assertThrowsArgs("chartErr", [[1.0, -5.0]], "plot");
+    chartErr([0.0, 1.0]);
+    def o as Options;
+    $o.background = "";
+    testing.assertThrowsArgs("lineOpts", [$o], "plot");
 }

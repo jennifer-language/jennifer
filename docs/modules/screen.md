@@ -19,7 +19,7 @@ Coordinates are **0-based**, origin at the top-left `(0, 0)`; `x` is the column,
 use io;
 import "screen.j" as screen;
 
-def buf as screen.Buffer init screen.newScreen(3, 20);
+def buf as screen.Buffer init screen.buffer(20, 3);
 def out as screen.Buffer init screen.text(screen.box($buf, 0, 0, 20, 3), 2, 1, "hello");
 io.printf("%s%s", screen.clear(), screen.render($out));       # draw it
 ```
@@ -35,7 +35,7 @@ colour). It is value-semantic like any struct, so every drawing call returns a
 
 | Call                                   | Returns          | Notes                                                                     |
 | -------------------------------------- | ---------------- | ------------------------------------------------------------------------- |
-| `screen.newScreen(rows, cols)`         | `screen.Buffer`  | A blank buffer, every cell a space. Non-positive dimensions throw kind `"value"`; either over 65535 or more than 16777216 cells throw kind `"limit"`. |
+| `screen.buffer(cols, rows)`            | `screen.Buffer`  | A blank buffer, every cell a space. Non-positive dimensions throw kind `"value"`; either over 65535 or more than 16777216 cells throw kind `"limit"`. `screen.newScreen(rows, cols)` is deprecated, removed in 0.32.0. |
 | `screen.set(buf, x, y, cell)`          | `screen.Buffer`  | Set one cell (one column). Out-of-range is a no-op (clipped).             |
 | `screen.get(buf, x, y)`                | `string`         | The cell contents, or `""` out of range.                                  |
 | `screen.text(buf, x, y, s)`            | `screen.Buffer`  | Write `s` one rune per cell from `(x, y)`, clipped at the row's edge.     |
@@ -101,7 +101,7 @@ import "screen.j" as screen;
 
 # frame draws tick i of the animation into a fresh buffer
 func frame(i as int) {
-    return screen.text(screen.newScreen(3, 20), 0, 1, "tick " + convert.toString($i));
+    return screen.text(screen.buffer(20, 3), 0, 1, "tick " + convert.toString($i));
 }
 
 def prev as screen.Buffer init frame(0);
@@ -122,8 +122,8 @@ both binaries.
 | ----------------------- | -------------------------------------------------- |
 | `screen.clear()`        | Clear the whole screen and home the cursor.        |
 | `screen.clearLine()`    | Clear the current line.                             |
-| `screen.moveTo(x, y)`   | Move the cursor to `(x, y)` (0-based).             |
-| `screen.up(n)` / `down(n)` / `left(n)` / `right(n)` | Move the cursor `n` cells.            |
+| `screen.moveTo(x, y)`   | Move the cursor to `(x, y)` (0-based). A negative position throws kind `"value"`. |
+| `screen.up(n)` / `down(n)` / `left(n)` / `right(n)` | Move the cursor `n` cells: `""` for 0; a negative count throws kind `"value"`. |
 | `screen.home()`         | Move the cursor to the top-left.                   |
 | `screen.hideCursor()` / `showCursor()` | Hide / show the text cursor.        |
 | `screen.enterAlt()` / `exitAlt()` | Switch to / from the alternate screen buffer (so the app does not scroll the shell's scrollback). |
@@ -171,9 +171,9 @@ repeat {
 ```
 
 A lone **Escape** press arrives as `"escape"`: after an `ESC` byte, `nextKey`
-waits up to 50 ms (`term.readByteTimeout`) for the rest of an escape sequence,
-which a terminal sends in one burst, and reports a bare Escape when nothing
-follows. A key pressed within that window still merges with it (`ESC` then `q`
+waits up to 50 ms (`term.readByteTimeout`) for each further byte of an escape
+sequence, which a terminal sends in one burst, and reports a bare Escape when
+nothing follows (`alt-[` or `alt-O` when only that byte does). A key pressed within that window still merges with it (`ESC` then `q`
 is `alt-q`, the way terminals encode Alt). A multi-byte UTF-8
 character (an accented letter, a symbol, an emoji) is read whole and decodes to a
 single `"char"` key with the full rune in `char`; malformed or truncated bytes
@@ -211,7 +211,7 @@ repeat {
 The background reader blocks in `term.readByte` and **cannot be interrupted
 mid-read** (neither `task.cancel` nor closing the channel reaches a syscall read),
 so it runs until end of input or program exit, when the OS reaps it. At end of
-input it queues one `"eof"` key and closes the channel: `waitKey` then returns
+input, or on a read error, it queues one `"eof"` key and closes the channel: `waitKey` then returns
 `"eof"` on every call, and `hasKey` / `pollKey` report no key; `startInput`
 discards the task so the program exits cleanly instead of hanging on it. One
 reader owns stdin - do not also call `nextKey` while it runs. A loop that must

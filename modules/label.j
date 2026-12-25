@@ -22,9 +22,9 @@
  * import "label.j" as label;
  * def l as label.Label init label.new(50.0, 30.0);
  * def t as label.TextOptions; $t.height = 4.0;
- * $l = label.text($l, 5.0, 5.0, $t, "HELLO");
+ * $l = label.textAt($l, "HELLO", 5.0, 5.0, $t);
  * def o as label.BarcodeOptions;
- * $l = label.barcode($l, "code128", 5.0, 15.0, $o, "12345678");
+ * $l = label.barcodeAt($l, "code128", "12345678", 5.0, 15.0);
  * io.printf("%s", label.render($l, label.zpl(203)));
  */
 use math;
@@ -45,7 +45,7 @@ def const DEFAULT_MODULE_SIZE as float init 1.0;
 # 99,999,999).
 def const MAX_QUANTITY as int init 99999999;
 
-# Network timeout (ms) for `send`, so an unreachable or wedged printer fails the
+# Default network timeout (ms) for `send`, so an unreachable or wedged printer fails the
 # print instead of hanging the calling program forever (matching every other
 # network client in the tree). Bounds both the dial and the write.
 def const CONNECT_TIMEOUT_MS as int init 30000;
@@ -152,6 +152,8 @@ export def struct TextOptions {
  * @field columnPitch {float} the `S` horizontal distance to the next column in millimetres
  * (multi-up dies)
  * @field columns {int} the `S` number of labels across; <= 1 emits a single-up geometry
+ * @field allowSpecialFields {bool} true lets field data hold cab special fields such as `[DATE]`,
+ * which the printer replaces; by default a `[` in field data is refused
  */
 export def struct CabSetup {
     jobName as string,
@@ -166,7 +168,8 @@ export def struct CabSetup {
     pitch as float,
     width as float,
     columnPitch as float,
-    columns as int
+    columns as int,
+    allowSpecialFields as bool
 };
 
 /**
@@ -198,7 +201,8 @@ func noCab() {
         pitch: 0.0,
         width: 0.0,
         columnPitch: 0.0,
-        columns: 0
+        columns: 0,
+        allowSpecialFields: false
     };
 }
 
@@ -237,14 +241,14 @@ export func cabWith(setup as CabSetup) as Device {
  * check digit, default error correction, human-readable line shown.
  * @field height {float} bar height (linear) or module size (2D) in millimetres; 0 uses the default
  * @field checkDigit {string} append an auto-computed check digit: "" (none), "mod10", "mod11",
- * "mod16", "mod36", or "mod43"
+ * "mod16", "mod36", or "mod43"; linear codes only
  * @field errorLevel {string} 2D error-correction level "L", "M", "Q" or "H"; "" sends none
  *     (cab: the printer's own default; zpl writes "M", its documented default)
  * @field hideText {bool} true suppresses a linear barcode's human-readable line
  * @field moduleWidth {float} a linear barcode's narrow-element width in millimetres; 0 uses the
  * dialect default (cab; zpl uses its own default module width)
  * @field ratio {float} the wide:narrow bar ratio for a ratio-based code (Interleaved 2 of 5 / Code
- * 39); 0 uses the default (3)
+ * 39); 0 uses the default (3). zpl takes 2.0 to 3.0 in steps of 0.1
  */
 export def struct BarcodeOptions {
     height as float,
@@ -295,20 +299,20 @@ export func new(width as float, height as float) as Label {
 /**
  * Place a text field, returning a new Label.
  * @param label {Label} the label to extend
+ * @param content {string} the text to print
  * @param x {float} the x origin in millimetres
  * @param y {float} the y origin in millimetres
  * @param opts {TextOptions} the text options (font height)
- * @param content {string} the text to print
  * @return {Label} a new Label with the text field added
  * @throws {Error} kind "label" for a negative origin, a rotation other than 0 / 90 /
  * 180 / 270, a negative size, or neither `points` nor `height` set
  */
-export func text(
+export func textAt(
     label as Label,
+    content as string,
     x as float,
     y as float,
-    opts as TextOptions,
-    content as string) as Label {
+    opts as TextOptions) as Label {
     checkOrigin($x, $y);
     checkTextShape($opts.rotation, $opts.points, $opts.height);
     def f as Field init Field{
@@ -332,6 +336,27 @@ export func text(
     def out as Label init $label;
     $out.fields[] = $f;
     return $out;
+}
+
+/**
+ * `textAt` with the content last.
+ * @param label {Label} the label to extend
+ * @param x {float} the x origin in millimetres
+ * @param y {float} the y origin in millimetres
+ * @param opts {TextOptions} the text options (font height)
+ * @param content {string} the text to print
+ * @return {Label} a new Label with the text field added
+ * @throws {Error} kind "label" for a negative origin, a rotation other than 0 / 90 /
+ * 180 / 270, a negative size, or neither `points` nor `height` set
+ * @deprecated use `label.textAt`; removed in 0.32.0
+ */
+export func text(
+    label as Label,
+    x as float,
+    y as float,
+    opts as TextOptions,
+    content as string) as Label {
+    return textAt($label, $content, $x, $y, $opts);
 }
 
 # checkTextShape refuses a text rotation other than 0 / 90 / 180 / 270, a
@@ -417,7 +442,8 @@ func eanCheckOk(d as string) {
 # checkBarcodeData validates a barcode payload for its symbology: no symbology
 # takes empty data; EAN-13 / EAN-8 take 12 / 7 digits (the printer adds the check
 # digit) or 13 / 8 with a valid check digit; ITF is numeric; Code 39 takes its
-# 43-character set (uppercase, digits, `-. $/+%`), `*` being its start / stop.
+# 43-character set (uppercase, digits, `-. $/+%`), `*` being its start / stop;
+# Code 128 / GS1-128 take printable ASCII.
 func checkBarcodeData(type as string, d as string) {
     if ($d == "") {
         fail($type + " barcode data is empty");
@@ -446,11 +472,14 @@ func checkBarcodeData(type as string, d as string) {
     if ($type == "code39" and not regex.matches('^[0-9A-Z. $/+%-]+$', $d)) {
         fail("code39 barcode data takes 0-9, A-Z and -. $/+% only: " + $d);
     }
+    if (($type == "code128" or $type == "gs1-128") and not regex.matches('^[ -~]+$', $d)) {
+        fail($type + " barcode data takes printable ASCII only: " + $d);
+    }
 }
 
 # checkBarcodeOptions validates BarcodeOptions: sizes are not negative, the check
-# digit is one of the documented schemes, and an error level (2D codes only) is
-# L / M / Q / H.
+# digit is one of the documented schemes (linear codes only: a 2D code carries its
+# own error correction), and an error level (2D codes only) is L / M / Q / H.
 func checkBarcodeOptions(type as string, opts as BarcodeOptions) {
     if ($opts.height < 0.0 or $opts.moduleWidth < 0.0 or $opts.ratio < 0.0) {
         fail("barcode height, moduleWidth and ratio must not be negative");
@@ -459,6 +488,9 @@ func checkBarcodeOptions(type as string, opts as BarcodeOptions) {
     if (not ($cd == "" or $cd == "mod10" or $cd == "mod11" or $cd == "mod16" or $cd == "mod36" or
         $cd == "mod43")) {
         fail("unknown barcode checkDigit: " + $cd);
+    }
+    if ($cd != "" and ($type == "qr" or $type == "datamatrix")) {
+        fail("checkDigit applies to a linear barcode, not " + $type);
     }
     def el as string init $opts.errorLevel;
     if ($el == "") {
@@ -476,38 +508,44 @@ func checkBarcodeOptions(type as string, opts as BarcodeOptions) {
  * Place a barcode field, returning a new Label. `type` is a linear symbology -
  * "code128", "ean13", "ean8", "itf" (Interleaved 2 of 5), "code39", "gs1-128" -
  * or a 2D symbology - "datamatrix", "qr". `opts` refines it (size, check digit, 2D error
- * level, human-readable line); pass a zero-value `BarcodeOptions` for the
- * defaults. ITF is numeric-only and even-length (its digits are paired):
+ * level, human-readable line). ITF is numeric-only and even-length (its digits are paired):
  * non-numeric data is rejected and odd-length data is padded with a leading zero
- * (so a 13-digit body becomes ITF-14). GS1-128 data uses the parenthesised
+ * (so a 13-digit body becomes ITF-14). With a `checkDigit` the printer adds one
+ * digit, so there the data is padded to an odd length instead. GS1-128 data uses the parenthesised
  * Application Identifier form, e.g. `(00)3006...`.
  * @param label {Label} the label to extend
  * @param type {string} the barcode symbology
  * ("code128"/"ean13"/"ean8"/"itf"/"code39"/"gs1-128"/"datamatrix"/"qr")
+ * @param data {string} the barcode data
  * @param x {float} the x origin in millimetres
  * @param y {float} the y origin in millimetres
- * @param opts {BarcodeOptions} size / check-digit / error-level / text refinements
- * @param data {string} the barcode data
+ * @param opts? {BarcodeOptions} size / check-digit / error-level / text refinements
  * @return {Label} a new Label with the barcode field added
  * @throws {Error} kind "label" for an unknown type, a negative origin, invalid
  * data (empty; EAN / ITF not numeric; EAN of the wrong length or check digit; Code
- * 39 outside its character set) or invalid options (a negative size, an unknown
- * check digit, an error level other than L / M / Q / H or on a linear code)
+ * 39 outside its character set; Code 128 / GS1-128 outside printable ASCII) or
+ * invalid options (a negative size, an unknown check digit or one on a 2D code, an
+ * error level other than L / M / Q / H or on a linear code)
  */
-export func barcode(
+export func barcodeAt(
     label as Label,
     type as string,
+    data as string,
     x as float,
     y as float,
-    opts as BarcodeOptions,
-    data as string) as Label {
+    opts? as BarcodeOptions) as Label {
     checkBarcodeType($type);
     checkOrigin($x, $y);
     checkBarcodeData($type, $data);
     checkBarcodeOptions($type, $opts);
     def d as string init $data;
     if ($type == "itf") {
-        if (len($d) % 2 == 1) {
+        # The digits are paired, the printer's check digit included.
+        def printed as int init len($d);
+        if ($opts.checkDigit != "") {
+            $printed = $printed + 1;
+        }
+        if ($printed % 2 == 1) {
             $d = "0" + $d;
         }
     }
@@ -541,6 +579,29 @@ export func barcode(
     def out as Label init $label;
     $out.fields[] = $f;
     return $out;
+}
+
+/**
+ * `barcodeAt` with the data last.
+ * @param label {Label} the label to extend
+ * @param type {string} the barcode symbology
+ * ("code128"/"ean13"/"ean8"/"itf"/"code39"/"gs1-128"/"datamatrix"/"qr")
+ * @param x {float} the x origin in millimetres
+ * @param y {float} the y origin in millimetres
+ * @param opts {BarcodeOptions} size / check-digit / error-level / text refinements
+ * @param data {string} the barcode data
+ * @return {Label} a new Label with the barcode field added
+ * @throws {Error} as `barcodeAt`
+ * @deprecated use `label.barcodeAt`; removed in 0.32.0
+ */
+export func barcode(
+    label as Label,
+    type as string,
+    x as float,
+    y as float,
+    opts as BarcodeOptions,
+    data as string) as Label {
+    return barcodeAt($label, $type, $data, $x, $y, $opts);
 }
 
 /**
@@ -650,8 +711,11 @@ export func quantity(label as Label, n as int) as Label {
  * @param device {Device} the target dialect (and dpi for raster dialects)
  * @return {string} the printer command stream
  * @throws {Error} kind "label" for an unknown dialect, a quantity outside
- * 1..99,999,999, a field a builder would refuse (set directly on the struct), or
- * (ZPL) a barcode module width outside 1 to 10 dots at the device's dpi
+ * 1..99,999,999, a field a builder would refuse (set directly on the struct); for
+ * ZPL a size out of the printer's range at the device's dpi, a barcode ratio
+ * outside 2.0 to 3.0 or an image name holding `^`, `~`, `,` or a control; for cab
+ * a control character in a field, a `[` without `allowSpecialFields`, or a
+ * `CabSetup` with a width but no height or pitch
  */
 export func render(label as Label, device as Device) as string {
     checkQuantity($label.quantity);
@@ -678,18 +742,42 @@ include "label_cab.inc.j";
 # --- emit (exported; needs the default binary via net) ----------------------
 
 /**
+ * Options for `send`.
+ * @field timeoutMs {int} how long the connect and the write may each take, in
+ * milliseconds; 0 is the default (30000), `math.MAX_INT` no deadline
+ */
+export def struct SendOptions {
+    timeoutMs as int
+};
+
+# sendTimeout resolves SendOptions.timeoutMs: 0 is the default, a negative value
+# is refused.
+func sendTimeout(opts as SendOptions) {
+    if ($opts.timeoutMs < 0) {
+        fail("send timeoutMs must not be negative");
+    }
+    if ($opts.timeoutMs == 0) {
+        return CONNECT_TIMEOUT_MS;
+    }
+    return $opts.timeoutMs;
+}
+
+/**
  * Send a rendered command stream to a printer's raw `:9100` port over TCP.
  * @param host {string} the printer host or IP
  * @param port {int} the raw print port (usually 9100)
  * @param rendered {string} the rendered command stream from `render`
- * @throws {Error} on a network failure (a positioned `net` error)
+ * @param opts? {SendOptions} the timeout; left out, 30 seconds
+ * @throws {Error} on a network failure (a positioned `net` error); kind "timeout"
+ * when the connect or the write takes too long; kind "label" for a negative timeout
  */
-export func send(host as string, port as int, rendered as string) as null {
+export func send(host as string, port as int, rendered as string, opts? as SendOptions) as null {
+    def timeoutMs as int init sendTimeout($opts);
     def conn as net.Conn init net.connect(
         printerAddress($host, $port),
-        net.ConnectOptions{timeoutMs: CONNECT_TIMEOUT_MS});
+        net.ConnectOptions{timeoutMs: $timeoutMs});
     defer net.close($conn); # closed even when the write throws
-    net.setWriteDeadline($conn, CONNECT_TIMEOUT_MS); # bound the write
+    net.setWriteDeadline($conn, $timeoutMs); # bound the write
     net.writeBytes($conn, encoding.encode("utf-8", $rendered));
 }
 

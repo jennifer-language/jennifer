@@ -22,7 +22,7 @@
  * $opts.title = "growth";
  * def a as plot.Series init plot.series("actual", [1.0, 2.0, 3.0], [1.0, 4.0, 9.0]);
  * def b as plot.Series init plot.series("model", [1.0, 2.0, 3.0], [1.2, 3.6, 9.4]);
- * plot.save(plot.chart([$a, $b], $opts), "growth.svg");
+ * plot.writeFile("growth.svg", plot.chart([$a, $b], $opts));
  */
 use io;
 use math;
@@ -99,9 +99,12 @@ def const DEFAULT_HEIGHT as int init 400;
  * @field grid {bool} draw gridlines (false = short tick marks instead)
  * @field legend {bool} draw a legend for named / multiple series
  * @field legendPos {string} "top-right" / "top-left" / "bottom-right" / "bottom-left"
- * @field xLog {bool} log10 x scale (values must be positive)
- * @field yLog {bool} log10 y scale (values must be positive)
- * @field xDate {bool} treat x values as Unix seconds and label them as dates
+ * @field xLog {bool} log10 x scale (values must be positive); `chart`, `line` and
+ *   `scatter` only
+ * @field yLog {bool} log10 y scale (values must be positive); `chart`, `line` and
+ *   `scatter` only
+ * @field xDate {bool} treat x values as Unix seconds and label them as dates;
+ *   `chart`, `line` and `scatter` only
  * @field dateFormat {string} strftime pattern for date labels ("" = chosen by tick spacing)
  * @field marginLeft {int} left margin (room for y labels)
  * @field marginRight {int} right margin
@@ -154,7 +157,7 @@ export func defaults() as Options {
 /**
  * One plotted data series. For line / scatter / area `xs` and `ys` are the
  * coordinates; for `bars` only `ys` (the per-category values) is used. `yErr`,
- * when the same length as `ys`, draws symmetric error bars (linear y only);
+ * one error per value, draws symmetric error bars (linear y only);
  * `shape` picks the scatter marker.
  * @field name {string} the legend label ("" = not listed)
  * @field xs {list of float} the x coordinates (unused by `bars`)
@@ -162,7 +165,7 @@ export func defaults() as Options {
  * @field color {string} the series colour ("" = auto from the palette)
  * @field mark {string} "line" (the default) / "points" / "both" / "area"
  * @field dash {bool} draw the line dashed
- * @field yErr {list of float} symmetric +/- error per point ([] = none)
+ * @field yErr {list of float} symmetric +/- error per point, none negative ([] = none)
  * @field shape {string} marker for points: "circle" (the default) / "square" /
  *   "triangle" / "diamond"
  */
@@ -317,17 +320,74 @@ func num(x as float) {
     return io.sprintf("%f|prec=2", $x);
 }
 
-# XML_CONTROL matches the C0 controls XML 1.0 forbids in a document (all but
-# TAB, LF and CR); not even an escaped character reference can carry one.
-def const XML_CONTROL as string init '[\x00-\x08\x0b\x0c\x0e-\x1f]';
+# VALUE_TEXT_STEP and TICK_TEXT_STEP are the smallest tick spacings num's two
+# decimals suffice for, in a data value and in a tick label.
+def const VALUE_TEXT_STEP as float init 0.1;
+def const TICK_TEXT_STEP as float init 0.01;
 
-# checkXmlText refuses a string holding a control character XML 1.0 forbids:
+# SMALL_FIXED is the magnitude below which a value is written in scientific form.
+def const SMALL_FIXED as float init 0.0001;
+
+# exponentOf is the decimal exponent of x > 0: the e of the largest 10^e <= x.
+# The nudge keeps an exact power of ten, whose logarithm may fall just short.
+func exponentOf(x as float) {
+    return math.floor(math.log10($x) + 0.000000001);
+}
+
+# valueText formats a data value of an axis for a tooltip or a bar label, with one
+# digit more than the tick labels where the ticks are closer than num can tell
+# apart. On a log axis the value's own magnitude counts.
+func valueText(v as float, ax as Axis) {
+    def step as float init $ax.step;
+    if ($ax.isLog) {
+        $step = $v / 10.0;
+    }
+    if ($step >= VALUE_TEXT_STEP or $v == 0.0) {
+        return num($v);
+    }
+    if (math.abs($v) < SMALL_FIXED) {
+        return convert.toString($v);
+    }
+    def digits as int init 1 - exponentOf($step);
+    def text as string init io.sprintf("%f|prec={$digits}", $v);
+    # Drop trailing zeros; a value that rounds to nothing is a plain 0.
+    def short as string init regex.replace('\.?0+$', $text, "");
+    if ($short == "-0") {
+        return "0";
+    }
+    return $short;
+}
+
+# tickText formats a linear axis' tick with the decimals its spacing needs.
+func tickText(v as float, step as float, largest as float) {
+    if ($step >= TICK_TEXT_STEP) {
+        return num($v);
+    }
+    # The tick as a whole count of 10^e, free of the rounding of its sum.
+    def e as int init exponentOf($step);
+    def units as int init math.round($v / math.pow(10.0, convert.toFloat($e)));
+    if ($units == 0) {
+        return "0";
+    }
+    if ($largest < SMALL_FIXED) {
+        return convert.toString(convert.toFloat("{$units}e{$e}"));
+    }
+    def digits as int init -$e;
+    return io.sprintf("%f|prec={$digits}", $v);
+}
+
+# XML_CONTROL matches the characters XML 1.0 forbids in a document: the C0
+# controls (all but TAB, LF and CR), U+FFFE and U+FFFF; not even an escaped
+# character reference can carry one.
+def const XML_CONTROL as string init '[\x00-\x08\x0b\x0c\x0e-\x1f\x{fffe}\x{ffff}]';
+
+# checkXmlText refuses a string holding a character XML 1.0 forbids:
 # written into the SVG it would leave a document no XML parser accepts.
 func checkXmlText(s as string) {
     if (regex.matches(XML_CONTROL, $s)) {
         throw Error{
             kind: "plot",
-            message: "plot: text contains a control character, which SVG (XML) cannot hold"
+            message: "plot: text contains a character that SVG (XML) cannot hold"
         };
     }
 }
@@ -473,7 +533,8 @@ def struct Axis {
     labels as list of string,
     lo as float,
     hi as float,
-    isLog as bool
+    isLog as bool,
+    step as float # the tick spacing of a linear axis
 };
 
 func niceNum(x as float, round as bool) {
@@ -501,21 +562,44 @@ func niceNum(x as float, round as bool) {
     return $nf * $base;
 }
 
-func niceTicks(lo as float, hi as float, count as int) {
-    def top as float init $hi;
-    if ($top <= $lo) {
-        # Expand a flat range so the span is non-zero. At a large magnitude a
-        # `+ 1.0` bump is below the float ULP and collapses back to `lo` (feeding
-        # log10(0) downstream), so scale the bump to the magnitude.
-        def bump as float init 1.0;
-        if (math.abs($lo) > 1000.0) {
-            $bump = math.abs($lo) * 0.001;
-        }
-        $top = $lo + $bump;
+# flatTop is hi, or the end of the range a flat one (hi <= lo) is widened to. At
+# a large magnitude a `+ 1.0` bump is below the float ULP and collapses back to
+# `lo` (feeding log10(0) downstream), so it scales with the magnitude.
+func flatTop(lo as float, hi as float) {
+    if ($hi > $lo) {
+        return $hi;
     }
-    def spacing as float init niceNum(
-        niceNum($top - $lo, false) / convert.toFloat($count - 1),
-        true);
+    if (math.abs($lo) > 1000.0) {
+        return $lo + math.abs($lo) * 0.001;
+    }
+    return $lo + 1.0;
+}
+
+# MIN_SPAN is the smallest range an axis draws, and MIN_STEP the smallest tick
+# spacing relative to the values: below about two units in the last place,
+# adding the spacing no longer moves a tick.
+def const MIN_SPAN as float init 1e-300;
+def const MIN_STEP as float init 4.5e-16;
+
+# niceStep is the tick spacing for lo..top. A range too narrow for the size of
+# its values to be told apart as floats is refused.
+func niceStep(lo as float, top as float, count as int) {
+    def span as float init $top - $lo;
+    if ($span >= MIN_SPAN) {
+        def step as float init niceNum(niceNum($span, false) / convert.toFloat($count - 1), true);
+        if ($step >= math.max(math.abs($lo), math.abs($top)) * MIN_STEP) {
+            return $step;
+        }
+    }
+    throw Error{
+        kind: "plot",
+        message: "plot: the values lie too close together for their size to draw an axis"
+    };
+}
+
+func niceTicks(lo as float, hi as float, count as int) {
+    def top as float init flatTop($lo, $hi);
+    def spacing as float init niceStep($lo, $top, $count);
     def niceMin as float init convert.toFloat(math.floor($lo / $spacing)) * $spacing;
     def niceMax as float init convert.toFloat(math.ceil($top / $spacing)) * $spacing;
     def ticks as list of float init [];
@@ -530,23 +614,36 @@ func niceTicks(lo as float, hi as float, count as int) {
 }
 
 func linearAxis(dmin as float, dmax as float) {
+    def step as float init niceStep($dmin, flatTop($dmin, $dmax), 6);
     def ticks as list of float init niceTicks($dmin, $dmax, 6);
+    def lo as float init $ticks[0];
+    def hi as float init $ticks[len($ticks) - 1];
+    def largest as float init math.max(math.abs($lo), math.abs($hi));
     def labels as list of string init [];
-    for (def i in 0..len($ticks)) {
-        $labels[] = num($ticks[$i]);
+    for (def t in $ticks) {
+        $labels[] = tickText($t, $step, $largest);
     }
-    return Axis{
-        ticks: $ticks,
-        labels: $labels,
-        lo: $ticks[0],
-        hi: $ticks[len($ticks) - 1],
-        isLog: false
-    };
+    return Axis{ticks: $ticks, labels: $labels, lo: $lo, hi: $hi, isLog: false, step: $step};
+}
+
+# LOG_TICKS bounds the labelled decades of a log axis: a longer one labels every
+# second, third, ... decade.
+def const LOG_TICKS as int init 12;
+
+# decadeText labels the tick 10^k, exactly where num would round it away.
+func decadeText(k as int) {
+    if ($k >= -2) {
+        return num(math.pow(10.0, convert.toFloat($k)));
+    }
+    return convert.toString(convert.toFloat("1e{$k}"));
 }
 
 func logAxis(dmin as float, dmax as float) {
     if ($dmin <= 0.0) {
         throw Error{kind: "plot", message: "plot: a log axis needs strictly positive values"};
+    }
+    if ($dmin < MIN_SPAN) {
+        throw Error{kind: "plot", message: "plot: a log axis needs values of at least 1e-300"};
     }
     def loExp as int init math.floor(math.log10($dmin));
     def hiExp as int init math.ceil(math.log10($dmax));
@@ -555,93 +652,148 @@ func logAxis(dmin as float, dmax as float) {
     }
     def ticks as list of float init [];
     def labels as list of string init [];
-    for (def k in $loExp..($hiExp + 1)) {
-        def v as float init math.pow(10.0, convert.toFloat($k));
-        $ticks[] = $v;
-        $labels[] = num($v);
+    def every as int init math.ceil(($hiExp - $loExp) / LOG_TICKS);
+    for (def k as int init $loExp; $k <= $hiExp; $k = $k + $every) {
+        $ticks[] = math.pow(10.0, convert.toFloat($k));
+        $labels[] = decadeText($k);
     }
     return Axis{
         ticks: $ticks,
         labels: $labels,
         lo: math.pow(10.0, convert.toFloat($loExp)),
         hi: math.pow(10.0, convert.toFloat($hiExp)),
-        isLog: true
+        isLog: true,
+        step: 0.0
     };
 }
 
+# DATE_STEPS are the tick spacings of a date axis up to a week, in seconds, and
+# MONTH_STEPS those above, in months (up to 100 years).
+def const DATE_STEPS as list of int init [
+    1,
+    2,
+    5,
+    10,
+    15,
+    30,
+    60,
+    120,
+    300,
+    600,
+    900,
+    1800,
+    3600,
+    7200,
+    10800,
+    21600,
+    43200,
+    86400,
+    172800,
+    604800
+];
+def const MONTH_STEPS as list of int init [1, 2, 3, 6, 12, 24, 60, 120, 240, 600, 1200];
+
+# WEEK is a week, MONTH the mean month, both in seconds; MONDAY is 1970-01-05,
+# the first Monday of Unix time, which week ticks count from.
+def const WEEK as int init 604800;
+def const MONTH as int init 2629746;
+def const MONDAY as int init 345600;
+
+# dateStep is the spacing for about count ticks over span seconds: the first of
+# DATE_STEPS and MONTH_STEPS that is long enough, the latter in mean months.
 func dateStep(span as int, count as int) {
-    def steps as list of int init [
-        1,
-        2,
-        5,
-        10,
-        15,
-        30,
-        60,
-        120,
-        300,
-        600,
-        900,
-        1800,
-        3600,
-        7200,
-        10800,
-        21600,
-        43200,
-        86400,
-        172800,
-        604800,
-        2592000,
-        7776000,
-        31536000,
-        63072000
-    ];
     def target as int init $span // $count;
-    for (def i in 0..len($steps)) {
-        if ($steps[$i] >= $target) {
-            return $steps[$i];
+    for (def step in DATE_STEPS) {
+        if ($step >= $target) {
+            return $step;
         }
     }
-    return $steps[len($steps) - 1];
+    for (def months in MONTH_STEPS) {
+        if ($months * MONTH >= $target) {
+            return $months * MONTH;
+        }
+    }
+    return MONTH_STEPS[len(MONTH_STEPS) - 1] * MONTH;
 }
 
 func datePattern(step as int) {
+    if ($step < 60) {
+        return "%H:%M:%S";
+    }
     if ($step < 3600) {
         return "%H:%M";
     }
     if ($step < 86400) {
         return "%m-%d %H:%M";
     }
-    if ($step < 2592000) {
+    if ($step <= WEEK) {
         return "%Y-%m-%d";
     }
     return "%Y-%m";
 }
 
+# monthStart is the Unix time at which month m begins, counted from year 0
+# (m = year * 12 + month - 1): the days-from-civil formula, whose year starts in
+# March, for the first of a month.
+func monthStart(m as int) {
+    def y as int init ($m - 2) // 12;
+    def fromMarch as int init ($m - 2) % 12;
+    def days as int init $y * 365 + $y // 4 - $y // 100 + $y // 400 +
+        (153 * $fromMarch + 2) // 5 - 719468;
+    return $days * 86400;
+}
+
+# dateTicks lists the ticks within lo..hi (Unix seconds): the starts of every
+# n-th month, n dividing or a multiple of the year, for a spacing of months; the
+# multiples of the spacing, week ticks being Mondays, for a shorter one.
+func dateTicks(lo as int, hi as int, step as int) {
+    def ticks as list of int init [];
+    if ($step > WEEK) {
+        def months as int init $step // MONTH;
+        def at as time.Time init time.fromUnix($lo);
+        def m as int init (time.year($at) * 12 + time.month($at) - 1) // $months * $months;
+        while (monthStart($m) <= $hi) {
+            if (monthStart($m) >= $lo) {
+                $ticks[] = monthStart($m);
+            }
+            $m = $m + $months;
+        }
+        return $ticks;
+    }
+    def base as int init 0;
+    if ($step == WEEK) {
+        $base = MONDAY;
+    }
+    def t as int init ($lo - $base + $step - 1) // $step * $step + $base;
+    while ($t <= $hi) {
+        $ticks[] = $t;
+        $t = $t + $step;
+    }
+    return $ticks;
+}
+
 func dateAxis(dmin as float, dmax as float, count as int, fmt as string) {
     def loSec as int init math.trunc($dmin);
     def hiSec as int init math.trunc($dmax);
-    def span as int init $hiSec - $loSec;
-    if ($span <= 0) {
-        $span = 1;
-    }
-    def step as int init dateStep($span, $count);
+    def step as int init dateStep(math.max($hiSec - $loSec, 1), $count);
     def pattern as string init $fmt;
     if ($pattern == "") {
         $pattern = datePattern($step);
     }
-    def first as int init (($loSec + $step - 1) // $step) * $step;
     def ticks as list of float init [];
     def labels as list of string init [];
-    def t as int init $first;
-    def guard as int init 0;
-    while ($t <= $hiSec and $guard < 1000) {
+    for (def t in dateTicks($loSec, $hiSec, $step)) {
         $ticks[] = convert.toFloat($t);
         $labels[] = time.format(time.fromUnix($t), $pattern);
-        $t = $t + $step;
-        $guard = $guard + 1;
     }
-    return Axis{ticks: $ticks, labels: $labels, lo: $dmin, hi: $dmax, isLog: false};
+    return Axis{
+        ticks: $ticks,
+        labels: $labels,
+        lo: $dmin,
+        hi: $dmax,
+        isLog: false,
+        step: convert.toFloat($step)
+    };
 }
 
 func makeAxis(dmin as float, dmax as float, isLog as bool, isDate as bool, fmt as string) {
@@ -773,11 +925,11 @@ func dashAttr(dash as bool, pattern as string) {
 
 # pointTitle is the tooltip text for a data point: "name: y" for a named series,
 # else "(x, y)".
-func pointTitle(s as Series, x as float, y as float) {
+func pointTitle(s as Series, x as float, y as float, xa as Axis, ya as Axis) {
     if ($s.name != "") {
-        return capName($s.name) + ": " + num($y);
+        return capName($s.name) + ": " + valueText($y, $ya);
     }
-    return "(" + num($x) + ", " + num($y) + ")";
+    return "(" + valueText($x, $xa) + ", " + valueText($y, $ya) + ")";
 }
 
 func errorBars(g as Geom, s as Series, col as string, xa as Axis, ya as Axis) {
@@ -815,7 +967,7 @@ func drawSeries(g as Geom, s as Series, col as string, xa as Axis, ya as Axis, o
             if ($havePts) {
                 def mt as string init "";
                 if ($opts.hover) {
-                    $mt = titleChild(true, pointTitle($s, $s.xs[$i], $s.ys[$i]));
+                    $mt = titleChild(true, pointTitle($s, $s.xs[$i], $s.ys[$i], $xa, $ya));
                 }
                 $markers[] = markerEl($s.shape, $cxs, $cys, $cx, $cy, 3.5, $col, $mt);
             }
@@ -841,7 +993,7 @@ func drawSeries(g as Geom, s as Series, col as string, xa as Axis, ya as Axis, o
             def cys as string init num($cy);
             def mt as string init "";
             if ($opts.hover) {
-                $mt = titleChild(true, pointTitle($s, $s.xs[$i], $s.ys[$i]));
+                $mt = titleChild(true, pointTitle($s, $s.xs[$i], $s.ys[$i], $xa, $ya));
             }
             $markers[] = markerEl($s.shape, $cxs, $cys, $cx, $cy, 3.5, $col, $mt);
         }
@@ -849,7 +1001,7 @@ func drawSeries(g as Geom, s as Series, col as string, xa as Axis, ya as Axis, o
     if (len($markers) > 0) {
         $out = lists.concat($out, $markers);
     }
-    if (len($s.yErr) == len($s.ys) and len($s.yErr) > 0 and not $ya.isLog) {
+    if (len($s.yErr) > 0 and not $ya.isLog) {
         $out = lists.concat($out, errorBars($g, $s, $col, $xa, $ya));
     }
     return $out;
@@ -911,13 +1063,15 @@ func legendBox(g as Geom, data as list of Series, opts as Options) {
     return $out;
 }
 
-func drawRefLines(g as Geom, opts as Options, xa as Axis, ya as Axis, numericX as bool) {
+# drawRefLines draws the reference lines; each lies within its axis, which
+# withRefLines widened to it.
+func drawRefLines(g as Geom, opts as Options, xa as Axis, ya as Axis) {
     def out as list of string init [];
     for (def i in 0..len($opts.refLines)) {
         def r as RefLine init $opts.refLines[$i];
         def col as string init $r.color;
         def dash as string init dashAttr($r.dash, "5,4");
-        if ($r.axis == "y" and not ($ya.isLog and $r.value <= 0.0)) {
+        if ($r.axis == "y") {
             def y as float init sy($g, $r.value, $ya.lo, $ya.hi, $ya.isLog);
             $out[] = '<line x1="' + convert.toString($g.x0) + '" y1="' + num($y) + '" x2="' +
                 convert.toString($g.x1) + '" y2="' + num($y) + '" stroke="' + attrEsc($col) +
@@ -933,7 +1087,7 @@ func drawRefLines(g as Geom, opts as Options, xa as Axis, ya as Axis, numericX a
                     $col,
                     $r.label);
             }
-        } elseif ($r.axis == "x" and $numericX and not ($xa.isLog and $r.value <= 0.0)) {
+        } else {
             def x as float init sx($g, $r.value, $xa.lo, $xa.hi, $xa.isLog);
             $out[] = '<line x1="' + num($x) + '" y1="' + convert.toString($g.y0) + '" x2="' +
                 num($x) + '" y2="' + convert.toString($g.y1) + '" stroke="' + attrEsc($col) +
@@ -962,7 +1116,7 @@ func plotErr(fn as string, msg as string) {
 
 # checkOptions rejects options that would write an invalid or empty SVG: a
 # non-positive canvas, negative margins, margins that leave no plot area, a
-# font size below 1, and an unknown legendPos / barMode.
+# font size below 1, an empty background, and an unknown legendPos / barMode.
 # DATE_MIN and DATE_MAX bound the Unix seconds a date axis can label: the
 # years time.fromUnix represents (1678 to 2262).
 def const DATE_MIN as float init -9223372036.0;
@@ -1001,6 +1155,9 @@ func checkOptions(fn as string, opts as Options) {
     if ($opts.fontSize < 1) {
         plotErr($fn, "fontSize must be at least 1");
     }
+    if ($opts.background == "") {
+        plotErr($fn, "background must not be empty");
+    }
     if (not lists.contains(LEGEND_POS, $opts.legendPos)) {
         plotErr($fn, "unknown legendPos \"" + capName($opts.legendPos) + "\"");
     }
@@ -1016,16 +1173,69 @@ func checkOptions(fn as string, opts as Options) {
         if ($r.color == "") {
             plotErr($fn, "a reference line's color must not be empty");
         }
+        checkMagnitude($fn, [$r.value]);
     }
 }
 
-# checkMark rejects a series whose mark or shape would draw nothing.
+# checkMark rejects a series whose mark or shape would draw nothing, and error
+# bars that do not match its points or are negative.
 func checkMark(fn as string, s as Series) {
     if (not lists.contains(MARKS, $s.mark)) {
         plotErr($fn, "unknown mark \"" + capName($s.mark) + "\"");
     }
     if (not lists.contains(SHAPES, $s.shape)) {
         plotErr($fn, "unknown shape \"" + capName($s.shape) + "\"");
+    }
+    if (len($s.yErr) == 0) {
+        return;
+    }
+    if (len($s.yErr) != len($s.ys)) {
+        plotErr($fn, "yErr must be empty or hold one error per point");
+    }
+    if (stats.min($s.yErr) < 0.0) {
+        plotErr($fn, "a yErr error must not be negative");
+    }
+    checkMagnitude($fn, $s.yErr);
+}
+
+# MAX_VALUE bounds a value's magnitude, so that sums and spans of values stay
+# finite floats.
+def const MAX_VALUE as float init 1e300;
+
+# checkMagnitude refuses values too large to draw.
+func checkMagnitude(fn as string, xs as list of float) {
+    if (stats.max($xs) > MAX_VALUE or stats.min($xs) < -MAX_VALUE) {
+        plotErr($fn, "values must lie within -1e300 to 1e300");
+    }
+}
+
+# Span is the range of values an axis has to cover.
+def struct Span {
+    lo as float,
+    hi as float
+};
+
+# withRefLines widens a span to the reference lines on `axis`, so each is drawn
+# inside the plot. A log axis has no place for a line at or below 0.
+func withRefLines(fn as string, opts as Options, axis as string, isLog as bool, span as Span) {
+    for (def r in $opts.refLines) {
+        if ($r.axis != $axis) {
+            continue;
+        }
+        if ($isLog and $r.value <= 0.0) {
+            plotErr($fn, "a reference line on a log axis must be above 0");
+        }
+        $span.lo = math.min($span.lo, $r.value);
+        $span.hi = math.max($span.hi, $r.value);
+    }
+    return $span;
+}
+
+# refuseAxisModes refuses the axis modes a chart of categories or counts has no
+# use for: ignored, they would leave a linear axis read as a log or date one.
+func refuseAxisModes(fn as string, opts as Options) {
+    if ($opts.xLog or $opts.yLog or $opts.xDate) {
+        plotErr($fn, "xLog, yLog and xDate apply to chart, line and scatter only");
     }
 }
 
@@ -1042,14 +1252,15 @@ func requireXY(kind as string, xs as list of float, ys as list of float) {
  * Render one or more `Series` on shared axes, with a legend for named series.
  * Each series draws per its `mark` (line / points / both / area), with optional
  * dashing, marker shapes, and error bars. The domain spans every series, its
- * error bars, and any reference-line value on a linear axis.
+ * error bars, and any reference line.
  * @param data {list of Series} the series to plot (each non-empty, xs / ys equal length)
  * @param opts? {Options} chart options; left out, the defaults
  * @return {string} a complete SVG document
  * @throws {Error} kind "plot" when data is empty, a series is malformed (lengths, an
- *   unknown mark / shape), the options are invalid (a `dateFormat` time.format
- *   refuses too), a log axis sees a non-positive value, or an `xDate` x value
- *   lies outside 1678 to 2262
+ *   unknown mark / shape, a `yErr` of another length or below 0), the options are
+ *   invalid (a `dateFormat` time.format refuses too), a log axis sees a
+ *   non-positive value, an `xDate` x value lies outside 1678 to 2262, a value is
+ *   over 1e300, or the values are too close together for their size to be drawn
  */
 export func chart(data as list of Series, opts? as Options) as string {
     if (len($data) == 0) {
@@ -1067,6 +1278,8 @@ export func chart(data as list of Series, opts? as Options) as string {
     for (def si in 0..len($data)) {
         requireXY("chart", $data[$si].xs, $data[$si].ys);
         checkMark("chart", $data[$si]);
+        checkMagnitude("chart", $data[$si].xs);
+        checkMagnitude("chart", $data[$si].ys);
         def a as float init stats.min($data[$si].xs);
         def b as float init stats.max($data[$si].xs);
         if ($a < $xmin) {
@@ -1078,7 +1291,7 @@ export func chart(data as list of Series, opts? as Options) as string {
         for (def j in 0..len($data[$si].ys)) {
             def lo as float init $data[$si].ys[$j];
             def hi as float init $data[$si].ys[$j];
-            if (len($data[$si].yErr) == len($data[$si].ys) and not $opts.yLog) {
+            if (len($data[$si].yErr) > 0 and not $opts.yLog) {
                 $lo = $lo - $data[$si].yErr[$j];
                 $hi = $hi + $data[$si].yErr[$j];
             }
@@ -1090,32 +1303,16 @@ export func chart(data as list of Series, opts? as Options) as string {
             }
         }
     }
-    for (def i in 0..len($opts.refLines)) {
-        def r as RefLine init $opts.refLines[$i];
-        if ($r.axis == "y" and not $opts.yLog) {
-            if ($r.value < $ymin) {
-                $ymin = $r.value;
-            }
-            if ($r.value > $ymax) {
-                $ymax = $r.value;
-            }
-        } elseif ($r.axis == "x" and not $opts.xLog and not $opts.xDate) {
-            if ($r.value < $xmin) {
-                $xmin = $r.value;
-            }
-            if ($r.value > $xmax) {
-                $xmax = $r.value;
-            }
-        }
-    }
-    if ($opts.xDate and (not dateInRange($xmin) or not dateInRange($xmax))) {
+    def xr as Span init withRefLines("chart", $opts, "x", $opts.xLog, Span{lo: $xmin, hi: $xmax});
+    def yr as Span init withRefLines("chart", $opts, "y", $opts.yLog, Span{lo: $ymin, hi: $ymax});
+    if ($opts.xDate and (not dateInRange($xr.lo) or not dateInRange($xr.hi))) {
         plotErr(
             "chart",
             "an xDate chart's x values must be dates from 1678 to 2262 (Unix seconds)");
     }
     def g as Geom init geomOf($opts);
-    def xa as Axis init makeAxis($xmin, $xmax, $opts.xLog, $opts.xDate, $opts.dateFormat);
-    def ya as Axis init makeAxis($ymin, $ymax, $opts.yLog, false, "");
+    def xa as Axis init makeAxis($xr.lo, $xr.hi, $opts.xLog, $opts.xDate, $opts.dateFormat);
+    def ya as Axis init makeAxis($yr.lo, $yr.hi, $opts.yLog, false, "");
     def out as list of string init frameCommon($g, $opts);
     $out = lists.concat($out, drawYAxis($g, $opts, $ya));
     $out = lists.concat($out, drawXAxis($g, $opts, $xa));
@@ -1126,7 +1323,7 @@ export func chart(data as list of Series, opts? as Options) as string {
         }
         $out = lists.concat($out, drawSeries($g, $data[$si], $col, $xa, $ya, $opts));
     }
-    $out = lists.concat($out, drawRefLines($g, $opts, $xa, $ya, true));
+    $out = lists.concat($out, drawRefLines($g, $opts, $xa, $ya));
     if ($opts.legend and wantsLegend($data)) {
         $out = lists.concat($out, legendBox($g, $data, $opts));
     }
@@ -1236,7 +1433,7 @@ func barGrouped(
             $sub * 0.9,
             $h,
             $col,
-            titleChild($opts.hover, capName($nm) + ": " + num($v)));
+            titleChild($opts.hover, capName($nm) + ": " + valueText($v, $ya)));
         if ($opts.barLabels) {
             def ly as float init $yTop - 3.0;
             if ($v < 0.0) {
@@ -1250,7 +1447,7 @@ func barGrouped(
                 $opts.fontSize - 1,
                 "normal",
                 "#333333",
-                num($v));
+                valueText($v, $ya));
         }
     }
     return $out;
@@ -1300,7 +1497,7 @@ func barStacked(
             $gw,
             $h,
             $col,
-            titleChild($opts.hover, capName($nm) + ": " + num($v)));
+            titleChild($opts.hover, capName($nm) + ": " + valueText($v, $ya)));
     }
     return $out;
 }
@@ -1316,13 +1513,20 @@ func barStacked(
  * @param opts? {Options} chart options; left out, the defaults
  * @return {string} a complete SVG document
  * @throws {Error} kind "plot" when labels / data are empty, a series length differs,
- *   or the options are invalid
+ *   a value is over 1e300, or the options are invalid: `xLog`, `yLog` and `xDate`
+ *   do not apply, nor does a reference line with axis "x"
  */
 export func bars(labels as list of string, data as list of Series, opts? as Options) as string {
     if (len($labels) == 0 or len($data) == 0) {
         throw Error{kind: "plot", message: "plot.bars: labels and data must be non-empty"};
     }
     checkOptions("bars", $opts);
+    refuseAxisModes("bars", $opts);
+    for (def r in $opts.refLines) {
+        if ($r.axis == "x") {
+            plotErr("bars", "the x axis holds labels, so a reference line's axis must be \"y\"");
+        }
+    }
     def n as int init len($labels);
     for (def si in 0..len($data)) {
         if (len($data[$si].ys) != $n) {
@@ -1331,6 +1535,7 @@ export func bars(labels as list of string, data as list of Series, opts? as Opti
                 message: "plot.bars: every series must have one value per label"
             };
         }
+        checkMagnitude("bars", $data[$si].ys);
     }
     def stacked as bool init $opts.barMode == "stacked";
     def yMax as float init 0.0;
@@ -1356,11 +1561,9 @@ export func bars(labels as list of string, data as list of Series, opts? as Opti
             }
         }
     }
-    if ($yMax == $yMin) {
-        $yMax = $yMin + 1.0;
-    }
+    def yr as Span init withRefLines("bars", $opts, "y", false, Span{lo: $yMin, hi: $yMax});
     def g as Geom init geomOf($opts);
-    def ya as Axis init linearAxis($yMin, $yMax);
+    def ya as Axis init linearAxis($yr.lo, $yr.hi);
     def out as list of string init frameCommon($g, $opts);
     $out = lists.concat($out, drawYAxis($g, $opts, $ya));
     def slot as float init convert.toFloat($g.x1 - $g.x0) / convert.toFloat($n);
@@ -1387,7 +1590,7 @@ export func bars(labels as list of string, data as list of Series, opts? as Opti
             "#333333",
             $labels[$i]);
     }
-    $out = lists.concat($out, drawRefLines($g, $opts, $ya, $ya, false));
+    $out = lists.concat($out, drawRefLines($g, $opts, $ya, $ya));
     if ($opts.legend and wantsLegend($data)) {
         $out = lists.concat($out, legendBox($g, $data, $opts));
     }
@@ -1402,7 +1605,7 @@ export func bars(labels as list of string, data as list of Series, opts? as Opti
  * @param opts? {Options} chart options; left out, the defaults
  * @return {string} a complete SVG document
  * @throws {Error} kind "plot" when labels / values are empty or unequal length, or
- *   the options are invalid
+ *   as `bars` throws
  */
 export func bar(labels as list of string, values as list of float, opts? as Options) as string {
     if (len($labels) == 0 or len($labels) != len($values)) {
@@ -1431,8 +1634,9 @@ export func bar(labels as list of string, values as list of float, opts? as Opti
  * @param bins {int} the number of buckets (>= 1)
  * @param opts? {Options} chart options; left out, the defaults
  * @return {string} a complete SVG document
- * @throws {Error} kind "plot" when data is empty, bins is outside 1..10000, or the
- *   options are invalid
+ * @throws {Error} kind "plot" when data is empty, bins is outside 1..10000, a value
+ *   is over 1e300, the values are too close together for their size to be drawn, or
+ *   the options are invalid (`xLog`, `yLog` and `xDate` do not apply)
  */
 export func histogram(data as list of float, bins as int, opts? as Options) as string {
     if (len($data) == 0 or $bins < 1 or $bins > MAX_BINS) {
@@ -1443,11 +1647,14 @@ export func histogram(data as list of float, bins as int, opts? as Options) as s
         };
     }
     checkOptions("histogram", $opts);
+    refuseAxisModes("histogram", $opts);
+    checkMagnitude("histogram", $data);
     def lo as float init stats.min($data);
-    def hi as float init stats.max($data);
-    if ($hi <= $lo) {
-        $hi = $lo + 1.0;
-    }
+    def hi as float init flatTop($lo, stats.max($data));
+    # The axis first: it refuses values too close together to divide into bins.
+    def xr as Span init withRefLines("histogram", $opts, "x", false, Span{lo: $lo, hi: $hi});
+    niceStep($lo, $hi, 6);
+    def xa as Axis init linearAxis($xr.lo, $xr.hi);
     def bw as float init ($hi - $lo) / convert.toFloat($bins);
     def counts as list of int init [];
     for (def i in 0..$bins) {
@@ -1470,28 +1677,34 @@ export func histogram(data as list of float, bins as int, opts? as Options) as s
         }
     }
     def g as Geom init geomOf($opts);
-    def ya as Axis init linearAxis(0.0, convert.toFloat($cmax));
-    def xa as Axis init linearAxis($lo, $hi);
+    def yr as Span init withRefLines(
+        "histogram",
+        $opts,
+        "y",
+        false,
+        Span{lo: 0.0, hi: convert.toFloat($cmax)});
+    def ya as Axis init linearAxis($yr.lo, $yr.hi);
     def out as list of string init frameCommon($g, $opts);
     $out = lists.concat($out, drawYAxis($g, $opts, $ya));
     $out = lists.concat($out, drawXAxis($g, $opts, $xa));
+    def base as float init sy($g, 0.0, $ya.lo, $ya.hi, false);
     for (def i in 0..$bins) {
         def left as float init sx($g, $lo + convert.toFloat($i) * $bw, $xa.lo, $xa.hi, false);
         def right as float init sx($g, $lo + convert.toFloat($i + 1) * $bw, $xa.lo, $xa.hi, false);
         def top as float init sy($g, convert.toFloat($counts[$i]), $ya.lo, $ya.hi, false);
-        def tt as string init num($lo + convert.toFloat($i) * $bw) + ".." +
-            num($lo + convert.toFloat($i + 1) * $bw) + ": {$counts[$i]}";
+        def tt as string init valueText($lo + convert.toFloat($i) * $bw, $xa) + ".." +
+            valueText($lo + convert.toFloat($i + 1) * $bw, $xa) + ": {$counts[$i]}";
         # A one-unit gap separates adjacent bars; a bin narrower than the gap
         # gets a zero-width bar, never a negative width (invalid SVG).
         $out[] = barRect(
             $left + 0.5,
             $top,
             math.max($right - $left - 1.0, 0.0),
-            convert.toFloat($g.y1) - $top,
+            $base - $top,
             $opts.color,
             titleChild($opts.hover, $tt));
     }
-    $out = lists.concat($out, drawRefLines($g, $opts, $xa, $ya, true));
+    $out = lists.concat($out, drawRefLines($g, $opts, $xa, $ya));
     return svgWrap($opts, $out);
 }
 
@@ -1970,8 +2183,8 @@ export func gantt(tasks as list of Task, opts? as Options) as string {
             $out[] = ganttArrow($g, $xa, $tasks, $index[$a], $i, $rowH);
         }
     }
-    def noY as Axis init Axis{ticks: [], labels: [], lo: 0.0, hi: 1.0, isLog: false};
-    $out = lists.concat($out, drawRefLines($g, $o, $xa, $noY, true));
+    def noY as Axis init Axis{ticks: [], labels: [], lo: 0.0, hi: 1.0, isLog: false, step: 1.0};
+    $out = lists.concat($out, drawRefLines($g, $o, $xa, $noY));
     for (def i in 0..$n) {
         $out[] = ganttText($g, $o, $xa, $tasks[$i], $i, $rowH);
     }
@@ -1981,15 +2194,24 @@ export func gantt(tasks as list of Task, opts? as Options) as string {
 # --- output --------------------------------------------------------
 
 /**
- * Write an SVG chart string to a file, returning the path. A convenience over
- * `fs.writeString` so `plot.save(plot.line(...), "chart.svg")` reads in one line.
- * (Jennifer values have no methods, so it is `plot.save($svg, path)`, not
- * `$svg.save(path)`.)
+ * Write an SVG chart to a file, returning the path: `fs.writeString`, so that
+ * `plot.writeFile("chart.svg", plot.line(...))` reads in one line.
+ * @param path {string} the destination file path
+ * @param svg {string} the SVG document (from any chart function)
+ * @return {string} the path written
+ */
+export func writeFile(path as string, svg as string) as string {
+    fs.writeString($path, $svg);
+    return $path;
+}
+
+/**
+ * `writeFile` with the SVG first.
  * @param svg {string} the SVG document (from any chart function)
  * @param path {string} the destination file path
  * @return {string} the path written
+ * @deprecated use `plot.writeFile`; removed in 0.32.0
  */
 export func save(svg as string, path as string) as string {
-    fs.writeString($path, $svg);
-    return $path;
+    return writeFile($path, $svg);
 }

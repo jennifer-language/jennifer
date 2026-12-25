@@ -22,7 +22,7 @@
  * @example
  * use io;
  * import "screen.j" as screen;
- * def s as screen.Buffer init screen.newScreen(3, 20);
+ * def s as screen.Buffer init screen.buffer(20, 3);
  * def s2 as screen.Buffer init screen.box($s, 0, 0, 20, 3);
  * io.printf("%s%s", screen.clear(), screen.render(screen.text($s2, 2, 1, "hi")));
  */
@@ -144,41 +144,61 @@ export func clearLine() as string {
  * @param x {int} the target column (0-based)
  * @param y {int} the target row (0-based)
  * @return {string} the cursor-position escape sequence
+ * @throws {Error} kind "value" when `x` or `y` is negative
  */
 export func moveTo(x as int, y as int) as string {
+    if ($x < 0 or $y < 0) {
+        throw Error{kind: "value", message: "screen.moveTo: x and y must not be negative"};
+    }
     return CSI + "{$y + 1};{$x + 1}H";
 }
+# cursorMove is the relative move by n cells with the final byte `final`. A
+# terminal reads a count of 0 as 1, so 0 is no sequence at all.
+func cursorMove(fn as string, n as int, final as string) {
+    if ($n < 0) {
+        throw Error{kind: "value", message: "screen.{$fn}: the count must not be negative"};
+    }
+    if ($n == 0) {
+        return "";
+    }
+    return CSI + "{$n}" + $final;
+}
+
 /**
  * The sequence that moves the cursor up `n` rows.
  * @param n {int} the number of rows
- * @return {string} the cursor-up escape sequence
+ * @return {string} the cursor-up escape sequence, empty for 0
+ * @throws {Error} kind "value" when `n` is negative
  */
 export func up(n as int) as string {
-    return CSI + "{$n}A";
+    return cursorMove("up", $n, "A");
 }
 /**
  * The sequence that moves the cursor down `n` rows.
  * @param n {int} the number of rows
- * @return {string} the cursor-down escape sequence
+ * @return {string} the cursor-down escape sequence, empty for 0
+ * @throws {Error} kind "value" when `n` is negative
  */
 export func down(n as int) as string {
-    return CSI + "{$n}B";
+    return cursorMove("down", $n, "B");
 }
 /**
  * The sequence that moves the cursor right `n` columns.
  * @param n {int} the number of columns
- * @return {string} the cursor-forward escape sequence
+ * @return {string} the cursor-forward escape sequence, empty for 0
+ * @throws {Error} kind "value" when `n` is negative
  */
 export func right(n as int) as string {
-    return CSI + "{$n}C";
+    return cursorMove("right", $n, "C");
 }
 /**
  * The sequence that moves the cursor left `n` columns.
  * @param n {int} the number of columns
- * @return {string} the cursor-back escape sequence
+ * @return {string} the cursor-back escape sequence, empty for 0
+ * @throws {Error} kind "value" when `n` is negative
  */
 export func left(n as int) as string {
-    return CSI + "{$n}D";
+    return cursorMove("left", $n, "D");
 }
 /**
  * The sequence that homes the cursor to the top-left.
@@ -221,25 +241,37 @@ export func exitAlt() as string {
 # ---- Stage 1: the cell buffer ----
 
 /**
- * A new blank `Buffer` of `rows` by `cols` cells, every cell a space.
- * @param rows {int} the number of rows (must be positive)
+ * A new blank `Buffer` of `cols` by `rows` cells, width first, every cell a space.
  * @param cols {int} the number of columns (must be positive)
+ * @param rows {int} the number of rows (must be positive)
  * @return {Buffer} the blank buffer
  * @throws {Error} kind "value" when `rows` or `cols` is not positive; kind
  * "limit" when either is above 65535 or the grid above 16777216 cells
  */
-export func newScreen(rows as int, cols as int) as Buffer {
+export func buffer(cols as int, rows as int) as Buffer {
     if ($rows <= 0 or $cols <= 0) {
-        throw Error{kind: "value", message: "screen.newScreen: rows and cols must be positive"};
+        throw Error{kind: "value", message: "screen.buffer: rows and cols must be positive"};
     }
     # Bound the grid so a huge rows*cols cannot overflow the product or allocate a
     # multi-gigabyte cell list (a real terminal is far below this ceiling).
     if ($rows > 65535 or $cols > 65535 or $rows * $cols > 16777216) {
-        throw Error{kind: "limit", message: "screen.newScreen: dimensions too large"};
+        throw Error{kind: "limit", message: "screen.buffer: dimensions too large"};
     }
     # One native repeat + split instead of rows*cols appends from .j.
     def cells as list of string init strings.chars(strings.replicate(" ", $rows * $cols));
     return Buffer{rows: $rows, cols: $cols, cells: $cells};
+}
+
+/**
+ * `buffer` with the rows first.
+ * @param rows {int} the number of rows (must be positive)
+ * @param cols {int} the number of columns (must be positive)
+ * @return {Buffer} the blank buffer
+ * @throws {Error} as `buffer`
+ * @deprecated use `screen.buffer`; removed in 0.32.0
+ */
+export func newScreen(rows as int, cols as int) as Buffer {
+    return buffer($cols, $rows);
 }
 
 /**
@@ -415,6 +447,15 @@ func styledCell(cell as string, code as string) {
     return CSI + $code + "m" + $cell + CSI + "0m";
 }
 
+# farEdge is start + size (size >= 0), held at the largest int instead of
+# overflowing: a rectangle that long is clipped to the buffer anyway.
+func farEdge(start as int, size as int) {
+    if ($start > math.MAX_INT - $size) {
+        return math.MAX_INT;
+    }
+    return $start + $size;
+}
+
 /**
  * A copy of `buf` with the rectangle at `(x, y)` of size `w` by `h` filled with
  * the glyph `ch`. Clipped to the buffer.
@@ -433,8 +474,8 @@ export func fill(buf as Buffer, x as int, y as int, w as int, h as int, ch as st
     # w and h are.
     def x0 as int init math.max($x, 0);
     def y0 as int init math.max($y, 0);
-    def x1 as int init math.min($x + math.max($w, 0), $buf.cols);
-    def y1 as int init math.min($y + math.max($h, 0), $buf.rows);
+    def x1 as int init math.min(farEdge($x, math.max($w, 0)), $buf.cols);
+    def y1 as int init math.min(farEdge($y, math.max($h, 0)), $buf.rows);
     # Nothing visible: a range with its start past its end is an error, not empty.
     if ($x0 >= $x1 or $y0 >= $y1) {
         return $buf;
@@ -489,11 +530,12 @@ export func vline(buf as Buffer, x as int, y as int, n as int, ch as string) as 
  * @return {Buffer} the updated buffer
  */
 export func box(buf as Buffer, x as int, y as int, w as int, h as int) as Buffer {
-    if ($w < 2 or $h < 2) {
+    # Too small to draw, or starting past the right or bottom edge.
+    if ($w < 2 or $h < 2 or $x >= $buf.cols or $y >= $buf.rows) {
         return $buf;
     }
-    def right as int init $x + $w - 1;
-    def bottom as int init $y + $h - 1;
+    def right as int init farEdge($x, $w - 1);
+    def bottom as int init farEdge($y, $h - 1);
     $buf = hline($buf, $x + 1, $y, $w - 2, "─");
     $buf = hline($buf, $x + 1, $bottom, $w - 2, "─");
     $buf = vline($buf, $x, $y + 1, $h - 2, "│");
@@ -511,7 +553,7 @@ export func box(buf as Buffer, x as int, y as int, w as int, h as int) as Buffer
  * @return {Buffer} the cleared buffer
  */
 export func clearBuffer(buf as Buffer) as Buffer {
-    return newScreen($buf.rows, $buf.cols);
+    return buffer($buf.cols, $buf.rows);
 }
 
 /**
@@ -580,10 +622,14 @@ func runEnd(old as Buffer, new as Buffer, row as int, x as int, cols as int) {
 
 # ---- Stage 2: key decoding (pure) + the event loop (over `term`) ----
 
+# MAX_CSI_PARAM is far above any key's number and far below an int overflow.
+def const MAX_CSI_PARAM as int init 9999;
+
 # csiParam reads the first decimal parameter of a CSI sequence: the digits from
 # index 2 up to the first `;` or the final byte. A modified key carries its
 # modifier as a second parameter (`ESC[2;3~` is Alt+Insert); the key code is the
-# first one, and the modifier is ignored. Returns -1 when there are no digits.
+# first one, and the modifier is ignored. Returns -1 when there are no digits or
+# the number is above MAX_CSI_PARAM, which no key uses.
 func csiParam(seq as list of int) {
     def n as int init 0;
     def seen as bool init false;
@@ -594,6 +640,9 @@ func csiParam(seq as list of int) {
         }
         if ($b >= 48 and $b <= 57) {
             $n = $n * 10 + ($b - 48);
+            if ($n > MAX_CSI_PARAM) {
+                return -1;
+            }
             $seen = true;
         }
     }
@@ -603,15 +652,20 @@ func csiParam(seq as list of int) {
     return -1;
 }
 
-# tildeKey maps a CSI "<n>~" parameter to its key name.
+# tildeKey maps a CSI "<n>~" parameter to its key name. 7, 8 and 11 to 14 are
+# rxvt's codes for Home, End and F1 to F4.
 func tildeKey(param as int) {
     match ($param) {
-        when 1 { return "home"; }
+        when 1, 7 { return "home"; }
         when 2 { return "insert"; }
         when 3 { return "delete"; }
-        when 4 { return "end"; }
+        when 4, 8 { return "end"; }
         when 5 { return "pageup"; }
         when 6 { return "pagedown"; }
+        when 11 { return "f1"; }
+        when 12 { return "f2"; }
+        when 13 { return "f3"; }
+        when 14 { return "f4"; }
         when 15 { return "f5"; }
         when 17 { return "f6"; }
         when 18 { return "f7"; }
@@ -638,6 +692,32 @@ func finalKey(b as int) {
         when 82 { return "f3"; }
         when 83 { return "f4"; }
         else { return "unknown"; }
+    }
+}
+
+# consoleKey maps the letter after `ESC [ [`, the Linux console's F1 to F5.
+func consoleKey(b as int) {
+    match ($b) {
+        when 65 { return "f1"; }
+        when 66 { return "f2"; }
+        when 67 { return "f3"; }
+        when 68 { return "f4"; }
+        when 69 { return "f5"; }
+        else { return "unknown"; }
+    }
+}
+
+# utf8Char is the character the bytes of seq from index start on encode, or ""
+# when they are not valid UTF-8.
+func utf8Char(seq as list of int, start as int) {
+    try {
+        def bs as bytes;
+        for (def b in $seq[$start..]) {
+            $bs[] = $b;
+        }
+        return encoding.decode("utf-8", $bs);
+    } catch (e) {
+        return "";
     }
 }
 
@@ -684,16 +764,28 @@ export func decodeKey(seq as list of int) as Key {
     # Multi-byte: an ESC-introduced sequence.
     if ($b == 27) {
         def c as int init $seq[1];
-        if ($c == 91 or $c == 79) {
+        if (($c == 91 or $c == 79) and len($seq) > 2) {
             def last as int init $seq[len($seq) - 1];
+            # the Linux console sends F1 to F5 as `ESC [ [ A` to `ESC [ [ E`
+            if ($c == 91 and $seq[2] == 91) {
+                return Key{name: consoleKey($last), char: ""};
+            }
             if ($last == 126) {
                 return Key{name: tildeKey(csiParam($seq)), char: ""};
             }
             return Key{name: finalKey($last), char: ""};
         }
-        # ESC then a printable byte is Alt+<char>.
+        # ESC then a printable byte is Alt+<char>, `[` and `O` alone included.
         if ($c >= 32 and $c <= 126) {
             return Key{name: "alt-" + convert.fromCodepoint($c), char: convert.fromCodepoint($c)};
+        }
+        # So is ESC then a UTF-8 encoded character.
+        if ($c >= 192) {
+            def ch as string init utf8Char($seq, 1);
+            if ($ch == "") {
+                return Key{name: "unknown", char: ""};
+            }
+            return Key{name: "alt-" + $ch, char: $ch};
         }
         # ESC then a lone control byte (Ctrl-C, another Escape, Enter, ...) is the
         # blocking-read merge of a lone Escape with the user's *next* key: with no
@@ -711,14 +803,9 @@ export func decodeKey(seq as list of int) as Key {
     # sequence to its rune. Kept total - malformed or truncated bytes fall through
     # to "unknown" rather than throwing.
     if ($b >= 192) {
-        def bs as bytes;
-        for (def i in 0..len($seq)) {
-            $bs[] = $seq[$i];
-        }
-        try {
-            return Key{name: "char", char: encoding.decode("utf-8", $bs)};
-        } catch (e) {
-            return Key{name: "unknown", char: ""};
+        def ch as string init utf8Char($seq, 0);
+        if ($ch != "") {
+            return Key{name: "char", char: $ch};
         }
     }
     return Key{name: "unknown", char: ""};
@@ -735,51 +822,68 @@ export func decodeKey(seq as list of int) as Key {
  * terminal sends a sequence's bytes together, so nothing arriving in that window
  * is a bare Escape, returned as `"escape"` without consuming the key pressed
  * after it. A key pressed within the window still merges with the Escape (`ESC`
- * then `q` decodes as `alt-q`, the way terminals encode Alt).
+ * then `q` decodes as `alt-q`, the way terminals encode Alt). The later bytes of
+ * a sequence or of a UTF-8 character are awaited for the same time, so Alt+`[`
+ * and Alt+`O` (`"alt-["`, `"alt-O"`) do not wait for the next key.
  * @return {Key} the next key event
  */
 export func nextKey() as Key {
-    def b as int init readRaw(-1);
+    return readKey(readRaw);
+}
+
+# readKey is nextKey over any byte source: read(waitMs) answers as readRaw does.
+func readKey(read as func(int)) {
+    def b as int init $read(-1);
     if ($b == END_OF_INPUT) {
         return Key{name: "eof", char: ""};
     }
-    def seq as list of int init [];
-    $seq[] = $b;
+    def seq as list of int init [$b];
     if ($b == 27) {
-        def c as int init readRaw(ESCAPE_WAIT_MS);
-        if ($c == NO_BYTE_YET) {
+        def c as int init $read(ESCAPE_WAIT_MS);
+        if ($c < 0) {
             return Key{name: "escape", char: ""};
-        }
-        if ($c == END_OF_INPUT) {
-            return decodeKey($seq);
         }
         $seq[] = $c;
         if ($c == 91 or $c == 79) {
-            for (def d in readSequenceTail()) {
+            for (def d in readSequenceTail($read)) {
+                $seq[] = $d;
+            }
+        } elseif ($c >= 192) {
+            for (def d in readUtf8Tail($read, $c)) {
                 $seq[] = $d;
             }
         }
     } elseif ($b >= 192) {
         # A UTF-8 lead byte: read the continuation bytes so a multi-byte character
-        # arrives whole - 0xC0-0xDF is 2 bytes total, 0xE0-0xEF is 3, 0xF0-0xF7 is
-        # 4. decodeKey turns the assembled sequence into a "char" key.
-        def extra as int init 0;
-        if ($b <= 223) {
-            $extra = 1;
-        } elseif ($b <= 239) {
-            $extra = 2;
-        } elseif ($b <= 247) {
-            $extra = 3;
-        }
-        for (def i in 0..$extra) {
-            def c as int init readRaw(-1);
-            if ($c == END_OF_INPUT) {
-                break;
-            }
-            $seq[] = $c;
+        # arrives whole. decodeKey turns the assembled sequence into a "char" key.
+        for (def d in readUtf8Tail($read, $b)) {
+            $seq[] = $d;
         }
     }
     return decodeKey($seq);
+}
+
+# readUtf8Tail reads the continuation bytes a UTF-8 lead byte announces:
+# 0xC0-0xDF is 2 bytes in all, 0xE0-0xEF 3, 0xF0-0xF7 4. It ends early when no
+# byte follows in time.
+func readUtf8Tail(read as func(int), lead as int) {
+    def extra as int init 0;
+    if ($lead <= 223) {
+        $extra = 1;
+    } elseif ($lead <= 239) {
+        $extra = 2;
+    } elseif ($lead <= 247) {
+        $extra = 3;
+    }
+    def tail as list of int init [];
+    for (def i in 0..$extra) {
+        def c as int init $read(ESCAPE_WAIT_MS);
+        if ($c < 0) {
+            break;
+        }
+        $tail[] = $c;
+    }
+    return $tail;
 }
 
 # END_OF_INPUT and NO_BYTE_YET are what readRaw returns for the end of input
@@ -809,12 +913,13 @@ func readRaw(waitMs as int) {
 
 # readSequenceTail reads the rest of a CSI / SS3 sequence after its `ESC [` or
 # `ESC O` opener: bytes up to and including the final byte (a letter, or `~` for
-# the numeric-parameter forms), or up to end of input.
-func readSequenceTail() {
+# the numeric-parameter forms), or until no byte follows in time (Alt+[ and
+# Alt+O send only the opener) or the input ends.
+func readSequenceTail(read as func(int)) {
     def tail as list of int init [];
     repeat {
-        def d as int init readRaw(-1);
-        if ($d == END_OF_INPUT) {
+        def d as int init $read(ESCAPE_WAIT_MS);
+        if ($d < 0) {
             return $tail;
         }
         $tail[] = $d;
@@ -867,9 +972,10 @@ export def struct Input {
 def const INPUT_BUFFER as int init 64;
 
 # ESCAPE_WAIT_MS is how long nextKey waits for the byte after an `ESC` before
-# deciding it was a lone Escape key. A terminal writes an escape sequence in one
-# burst, so even over SSH its bytes arrive well within it, while a human cannot
-# press a second key that fast on purpose.
+# deciding it was a lone Escape key, and for each later byte of a sequence. A
+# terminal writes an escape sequence in one burst, so even over SSH its bytes
+# arrive well within it, while a human cannot press a second key that fast on
+# purpose.
 def const ESCAPE_WAIT_MS as int init 50;
 
 /**
@@ -884,21 +990,33 @@ def const ESCAPE_WAIT_MS as int init 50;
  * cannot be interrupted mid-read (neither `task.cancel` nor closing the channel
  * reaches a syscall read), so it runs until end of input or program exit, when
  * the OS reaps it. Discarding it is what lets the program exit instead of hanging
- * on the never-returning reader. One reader owns stdin; do not also call
+ * on the never-returning reader. A read error ends the input as its end does: an
+ * `"eof"` key, then the channel closes. One reader owns stdin; do not also call
  * `nextKey` while it runs.
  * @return {Input} the live input handle
  */
 export func startInput() as Input {
     def keys as channel of Key init channel.make(INPUT_BUFFER);
     def reader as task of null init spawn {
-        def k as Key init Key{name: "", char: ""};
-        while ($k.name != "eof") {
-            $k = nextKey();
-            feedKey($keys, $k);
-        }
+        feedKeys($keys, nextKey);
     };
     task.discard($reader);
     return Input{keys: $keys};
+}
+
+# feedKeys queues the keys `next` returns up to and including `"eof"`. An error
+# in `next` ends the input too: nobody waits for the discarded reader task, so
+# without the `"eof"` a loop on waitKey would never return.
+func feedKeys(keys as channel of Key, next as func()) {
+    def k as Key init Key{name: "", char: ""};
+    while ($k.name != "eof") {
+        try {
+            $k = $next();
+        } catch (e) {
+            $k = Key{name: "eof", char: ""};
+        }
+        feedKey($keys, $k);
+    }
 }
 
 # feedKey queues one decoded key for the reader. After `"eof"` there is no more

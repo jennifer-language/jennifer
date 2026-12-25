@@ -865,3 +865,58 @@ func testSimpleGlyphStaysInLocaRange() {
     def g as bytes init encoding.fromText("hex", "00030003000011111111");
     testing.assertThrowsArgs("simpleGlyph", [$g, 0, 2, len($g)], "font");
 }
+
+# A composite glyph read its component records from the bytes of the next glyph
+# when its loca range was too short. Glyph C fills its range.
+func compositeCutBy(words as int) {
+    def b as bytes init encoding.fromText("base64", FIXTURE);
+    def end as int init ushort($b, fixtureTable($b, "loca") + 8);
+    return glyph(parse(patchedFixture("loca", 8, $end - $words)), 67);
+}
+func testCompositeStaysInLocaRange() {
+    testing.assertEqual(compositeCutBy(0), glyph(loadFixture(), 67));
+    testing.assertThrowsArgs("compositeCutBy", [1], "font"); # the arguments are cut
+    testing.assertThrowsArgs("compositeCutBy", [4], "font"); # nothing after the header
+    testing.assertEqual(componentSize(ARGS_ARE_WORDS | WE_HAVE_A_TWO_BY_TWO), 16);
+}
+
+# A format-4 range offset leading past the subtable read the glyph id from
+# whatever table follows.
+func farRangeOffset() {
+    return parse(patchedFixture("cmap", 48, 0x0014));
+}
+func glyphIdFar() {
+    glyphId(farRangeOffset(), 65);
+}
+func glyphIdsFar() {
+    glyphIds(farRangeOffset(), [65]);
+}
+func testCmapRangeOffsetStaysInSubtable() {
+    testing.assertThrows("glyphIdFar", "font");
+    testing.assertThrows("glyphIdsFar", "font");
+}
+
+# An FDSelect that names no font DICT for a glyph used font DICT 0.
+func testFdSelectIsStrict() {
+    def three as bytes init encoding.fromText("hex", "0300010000050004"); # glyphs 0-3: DICT 5
+    testing.assertEqual(fdSelectLookup($three, 0, 3), 5);
+    testing.assertThrowsArgs("fdSelectLookup", [$three, 0, 4], "font");
+    def seven as bytes init encoding.fromText("hex", "0700010000050004");
+    testing.assertThrowsArgs("fdSelectLookup", [$seven, 0, 1], "font");
+}
+
+# Two lines of half a unit each end one unit on, not two: glyph B's charstring is
+# replaced by `0 0 rmoveto 0.5 0 0.5 0 rlineto endchar`.
+func testCffFractionsAreSummedBeforeRounding() {
+    def hex as string init encoding.toText("hex", encoding.fromText("base64", FIXTURE_FLEX1));
+    def old as string init "8b8b158b908b8b8b8b8b8b8b8b950c250e";
+    testing.assertTrue(strings.contains($hex, $old));
+    def new as string init strings.replace(
+        $hex,
+        $old,
+        "8b8b15" + "ff000080008b" + "ff000080008b" + "050e");
+    testing.assertEqual(len($new), len($hex));
+    testing.assertEqual(
+        glyphPath(parse(encoding.fromText("hex", $new)), 66),
+        "M 0 0 L 1 0 L 1 0 Z");
+}

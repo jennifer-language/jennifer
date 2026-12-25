@@ -20,9 +20,14 @@ func noopts() {
 # sampleLabel builds one label used by both dialect render tests.
 func sampleLabel() {
     def l as Label init new(50.0, 30.0);
-    $l = text($l, 5.0, 5.0, TextOptions{height: 4.0, points: 0, rotation: 0, bold: false}, "HELLO");
+    $l = textAt(
+        $l,
+        "HELLO",
+        5.0,
+        5.0,
+        TextOptions{height: 4.0, points: 0, rotation: 0, bold: false});
     $l = box($l, 2.0, 2.0, 46.0, 26.0, 0.5);
-    $l = barcode($l, "code128", 5.0, 20.0, noopts(), "12345678");
+    $l = barcodeAt($l, "code128", "12345678", 5.0, 20.0);
     $l = quantity($l, 2);
     return $l;
 }
@@ -51,19 +56,19 @@ func testRenderCab() {
 }
 
 func testRenderCabItf() {
-    def l as Label init barcode(new(40.0, 20.0), "itf", 5.0, 5.0, noopts(), "1234567890123");
+    def l as Label init barcodeAt(new(40.0, 20.0), "itf", "1234567890123", 5.0, 5.0);
     def want as string init "m m\nJ\nS 0,0,20.0,20.0,40.0\nB 5.0,5.0,0,2OF5INTERLEAVED,15.0,0.3," +
         "3;01234567890123\nA 1\n";
     testing.assertEqual(render($l, cab()), $want);
 }
 
 func testItfPadsOddLength() {
-    def l as Label init barcode(new(30.0, 20.0), "itf", 0.0, 0.0, noopts(), "123");
+    def l as Label init barcodeAt(new(30.0, 20.0), "itf", "123", 0.0, 0.0);
     testing.assertEqual($l.fields[0].data, "0123");
 }
 
 func testItfKeepsEvenLength() {
-    def l as Label init barcode(new(30.0, 20.0), "itf", 0.0, 0.0, noopts(), "1234");
+    def l as Label init barcodeAt(new(30.0, 20.0), "itf", "1234", 0.0, 0.0);
     testing.assertEqual($l.fields[0].data, "1234");
 }
 
@@ -73,7 +78,7 @@ func testEanRejectsNonNumeric() {
     def threw as bool init false;
     def kind as string init "";
     try {
-        barcode(new(40.0, 20.0), "ean13", 0.0, 0.0, noopts(), "12^XA0000");
+        barcodeAt(new(40.0, 20.0), "ean13", "12^XA0000", 0.0, 0.0);
     } catch (e) {
         $threw = true;
         $kind = $e.kind;
@@ -82,53 +87,41 @@ func testEanRejectsNonNumeric() {
     testing.assertEqual($kind, "label");
 }
 
-# A newline in an alphanumeric payload is flattened in the cab output, so it cannot
+# A newline in text is flattened in the cab output, so it cannot
 # terminate the command line and inject a following command.
 func testCabFlattensNewlineInData() {
-    def l as Label init barcode(new(40.0, 20.0), "code128", 5.0, 5.0, noopts(), "AB\nCD");
+    def l as Label init textAt(new(40.0, 20.0), "AB\nCD", 5.0, 5.0, plainMm(3.0));
     def out as string init render($l, cab());
     testing.assertTrue(strings.contains($out, "AB CD"));
     testing.assertFalse(strings.contains($out, "AB\nCD"));
 }
 
 func testCabExtraBarcodes() {
-    def a as Label init barcode(new(50.0, 20.0), "code39", 5.0, 5.0, noopts(), "ABC123");
+    def a as Label init barcodeAt(new(50.0, 20.0), "code39", "ABC123", 5.0, 5.0);
     testing.assertEqual(
         render($a, cab()),
         "m m\nJ\nS 0,0,20.0,20.0,50.0\nB 5.0,5.0,0,CODE39,15.0,0.3,3;ABC123\nA 1\n");
-    def b as Label init barcode(
-        new(80.0, 30.0),
-        "gs1-128",
-        5.0,
-        5.0,
-        noopts(),
-        "(00)300653005555555552");
+    def b as Label init barcodeAt(new(80.0, 30.0), "gs1-128", "(00)300653005555555552", 5.0, 5.0);
     testing.assertEqual(
         render($b, cab()),
         "m m\nJ\nS 0,0,30.0,30.0,80.0\nB 5.0,5.0,0,EAN128,15.0,0.3;(00)300653005555555552\nA 1\n");
-    def c as Label init barcode(new(30.0, 30.0), "datamatrix", 5.0, 5.0, noopts(), "HELLO");
+    def c as Label init barcodeAt(new(30.0, 30.0), "datamatrix", "HELLO", 5.0, 5.0);
     testing.assertEqual(
         render($c, cab()),
         "m m\nJ\nS 0,0,30.0,30.0,30.0\nB 5.0,5.0,0,DATAMATRIX,1.0;HELLO\nA 1\n");
 }
 
 func testZplExtraBarcodes() {
-    def a as Label init barcode(new(50.0, 20.0), "code39", 5.0, 5.0, noopts(), "ABC123");
+    def a as Label init barcodeAt(new(50.0, 20.0), "code39", "ABC123", 5.0, 5.0);
     testing.assertEqual(
         render($a, zpl(203)),
-        "^XA\n^CI28\n^PW400\n^LL160\n^FO40,40^BY2^B3N,N,120,Y,N^FH^FDABC123^FS\n^PQ1\n^XZ\n");
-    def b as Label init barcode(
-        new(80.0, 30.0),
-        "gs1-128",
-        5.0,
-        5.0,
-        noopts(),
-        "(00)300653005555555552");
+        "^XA\n^CI28\n^PW400\n^LL160\n^FO40,40^BY2,3.0^B3N,N,120,Y,N^FH^FDABC123^FS\n^PQ1\n^XZ\n");
+    def b as Label init barcodeAt(new(80.0, 30.0), "gs1-128", "(00)300653005555555552", 5.0, 5.0);
     testing.assertEqual(
         render($b, zpl(203)),
         "^XA\n^CI28\n^PW639\n^LL240\n^FO40,40^BY2^BCN,120,Y,N,N," +
             "D^FH^FD(00)300653005555555552^FS\n^PQ1\n^XZ\n");
-    def c as Label init barcode(new(30.0, 30.0), "datamatrix", 5.0, 5.0, noopts(), "HELLO");
+    def c as Label init barcodeAt(new(30.0, 30.0), "datamatrix", "HELLO", 5.0, 5.0);
     testing.assertEqual(
         render($c, zpl(203)),
         "^XA\n^CI28\n^PW240\n^LL240\n^FO40,40^BXN,8,200^FH^FDHELLO^FS\n^PQ1\n^XZ\n");
@@ -148,14 +141,20 @@ func testBarcodeOptionsCab() {
     # hideText -> lowercase symbology name (suppress the human-readable line).
     def a as BarcodeOptions;
     $a.hideText = true;
-    def la as Label init barcode(new(50.0, 20.0), "code128", 5.0, 5.0, $a, "12345");
+    def la as Label init barcodeAt(new(50.0, 20.0), "code128", "12345", 5.0, 5.0, $a);
     testing.assertEqual(
         render($la, cab()),
         "m m\nJ\nS 0,0,20.0,20.0,50.0\nB 5.0,5.0,0,code128,15.0,0.3;12345\nA 1\n");
     # checkDigit -> +MOD10.
     def b as BarcodeOptions;
     $b.checkDigit = "mod10";
-    def lb as Label init barcode(new(80.0, 30.0), "gs1-128", 5.0, 5.0, $b, "(00)30065300555555555");
+    def lb as Label init barcodeAt(
+        new(80.0, 30.0),
+        "gs1-128",
+        "(00)30065300555555555",
+        5.0,
+        5.0,
+        $b);
     testing.assertEqual(
         render($lb, cab()),
         "m m\nJ\nS 0,0,30.0,30.0,80.0\nB 5.0,5.0,0,EAN128+MOD10,15.0,0.3;" +
@@ -164,7 +163,7 @@ func testBarcodeOptionsCab() {
     def c as BarcodeOptions;
     $c.errorLevel = "H";
     $c.height = 2.0;
-    def lc as Label init barcode(new(30.0, 30.0), "qr", 5.0, 5.0, $c, "hello");
+    def lc as Label init barcodeAt(new(30.0, 30.0), "qr", "hello", 5.0, 5.0, $c);
     testing.assertEqual(
         render($lc, cab()),
         "m m\nJ\nS 0,0,30.0,30.0,30.0\nB 5.0,5.0,0,QRCODE+ELH,2.0;hello\nA 1\n");
@@ -174,32 +173,32 @@ func testBarcodeOptionsZpl() {
     # hideText -> interpretation line N.
     def a as BarcodeOptions;
     $a.hideText = true;
-    def la as Label init barcode(new(50.0, 20.0), "code128", 5.0, 5.0, $a, "12345");
+    def la as Label init barcodeAt(new(50.0, 20.0), "code128", "12345", 5.0, 5.0, $a);
     testing.assertEqual(
         render($la, zpl(203)),
         "^XA\n^CI28\n^PW400\n^LL160\n^FO40,40^BY2^BCN,120,N,N,N^FH^FD12345^FS\n^PQ1\n^XZ\n");
     # checkDigit -> ITF native check digit Y.
     def b as BarcodeOptions;
     $b.checkDigit = "mod10";
-    def lb as Label init barcode(new(40.0, 20.0), "itf", 5.0, 5.0, $b, "123456");
+    def lb as Label init barcodeAt(new(40.0, 20.0), "itf", "123456", 5.0, 5.0, $b);
     testing.assertEqual(
         render($lb, zpl(203)),
-        "^XA\n^CI28\n^PW320\n^LL160\n^FO40,40^BY2^B2N,120,Y,N,Y^FH^FD123456^FS\n^PQ1\n^XZ\n");
+        "^XA\n^CI28\n^PW320\n^LL160\n^FO40,40^BY2,3.0^B2N,120,Y,N,Y^FH^FD0123456^FS\n^PQ1\n^XZ\n");
     # QR error level -> ^FD prefix.
     def c as BarcodeOptions;
     $c.errorLevel = "H";
-    def lc as Label init barcode(new(30.0, 30.0), "qr", 5.0, 5.0, $c, "hello");
+    def lc as Label init barcodeAt(new(30.0, 30.0), "qr", "hello", 5.0, 5.0, $c);
     testing.assertEqual(
         render($lc, zpl(203)),
         "^XA\n^CI28\n^PW240\n^LL240\n^FO40,40^BQN,2,8^FH^FDHA,hello^FS\n^PQ1\n^XZ\n");
 }
 
 func badItf() {
-    barcode(new(10.0, 10.0), "itf", 0.0, 0.0, noopts(), "12a4");
+    barcodeAt(new(10.0, 10.0), "itf", "12a4", 0.0, 0.0);
 }
 
 func badBarcodeType() {
-    barcode(new(10.0, 10.0), "pdf417", 0.0, 0.0, noopts(), "x");
+    barcodeAt(new(10.0, 10.0), "pdf417", "x", 0.0, 0.0);
 }
 
 func badDialect() {
@@ -221,7 +220,7 @@ func testEanEightCab() {
     $o.hideText = true;
     $o.height = 6.0;
     $o.moduleWidth = 0.2;
-    def l as Label init barcode(new(20.0, 15.0), "ean8", 3.7, 2.0, $o, "93125192");
+    def l as Label init barcodeAt(new(20.0, 15.0), "ean8", "93125192", 3.7, 2.0, $o);
     testing.assertEqual(
         render($l, cab()),
         "m m\nJ\nS 0,0,15.0,15.0,20.0\nB 3.7,2.0,0,ean8,6.0,0.2;93125192\nA 1\n");
@@ -230,7 +229,7 @@ func testEanEightCab() {
 func testEanEightZpl() {
     def o as BarcodeOptions;
     $o.height = 6.0;
-    def l as Label init barcode(new(20.0, 15.0), "ean8", 3.7, 2.0, $o, "93125192");
+    def l as Label init barcodeAt(new(20.0, 15.0), "ean8", "93125192", 3.7, 2.0, $o);
     testing.assertEqual(
         render($l, zpl(203)),
         "^XA\n^CI28\n^PW160\n^LL120\n^FO30,16^BY2^B8N,48,Y,N^FH^FD93125192^FS\n^PQ1\n^XZ\n");
@@ -241,7 +240,7 @@ func testTextRotationBoldPointsCab() {
     $o.rotation = 90;
     $o.bold = true;
     $o.points = 8;
-    def l as Label init text(new(20.0, 15.0), 2.2, 4.0, $o, "06");
+    def l as Label init textAt(new(20.0, 15.0), "06", 2.2, 4.0, $o);
     testing.assertEqual(
         render($l, cab()),
         "m m\nJ\nS 0,0,15.0,15.0,20.0\nT 2.2,4.0,90,5,pt8;06\nA 1\n");
@@ -251,7 +250,7 @@ func testTextRotationZpl() {
     def o as TextOptions;
     $o.rotation = 90;
     $o.points = 8;
-    def l as Label init text(new(20.0, 15.0), 2.2, 4.0, $o, "06");
+    def l as Label init textAt(new(20.0, 15.0), "06", 2.2, 4.0, $o);
     # 8 pt at 203 dpi = round(8 * 203 / 72) = 23 dots.
     testing.assertEqual(
         render($l, zpl(203)),
@@ -270,9 +269,9 @@ func testZplLabelSize() {
 func testZplIgnoresBold() {
     def o as TextOptions;
     $o.height = 3.0;
-    def plain as Label init text(new(20.0, 15.0), 2.0, 2.0, $o, "X");
+    def plain as Label init textAt(new(20.0, 15.0), "X", 2.0, 2.0, $o);
     $o.bold = true;
-    def bold as Label init text(new(20.0, 15.0), 2.0, 2.0, $o, "X");
+    def bold as Label init textAt(new(20.0, 15.0), "X", 2.0, 2.0, $o);
     testing.assertEqual(render($bold, zpl(203)), render($plain, zpl(203)));
 }
 
@@ -290,7 +289,7 @@ func testCabSetupPreamble() {
     $s.width = 17.0;
     $s.columnPitch = 20.0;
     $s.columns = 4;
-    def l as Label init text(new(20.0, 15.0), 2.2, 10.0, plainPt(8), "U260322");
+    def l as Label init textAt(new(20.0, 15.0), "U260322", 2.2, 10.0, plainPt(8));
     testing.assertEqual(
         render($l, cab($s)),
         "m m\nJ Barcode1\nH 100,5,T,R0\nO R\nS l1;0.0,0.0,12.0,15.0,17.0,20.0,4\n" +
@@ -315,7 +314,7 @@ func testItfRatioOption() {
     $o.height = 6.0;
     $o.moduleWidth = 0.2;
     $o.ratio = 2.0;
-    def l as Label init barcode(new(20.0, 15.0), "itf", 2.0, 3.1, $o, "8864441113");
+    def l as Label init barcodeAt(new(20.0, 15.0), "itf", "8864441113", 2.0, 3.1, $o);
     testing.assertEqual(
         render($l, cab()),
         "m m\nJ\nS 0,0,15.0,15.0,20.0\nB 2.0,3.1,0,2of5interleaved,6.0,0.2,2.0;8864441113\nA 1\n");
@@ -328,7 +327,7 @@ func testCabSizeSingleUp() {
     $s.height = 12.0;
     $s.pitch = 15.0;
     $s.width = 17.0;
-    def l as Label init text(new(20.0, 15.0), 2.0, 2.0, plainMm(3.0), "X");
+    def l as Label init textAt(new(20.0, 15.0), "X", 2.0, 2.0, plainMm(3.0));
     testing.assertEqual(
         render($l, cab($s)),
         "m m\nJ\nS l1;0.0,0.0,12.0,15.0,17.0\nT 2.0,2.0,0,3,3.0;X\nA 1\n");
@@ -345,7 +344,7 @@ func plainPt(pt as int) {
 
 func testDefaultCabUnchanged() {
     # A zero-value CabSetup still emits the bare J / derived S (no H / O).
-    def l as Label init text(new(50.0, 30.0), 5.0, 5.0, plainMm(4.0), "HI");
+    def l as Label init textAt(new(50.0, 30.0), "HI", 5.0, 5.0, plainMm(4.0));
     testing.assertEqual(
         render($l, cab()),
         "m m\nJ\nS 0,0,30.0,30.0,50.0\nT 5.0,5.0,0,3,4.0;HI\nA 1\n");
@@ -358,17 +357,20 @@ func plainMm(h as float) {
     return $o;
 }
 
-# An image name cannot add ^XG parameters: the separator is stripped.
-func testZplImageNameStripsSeparator() {
-    def l as Label init image(new(50.0, 30.0), 1.0, 1.0, "R:LOGO.GRF,9,9");
-    def out as string init render($l, zpl(203));
-    testing.assertContains($out, "^XGR:LOGO.GRF99,1,1^FS");
+# An image name cannot add ^XG parameters or commands, and is never altered: a
+# name with a character ^XG cannot carry is refused.
+func testZplImageNameRefused() {
+    for (def name in ["R:LOGO.GRF,9,9", "^", "a~b", "a\nb"]) {
+        testing.assertThrowsArgs("renderWith", [image(new(50.0, 30.0), 1.0, 1.0, $name)], "label");
+    }
+    def l as Label init image(new(50.0, 30.0), 1.0, 1.0, "R:LOGO.GRF");
+    testing.assertContains(render($l, zpl(203)), "^XGR:LOGO.GRF,1,1^FS");
 }
 
 # ZPL output selects UTF-8 (^CI28) right after ^XA, so the hex-escaped UTF-8
 # bytes of non-ASCII text print as the characters they encode.
 func testZplSelectsUtf8() {
-    def l as Label init text(new(20.0, 10.0), 1.0, 1.0, plainMm(3.0), "Grüße");
+    def l as Label init textAt(new(20.0, 10.0), "Grüße", 1.0, 1.0, plainMm(3.0));
     testing.assertEqual(
         render($l, zpl(203)),
         "^XA\n^CI28\n^PW160\n^LL80\n^FO8,8^A0N,24,24^FH^FDGr_C3_BC_C3_9Fe^FS\n^PQ1\n^XZ\n");
@@ -384,69 +386,69 @@ func badZeroSize() {
 }
 
 func badEanLength() {
-    barcode(new(40.0, 20.0), "ean13", 0.0, 0.0, noopts(), "12345");
+    barcodeAt(new(40.0, 20.0), "ean13", "12345", 0.0, 0.0);
 }
 
 func badEanCheck() {
-    barcode(new(40.0, 20.0), "ean13", 0.0, 0.0, noopts(), "4006381333932");
+    barcodeAt(new(40.0, 20.0), "ean13", "4006381333932", 0.0, 0.0);
 }
 
 func badEan8Length() {
-    barcode(new(40.0, 20.0), "ean8", 0.0, 0.0, noopts(), "123456789");
+    barcodeAt(new(40.0, 20.0), "ean8", "123456789", 0.0, 0.0);
 }
 
 func badCode39Star() {
-    barcode(new(40.0, 20.0), "code39", 0.0, 0.0, noopts(), "AB*CD");
+    barcodeAt(new(40.0, 20.0), "code39", "AB*CD", 0.0, 0.0);
 }
 
 func badCode39Lower() {
-    barcode(new(40.0, 20.0), "code39", 0.0, 0.0, noopts(), "abc");
+    barcodeAt(new(40.0, 20.0), "code39", "abc", 0.0, 0.0);
 }
 
 func badEmptyData() {
-    barcode(new(40.0, 20.0), "code128", 0.0, 0.0, noopts(), "");
+    barcodeAt(new(40.0, 20.0), "code128", "", 0.0, 0.0);
 }
 
 func badQrLevel() {
     def o as BarcodeOptions;
     $o.errorLevel = "Z";
-    barcode(new(40.0, 20.0), "qr", 0.0, 0.0, $o, "hello");
+    barcodeAt(new(40.0, 20.0), "qr", "hello", 0.0, 0.0, $o);
 }
 
 func badLinearLevel() {
     def o as BarcodeOptions;
     $o.errorLevel = "H";
-    barcode(new(40.0, 20.0), "code128", 0.0, 0.0, $o, "hello");
+    barcodeAt(new(40.0, 20.0), "code128", "hello", 0.0, 0.0, $o);
 }
 
 func badCheckDigit() {
     def o as BarcodeOptions;
     $o.checkDigit = "mod7";
-    barcode(new(40.0, 20.0), "code128", 0.0, 0.0, $o, "hello");
+    barcodeAt(new(40.0, 20.0), "code128", "hello", 0.0, 0.0, $o);
 }
 
 func badBarcodeHeight() {
     def o as BarcodeOptions;
     $o.height = -1.0;
-    barcode(new(40.0, 20.0), "code128", 0.0, 0.0, $o, "hello");
+    barcodeAt(new(40.0, 20.0), "code128", "hello", 0.0, 0.0, $o);
 }
 
 func badRotation() {
     def o as TextOptions;
     $o.height = 3.0;
     $o.rotation = 45;
-    text(new(40.0, 20.0), 0.0, 0.0, $o, "x");
+    textAt(new(40.0, 20.0), "x", 0.0, 0.0, $o);
 }
 
 func badTextSize() {
     def o as TextOptions;
     $o.points = -8;
-    text(new(40.0, 20.0), 0.0, 0.0, $o, "x");
+    textAt(new(40.0, 20.0), "x", 0.0, 0.0, $o);
 }
 
 func badTextNoSize() {
     def o as TextOptions;
-    text(new(40.0, 20.0), 0.0, 0.0, $o, "x");
+    textAt(new(40.0, 20.0), "x", 0.0, 0.0, $o);
 }
 
 func badOrigin() {
@@ -502,10 +504,10 @@ func testInvalidBuildInputsThrow() {
 
 # EAN data with the check digit omitted, or with a correct one, is accepted.
 func testEanLengthsAccepted() {
-    def l as Label init barcode(new(40.0, 20.0), "ean13", 0.0, 0.0, noopts(), "400638133393");
-    $l = barcode($l, "ean13", 0.0, 0.0, noopts(), "4006381333931");
-    $l = barcode($l, "ean8", 0.0, 0.0, noopts(), "9638507");
-    $l = barcode($l, "ean8", 0.0, 0.0, noopts(), "96385074");
+    def l as Label init barcodeAt(new(40.0, 20.0), "ean13", "400638133393", 0.0, 0.0);
+    $l = barcodeAt($l, "ean13", "4006381333931", 0.0, 0.0);
+    $l = barcodeAt($l, "ean8", "9638507", 0.0, 0.0);
+    $l = barcodeAt($l, "ean8", "96385074", 0.0, 0.0);
     testing.assertEqual(len($l.fields), 4);
 }
 
@@ -513,29 +515,29 @@ func testEanLengthsAccepted() {
 # past the builder cannot inject ZPL (`^IDR:*.*` deletes printer files) or a cab
 # command, and an unknown kind is refused too.
 func editedEanData() {
-    def l as Label init barcode(new(50.0, 30.0), "ean13", 1.0, 1.0, noopts(), "400638133393");
+    def l as Label init barcodeAt(new(50.0, 30.0), "ean13", "400638133393", 1.0, 1.0);
     $l.fields[0].data = "1^FS^XA^IDR:*.*^FS^XZ";
     render($l, zpl(203));
 }
 func editedItfDataCab() {
-    def l as Label init barcode(new(50.0, 30.0), "itf", 1.0, 1.0, noopts(), "1234");
+    def l as Label init barcodeAt(new(50.0, 30.0), "itf", "1234", 1.0, 1.0);
     $l.fields[0].data = "12;34";
     render($l, cab());
 }
 func editedCheckDigit() {
-    def l as Label init barcode(new(50.0, 30.0), "code128", 1.0, 1.0, noopts(), "AB");
+    def l as Label init barcodeAt(new(50.0, 30.0), "code128", "AB", 1.0, 1.0);
     $l.fields[0].checkDigit = "MOD10;x";
     render($l, cab());
 }
 func editedRotation() {
     def t as TextOptions;
     $t.height = 3.0;
-    def l as Label init text(new(50.0, 30.0), 1.0, 1.0, $t, "hi");
+    def l as Label init textAt(new(50.0, 30.0), "hi", 1.0, 1.0, $t);
     $l.fields[0].rotation = 45;
     render($l, zpl(203));
 }
 func editedBarcodeType() {
-    def l as Label init barcode(new(50.0, 30.0), "code128", 1.0, 1.0, noopts(), "AB");
+    def l as Label init barcodeAt(new(50.0, 30.0), "code128", "AB", 1.0, 1.0);
     $l.fields[0].barcodeType = "pdf417";
     render($l, zpl(203));
 }
@@ -566,8 +568,8 @@ func testRenderRechecksEditedFields() {
 # Every ZPL ^FD, the numeric symbologies' included, goes through ^FH and
 # zplEscape, so no symbology writes raw field data into the stream.
 func testZplEveryFieldDataIsEscaped() {
-    def l as Label init barcode(new(50.0, 30.0), "ean13", 1.0, 1.0, noopts(), "400638133393");
-    $l = barcode($l, "itf", 1.0, 10.0, noopts(), "1234");
+    def l as Label init barcodeAt(new(50.0, 30.0), "ean13", "400638133393", 1.0, 1.0);
+    $l = barcodeAt($l, "itf", "1234", 1.0, 10.0);
     def out as string init render($l, zpl(203));
     testing.assertEqual(occurrences($out, "^FD"), 2);
     testing.assertEqual(occurrences($out, "^FH^FD"), 2);
@@ -582,26 +584,30 @@ func testZplEveryFieldDataIsEscaped() {
 func moduleWidthTooThin() {
     def o as BarcodeOptions;
     $o.moduleWidth = 0.05;
-    render(barcode(new(50.0, 30.0), "code128", 1.0, 1.0, $o, "ABC"), zpl(203));
+    render(barcodeAt(new(50.0, 30.0), "code128", "ABC", 1.0, 1.0, $o), zpl(203));
 }
 func moduleWidthTooWide() {
     def o as BarcodeOptions;
     $o.moduleWidth = 2.0;
-    render(barcode(new(50.0, 30.0), "code128", 1.0, 1.0, $o, "ABC"), zpl(203));
+    render(barcodeAt(new(50.0, 30.0), "code128", "ABC", 1.0, 1.0, $o), zpl(203));
 }
 func testZplModuleWidthRange() {
     testing.assertThrows("moduleWidthTooThin", "label");
     testing.assertThrows("moduleWidthTooWide", "label");
     def o as BarcodeOptions;
     $o.moduleWidth = 0.125; # 1 dot at 203 dpi
-    def lo as string init render(barcode(new(50.0, 30.0), "code128", 1.0, 1.0, $o, "A"), zpl(203));
+    def lo as string init render(
+        barcodeAt(new(50.0, 30.0), "code128", "A", 1.0, 1.0, $o),
+        zpl(203));
     testing.assertTrue(strings.contains($lo, "^BY1^"));
     $o.moduleWidth = 1.25; # 10 dots at 203 dpi
-    def hi as string init render(barcode(new(50.0, 30.0), "code128", 1.0, 1.0, $o, "A"), zpl(203));
+    def hi as string init render(
+        barcodeAt(new(50.0, 30.0), "code128", "A", 1.0, 1.0, $o),
+        zpl(203));
     testing.assertTrue(strings.contains($hi, "^BY10^"));
     # cab takes the width in millimetres and is not bound by ZPL's dot range.
     $o.moduleWidth = 2.0;
-    def c as string init render(barcode(new(50.0, 30.0), "code128", 1.0, 1.0, $o, "A"), cab());
+    def c as string init render(barcodeAt(new(50.0, 30.0), "code128", "A", 1.0, 1.0, $o), cab());
     testing.assertTrue(strings.contains($c, ",2.0;A"));
 }
 
@@ -632,4 +638,136 @@ func testLabelQuantityDefault() {
     def bad as Label init new(50.0, 30.0);
     $bad.quantity = 0;
     testing.assertThrowsArgs("renderWith", [$bad], "label");
+}
+
+func renderCabWith(l as Label, setup as CabSetup) {
+    render($l, cab($setup));
+}
+
+func addBarcode(type as string, opts as BarcodeOptions, data as string) {
+    return barcodeAt(new(50.0, 30.0), $type, $data, 1.0, 1.0, $opts);
+}
+
+# In ^BC data `>` opens a subset or function code: a data `>` is written `>0`.
+func testZplCode128Invocation() {
+    def l as Label init addBarcode("code128", noopts(), "A>8B>:C");
+    testing.assertContains(render($l, zpl(203)), "^FDA>08B>0:C^FS");
+    $l = addBarcode("gs1-128", noopts(), "(10)A>8");
+    testing.assertContains(render($l, zpl(203)), "^FD(10)A>08^FS");
+    # Only Code 128 has invocation codes, and cab has none.
+    $l = addBarcode("qr", noopts(), "A>8");
+    testing.assertContains(render($l, zpl(203)), "A>8^FS");
+    $l = addBarcode("code128", noopts(), "A>8");
+    testing.assertContains(render($l, cab()), ";A>8\n");
+}
+
+func testCode128TakesPrintableAscii() {
+    for (def d in ["\u65e5\u672c", "A\u0001", "A\nB", "A\u007f"]) {
+        testing.assertThrowsArgs("addBarcode", ["code128", noopts(), $d], "label");
+        testing.assertThrowsArgs("addBarcode", ["gs1-128", noopts(), $d], "label");
+    }
+    testing.assertEqual(addBarcode("code128", noopts(), " ~").fields[0].data, " ~");
+}
+
+# The printer's check digit counts as one of the paired ITF digits.
+func testItfPadsForTheCheckDigit() {
+    def o as BarcodeOptions;
+    $o.checkDigit = "mod10";
+    testing.assertEqual(addBarcode("itf", $o, "1234567890123").fields[0].data, "1234567890123");
+    testing.assertEqual(addBarcode("itf", $o, "1234").fields[0].data, "01234");
+}
+
+func testCheckDigitIsLinearOnly() {
+    def o as BarcodeOptions;
+    $o.checkDigit = "mod10";
+    testing.assertThrowsArgs("addBarcode", ["qr", $o, "ABC"], "label");
+    testing.assertThrowsArgs("addBarcode", ["datamatrix", $o, "ABC"], "label");
+}
+
+func testZplRatio() {
+    def o as BarcodeOptions;
+    $o.ratio = 2.0;
+    testing.assertContains(render(addBarcode("itf", $o, "1234"), zpl(203)), "^BY2,2.0^B2N");
+    $o.ratio = 2.5;
+    testing.assertContains(render(addBarcode("code39", $o, "AB"), zpl(203)), "^BY2,2.5^B3N");
+    for (def bad in [1.9, 3.5]) {
+        $o.ratio = $bad;
+        testing.assertThrowsArgs("renderWith", [addBarcode("itf", $o, "1234")], "label");
+    }
+}
+
+# A size outside the printer's range at this dpi is refused, not clamped.
+func testZplSizeRange() {
+    def o as BarcodeOptions;
+    $o.height = 5.0; # 40 dots, over the QR magnification of 10
+    testing.assertThrowsArgs("renderWith", [addBarcode("qr", $o, "A")], "label");
+    $o.height = 0.01;
+    for (def type in ["qr", "datamatrix", "code128"]) {
+        testing.assertThrowsArgs("renderWith", [addBarcode($type, $o, "A")], "label");
+    }
+    def l as Label init new(50.0, 30.0);
+    testing.assertThrowsArgs("renderWith", [box($l, 1.0, 1.0, 9.0, 5.0, 0.05)], "label");
+    testing.assertThrowsArgs("renderWith", [box($l, 1.0, 1.0, 0.01, 5.0, 0.5)], "label");
+    testing.assertThrowsArgs("renderWith", [textAt($l, "x", 1.0, 1.0, plainMm(0.01))], "label");
+    # The default QR module size is the printer's largest where 1 mm is over it.
+    $l = addBarcode("qr", noopts(), "A");
+    testing.assertContains(render($l, zpl(203)), "^BQN,2,8^");
+    testing.assertContains(render($l, zpl(600)), "^BQN,2,10^");
+}
+
+# ESC starts an immediate cab command and `[` a field the printer replaces.
+func testCabRefusesControlsAndSpecialFields() {
+    def none as CabSetup;
+    def l as Label init new(50.0, 30.0);
+    for (def d in ["a\u001b!", "a\u0000", "a\tb", "x[DATE]"]) {
+        testing.assertThrowsArgs(
+            "renderCabWith",
+            [textAt($l, $d, 1.0, 1.0, plainMm(3.0)), $none],
+            "label");
+        testing.assertThrowsArgs("renderCabWith", [image($l, 1.0, 1.0, $d), $none], "label");
+        testing.assertThrowsArgs("renderCabWith", [addBarcode("qr", noopts(), $d), $none], "label");
+    }
+    # A line break in a barcode would change the data it holds.
+    testing.assertThrowsArgs("renderCabWith", [addBarcode("qr", noopts(), "a\nb"), $none], "label");
+    def s as CabSetup;
+    $s.jobName = "a\u001b!";
+    testing.assertThrowsArgs("renderCabWith", [$l, $s], "label");
+    def allow as CabSetup;
+    $allow.allowSpecialFields = true;
+    $l = textAt($l, "x[DATE]", 1.0, 1.0, plainMm(3.0));
+    testing.assertContains(render($l, cab($allow)), ";x[DATE]\n");
+}
+
+# An explicit width uses the setup's own height and pitch, so they must be set.
+func testCabGeometryIsComplete() {
+    def l as Label init new(50.0, 30.0);
+    def s as CabSetup;
+    $s.width = 50.0;
+    testing.assertThrowsArgs("renderCabWith", [$l, $s], "label");
+    $s.height = 30.0;
+    testing.assertThrowsArgs("renderCabWith", [$l, $s], "label");
+    $s.pitch = 33.0;
+    testing.assertContains(render($l, cab($s)), "S 0.0,0.0,30.0,33.0,50.0\n");
+    $s.columns = 2;
+    testing.assertThrowsArgs("renderCabWith", [$l, $s], "label");
+    $s.width = -1.0;
+    testing.assertThrowsArgs("renderCabWith", [$l, $s], "label");
+}
+
+func testSendTimeout() {
+    def none as SendOptions;
+    testing.assertEqual(sendTimeout($none), 30000);
+    testing.assertEqual(sendTimeout(SendOptions{timeoutMs: 250}), 250);
+    testing.assertThrowsArgs("sendTimeout", [SendOptions{timeoutMs: -1}], "label");
+}
+
+# The names 0.31.0 deprecates place the same fields.
+func testDeprecatedNames() {
+    def l as Label init new(40.0, 20.0);
+    testing.assertEqual(
+        text($l, 1.0, 2.0, plainMm(3.0), "x"),
+        textAt($l, "x", 1.0, 2.0, plainMm(3.0)));
+    testing.assertEqual(
+        barcode($l, "qr", 1.0, 2.0, noopts(), "x"),
+        barcodeAt($l, "qr", "x", 1.0, 2.0));
 }

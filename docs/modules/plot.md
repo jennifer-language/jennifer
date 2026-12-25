@@ -24,7 +24,7 @@ def measured as plot.Series init plot.points("measured", [1.0, 2.0, 3.0], [1.1, 
 $measured.yErr = [0.4, 0.5, 0.6];             # symmetric error bars
 $measured.shape = "square";                    # marker shape
 def model as plot.Series init plot.series("model", [1.0, 2.0, 3.0], [1.0, 4.0, 9.0]);
-plot.save(plot.chart([$measured, $model], $opts), "fit.svg");
+plot.writeFile("fit.svg", plot.chart([$measured, $model], $opts));
 ```
 
 Runnable: [`examples/modules/plot_demo.j`](https://github.com/jennifer-language/jennifer/blob/main/examples/modules/plot_demo.j).
@@ -45,23 +45,32 @@ Runnable: [`examples/modules/plot_demo.j`](https://github.com/jennifer-language/
 | `plot.hline(value, label)`        | `RefLine`       | A horizontal reference line (append to `opts.refLines`).                 |
 | `plot.vline(value, label)`        | `RefLine`       | A vertical reference line.                                               |
 | `plot.floats(xs)`                 | `list of float` | Lift a `list of int` to `list of float`.                                 |
-| `plot.save(svg, path)`            | `string`        | Write an SVG string to a file with `fs`; returns the path.               |
+| `plot.writeFile(path, svg)`       | `string`        | Write an SVG string to a file with `fs`; returns the path. `plot.save(svg, path)` is deprecated, removed in 0.32.0. |
 
 Chart data is `list of float` (use `plot.floats` or float literals). Each render
-returns a complete SVG document. Empty / mismatched input, a ragged `bars`
-series, a non-positive value on a log axis, an unknown `mark` / `shape` (in
-`chart`) or `legendPos` / `barMode`, a ref line's `axis` other than `"x"` / `"y"` or
-an empty ref line `color`, a `width` / `height` or `fontSize` below 1,
-a negative margin, margins that leave no plot area, or `histogram` `bins`
-outside 1 to 10000 throw a catchable `Error{kind: "plot"}`; a refused `gantt`
-schedule throws `Error{kind: "value"}` (see [`gantt`](#gantt)). Jennifer values have no
-methods, so saving is `plot.save($svg, path)`, not `$svg.save(path)`.
+returns a complete SVG document. These throw a catchable `Error{kind: "plot"}`:
+
+- empty or mismatched input, a ragged `bars` series, `histogram` `bins` outside 1
+  to 10000;
+- a non-positive value or reference line on a log axis, a value over 1e300 in
+  magnitude, values so close together for their size that floats cannot tell the
+  ticks apart (`1e16` and `1e16 + 4`);
+- an unknown `mark` / `shape` (in `chart`), a `yErr` of another length than `ys` or
+  with a negative error;
+- an unknown `legendPos` / `barMode`, an empty `background`, a `width` / `height` or
+  `fontSize` below 1, a negative margin, margins that leave no plot area;
+- `xLog`, `yLog` or `xDate` in `bar`, `bars` or `histogram`;
+- a ref line's `axis` other than `"x"` / `"y"`, an empty ref line `color`, a ref
+  line with axis `"x"` in `bar` / `bars`.
+
+A refused `gantt` schedule throws `Error{kind: "value"}` (see
+[`gantt`](#gantt)). Jennifer values have no methods, so saving is `plot.writeFile(path, $svg)`, not `$svg.save(path)`.
 
 The output is safe to build from untrusted data: text is XML-escaped, and every
 caller-supplied attribute value (`color` / `background` / `fontFamily`, series and
 ref-line colours) is attribute-escaped, so a hostile string cannot break out and
-inject markup. A string holding a C0 control other than TAB, LF and CR, which
-XML 1.0 forbids even escaped, throws `Error{kind: "plot"}` instead of producing
+inject markup. A string holding a character XML 1.0 forbids even escaped (a C0
+control other than TAB, LF and CR, U+FFFE, U+FFFF) throws `Error{kind: "plot"}` instead of producing
 an SVG no XML parser accepts. Per-mark tooltip names are truncated to keep output bounded, and
 data magnitudes past the int range (>= 2^63) render in scientific notation rather
 than failing.
@@ -78,7 +87,7 @@ Build with `plot.series` (line), `plot.points` or a literal, then set the fields
 | `color` | `string` | `""` | the series colour (`""` = a palette colour) |
 | `mark` | `string` | `"line"` | `"line"`, `"points"`, `"both"` or `"area"`; anything else, `""` too, is refused |
 | `dash` | `bool` | `false` | draw the line dashed |
-| `yErr` | `list of float` | `[]` | symmetric error bars when the same length as `ys` (linear y axis only; `[]` = none) |
+| `yErr` | `list of float` | `[]` | symmetric error bars, one error of 0 or more per value (drawn on a linear y axis only; `[]` = none) |
 | `shape` | `string` | `"circle"` | the scatter marker: `"circle"`, `"square"`, `"triangle"` or `"diamond"`; anything else, `""` too, is refused |
 
 ## `Options`
@@ -93,17 +102,17 @@ out uses them; a literal names the fields that differ
 | `width`, `height` | `640`, `400` | canvas size in px; below 1 (`0` too) is refused |
 | `title`, `xLabel`, `yLabel` | `""` | captions (`""` = none; `yLabel` is rotated) |
 | `color` | `"#3366cc"` | the default data colour (single-series line / scatter / bar) |
-| `background` | `"#ffffff"` | the canvas background |
+| `background` | `"#ffffff"` | the canvas background; `""` is refused |
 | `fontFamily`, `fontSize` | `"sans-serif"`, `11` | CSS font family; base tick-label size (title and captions scale off it; below 1 is refused) |
 | `grid` | `true` | gridlines (`false` = short tick marks) |
 | `legend`, `legendPos` | `true`, `"top-right"` | legend on/off; `"top-right"` / `"top-left"` / `"bottom-right"` / `"bottom-left"` (`""` is refused) |
-| `xLog`, `yLog` | `false` | log10 scale, decade ticks, positive values only |
-| `xDate`, `dateFormat` | `false`, `""` | x values are Unix seconds, labelled as dates with calendar-boundary ticks (an x value outside the years 1678 to 2262 throws `"plot"`); strftime pattern (`""` = chosen by tick spacing; one `time.format` refuses throws `"plot"`) |
+| `xLog`, `yLog` | `false` | log10 scale, decade ticks (every second, third, ... one above 12 decades), positive values only; `chart`, `line` and `scatter` only |
+| `xDate`, `dateFormat` | `false`, `""` | x values are Unix seconds, labelled as dates (UTC) with calendar-boundary ticks: whole seconds to days, Mondays, the starts of months, quarters, years up to centuries (`chart`, `line` and `scatter` only; an x value outside the years 1678 to 2262 throws `"plot"`); strftime pattern (`""` = chosen by tick spacing; one `time.format` refuses throws `"plot"`) |
 | `marginLeft`, `marginRight`, `marginTop`, `marginBottom` | `55`, `18`, `38`, `46` | margins in px |
 | `barMode` | `"grouped"` | `"grouped"` or `"stacked"` (`""` is refused) for a multi-series `bars`; negative values diverge below a zero baseline |
 | `barLabels` | `false` | draw each grouped bar's value |
 | `hover` | `true` | attach a `<title>` to every mark for native browser hover text |
-| `refLines` | `[]` | a `list of RefLine` from `hline` / `vline` |
+| `refLines` | `[]` | a `list of RefLine` from `hline` / `vline`; the axis widens to each |
 
 | `RefLine` field | Default | |
 | --------------- | ------- | - |
@@ -144,7 +153,7 @@ def tasks as list of plot.Task init [
 ];
 def opts as plot.Options init plot.Options{title: "0.31.0"};
 $opts.refLines = [plot.vline(day(8), "today")];
-plot.save(plot.gantt($tasks, $opts), "plan.svg");
+plot.writeFile("plan.svg", plot.gantt($tasks, $opts));
 ```
 
 | `Task` field | Type | Default | |

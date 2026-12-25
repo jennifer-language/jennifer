@@ -17,9 +17,9 @@ import "label.j" as label;
 
 def l as label.Label init label.new(50.0, 30.0);          # 50 x 30 mm
 def t as label.TextOptions; $t.height = 4.0;
-$l = label.text($l, 5.0, 5.0, $t, "HELLO");
+$l = label.textAt($l, "HELLO", 5.0, 5.0, $t);
 def o as label.BarcodeOptions;                            # zero-value = defaults
-$l = label.barcode($l, "code128", 5.0, 15.0, $o, "12345678");
+$l = label.barcodeAt($l, "code128", "12345678", 5.0, 15.0, $o);
 def zpl as string init label.render($l, label.zpl(203));
 # label.send("192.168.1.50", 9100, $zpl);                 # to a printer's raw port
 ```
@@ -38,8 +38,9 @@ dots.
 | `label.Field`                                     | one placed field (`kind` "text"/"barcode"/"box"/"image"; `barcodeType` the symbology of a barcode). |
 | `label.TextOptions`                               | `height` (mm), `points` (pt, wins over height), `rotation` (0/90/180/270), `bold`. |
 | `label.new(width, height)`                        | A new empty label of that size in mm (quantity 1); both must be positive. |
-| `label.text(label, x, y, opts, content)`          | Place text at (x, y); `opts` is a `TextOptions`.  |
-| `label.barcode(label, type, x, y, opts, data)`    | Place a barcode (symbologies + `opts` below).     |
+| `label.textAt(label, content, x, y, opts)`        | Place text at (x, y); `opts` is a `TextOptions`.  |
+| `label.barcodeAt(label, type, data, x, y, opts?)` | Place a barcode (symbologies + `opts` below).     |
+| `label.text`, `label.barcode`                     | Deprecated: the same with the content last; removed in 0.32.0. |
 | `label.box(label, x, y, w, h, thickness)`         | Place a rectangular outline (all mm, all positive). |
 | `label.image(label, x, y, name)`                  | Place a pre-stored image by name (native size).   |
 | `label.quantity(label, n)`                        | Set the number of copies (1 to 99,999,999).       |
@@ -66,17 +67,18 @@ stored on the printer (cab: the `images/` folder; ZPL: a stored graphic);
 
 | Field | Effect |
 | ----- | ------ |
-| `height` (float, mm) | Bar height (linear) or module size (2D); `0` uses the default (15 mm / 1 mm). |
-| `checkDigit` (string) | Append an auto-computed check digit: `"mod10"`, `"mod11"`, `"mod16"`, `"mod36"`, `"mod43"` (`""` = none). On cab this is `+MODxx`; on ZPL it toggles a symbology's native check (Code 39 / ITF) - Code 128 / EAN / GS1 carry the check digit in the data. |
+| `height` (float, mm) | Bar height (linear) or module size (2D); `0` uses the default (15 mm / 1 mm; a ZPL `qr` of 1 mm is at most 10 dots). |
+| `checkDigit` (string) | Append an auto-computed check digit: `"mod10"`, `"mod11"`, `"mod16"`, `"mod36"`, `"mod43"` (`""` = none). On cab this is `+MODxx`; on ZPL it toggles a symbology's native check (Code 39 / ITF) - Code 128 / EAN / GS1 carry the check digit in the data. Linear codes only. |
 | `errorLevel` (string) | 2D error-correction level `"L"`/`"M"`/`"Q"`/`"H"`; only for `qr` / `datamatrix`. `""` states none: a cab job sends no level and the printer uses its own default, a zpl job writes `M`, the default ZPL documents. Not a declared default, since cab leaves the choice to the printer. |
 | `hideText` (bool) | `true` suppresses a linear code's human-readable line. |
 | `moduleWidth` (float, mm) | A linear code's narrow-element width; `0` uses the dialect default (cab writes it as `ne`; ZPL uses its default `^BY` module width). |
-| `ratio` (float) | The wide:narrow bar ratio for a ratio-based code (Interleaved 2 of 5 / Code 39); `0` uses the default (3). |
+| `ratio` (float) | The wide:narrow bar ratio for a ratio-based code (Interleaved 2 of 5 / Code 39); `0` uses the default (3). ZPL takes 2.0 to 3.0, in steps of 0.1. |
 
 **ITF** (Interleaved 2 of 5, the standard shipping-carton symbology) is
-numeric-only and even-length because the encoding pairs digits: `label.barcode`
+numeric-only and even-length because the encoding pairs digits: `label.barcodeAt`
 rejects non-numeric ITF data and pads odd-length data with a leading zero (so a
-13-digit body becomes ITF-14).
+13-digit body becomes ITF-14). With a `checkDigit` the printer adds one digit, so
+the data is padded to an odd length instead: a 13-digit body stays as it is.
 
 Invalid input is refused when the label is built, so no dialect emits a command
 a printer would reject or silently alter. Each case throws kind `"label"`: a
@@ -84,8 +86,8 @@ non-positive label size or box dimension; an empty image name; an unknown
 barcode `type`; empty barcode data; EAN-13 / EAN-8 data that is not 12 /
 7 digits (the printer adds the check digit) or 13 / 8 digits with a valid check
 digit; Code 39 data outside `0-9 A-Z - . space $ / + %` (`*` is its start / stop
-character); a negative size, an unknown `checkDigit`, or an `errorLevel` on a
-linear code; a negative field origin; a text rotation other than 0 / 90 / 180 /
+character); Code 128 or GS1-128 data outside printable ASCII; a negative size, an
+unknown `checkDigit` or one on a 2D code, or an `errorLevel` on a linear code; a negative field origin; a text rotation other than 0 / 90 / 180 /
 270; and a quantity outside 1..99,999,999. `render` runs these checks again on
 every field and the quantity, so a value edited on the struct directly
 (`$l.fields[0].data = ...`) is refused rather than written to the printer.
@@ -115,9 +117,12 @@ native dialects ignore it. An unknown dialect throws (kind `"label"`).
   orientation letter carries text rotation; a point size converts to dots;
   `bold` is ignored (`^A0` is a bold face already, see above). Every `^FD`,
   text and barcode data of every symbology, is escaped via `^FH` hex for the ZPL
-  command characters (`^`, `~`, `_`), controls and non-ASCII bytes. `^BY` takes
-  1 to 10 dots: a `moduleWidth` that rounds outside that at the target `dpi`
-  throws (kind `"label"`).
+  command characters (`^`, `~`, `_`), controls and non-ASCII bytes; a `>` in Code
+  128 / GS1-128 data, which `^BC` would read as a function code, is written `>0`.
+  A value the printer cannot take throws kind `"label"` at render: a size that is
+  out of range in dots at the target `dpi` (`moduleWidth` and the `qr` module size
+  1 to 10, any other size 1 to 32000), a `ratio` outside 2.0 to 3.0, or an image
+  name holding `^`, `~`, `,` or a control character.
 - **`"cab"` - cab JScript.** The native language of cab printers,
   millimetre-native (it ignores `dpi`). Emits `m` / `J` / `H` / `O` / `S` / `T`
   / `B` / `G` / `A` per the cab JScript Programming Manual (edition 05/2025):
@@ -126,7 +131,11 @@ native dialects ignore it. An unknown dialect throws (kind `"label"`).
   where an **uppercase** type name prints the human-readable line and a
   **lowercase** one suppresses it, with size `height,ne` for Code 128 / GS1-128 /
   EAN-13 / EAN-8, `height,ne,ratio` for Interleaved 2 of 5 and Code 39, and a
-  single module size for QR and Data Matrix.
+  single module size for QR and Data Matrix. A line break in text becomes a space.
+  Kind `"label"`: a line break in barcode data, any other control character (an
+  `ESC` starts an immediate printer command), and a `[`, which opens a special
+  field (`[DATE]`, a counter, an input prompt), unless `CabSetup.allowSpecialFields`
+  is set.
 
 ### cab print-setup (`CabSetup`)
 
@@ -148,6 +157,10 @@ derived from the label size. ZPL ignores the struct entirely.
 | `pitch` (float, mm) | the `S` label pitch = label height + the gap between labels. |
 | `width` (float, mm) | the `S` label width. **`width` 0 derives the whole `S` line from the label size** (offsets, height, pitch and columns are then ignored; the sensor prefix stays). |
 | `columnPitch` (float, mm), `columns` (int) | multi-up dies: the horizontal column pitch and label count; appended only when `columns > 1` and `width` is set. |
+| `allowSpecialFields` (bool) | `true` lets field data hold cab special fields such as `[DATE]`. Leave it `false` for data from outside. |
+
+With `width` set, `height` and `pitch` (and `columnPitch` when `columns > 1`) must
+be positive, else `render` throws kind `"label"`.
 
 The `S` line is `S [sensor;]xo,yo,ho,dy,wd[,dx,col]`. So a 4-up die of 17 x 12 mm
 die-cut labels with a 3 mm gap (pitch 15) at a 20 mm column pitch is:
@@ -180,7 +193,7 @@ one convenience for the common case:
 
 | Call                              | Notes                                                     |
 | --------------------------------- | --------------------------------------------------------- |
-| `label.send(host, port, rendered)` | Open a TCP connection and write the stream (raw `:9100`); connect and write each time out after 30 s. A bare IPv6 `host` (`"fd00::5"`) is bracketed for the dial. |
+| `label.send(host, port, rendered, opts?)` | Open a TCP connection and write the stream (raw `:9100`). `opts` is a `label.SendOptions{timeoutMs}`, the time the connect and the write may each take: `0` is the default of 30 s, `math.MAX_INT` no deadline, a negative value throws kind `"label"`. A bare IPv6 `host` (`"fd00::5"`) is bracketed for the dial. |
 
 Because emit is separate from render, a label can be printed, saved, or tested
 without a printer attached.

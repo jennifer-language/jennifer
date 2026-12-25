@@ -506,6 +506,16 @@ func firstSegment(b as bytes, endCodes as int, segCount as int, cp as int) {
     return $lo;
 }
 
+# throwCmapOverrun refuses a format-4 range offset pointing past its subtable,
+# where the glyph id would be read from unrelated bytes.
+func throwCmapOverrun(cp as int) {
+    throw Error{
+        kind: "font",
+        message: "font: the cmap entry of codepoint " + convert.toString($cp) +
+            " lies outside its subtable"
+    };
+}
+
 # segmentLookup is the segment-mapping (BMP) lookup.
 func segmentLookup(b as bytes, sub as int, cp as int) {
     if ($cp > 65535) {
@@ -531,6 +541,9 @@ func segmentLookup(b as bytes, sub as int, cp as int) {
     }
     # idRangeOffset indexes into the glyphIdArray that follows.
     def gidAddr as int init $idRangeOffsets + $i * 2 + $ro + ($cp - $startc) * 2;
+    if ($gidAddr + 2 > $sub + ushort($b, $sub + 2)) {
+        throwCmapOverrun($cp);
+    }
     def gid as int init ushort($b, $gidAddr);
     if ($gid == 0) {
         return 0;
@@ -731,6 +744,7 @@ func cmapBatch(d as bytes, fmt as int, sub as int, numGlyphs as int, cps as list
     if ($fmt == 4) {
         def segBytes as int init ($d[$sub + 6] << 8) | $d[$sub + 7];
         def segCount as int init $segBytes // 2;
+        def subEnd as int init $sub + (($d[$sub + 2] << 8) | $d[$sub + 3]);
         def endCodes as int init $sub + 14;
         def startCodes as int init $endCodes + $segBytes + 2;
         def idDeltas as int init $startCodes + $segBytes;
@@ -757,6 +771,9 @@ func cmapBatch(d as bytes, fmt as int, sub as int, numGlyphs as int, cps as list
                         $gid = ($cp + $delta) % 65536;
                     } else {
                         def gAddr as int init $roAddr + $ro + ($cp - $startc) * 2;
+                        if ($gAddr + 2 > $subEnd) {
+                            throwCmapOverrun($cp);
+                        }
                         def raw as int init ($d[$gAddr] << 8) | $d[$gAddr + 1];
                         if ($raw != 0) {
                             $gid = ($raw + $delta) % 65536;
@@ -1140,7 +1157,7 @@ func decodeGlyphB(f as Font, gid as int, depth as int, budget as int) {
     def xMax as int init sshort($f.data, $g + 6);
     def yMax as int init sshort($f.data, $g + 8);
     if ($numContours < 0) {
-        def cr as CompResult init compositeB($f, $g + 10, $depth, $budget);
+        def cr as CompResult init compositeB($f, $g + 10, $f.glyf + $rng[1], $depth, $budget);
         if ($cr.advance >= 0) {
             $adv = $cr.advance;
         }
@@ -1287,7 +1304,7 @@ func simpleGlyph(b as bytes, p as int, numContours as int, end as int) {
 }
 
 func throwOverrun() {
-    throw Error{kind: "font", message: "font.glyph: a simple glyph runs past its loca range"};
+    throw Error{kind: "font", message: "font.glyph: a glyph runs past its loca range"};
 }
 
 # Composite component flags.
@@ -1300,21 +1317,46 @@ def const WE_HAVE_A_TWO_BY_TWO as int init 0x0080;
 def const USE_MY_METRICS as int init 0x0200;
 def const SCALED_COMPONENT_OFFSET as int init 0x0800;
 
+# componentSize is the length in bytes of a component record with these flags.
+func componentSize(flags as int) {
+    def size as int init 6;
+    if (($flags & ARGS_ARE_WORDS) != 0) {
+        $size = 8;
+    }
+    if (($flags & WE_HAVE_A_SCALE) != 0) {
+        return $size + 2;
+    }
+    if (($flags & WE_HAVE_AN_X_AND_Y_SCALE) != 0) {
+        return $size + 4;
+    }
+    if (($flags & WE_HAVE_A_TWO_BY_TWO) != 0) {
+        return $size + 8;
+    }
+    return $size;
+}
+
 # compositeB decodes a composite glyph's components, transforming each referenced
-# glyph's contours into place. It threads the component budget: each component
+# glyph's contours into place. `end` is the glyph's end offset from loca, which no
+# component record may pass. It threads the component budget: each component
 # decrements it and a sub-decode continues from the remainder, so the cumulative
 # component count across the whole recursion is bounded; MAX_GLYPH_POINTS bounds
 # the points assembled. A component is placed by an x/y offset (scaled by its
 # transform with SCALED_COMPONENT_OFFSET) or, without ARGS_ARE_XY_VALUES, by
 # matching one of the points placed so far to one of its own.
-func compositeB(f as Font, p as int, depth as int, budget as int) {
+func compositeB(f as Font, p as int, end as int, depth as int, budget as int) {
     def out as list of Contour init [];
     def placed as list of Point init [];
     def pos as int init $p;
     def bud as int init $budget;
     def metrics as int init -1;
     repeat {
+        if ($pos + 2 > $end) {
+            throwOverrun();
+        }
         def flags as int init ushort($f.data, $pos);
+        if ($pos + componentSize($flags) > $end) {
+            throwOverrun();
+        }
         def compGid as int init ushort($f.data, $pos + 2);
         $pos = $pos + 4;
         $bud = $bud - 1;

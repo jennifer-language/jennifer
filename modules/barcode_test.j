@@ -806,3 +806,18 @@ func testOptionsArgumentOptional() {
         testing.assertEqual(png($s), png($s, $o));
     }
 }
+
+func encodeAs(symbology as string, data as string) {
+    encode($symbology, $data);
+}
+
+# Only a to z are uppercased: the dotless i and the long s, whose capitals are
+# I and S, are no Code 39 / Code 93 characters.
+func testUppercasingIsAsciiOnly() {
+    for (def sym in ["code39", "code93"]) {
+        testing.assertThrowsArgs("encodeAs", [$sym, "a\u0131"], "barcode");
+        testing.assertThrowsArgs("encodeAs", [$sym, "a\u017f"], "barcode");
+        testing.assertEqual(encode($sym, "ab1").bars, encode($sym, "AB1").bars);
+        testing.assertEqual(encode($sym, "ab1").text, "AB1");
+    }
+}
