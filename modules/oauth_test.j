@@ -1489,3 +1489,35 @@ func testLoadRefusesAFileOthersCanRead() {
     fs.chmod($path, 384);
     testing.assertEqual(load($path).accessToken, "SECRET");
 }
+
+# serveLatin1 answers one request with `status` and a Latin-1 body, as a proxy's
+# error page may be.
+func serveLatin1(listener as net.Listener, status as string) {
+    def c as net.Conn init net.accept($listener);
+    net.readBytes($c, 65536);
+    def raw as bytes init encoding.encode(
+        "utf-8",
+        "HTTP/1.1 " + $status + "\r\nX-Id: 7\r\nContent-Length: 1\r\nConnection: close\r\n\r\n");
+    $raw[] = 233;
+    net.writeBytes($c, $raw);
+    net.close($c);
+}
+
+# A reply that is not UTF-8 is reported with its HTTP status.
+func testANonUtf8ReplyKeepsItsStatus() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def addr as string init "http://" + net.address($listener);
+    def t0 as task of null init spawn {
+        serveLatin1($listener, "502 Bad Gateway");
+    };
+    try {
+        def tls as net.TLSOptions;
+        tokenRequest($addr + "/token", {"a": "b"}, $tls);
+        throw Error{kind: "missed", message: "a body that is not UTF-8"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "oauth");
+        testing.assertEqual($e.status, 502);
+    }
+    task.wait($t0);
+    net.close($listener);
+}

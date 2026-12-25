@@ -345,3 +345,44 @@ func testPaginateCrossOriginNextWhenAllowed() {
     testing.assertEqual(walkWith($links, "/c", 2, "127.0.0.1", $o), "2 pages /c /c2");
 }
 
+# serveLatin1 answers one request with `status` and a Latin-1 body, as a proxy's
+# error page may be.
+func serveLatin1(listener as net.Listener, status as string) {
+    def c as net.Conn init net.accept($listener);
+    net.readBytes($c, 65536);
+    def raw as bytes init encoding.encode(
+        "utf-8",
+        "HTTP/1.1 " + $status + "\r\nX-Id: 7\r\nContent-Length: 1\r\nConnection: close\r\n\r\n");
+    $raw[] = 233;
+    net.writeBytes($c, $raw);
+    net.close($c);
+}
+
+# A non-2xx is an HttpError with its status whatever its body; a 2xx is http's.
+func testANonUtf8ErrorPageKeepsItsStatus() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def addr as string init "http://" + net.address($listener);
+    def t0 as task of null init spawn {
+        serveLatin1($listener, "502 Bad Gateway");
+    };
+    try {
+        getJson(client($addr), "/", {});
+        throw Error{kind: "missed", message: "a body that is not UTF-8"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "rest");
+        testing.assertEqual($e.status, 502);
+    }
+    task.wait($t0);
+    def t1 as task of null init spawn {
+        serveLatin1($listener, "200 OK");
+    };
+    try {
+        getJson(client($addr), "/", {});
+        throw Error{kind: "missed", message: "a body that is not UTF-8"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "http");
+        testing.assertEqual($e.status, 200);
+    }
+    task.wait($t1);
+    net.close($listener);
+}

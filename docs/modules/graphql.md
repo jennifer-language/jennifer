@@ -132,7 +132,8 @@ line and raises a `graphql.GraphqlError` (kind `"graphql"`) in two cases:
 - **HTTP failure** - any other non-2xx status (a transport, auth, or server
   problem). The message carries the status code and the start of the
   response body, at most 200 characters with control characters flattened
-  to spaces, so a proxy's error page does not fill a log.
+  to spaces, so a proxy's error page does not fill a log. A body that is not
+  UTF-8 is left out; the status stays.
 
 A 2xx body that is not a GraphQL response raises it too: not JSON (one past
 `json`'s decoding caps is kind `"limit"`), not a JSON object, an object with
@@ -148,7 +149,7 @@ fields are safe to read once the kind matches:
 |---|---|
 | `kind` | always `"graphql"` |
 | `message` | as above |
-| `reason` | `"graphql"` (an `errors` array, at any status), `"http"` (a non-2xx without one), `"json"` (a 2xx body that is not a GraphQL response) `"transport"` (a malformed endpoint URL or HTTP answer) or `"insecure"` (credentials refused over plain `http://`; nothing was sent) |
+| `reason` | `"graphql"` (an `errors` array, at any status), `"http"` (a non-2xx without one), `"json"` (a 2xx body that is not a GraphQL response), `"transport"` (a malformed endpoint URL or HTTP answer) or `"insecure"` (credentials refused over plain `http://`; nothing was sent) |
 | `status` | the HTTP status (0 for `"transport"` and `"insecure"`) |
 | `codes` | each error's `extensions.code`, `""` where an error has none; empty unless `reason` is `"graphql"` |
 | `errors` | the server's `errors` array (`message`, `path`, `locations`, `extensions`); JSON `null` unless `reason` is `"graphql"` |

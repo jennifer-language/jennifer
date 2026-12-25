@@ -496,8 +496,20 @@ the colon or a name that is not a token, a folded continuation line
 body's trailers), head bytes that are not UTF-8, a
 `Transfer-Encoding` other than a lone `chunked` (the client asks for no other
 transfer coding) or one next to a `Content-Length`, and a malformed or
-conflicting `Content-Length` all throw kind `"http"`. So does a body that is
-not valid UTF-8 in a text `Response`; use the `Bytes` verbs for binary bodies.
+conflicting `Content-Length` all throw kind `"http"`.
+
+Every error of kind `"http"` is an `http.HttpError`, so its fields are safe to
+read once the kind matches:
+
+| Field | Meaning |
+|---|---|
+| `kind`, `message` | `"http"`, what went wrong |
+| `status`, `statusText`, `headers` | the response's, when it arrived whole and only its body is not UTF-8; else 0, `""` and `{}` |
+| `body` | that response's body as `bytes`; else empty |
+
+A body that is not valid UTF-8 cannot be a text `Response`, so `send` and the
+other text verbs throw it with its status: a proxy's Latin-1 error page still
+says 502. Use the `Bytes` verbs for binary bodies.
 
 Reading the fields as a `net.NetError` needs `use net;` in the file.
 

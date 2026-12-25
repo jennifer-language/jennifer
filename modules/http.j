@@ -14,8 +14,8 @@
  * of the one-shot path: automatic 3xx redirect-following, retry / backoff on
  * 429 / 5xx, and a cookie jar across the redirect chain. Because it uses `net`,
  * this module needs the default `jennifer` binary. A text `Response` body is
- * decoded as UTF-8 (a binary body raises an error; use `sendBytes` /
- * `getBytes` for that). Chunked and Content-Length framing are both handled.
+ * decoded as UTF-8 (another body throws an `HttpError` carrying the response;
+ * use `sendBytes` / `getBytes` for that). Chunked and Content-Length framing are both handled.
  * `openStream` / `readStream` read a body as it arrives (the `sse` module
  * builds on them); `sendFile` / `sendParts` send a body from
  * disk a piece at a time.
@@ -88,6 +88,51 @@ export def struct BytesResponse {
     body as bytes
 };
 
+/**
+ * Every error of kind `"http"`: a malformed answer, a refused request, or a
+ * body that a text `Response` cannot hold. Its fields are safe to read once the
+ * kind matches. `status`, `headers` and `body` are the response's when the
+ * response arrived whole and only its body is not UTF-8; otherwise `status`
+ * is 0 and both are empty.
+ * @field kind {string} always `"http"`
+ * @field message {string} what went wrong
+ * @field status {int} the response's status code, 0 without a complete response
+ * @field statusText {string} the reason phrase, `""` without a complete response
+ * @field headers {map of string to string} the response headers, keys lowercased
+ * @field body {bytes} the response body, exactly as received
+ * @example
+ * try {
+ *     def r as http.Response init http.get($url, {});
+ * } catch (e) {
+ *     if ($e.kind == "http" and $e.status >= 500) {
+ *         io.printf("server error %d\n", $e.status);
+ *     } else {
+ *         throw $e;
+ *     }
+ * }
+ */
+export def struct HttpError {
+    kind as string,
+    message as string,
+    status as int,
+    statusText as string,
+    headers as map of string to string,
+    body as bytes
+};
+
+# httpError is the HttpError of a failure without a complete response.
+func httpError(message as string) {
+    def none as bytes;
+    return HttpError{
+        kind: "http",
+        message: $message,
+        status: 0,
+        statusText: "",
+        headers: {},
+        body: $none
+    };
+}
+
 # --- byte helpers (private) ----------------------------------------
 
 # sliceBytes copies buf[start:end] into a new bytes value.
@@ -102,20 +147,7 @@ func bytesToStr(buf as bytes, start as int, end as int) {
     try {
         return encoding.decode("utf-8", sliceBytes($buf, $start, $end));
     } catch (e) {
-        throw Error{kind: "http", message: "http: response head is not valid UTF-8"};
-    }
-}
-
-# bodyText decodes a response body as UTF-8 for a text `Response`. A body that
-# is not UTF-8 throws kind "http"; the byte verbs read such a body.
-func bodyText(body as bytes) {
-    try {
-        return encoding.decode("utf-8", $body);
-    } catch (e) {
-        throw Error{
-            kind: "http",
-            message: "http: response body is not valid UTF-8 (use the byte verbs)"
-        };
+        throw httpError("http: response head is not valid UTF-8");
     }
 }
 
@@ -137,7 +169,7 @@ func chunkSize(line as string) as int {
     }
     $digits = strings.trim($digits);
     if (not regex.matches('^[0-9A-Fa-f]{1,15}$', $digits)) {
-        throw Error{kind: "http", message: "malformed chunk size line"};
+        throw httpError("malformed chunk size line");
     }
     return convert.toInt($digits, 16);
 }
@@ -154,14 +186,11 @@ func parseUrl(url as string) {
     # for the same reason.
     def si as int init strings.indexOf($url, "://");
     if ($si < 0) {
-        throw Error{kind: "http", message: "http: URL has no scheme (want http:// or https://)"};
+        throw httpError("http: URL has no scheme (want http:// or https://)");
     }
     def scheme as string init strings.lower($url[..$si]);
     if ($scheme != "http" and $scheme != "https") {
-        throw Error{
-            kind: "http",
-            message: "http: unsupported URL scheme (want http:// or https://)"
-        };
+        throw httpError("http: unsupported URL scheme (want http:// or https://)");
     }
     def rest as string init $url[$si + 3..];
     # A fragment (#...) is never sent to the server; strip it before anything
@@ -207,14 +236,14 @@ func parseUrl(url as string) {
         # and net.connect address stay well-formed (`[::1]:8080`).
         def rb as int init strings.indexOf($authority, "]");
         if ($rb < 0) {
-            throw Error{kind: "http", message: "http: URL host has an unclosed \"[\""};
+            throw httpError("http: URL host has an unclosed \"[\"");
         }
         $host = $authority[..$rb + 1];
         def afterBr as string init $authority[$rb + 1..];
         if (strings.startsWith($afterBr, ":")) {
             $portText = $afterBr[1..];
         } elseif ($afterBr != "") {
-            throw Error{kind: "http", message: "http: URL host is malformed"};
+            throw httpError("http: URL host is malformed");
         }
     } else {
         def colon as int init strings.indexOf($authority, ":");
@@ -225,13 +254,13 @@ func parseUrl(url as string) {
     }
     # An empty host would dial ":80", which Go reads as this machine.
     if ($host == "" or $host == "[]" or regex.matches('[\x00-\x20\x7f]', $host)) {
-        throw Error{kind: "http", message: "http: URL has no host, or a malformed one"};
+        throw httpError("http: URL has no host, or a malformed one");
     }
     # "host:" is the default port (RFC 3986); otherwise 1 to 65535.
     if ($portText != "") {
         if (not regex.matches('^[0-9]{1,5}$', $portText) or convert.toInt($portText) < 1 or
             convert.toInt($portText) > 65535) {
-            throw Error{kind: "http", message: "http: URL port is not a number from 1 to 65535"};
+            throw httpError("http: URL port is not a number from 1 to 65535");
         }
         $port = convert.toInt($portText);
     }
@@ -284,35 +313,23 @@ def const TOKEN as string init "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$";
 # it early on the request line), and must start with "/" or be "*".
 func rejectInjection(u as Url, headers as map of string to string) {
     if (hasControlChar($u.host) or hasControlChar($u.path)) {
-        throw Error{
-            kind: "http",
-            message: "request target contains a control character (CR/LF/NUL)"
-        };
+        throw httpError("request target contains a control character (CR/LF/NUL)");
     }
     if (regex.matches('[\x00-\x20\x7f]', $u.path)) {
-        throw Error{
-            kind: "http",
-            message: "request target contains whitespace or a control character (percent-encode it)"
-        };
+        throw httpError("request target contains whitespace or a control character (percent-encode it)");
     }
     if (not strings.startsWith($u.path, "/") and $u.path != "*") {
-        throw Error{kind: "http", message: "request target must start with \"/\""};
+        throw httpError("request target must start with \"/\"");
     }
     for (def k in $headers) {
         if (hasControlChar($k)) {
-            throw Error{
-                kind: "http",
-                message: "header name contains a control character (CR/LF/NUL)"
-            };
+            throw httpError("header name contains a control character (CR/LF/NUL)");
         }
         if (not regex.matches(TOKEN, $k)) {
-            throw Error{kind: "http", message: "header name is not a valid token"};
+            throw httpError("header name is not a valid token");
         }
         if (hasControlChar($headers[$k])) {
-            throw Error{
-                kind: "http",
-                message: "header value contains a control character (CR/LF/NUL): " + $k
-            };
+            throw httpError("header value contains a control character (CR/LF/NUL): " + $k);
         }
     }
 }
@@ -366,13 +383,10 @@ func buildHeadConn(
     # The method goes onto the request line verbatim, so a CR / LF / NUL in it
     # would smuggle extra headers or a second request just like the target does.
     if (hasControlChar($method)) {
-        throw Error{
-            kind: "http",
-            message: "request method contains a control character (CR/LF/NUL)"
-        };
+        throw httpError("request method contains a control character (CR/LF/NUL)");
     }
     if (not regex.matches(TOKEN, $method)) {
-        throw Error{kind: "http", message: "request method is not a valid token"};
+        throw httpError("request method is not a valid token");
     }
     def out as string init $method + " " + $u.path + " HTTP/1.1\r\n";
     $out = $out + "Host: " + chosenHost($u, $headers) + "\r\n";
@@ -398,7 +412,7 @@ func buildHeadConn(
         # Two keys differing only in case are one header sent twice: which of the
         # two a server reads (two credentials, two content types) is its choice.
         if (maps.has($seen, $lk)) {
-            throw Error{kind: "http", message: "header given twice, in different case: " + $k};
+            throw httpError("header given twice, in different case: " + $k);
         }
         $seen[$lk] = true;
         $out = $out + $k + ": " + $headers[$k] + "\r\n";
@@ -414,7 +428,7 @@ func buildHeadConn(
 
 # headerFail throws the error for a malformed response head.
 func headerFail(what as string) {
-    throw Error{kind: "http", message: "http: malformed response: " + $what};
+    throw httpError("http: malformed response: " + $what);
 }
 
 # checkFieldLine refuses a header or trailer field line that is not `name:
@@ -515,7 +529,7 @@ func contentLength(headers as map of string to string) {
     for (def v in $values) {
         def t as string init strings.trim($v);
         if (not regex.matches('^[0-9]{1,15}$', $t) or $t != $first) {
-            throw Error{kind: "http", message: "malformed or conflicting Content-Length"};
+            throw httpError("malformed or conflicting Content-Length");
         }
     }
     return convert.toInt($first);
@@ -693,14 +707,24 @@ func outranksWrite(kind as string) as bool {
 }
 
 # textOf turns a BytesResponse into a text Response, decoding the body as
-# UTF-8 (strict: a non-UTF-8 body throws kind "http").
+# UTF-8. Strict: a body that is not UTF-8 throws the HttpError that carries the
+# response, so its status is not lost (a proxy's Latin-1 error page).
 func textOf(r as BytesResponse) {
-    return Response{
-        status: $r.status,
-        statusText: $r.statusText,
-        headers: $r.headers,
-        body: bodyText($r.body)
-    };
+    def body as string;
+    try {
+        $body = encoding.decode("utf-8", $r.body);
+    } catch (e) {
+        throw HttpError{
+            kind: "http",
+            message: "http: response body is not valid UTF-8 (use the byte verbs); status " +
+                convert.toString($r.status),
+            status: $r.status,
+            statusText: $r.statusText,
+            headers: $r.headers,
+            body: $r.body
+        };
+    }
+    return Response{status: $r.status, statusText: $r.statusText, headers: $r.headers, body: $body};
 }
 
 /**
@@ -880,7 +904,7 @@ def const MAX_BACKOFF_MS as int init 30000;
  * `http.defaultOptions()` or `def o as http.Options;`) is the safe default: the standard
  * timeout and body cap, TLS fully verified, and **no** redirect-following or
  * retrying (so a bare `send` behaves like `request`). Opt into a behaviour by
- * setting its field. A negative number in any field throws `Error{kind: "http"}`.
+ * setting its field. A negative number in any field throws an `HttpError`.
  * @field timeoutMs {int} idle timeout for each read and each 16 KiB written, and the connect's
  *   deadline (0 = the 30 s default; `math.MAX_INT` = no idle timeout, the connect still giving up
  *   after 30 s)
@@ -893,7 +917,7 @@ def const MAX_BACKOFF_MS as int init 30000;
  * @field tlsOptions {net.TLSOptions} TLS verification options for `https://` (zero = full
  *   verification against the system roots)
  * @field allowInsecureRedirect {bool} follow a redirect from `https://` to plain `http://` (default
- *   false = throw `Error{kind: "http"}` instead of sending the next request in the clear)
+ *   false = throw an `HttpError` instead of sending the next request in the clear)
  * @field allowInsecureCrossOriginRedirect {bool} keep every header and the cookies across a
  *   redirect to a different origin (default false = keep only content-negotiation, caching and
  *   range headers, and drop the cookies)
@@ -919,10 +943,7 @@ def struct Limits {
 
 # optionFail throws the error for an Options field out of range.
 func optionFail(field as string, value as int, meaning as string) {
-    throw Error{
-        kind: "http",
-        message: "http: Options.{$field} must be >= 0 ({$meaning}), got {$value}"
-    };
+    throw httpError("http: Options.{$field} must be >= 0 ({$meaning}), got {$value}");
 }
 
 # limitsOf checks an Options (a negative number throws) and resolves its
@@ -982,7 +1003,7 @@ export func defaultOptions() as Options {
  */
 export func basic(user as string, pass as string) as string {
     if (strings.contains($user, ":")) {
-        throw Error{kind: "http", message: "http: basic: the user name must not contain \":\""};
+        throw httpError("http: basic: the user name must not contain \":\"");
     }
     def creds as bytes init encoding.encode("utf-8", $user + ":" + $pass);
     return "Basic " + encoding.toText("base64", $creds);
@@ -1010,7 +1031,7 @@ def const MAX_CHALLENGE as int init 16384;
 def const DIGEST_CONTROL_RE as string init '[\x00-\x1f\x7f]';
 
 func digestFail(message as string) {
-    throw Error{kind: "http", message: "http: digest: " + $message};
+    throw httpError("http: digest: " + $message);
 }
 
 # charAt is the one-character string at rune index i (strings are not
@@ -1635,7 +1656,7 @@ func resolveLocation(curUrl as string, loc as string) {
         if ($e.kind != "uri") {
             throw $e;
         }
-        throw Error{kind: "http", message: "http: malformed redirect Location"};
+        throw httpError("http: malformed redirect Location");
     }
 }
 
@@ -1746,7 +1767,7 @@ func sendPolicy(
         # An https -> http hop would send the next request (path, and the body
         # on a 307 / 308) unencrypted; refuse it unless the caller opted in.
         if (not $options.allowInsecureRedirect and isDowngrade($curUrl, $nextUrl)) {
-            throw Error{kind: "http", message: "http: refused redirect from https:// to http://"};
+            throw httpError("http: refused redirect from https:// to http://");
         }
         # A redirect to a different origin drops every header that may carry a
         # credential and the cookie jar (whose entries are unscoped), unless the
@@ -1970,7 +1991,7 @@ func chunkLine(held as bytes, b as bytes, from as int, lf as int) as string {
         $text = bytesToStr($whole, 0, len($whole));
     }
     if (not strings.endsWith($text, "\r")) {
-        throw Error{kind: "http", message: "malformed chunk: line not ended by CRLF"};
+        throw httpError("malformed chunk: line not ended by CRLF");
     }
     return $text[..len($text) - 1];
 }
@@ -2011,7 +2032,7 @@ func scanChunks(st as ChunkScan, b as bytes, from as int) as ChunkScan {
                 $i = $i + 1;
                 $remaining = $remaining - 1;
             } else {
-                throw Error{kind: "http", message: "malformed chunk: data not followed by CRLF"};
+                throw httpError("malformed chunk: data not followed by CRLF");
             }
             if ($remaining == 0) {
                 $mode = CHUNK_SIZE;
@@ -2063,20 +2084,17 @@ func scanChunks(st as ChunkScan, b as bytes, from as int) as ChunkScan {
 
 # chunkEnd is the error for a chunked body that ended in the middle: what the
 # scan was waiting for says what is missing.
-func chunkEnd(st as ChunkScan) as Error {
+func chunkEnd(st as ChunkScan) {
     if ($st.mode == CHUNK_DATA or $st.mode == CHUNK_CRLF) {
-        return Error{
-            kind: "http",
-            message: "truncated body: chunk declares more bytes than received"
-        };
+        return httpError("truncated body: chunk declares more bytes than received");
     }
     if ($st.mode == CHUNK_TRAILER) {
-        return Error{kind: "http", message: "truncated body: trailer line has no CRLF"};
+        return httpError("truncated body: trailer line has no CRLF");
     }
     if (len($st.line) > 0) {
-        return Error{kind: "http", message: "truncated body: chunk size line has no CRLF"};
+        return httpError("truncated body: chunk size line has no CRLF");
     }
-    return Error{kind: "http", message: "truncated body: missing terminal chunk"};
+    return httpError("truncated body: missing terminal chunk");
 }
 
 # statusOf reads the status code from a response head ("HTTP/1.1 304 Not
@@ -2740,11 +2758,8 @@ def struct LineRead {
 func singleLimits(o as Options, call as string) {
     def lim as Limits init limitsOf($o);
     if ($o.maxRedirects > 0 or $o.maxRetries > 0) {
-        throw Error{
-            kind: "http",
-            message: "http: {$call} follows no redirects and makes no retries " +
-                "(Options.maxRedirects and maxRetries must be 0)"
-        };
+        throw httpError("http: {$call} follows no redirects and makes no retries " +
+            "(Options.maxRedirects and maxRetries must be 0)");
     }
     return $lim;
 }
@@ -3014,11 +3029,8 @@ func consumed(stream as Stream, n as int) {
  */
 export func readStream(stream as Stream) as StreamRead {
     if ($stream.pieceBytes < 0 or $stream.pieceBytes > STREAM_PIECE_BYTES) {
-        throw Error{
-            kind: "http",
-            message: "http: readStream: Stream.pieceBytes must be 0 to 65536 " +
-                "(0 = 64 KiB), got {$stream.pieceBytes}"
-        };
+        throw httpError("http: readStream: Stream.pieceBytes must be 0 to 65536 " +
+            "(0 = 64 KiB), got {$stream.pieceBytes}");
     }
     try {
         return streamStep($stream);
@@ -3048,7 +3060,7 @@ def const FILE_PIECE_BYTES as int init 1048576;
 
 # fileChanged throws the error for a file whose size changed while sent.
 func fileChanged(path as string) {
-    throw Error{kind: "http", message: "http: file changed size while being sent: " + $path};
+    throw httpError("http: file changed size while being sent: " + $path);
 }
 
 # partSizes checks each BodyPart (data or a regular file, not both) and
@@ -3061,10 +3073,10 @@ func partSizes(parts as list of multipart.BodyPart) {
             continue;
         }
         if (len($p.data) > 0) {
-            throw Error{kind: "http", message: "http: a BodyPart sets both data and path"};
+            throw httpError("http: a BodyPart sets both data and path");
         }
         if (not fs.isFile($p.path)) {
-            throw Error{kind: "http", message: "http: not a regular file: " + $p.path};
+            throw httpError("http: not a regular file: " + $p.path);
         }
         $sizes[] = fs.stat($p.path).size;
     }

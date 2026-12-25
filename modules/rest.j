@@ -80,10 +80,11 @@ export def struct Response {
  * matches.
  * @field kind {string} always `"rest"`
  * @field message {string} `<function>: HTTP <status>: <body>`, or `rest.paginate: <reason>` for a
- *   Link header it cannot follow, `rest: <reason>` for a refused request
+ *   Link header it cannot follow, `rest: <reason>` for a refused request or a non-2xx whose body
+ *   is not UTF-8 (any verb throws it)
  * @field status {int} the HTTP status code, 0 when no request was sent
  * @field headers {map of string to string} the response headers (lowercased keys)
- * @field body {string} the response body text
+ * @field body {string} the response body text, `""` when it is not UTF-8
  * @example
  * try {
  *     def user as json.Value init rest.getJson($api, "/users/1", {});
@@ -345,7 +346,23 @@ func send(
     # Route through http.send so the client's whole policy applies: per-request
     # timeout / body cap, redirect-following, retry / backoff, and TLS. A zero
     # Options is a plain one-shot request, exactly as before.
-    def r as http.Response init http.send($method, $url, $headers, $body, $c.options);
+    def r as http.Response;
+    try {
+        $r = http.send($method, $url, $headers, $body, $c.options);
+    } catch (e) {
+        # A non-2xx whose body is not UTF-8 (a proxy's error page) still has a
+        # status; a 2xx goes on as http's error, which carries the bytes.
+        if ($e.kind == "http" and $e.status != 0 and ($e.status < 200 or $e.status >= 300)) {
+            throw HttpError{
+                kind: "rest",
+                message: "rest: HTTP {$e.status}: the body is not UTF-8",
+                status: $e.status,
+                headers: $e.headers,
+                body: ""
+            };
+        }
+        throw $e;
+    }
     return Response{status: $r.status, headers: $r.headers, body: $r.body};
 }
 

@@ -514,6 +514,13 @@ func run(
             $e.kind == "closed" or $e.kind == "cancelled") {
             throw $e;
         }
+        # A body that is not UTF-8 (a proxy's error page) still has a status.
+        if ($e.kind == "http" and $e.status != 0) {
+            if ($e.status >= 200 and $e.status < 300) {
+                throw failure("json", "graphql: response body is not UTF-8", $e.status);
+            }
+            throw failure("http", "graphql: HTTP {$e.status}: the body is not UTF-8", $e.status);
+        }
         throw failure("transport", "graphql: transport error: " + flatten($e.message), 0);
     }
     if ($r.status < 200 or $r.status >= 300) {

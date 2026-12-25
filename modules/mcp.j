@@ -1385,6 +1385,13 @@ func httpCall(client as Client, method as string, params as json.Value) {
             $e.kind == "closed" or $e.kind == "cancelled") {
             throw $e;
         }
+        # A body that is not UTF-8 (a proxy's error page) still has a status.
+        if ($e.kind == "http" and $e.status != 0) {
+            throw rpcFailure(
+                "protocol",
+                "mcp: HTTP {$e.status}, a reply that is not UTF-8",
+                $e.status);
+        }
         throw rpcFailure("transport", "mcp: transport error: " + $e.message, 0);
     }
     def body as string init $r.body;

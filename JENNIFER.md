@@ -708,7 +708,8 @@ result, errors and examples (a unique prefix is enough).
   asStrings decode encode encodePretty get has insert isNull keys length list
   map mergePatch move remove scalar set typeOf; structs: DecodeOptions
   EncodeOptions; types: Value. Build with `list` / `map`, not a `set` per item.
-  An int past int64 reads only via `asDecimal`.
+  An int past int64 reads only via `asDecimal`. A decoded `5.40` encodes and
+  `asDecimal`s as `5.40`.
 - **`kv`** - add close delete get getValue has incr keys open openFile set
   setValue touch update; structs: Store Update. A `Store` is a handle shared by
   copies, tasks and modules: the shared mutable state a module cannot hold.
@@ -832,7 +833,7 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   a `try` each call copies the whole value, so prefer bulk forms (`addAll`,
   `setMany`, ...).
 - **Errors** are `Error{kind: "<module>"}`, except protocol clients `acme amqp
-  graphql imap jsonrpc ldap mcp memcache mqtt ntp oauth pop redis rest s3
+  graphql http imap jsonrpc ldap mcp memcache mqtt ntp oauth pop redis rest s3
   s3presign smtp snmp soap webdav zmq`: each throws one struct of its own for every error of
   its kind (`rest.HttpError`, `smtp.SmtpError`, ...; `kind` + `message` + the
   server's status/codes as fields). Read fields only after matching `kind`; a
@@ -918,9 +919,10 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
 - **`http`** `[full]` - basic close closeStream connect defaultOptions delete
   digestAuthorization exchange get getBytes head header isCleartextRemote
   openStream options patch post put readStream request send sendBytes
-  sendDigestAuth sendFile sendParts; structs: BytesResponse Exchange Options
+  sendDigestAuth sendFile sendParts; structs: BytesResponse Exchange HttpError Options
   Response Session Stream StreamRead. Only `send` and `sendBytes` follow
-  redirects and retry; a text body must be UTF-8 (`getBytes` for binary).
+  redirects and retry; a text body must be UTF-8 (`getBytes` for binary), else an
+  `HttpError` with the `status` (0 without a response).
   Transport failures are `net.NetError`.
 - **`ical`** - add addAlarm addAttendee addExdate addRdate addTodo alarm
   attendee describe describeTodo encode event instantOf locate occurrences parse

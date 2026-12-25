@@ -1214,6 +1214,10 @@ export func send(c as Client, action as string, body as xml.Value) as Reply {
         }
     } catch (e) {
         def why as string init sendFailure($c.endpoint, $e.message);
+        # A body that is not UTF-8 (a proxy's error page) still has a status.
+        if ($e.kind == "http" and $e.status != 0) {
+            failStatus($why, $e.status);
+        }
         # generic kinds stay generic: a reached cap "limit", a deadline
         # "timeout", a connection closed under the call "closed", with the
         # request in front; a cancelled task and a socket failure (http's

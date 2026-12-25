@@ -465,7 +465,7 @@ dispatch on `kind` as for any error, and read the extra fields only under a
 kind the struct alone uses: `convert.typeOf` says `"struct"` for every
 struct, so it cannot tell yours from `Error`. Lint (L104) accepts such a
 struct like `Error`, and `testing.assertThrows` and the test report read its
-`kind` and `message`. Bundled protocol clients do the same: `rest.HttpError`,
+`kind` and `message`. Bundled protocol clients do the same: `http.HttpError`, `rest.HttpError`,
 `graphql.GraphqlError`, `jsonrpc.RpcError`, `mcp.McpError`, `oauth.OAuthError`,
 `smtp.SmtpError`, `ldap.LdapError`, `amqp.AmqpError`, `acme.AcmeError`,
 `soap.SoapError`, `webdav.WebdavError`, `mqtt.MqttError`, `snmp.SnmpError`,

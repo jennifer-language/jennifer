@@ -222,15 +222,15 @@ func fail(message as string) {
 # (http's body cap, a caller's maxBytes), the other generic kinds ("timeout",
 # "closed" for a reply cut short, "cancelled") as they are, otherwise the
 # request's WebdavError with status 0 (no response was read). A net.NetError
-# never reaches it (`e` is an Error): the callers pass kind "net" on first.
-func transportFailed(method as string, path as string, e as Error) {
-    if ($e.kind == "limit") {
-        throw Error{kind: "limit", message: "webdav: " + $method + " " + $path + ": " + $e.message};
+# never reaches it: the callers pass kind "net" on first.
+func transportFailed(method as string, path as string, kind as string, message as string) {
+    if ($kind == "limit") {
+        throw Error{kind: "limit", message: "webdav: " + $method + " " + $path + ": " + $message};
     }
-    if ($e.kind == "timeout" or $e.kind == "closed" or $e.kind == "cancelled") {
-        throw $e;
+    if ($kind == "timeout" or $kind == "closed" or $kind == "cancelled") {
+        throw Error{kind: $kind, message: $message};
     }
-    failAt($method, $path, $e.message, 0, "");
+    failAt($method, $path, $message, 0, "");
 }
 
 # optionsOf is the http.Options of a request of `c`.
@@ -1087,7 +1087,7 @@ func exchange(
         if ($e.kind == ERROR_KIND or $e.kind == "net") {
             throw $e;
         }
-        transportFailed($method, $path, $e);
+        transportFailed($method, $path, $e.kind, $e.message);
     }
     return $r;
 }
@@ -1387,7 +1387,7 @@ export func get(c as Client, path as string, opts? as GetOptions) as bytes {
         if ($e.kind == "net") {
             throw $e;
         }
-        transportFailed("GET", $p, $e);
+        transportFailed("GET", $p, $e.kind, $e.message);
     }
     if ($r.status != 200) {
         failAt("GET", $p, statusText($r.status, $r.statusText), $r.status, "");
@@ -1453,7 +1453,7 @@ export func put(c as Client, path as string, data as bytes, options? as PutOptio
         if ($e.kind == "net") {
             throw $e;
         }
-        transportFailed("PUT", $p, $e);
+        transportFailed("PUT", $p, $e.kind, $e.message);
     }
     if (not lists.contains([200, 201, 204], $r.status)) {
         failAt("PUT", $p, statusText($r.status, $r.statusText), $r.status, "");

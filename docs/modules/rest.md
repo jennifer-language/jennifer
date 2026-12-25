@@ -176,15 +176,18 @@ A non-2xx status is a value, not an error: a 404 or 500 comes back as a
 normal `Response` with that `status` for you to branch on. `getJson` and the
 pagination walkers need a JSON body, so they throw on a non-2xx: a
 `rest.HttpError`, kind `"rest"`, with the response as fields. Every error of
-kind `"rest"` is one, so the fields are safe to read once the kind matches:
+kind `"rest"` is one, so the fields are safe to read once the kind matches. A
+`Response` holds text, so every verb throws it for a non-2xx whose body is not
+UTF-8; a 2xx with such a body is an [`http.HttpError`](http.md#errors), which
+carries the bytes:
 
 | Field | Meaning |
 |---|---|
 | `kind` | always `"rest"` |
-| `message` | `<function>: HTTP <status>: <body>`; for a `Link` header `paginate` cannot follow, `rest.paginate: <reason>` (the page's status, a 2xx); for a request refused before it is sent, `rest: <reason>` |
+| `message` | `<function>: HTTP <status>: <body>`; for a `Link` header `paginate` cannot follow, `rest.paginate: <reason>` (the page's status, a 2xx); for a request refused before it is sent, `rest: <reason>`; for a non-2xx whose body is not UTF-8, `rest: HTTP <status>: the body is not UTF-8` |
 | `status` | the HTTP status, 0 for a refused request |
 | `headers` | the response headers, keys lowercased (`retry-after`, ...) |
-| `body` | the response body |
+| `body` | the response body, `""` when it is not UTF-8 |
 
 ```jennifer
 use io;

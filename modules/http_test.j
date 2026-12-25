@@ -2949,3 +2949,37 @@ func timeBudget(ms as int) as int {
     testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
     return math.ceil($ms * $f);
 }
+
+# serveLatin1 answers one request with `status` and a Latin-1 body, as a proxy's
+# error page may be.
+func serveLatin1(listener as net.Listener, status as string) {
+    def c as net.Conn init net.accept($listener);
+    net.readBytes($c, 65536);
+    def raw as bytes init encoding.encode(
+        "utf-8",
+        "HTTP/1.1 " + $status + "\r\nX-Id: 7\r\nContent-Length: 1\r\nConnection: close\r\n\r\n");
+    $raw[] = 233;
+    net.writeBytes($c, $raw);
+    net.close($c);
+}
+
+# A text Response cannot hold the body: the error carries the response.
+func testANonUtf8BodyKeepsTheResponse() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def addr as string init "http://" + net.address($listener);
+    def t0 as task of null init spawn {
+        serveLatin1($listener, "502 Bad Gateway");
+    };
+    try {
+        request("GET", $addr + "/", {}, "");
+        throw Error{kind: "missed", message: "a body that is not UTF-8"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "http");
+        testing.assertEqual($e.status, 502);
+        testing.assertEqual($e.statusText, "Bad Gateway");
+        testing.assertEqual($e.headers["x-id"], "7");
+        testing.assertEqual(len($e.body), 1);
+    }
+    task.wait($t0);
+    net.close($listener);
+}

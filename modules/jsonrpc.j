@@ -295,6 +295,16 @@ func httpPost(client as Client, body as string) {
             $e.kind == "closed" or $e.kind == "cancelled") {
             throw $e;
         }
+        # A body that is not UTF-8 (a proxy's error page) still has a status;
+        # read as empty, it is reported as any reply that is not JSON.
+        if ($e.kind == "http" and $e.status != 0) {
+            return http.Response{
+                status: $e.status,
+                statusText: $e.statusText,
+                headers: $e.headers,
+                body: ""
+            };
+        }
         throw rpcError("transport", "jsonrpc: transport error: " + $e.message, 0);
     }
 }

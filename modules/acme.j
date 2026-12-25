@@ -278,7 +278,7 @@ func exchange(allowInsecureHttp as bool, method as string, url as string, body a
         if ($e.kind != "http") {
             throw $e;
         }
-        throw acmeError("acme: malformed answer from the CA: " + $e.message, 0);
+        throw acmeError("acme: malformed answer from the CA: " + $e.message, $e.status);
     }
 }
 
