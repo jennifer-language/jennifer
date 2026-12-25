@@ -490,7 +490,7 @@ one, `level as int init 6`, and a literal may then leave it out:
 |---|---|
 | A default is per field and optional | the zero value (`false`, `""`, empty, the first variant) is the right default for most fields |
 | `init` with the zero value is not redundant | it makes the field optional in a literal, where a field without `init` must be named: `level as int init 0` says the zero is the intended default. A lint check that flagged it as redundant (`L206`), with a `jennifer fix` rewrite dropping it, was removed before release, since dropping it turns a literal that leaves the field out into a load error |
-| It is a constant: a literal, a `def const`, an enum variant, or a list, map or struct literal of those, checked at load | it is fixed before the program runs and the same in every module that builds the value; a call or variable would run at an unknown time, in an unknown scope |
+| It is a constant: a literal, a `def const` or a field of one, an enum variant, or a list, map or struct literal of those, checked at load | it is fixed before the program runs and the same in every module that builds the value; a call or variable would run at an unknown time, in an unknown scope |
 | `def x as T;`, a literal leaving the field out, and an omitted options argument all use it | one value for "made without the field" |
 | It is evaluated in the module that declares the type | a `def const` it names means what its author wrote, whatever the importer defines |
 | An explicit value, `0` included, is kept | a real zero (no compression, depth 0) can be asked for; a zero that means "the default" cannot |

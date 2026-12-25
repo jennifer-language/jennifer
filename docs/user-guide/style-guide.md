@@ -200,9 +200,9 @@ that follows it survives a `fmt` round-trip unchanged. It is close to `gofmt`,
   `Circle`. The interpreter does **not** enforce this (a name resolves by what
   it refers to, not by its case). It keeps types visually distinct from
   `camelCase` values and `UPPERCASE` constants, and avoids the one real
-  collision: an
-  all-`UPPERCASE` type name would be read as a *constant* in `Name.member`
-  position, so never name a type in all caps.
+  collision: an all-`UPPERCASE` enum name reads as a *constant* in
+  `Name.member` position, and a constant of the same name wins there. So avoid
+  naming a type in all caps.
 - **Constants**: `UPPERCASE`, with `_` as a single word separator. The
   full rule is `[A-Z][A-Z0-9]*(_[A-Z][A-Z0-9]*)*`, up to 64 characters: one
   or more uppercase chunks joined by single `_`, each starting with a letter

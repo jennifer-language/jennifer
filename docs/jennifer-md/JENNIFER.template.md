@@ -199,8 +199,8 @@ function value), `channel of T` (CSP channel between goroutines).
   `Shape.Empty` (cross-module: `alias.Shape.Circle{...}`). Value semantics +
   equality like structs. `def s as Shape;` zeroes to the **first** variant,
   payload zeroed (or its declared defaults). Payload only through `match` (no
-  `$enum.field`). Names any case (all-`UPPERCASE` is a constant, so no all-caps
-  types).
+  `$enum.field`). Names any case (all-`UPPERCASE` reads as a constant: avoid it
+  for types).
 - **func** (first-class function value): a bare function name in expression
   position **is** the value, a library or module function too
   (`lists.map($xs, math.sqrt)`, `semver.isValid`); name + `(` is a call.
@@ -503,7 +503,8 @@ what it reads of its enclosing scope at launch: no shared-memory data races.
 **Cancellation + timeouts.** `task.cancel($t)` is cooperative: the body gets a
 catchable "task cancelled" at its next loop checkpoint, and `time.sleep`,
 `channel` operations, `task` waits and socket reads wake with it (module code
-too). Another blocking call (`net.accept`, `term.readByte`) sees it only when
+too). Loops in deferred calls run on, so cleanup completes; blocking calls there
+still throw. Another blocking call (`net.accept`, `term.readByte`) sees it only when
 it returns: close its socket from another task (`"closed"`) or `task.discard`
 it (`cancel` + `discard` = stop and forget). `task.cancelled()` polls. A
 program running to its end waits for every undiscarded task (not on `exit` or
@@ -558,8 +559,9 @@ import "./util.j" as u; # load util.j as a module, addressed u.fn(...) / u.CONST
   module; unmarked names are private. A module struct type has one identity
   `(module, name)` inside the module and at the consumer (thrown ones too;
   prints as `NAME.Struct`), so `def p as NAME.Struct init NAME.make();`
-  type-checks and `a.Point` / `b.Point` are distinct. An exported struct/func
-  may not expose a private struct. `export` outside a module (a `run` script) is
+  type-checks and `a.Point` / `b.Point` are distinct. An exported struct,
+  enum payload or func signature may not expose a private struct (a `channel of
+  Priv` may). `export` outside a module (a `run` script) is
   a parse error. A co-located `MODULE_test.j` white-box overlay runs under
   `jennifer test`.
 - **Requirement header**: comment pragmas in a file's header block, checked at

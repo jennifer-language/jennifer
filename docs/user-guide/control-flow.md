@@ -151,7 +151,7 @@ collection in the body do not change later iterations. A string is not a for-eac
 A for-each over a `channel of T` receives instead of walking a copy: each pass
 takes the next value (`x` is a `T`), and the loop ends when the channel is
 closed and drained. A `"closed"` thrown by the body propagates; `break` leaves
-the channel open; the receive is a cancellation point
+the channel open; each pass is a cancellation point, before it takes a value
 ([channel](../libraries/channel.md), "Closing and draining").
 
 **A condition short-circuits** (see `and` / `or` above), so a call on the right
@@ -685,8 +685,14 @@ Rules:
 - **Does not cross the function or `spawn` boundary** (like `break` / `return`): a
   function's defers run when that function returns, not in its caller.
 - A deferred call that **throws** propagates and is catchable; if the block was
-  already unwinding an error, the deferred error supersedes it. An `exit` is
-  never superseded: defers still run, but the exit code stands.
+  already unwinding an error, the deferred error supersedes it. An `exit`, in
+  the block or in a deferred call, is never superseded: the remaining defers
+  still run, but the first exit code stands.
+- **Runs to its end in a cancelled task.** Loops in a deferred call (and in what
+  it calls) do not stop at the cancellation checkpoint, so
+  `defer closeAll($conns);` closes every connection. A blocking call there
+  still throws `"cancelled"` (see
+  [task](../libraries/task.md#cancellation)).
 
 For durability specifically (flushing to disk), `defer` the `close` but call
 `fs.sync` explicitly and check it (see [fs](../libraries/fs.md)); a durability
@@ -723,7 +729,8 @@ Rules beyond `defer`'s:
   teardown, the block is now exiting with an error, so `errdefer` entries later in
   the teardown (registered earlier) do run.
 - **`exit` is not an error.** A deliberate `exit` runs plain defers but skips
-  errdefers, and the exit code stands.
+  errdefers, and the exit code stands. An `exit` in a deferred call skips the
+  errdefers still to come, also when the block was exiting with an error.
 - **Keep the undo call unlikely to throw.** An errdefer only ever runs while an
   error is already propagating, and if the undo call *itself* throws, its error
   supersedes the original (the same rule as `defer`): the catch handler then

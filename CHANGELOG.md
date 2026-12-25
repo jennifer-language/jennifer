@@ -454,6 +454,174 @@ Milestone M32.
   `sortWith` work on the list as it was at the call: a callback that wrote the
   same global list in place changed the elements still to come.
 
+- An `exit` in a deferred call is final: a deferred call that throws after
+  it no longer replaces it, and it no longer runs `errdefer` calls.
+- Loops in deferred calls run to their end in a cancelled task, so a cleanup
+  such as `defer closeAll($conns)` releases everything. Blocking calls there
+  still throw `"cancelled"`.
+- `for (def v in $ch)` in a cancelled task no longer takes a value from the
+  channel and drops it.
+- **Breaking:** a `heap.Heap` counts as a nesting level: `heap.push` throws
+  `"limit"` past 1000 levels (64 in `jennifer-tiny`). Comparing heaps nested
+  without bound exhausted the memory.
+- A map literal's key keeps its value when the entry's value expression
+  changes the global it came from.
+- `channel.send` counts the copy it makes toward the task's allocation budget.
+- `channel.send` with room succeeds in a cancelled task, as `recv` of a waiting
+  value does. It threw `"cancelled"` about every second time, in a `defer` too,
+  so a one-slot channel used as a lock could stay taken for good (`imap`,
+  `ldap`, `csv`, `jsonl`).
+- **Breaking:** a module that exposes a private struct through an exported
+  enum's payload or a `func(...)` signature is refused at load, as for a
+  struct field or parameter.
+- Blocks nested in the slots of an interpolated string count toward the
+  nesting cap; a small program could crash `jennifer-tiny` while loading.
+- `include` of a device or a growing file stops at the source size cap.
+- Loading a program with thousands of functions that write globals no longer
+  takes memory quadratic in its size.
+- An enum named in capitals works as a field default and from an importing
+  module (`m.RGB.Mix{v: 1}`). A field default may be a field of a constant.
+- Module search goes on past a plain file where the import names a directory.
+- A func literal may name a `def const` defined further down.
+- `match` accepts `when f(CONST)` when an enum variant shares the function's
+  name.
+
+- `sql.begin`, `commit` and `rollback` end with the query timeout, kind
+  `"timeout"`; they waited forever on a silent server. After a `commit` that
+  timed out the outcome is unknown. Program exit waits at most 3 s for open
+  transactions.
+- **Breaking:** `sql.columns`: a name that is not valid UTF-8 is kind `"sql"`.
+- `httpd`: a request whose client hung up while it waited is dropped; it kept
+  its connection and its place in the queue.
+- `httpd.serveFile` / `serveDir`: a FIFO, socket or device is `404`; a FIFO
+  blocked the request for good.
+- `httpd.etag`: matches a tag with a comma, and `If-None-Match` sent in several
+  header lines.
+- `net`: a cancelled `readBytes`, `readN` or `readAll` no longer loses bytes.
+- `net.close`: no error when a TLS peer is already gone; any other failure is a
+  `net.NetError` (was kind `"runtime"`). Safe beside a `startTLS`.
+- `net.lookup` with `dnsServers`: a timeout is kind `"timeout"`, not "no such
+  host".
+- `net`: a unix peer path that is not valid UTF-8 shows its bytes as `\xNN`.
+- Two programs starting on one stale unix socket can no longer both listen.
+- `kv`: a very long ttl made the store file unreadable; it is no expiry now,
+  and such files open again.
+- `kv.openFile`: a symlink is followed instead of replaced; a lock stamped in
+  the future is broken as stale. **Breaking:** a store file over 256 MiB
+  (32 MiB on `jennifer-tiny`) is kind `"limit"`.
+- `fs.walk` / `walkBytes`: correct paths below a root that is a symlink to `.`
+  or `/`. `fs.watch` follows a symlinked root.
+- **Breaking:** `fs.eof` throws a read error, `"closed"` included, instead of
+  returning `false`.
+- **Breaking:** `os.cwd`, `homeDir`, `tempDir` (kind `"os"`) and
+  `fs.makeTempFile`, `makeTempDir` (kind `"fs"`) throw for a path that is not
+  valid UTF-8.
+- `os.spawn`: `"discard"` is the null device; a child that outlived the program
+  died on its next write. A finished child frees its buffers.
+- `os.spawn`: `stdin: "inherit"` is refused when the program has read ahead on
+  a file or pipe; the child silently missed that input.
+- `serial.flush` also drops decoded input on a port with parity; cancelling one
+  reader no longer times out another.
+- `term.readByteTimeout(0)` returns input that is already waiting.
+- Reads up to a size cap (`io`, `fs`) need about a third of the memory.
+
+- **Breaking:** `encoding.toText("quoted-printable", ...)` writes a lone CR or
+  LF as `=0D` / `=0A`, so the bytes round-trip; only CRLF stays a line break.
+  Convert the line ends of a text body first (`mime` does).
+- **Breaking:** `crypto.verifyPassword` answers `false` for a password over 72
+  bytes against a bcrypt hash (it compared the first 72), and refuses a
+  malformed bcrypt hash or a line break in a hash.
+- **Breaking:** `crypto.jwkToPem` refuses line breaks in a JWK's numbers,
+  `archive.pack` a name ending in `/`, and `asn1.tagged` / `asn1.retag` a
+  universal tag that cannot hold the value.
+- `yaml.encode`: a string that reads like a number, or holds U+2028 / U+2029,
+  is quoted or escaped, so it decodes to itself, in other parsers too.
+- `yaml.decode`: `%YAML 1.2` is accepted; text with a digit its base does not
+  have (`0b3f2a1`) is a string.
+- `xml`: decoding many namespace bindings or long namespace URIs no longer
+  takes quadratic time. `xml` and `toml` encode the deepest document they
+  decode.
+- `encoding`: quoted-printable decodes lines of any length; `parseCookies` and
+  multipart headers trim spaces and tabs only.
+- **Breaking:** `json`, `toml`, `yaml`, `cbor`, `msgpack`: an accessor that
+  cannot return a document's value (infinity, a date outside `time.Time`)
+  throws the library's kind (`"toml"`, ...), not `"runtime"`.
+- `lint`: L301 / L302 also report a function named as a value and a call in a
+  `when` value. L125 knows what a loop's end proves, L106 a type named by file
+  stem; L108 / L114 accept `RGB.Red` of an enum named in capitals; L205 no
+  longer varies between runs. L125 is fast on large functions.
+- `jennifer fix`: renames a function named as a value and calls in `when`
+  values; renames parameters under a pragma with an upper bound; reads every
+  TOML spelling of `engines.jennifer`; large diffs need little memory.
+
+- **Breaking:** `decimal.from` refuses an exponent that adds more than 10,000
+  zeros (`"1e10001"`, `"1e-20000"`), kind `"limit"`: 8 bytes of input could
+  build a 415 KB number.
+- `regex.findAll`, `replace` and `split` stop on `task.cancel` between matches
+  when the input is over 4 KB.
+- **Breaking:** `time` zone names have one spelling (`"Europe//Vienna"` is
+  unknown), and `posix/...`, `right/...`, `posixrules` and `localtime` are
+  refused. Alternative spellings grew the zone cache without bound.
+- `time.inZone` / `parseIn` round a historic offset with seconds to the
+  minute; the resulting `time.Time` was refused by every accessor.
+- **Breaking:** `time.parse` refuses a `%H` that contradicts `%p` or `%I`
+  (`"03:00 PM"` with `%H:%M %p` read as 03:00).
+- `stats.binomialCdf` is right for a small `p` with a large `n`, `fCdf` and
+  `fQuantile` keep the upper tail, and the quantiles resolve results below
+  3e-61.
+- `stats.linearRegression`: `stdErr` and `pValue` of a near-perfect fit.
+- `stats` and `linalg.determinant` return a representable result where an
+  intermediate value overflowed or underflowed (`skewness`, `kurtosis`,
+  `weightedMean`, `harmonicMean`, `linearRegression`, `confidenceInterval`).
+- `math` and `stats` functions built on a logarithm are right for subnormal
+  arguments (`stats.normalQuantile(1e-320, 0, 1)` threw).
+- `ml.linearRegression`, `ridge` and `lasso` keep their precision for a
+  feature with a large mean and a small spread, such as a Unix timestamp.
+- `ml.lasso` converges whatever the units of a feature, gives a constant
+  feature the coefficient 0, and throws when it does not converge.
+- `ml` decision trees also split where no single split lowers the impurity
+  (XOR).
+- **Breaking:** the `ml` classifiers and classification metrics refuse an
+  `int` label that a float cannot hold exactly (beyond 2^53); such labels were
+  merged.
+- **Breaking:** `ml.naiveBayes` and the scalers throw when a variance or range
+  overflows, instead of predicting from it.
+- `task.cancel` stops `ml.predict` and the `ml` fits.
+- `images.encode("jpeg", ...)` composites a translucent gray image over black,
+  as it does a color one.
+- `task.setAllocBudget` counts the digits of decimals and the pixels of images.
+- `decimal`, `convert`, `time` and `regex` errors quote at most 64 characters
+  of the input; `strings.replicate` no longer reports a negative size.
+
+- **Breaking:** `jennifer test` and `jennifer profile` check the requirement
+  header (`# pragma-jennifer-*`), `test` also that of the module under test: a
+  file this build does not meet is refused (exit 2 / 1).
+- `jennifer fmt -w` and `fix -w` keep a file's owner, group, ACL and `user.`
+  attributes. **Breaking:** a file for which one cannot be kept is refused.
+- `jennifer fmt` drops blank lines at the start of a file, keeps two separate
+  dots apart, and checks its result on stdout and `-l` as for `-w`.
+- The terminal is restored when `jennifer test` or `profile` ends after a
+  program left it raw, and when a signal ends the debugger at its prompt.
+- `jennifer test --isolated` keeps the first and last 64 KiB of a test's
+  output, and a signal that ends the runner ends the running test.
+- `jennifer lsp`: a rename also changes uses in interpolation slots, the
+  `_test.j` overlay and files that include the renamed one. References and
+  semantic tokens take linear time; header lines are capped at 64 KiB; a panic
+  while checking a document no longer ends the server.
+- `jennifer debug --dap` refuses a negative `startFrame`, pages maps, structs
+  and scopes, survives a panic in a request, and no longer loses a pause
+  requested while breakpoints change.
+- `lint`, `fix`, `lsp`, `debug` and `test` no longer hang on a FIFO beside the
+  source file.
+- Control characters in source lines shown by errors, lint, the debugger and
+  the profile table appear as `\uXXXX`.
+- `serve --watch` sees a save made while the app starts; `version -v` and
+  `--help` fail when their output cannot be written; REPL output from tasks no
+  longer mixes with the prompt.
+- `jennifer profile` words the max call depth as what it counts: nested calls,
+  blocks and expressions. `--format=trace` no longer slows every call down with
+  its recursion depth; each task has its own track.
+
 - `rst.write` under `onLoss: "drop"`: a loss in a tight list item, definition,
   field or classifier names that content (the pointer was one level too
   deep, so the write was refused); a heading level rst cannot write (the

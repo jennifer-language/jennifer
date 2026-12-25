@@ -172,7 +172,7 @@ once at declaration time and the result is frozen.
 const` on.** Reading one in top-level code above its definition is an error when
 the program loads (`constant B is used before its definition on line 9`). A
 function body may name a constant defined further down (functions usually run after
-the whole top level), but a function *called* during top-level setup, before that
+the whole top level), and so may a func literal's body, but a function *called* during top-level setup, before that
 `def const` has run, raises a runtime error saying so. A global variable works
 the same way: such a function reading, assigning or changing it before its
 `def` has run throws `variable $x is read before its definition has run` (or
@@ -437,7 +437,8 @@ Rules:
 Compound types nest by repeating the keyword. `list of list of int` is a
 list whose elements are themselves lists of ints; `map of string to list
 of int` is a map whose values are lists of ints. A type may nest up to
-1000 levels (64 in the TinyGo build).
+1000 levels (64 in the TinyGo build), and so may a value; storing one that would
+nest deeper throws kind `"limit"`.
 
 #### The "different dimensions, same type" gotcha
 
@@ -655,7 +656,7 @@ def n as Options init Options{level: 0, quiet: false};   # an explicit 0 stays 0
 
 | | |
 |---|---|
-| Allowed | a literal, `-` and a number, a `def const` (also `alias.NAME`), an enum variant, and a list, map or struct literal of those |
+| Allowed | a literal, `-` and a number, a `def const` (also `alias.NAME`) or a field of one, an enum variant, and a list, map or struct literal of those |
 | Refused at load | a call, a variable, an operator, an interpolated string: `default of field "x" in struct "A" must be a constant` |
 | Refused at load, too | a default whose literal leaves out a field leading back to it: `next as list of A init [A{n: 1}]` on `A` (give the field: `[A{n: 1, next: []}]`) |
 | Type | checked against the field's type when the default is first used; `null` fits a func type only |

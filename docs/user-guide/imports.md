@@ -262,8 +262,12 @@ Reaching a module's surface:
   boundary, so you can hold one (`def p as alias.Struct init alias.make();`),
   read its fields, and pass it back (a struct the module throws too, so a
   caught `alias.HttpError` goes back into a function taking it), while
-  `a.Point` and `b.Point` from two modules stay distinct types. An exported struct or function signature may
-  not expose a *private* struct (a referential-closure error at the `export`).
+  `a.Point` and `b.Point` from two modules stay distinct types. An exported struct, enum
+  payload or function parameter may not expose a *private* struct, directly, in
+  a list, map or `task`, or in a `func(...)` signature (a referential-closure
+  error at the `export`). `channel of Private` is allowed: a handle keeps the
+  module's own state in one. A function's result has no declared type, so a
+  private struct it returns is not reported.
 - A module top level is **declarations-only**: `def const`, `def struct`,
   `func`, `use`, `import`; no mutable `def` and no free-standing
   statements. A `def const` initializer may still call a private `func`.
