@@ -709,6 +709,87 @@ func testCloseDrainsPendingFrames() {
     net.close($listener);
 }
 
+# deliverArgs builds Basic.Deliver args for consumer "ctag" on queue "jobs".
+func deliverArgs(tag as int) {
+    def e as bytes;
+    $e = putOctet(putLongLong(putShortStr($e, "ctag"), $tag), 0);
+    return putShortStr(putShortStr($e, ""), "jobs");
+}
+
+# serveCancel is a fake broker with `n` deliveries of `body` on the wire when
+# the client's Basic.Cancel arrives; `reply` is the method it answers with.
+func serveCancel(listener as net.Listener, n as int, body as bytes, reply as int) {
+    def conn as net.Conn init net.accept($listener);
+    defer net.close($conn);
+    def m as Method init readClientMethod($conn);
+    testing.assertEqual($m.methodId, B_CANCEL);
+    for (def i in 0..$n) {
+        writeMethod($conn, 1, CLS_BASIC, B_DELIVER, deliverArgs($i + 1));
+        writeContent($conn, $body);
+    }
+    def e as bytes;
+    writeMethod($conn, 1, CLS_BASIC, $reply, putShortStr($e, "ctag"));
+    if ($reply == B_CANCELOK) {
+        serveClose($conn);
+    }
+}
+
+# Deliveries the broker sent before it saw the cancel are returned in order,
+# and the connection stays in step.
+func testCancelConsumeReturnsDeliveriesInFlight() {
+    for (def n in [0, 3]) {
+        def listener as net.Listener init net.listen("127.0.0.1:0");
+        def body as bytes init encoding.encode("utf-8", "late");
+        def server as task of null init spawn {
+            serveCancel($listener, $n, $body, B_CANCELOK);
+        };
+        def c as Conn init newConn(net.connect(net.address($listener)), 0);
+        def late as list of Delivery init cancelConsume($c, "ctag");
+        testing.assertEqual(len($late), $n);
+        for (def i in 0..$n) {
+            testing.assertEqual($late[$i].deliveryTag, $i + 1);
+            testing.assertEqual($late[$i].consumerTag, "ctag");
+            testing.assertEqual($late[$i].routingKey, "jobs");
+            testing.assertEqual($late[$i].body, $body);
+        }
+        close($c);
+        task.wait($server);
+        net.close($listener);
+    }
+}
+
+# Any other method in place of Cancel-Ok still closes the connection.
+func testCancelConsumeRefusesAStrayReply() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        serveCancel($listener, 1, encoding.encode("utf-8", "late"), B_CONSUMEOK);
+    };
+    def c as Conn init newConn(net.connect(net.address($listener)), 0);
+    try {
+        cancelConsume($c, "ctag");
+        throw Error{kind: "missed", message: "a stray reply"};
+    } catch (err) {
+        testing.assertEqual($err.kind, "amqp");
+        testing.assertEqual($err.message, "amqp: expected Basic.Cancel-Ok, got class 60 method 21");
+    }
+    testing.assertTrue(isClosed($c.socket));
+    task.wait($server);
+    net.close($listener);
+}
+
+# Cancelling on a long queue without qos stops at a cap instead of reading it all.
+func testCancelConsumeCapsTheDeliveriesInFlight() {
+    checkInFlight(MAX_IN_FLIGHT, transport.MAX_RECEIVED_BYTES);
+    for (def over in [[MAX_IN_FLIGHT + 1, 0], [1, transport.MAX_RECEIVED_BYTES + 1]]) {
+        try {
+            checkInFlight($over[0], $over[1]);
+            throw Error{kind: "missed", message: "over the cap"};
+        } catch (err) {
+            testing.assertEqual($err.kind, "limit");
+        }
+    }
+}
+
 # close still refuses a method that cannot be pending: a reply nobody asked for.
 func testCloseRefusesAStrayReply() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
@@ -1092,7 +1173,12 @@ func testAHugeDeliveryTagClosesTheConnection() {
     def server as task of null init spawn {
         def conn as net.Conn init net.accept($listener);
         readMethod($conn, 5000, 0);
-        writeGetOk($conn, "q", "ffffffffffffffff");
+        try {
+            writeGetOk($conn, "q", "ffffffffffffffff");
+        } catch (e) {
+            # the client may hang up at the tag, before the content is written
+            testing.assertEqual($e.kind, "net");
+        }
         net.close($conn);
     };
     def c as Conn init newConn(net.connect(net.address($listener)), 0);

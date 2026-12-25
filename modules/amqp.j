@@ -144,6 +144,10 @@ def const B_MANDATORY as int init 1;
 # The largest Basic.Qos prefetch-count (an unsigned 16-bit field).
 def const PREFETCH_MAX as int init 65535;
 
+# The most deliveries cancelConsume collects while it waits for Cancel-Ok (as
+# many as the largest prefetch); one more is kind "limit".
+def const MAX_IN_FLIGHT as int init 65535;
+
 # Content-header property-flag bit masks (Basic properties), most-significant
 # bit first: content-type, delivery-mode, correlation-id, reply-to.
 def const PROP_CONTENT_TYPE as int init 0x8000; # bit 15
@@ -1802,6 +1806,12 @@ export func receiveDelivery(c as Conn) as Delivery {
         net.close($c.socket);
         fail("expected Basic.Deliver, got class {$m.classId} method {$m.methodId}");
     }
+    return readDelivery($c, $m);
+}
+
+# readDelivery reads the content that follows the Basic.Deliver `m`. A failure
+# closes the connection.
+func readDelivery(c as Conn, m as Method) as Delivery {
     def body as bytes init readMessageBody($c);
     try {
         return deliveryFrom($m.args, $body);
@@ -1811,17 +1821,56 @@ export func receiveDelivery(c as Conn) as Delivery {
     }
 }
 
+# checkInFlight refuses more deliveries, or bytes of their bodies, than
+# cancelConsume holds.
+func checkInFlight(count as int, size as int) {
+    if ($count > MAX_IN_FLIGHT) {
+        throw Error{
+            kind: "limit",
+            message: "amqp: over {MAX_IN_FLIGHT} deliveries in flight at cancelConsume"
+        };
+    }
+    transport.checkReceiveSize($size, "amqp deliveries in flight at cancelConsume");
+}
+
 /**
  * Cancel a subscription started with consume (Basic.Cancel). After this the
- * broker sends no further deliveries for that consumer tag.
+ * broker sends no further deliveries for that consumer tag. Deliveries it had
+ * already sent are returned, oldest first: handle and ack them, or nack them
+ * with `requeue`. Left alone, the broker requeues them when the connection
+ * closes; with `autoAck` they are gone from the queue, so handle them.
  * @param c {Conn} the connection
  * @param consumerTag {string} the consumer tag returned by consume
+ * @return {list of Delivery} the deliveries received before the cancel took effect (often empty)
  * @throws {AmqpError} kind "amqp" on failure
+ * @throws {Error} kind "limit" for over 65535 such deliveries or 64 MiB of bodies, which closes
+ *   the connection (call `qos` before `consume` to bound them)
  */
-export func cancelConsume(c as Conn, consumerTag as string) as null {
+export func cancelConsume(c as Conn, consumerTag as string) as list of Delivery {
     def args as bytes init encodeBasicCancel($consumerTag);
     writeMethod($c.socket, $c.channel, CLS_BASIC, B_CANCEL, $args);
-    expectMethod($c.socket, $c.frameMax, CLS_BASIC, B_CANCELOK, "Basic.Cancel-Ok");
+    def late as list of Delivery init [];
+    def size as int init 0;
+    while (true) { # lint-disable: L105
+        def m as Method init readMethod($c.socket, READ_TIMEOUT_MS, $c.frameMax);
+        if ($m.classId == CLS_BASIC and $m.methodId == B_CANCELOK) {
+            return $late;
+        }
+        if (not ($m.classId == CLS_BASIC and $m.methodId == B_DELIVER)) {
+            net.close($c.socket);
+            fail("expected Basic.Cancel-Ok, got class {$m.classId} method {$m.methodId}" +
+                pendingHint($m));
+        }
+        def d as Delivery init readDelivery($c, $m);
+        $size = $size + len($d.body);
+        $late[] = $d;
+        try {
+            checkInFlight(len($late), $size);
+        } catch (e) {
+            net.close($c.socket);
+            throw $e;
+        }
+    }
 }
 
 # isClosed reports whether this side has closed the socket.

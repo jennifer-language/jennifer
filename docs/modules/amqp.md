@@ -260,7 +260,9 @@ def worker as task of null init spawn {
         # handle $d.body ...; set $running = false to stop
         amqp.ack($c, $d.deliveryTag);
     }
-    amqp.cancelConsume($c, $tag);
+    for (def d in amqp.cancelConsume($c, $tag)) {
+        amqp.nack($c, $d.deliveryTag, true); # already on its way: requeue it
+    }
     return;
 };
 ```
@@ -270,16 +272,21 @@ While a consumer is active, only the task reading its deliveries may use the
 `Conn` is one socket and one channel; value semantics copy the handle but share
 the `net.Conn`, so a second task reading it would take frames meant for the
 first, and a delivery arriving where a reply was expected is a protocol error.
-Open a second `Conn` for publishing or for another consumer. A delivery already
-in flight when `cancelConsume` is sent can arrive before `Cancel-Ok`, which is
-also a protocol error; with `autoAck` false the broker redelivers it later.
+Open a second `Conn` for publishing or for another consumer.
+
+`cancelConsume` returns the deliveries the broker had already sent, oldest
+first. Handle and ack them, or nack them with `requeue`; left alone they go back
+to the queue when the connection closes. With `autoAck` true the broker has
+already dropped them from the queue, so handle them. Over 65535 of them, or 64
+MiB of bodies, is kind `"limit"` and closes the connection: set `qos` before
+`consume` on a long queue.
 
 | Call | Returns | |
 | ---- | ------- | - |
 | `amqp.qos(c, prefetchCount)` | | limit unacked deliveries per consumer (call before `consume`; `0` = no limit) |
 | `amqp.consume(c, queue, autoAck)` | `string` | start a subscription; returns the consumer tag |
 | `amqp.receiveDelivery(c)` | `Delivery` | block for the next pushed message |
-| `amqp.cancelConsume(c, consumerTag)` | | stop a subscription |
+| `amqp.cancelConsume(c, consumerTag)` | `list of Delivery` | stop a subscription; returns the deliveries already in flight |
 
 ## Publisher confirms
 

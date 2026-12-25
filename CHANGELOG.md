@@ -636,6 +636,10 @@ Milestone M32.
 - `xml`: decoding many namespace bindings or long namespace URIs no longer
   takes quadratic time. `xml` and `toml` encode the deepest document they
   decode.
+- `json`: a decoded number with a fraction or exponent keeps its text: `encode`
+  writes `5.40` back as `5.40` (was `5.4`), also after an edit elsewhere in the
+  document, and `asDecimal` reads every digit. `==` and canonical form are
+  unchanged.
 - `encoding`: quoted-printable decodes lines of any length; `parseCookies` and
   multipart headers trim spaces and tabs only.
 - **Breaking:** `json`, `toml`, `yaml`, `cbor`, `msgpack`: an accessor that
@@ -846,6 +850,13 @@ Milestone M32.
 - `graphql`, `jsonrpc`, `mcp`, `soap`: a malformed endpoint URL is the module's
   own error with credentials set too; `graphql.GraphqlError` has the new reason
   `"transport"`, also for a malformed HTTP answer.
+- **Breaking:** `http`: every error of kind `"http"` is an `http.HttpError`
+  (`status`, `statusText`, `headers`, `body`), so a parameter typed `Error` no
+  longer takes one. A response whose body is not UTF-8 throws it with its
+  status, which was lost.
+- `rest`, `graphql`, `jsonrpc`, `mcp`, `soap`, `acme`, `oauth`: a reply whose body
+  is not UTF-8 (a proxy's error page) is the module's own error with the HTTP
+  `status`; `rest` leaves a 2xx to `http.HttpError`.
 - `graphql.header`, `bearer`, `basic`: replace a header in any letter case; a
   replaced credential was sent beside the new one.
 - `oauth.deviceWait`: goes on after a failed connection or a timeout, with a
@@ -886,6 +897,8 @@ Milestone M32.
   for longer than `timeoutMs` (5 s by default): raise it.
 - `redis` reads nested arrays and drains queued pub/sub messages in linear
   time.
+- `amqp.cancelConsume` works while deliveries are still arriving, and returns
+  them (a list of `Delivery`); it failed with "expected Basic.Cancel-Ok".
 - `amqp` checks a message's properties before sending any of it; a property
   over 255 bytes left the connection unusable.
 - `mqtt`: a packet that straddles the end of a PUBACK wait no longer closes the
