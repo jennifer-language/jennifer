@@ -4,7 +4,6 @@
 package fix
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -13,6 +12,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"jennifer-lang.dev/jennifer/internal/lib/doctree"
+	tomllib "jennifer-lang.dev/jennifer/internal/lib/toml"
 	"jennifer-lang.dev/jennifer/internal/reqcheck"
 	"jennifer-lang.dev/jennifer/internal/version"
 )
@@ -89,9 +90,10 @@ func Below(floor, v string) bool {
 }
 
 // Pinned reports whether the pragma's upper bound keeps the file below the
-// release r's replacement needs.
+// release r's replacement needs; a rule without one (ShadowingParam) is never
+// pinned.
 func (f Floor) Pinned(r *Rule) bool {
-	if f.PragmaMax == "" {
+	if f.PragmaMax == "" || r.Since == "" {
 		return false
 	}
 	c, _ := version.Compare(f.PragmaMax, r.Since)
@@ -252,34 +254,24 @@ func readEngines(path string) (string, error) {
 	return tomlEngines(path, string(data))
 }
 
-// tomlEngines reads `jennifer = "..."` from the `[engines]` table of a TOML
-// manifest: the one key fix needs, so a line scanner rather than a parser.
+// tomlEngines reads `engines.jennifer` of a TOML manifest.
 func tomlEngines(path, text string) (string, error) {
-	sc := bufio.NewScanner(strings.NewReader(text))
-	section := ""
-	for n := 1; sc.Scan(); n++ {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if strings.HasPrefix(line, "[") {
-			section = strings.TrimSpace(strings.Trim(line, "[]"))
-			continue
-		}
-		if section == "engines" {
-			key, val, ok := strings.Cut(line, "=")
-			if !ok || strings.TrimSpace(key) != "jennifer" {
-				continue
-			}
-			val = strings.TrimSpace(val)
-			if i := strings.Index(val, "#"); i >= 0 && strings.Count(val[:i], `"`)%2 == 0 {
-				val = strings.TrimSpace(val[:i])
-			}
-			if len(val) < 2 || val[0] != '"' || val[len(val)-1] != '"' {
-				return "", fmt.Errorf("%s:%d: engines.jennifer must be a string", path, n)
-			}
-			return val[1 : len(val)-1], nil
-		}
+	doc, err := tomllib.Decode(text)
+	if err != nil {
+		return "", fmt.Errorf("%s: %v", path, err)
 	}
-	return "", sc.Err()
+	for _, key := range []string{"engines", "jennifer"} {
+		if doc.Kind() != doctree.KindMap {
+			return "", fmt.Errorf("%s: engines must be a table", path)
+		}
+		i := doc.Find(key)
+		if i < 0 {
+			return "", nil
+		}
+		doc = doc.Elem(i)
+	}
+	if doc.Kind() != doctree.KindString {
+		return "", fmt.Errorf("%s: engines.jennifer must be a string", path)
+	}
+	return doc.Str(), nil
 }

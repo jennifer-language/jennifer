@@ -38,13 +38,18 @@ The write is careful about what it touches:
   leave a truncated source. Before that rename, `fmt` re-lexes its own output and
   refuses to write if the non-trivia token stream (values *and* surface spellings)
   differs from the input - a runtime guarantee that a format only ever changes
-  whitespace, never a program.
+  whitespace, never a program. The same check guards the stdout output.
 - **Symlinks are followed.** `fmt -w link.j` rewrites the link's target and leaves
   `link.j` a symlink (it does not replace the link with a regular file).
 - **Read-only files are left alone.** A source with no write permission (`chmod
   -w`) is refused with exit 1, matching `gofmt`; `chmod +w` it to format it.
 - **Hard-linked files are left alone.** The rename gives the path a new file, so
   its other links would keep the old text; such a file is refused with exit 1.
+- **Owner, group, ACL and attributes are kept.** The new file gets the old one's
+  owner and group (Unix) and its ACL, `user.` extended attributes and SELinux
+  label (Linux). When one other than the label cannot be set (a file of another
+  user, without the right to give it away), the file is left as it is, with
+  exit 1.
 - **Line endings.** The output uses LF; a CRLF file is rewritten with LF endings,
   comments included (Jennifer source is LF). An empty file stays empty.
 - **Output errors.** A failed write to stdout (a full disk) exits 2, as it does
@@ -128,7 +133,7 @@ func add(a as int, b as int) {
 | Calls / params  | arguments and parameters get one space after each comma (`add(a as int, b as int)`, `f(a, b)`).                           |
 | Literals        | string and number literals keep their exact source spelling (the token's `Raw`): quote style, escapes, interpolation slots, digit separators, base prefixes. `quoteJenniferString` is only the fallback for a token with no `Raw`. |
 | Line length     | soft 100-column limit (`maxLineLength`): a long expression breaks after a binary joiner with a hanging indent; a struct / enum / map / list literal that would pass the limit (or has more than `maxInlineElements` members) wraps to one element per line; a too-long `for` header breaks one clause per line; a call that would pass it puts one argument per line, except that a func literal as the last argument hugs the call when the line up to its body's `{` fits (`web.get($app, "/x", func(ctx as web.Context) {` ... `});`), its body always being a block. |
-| Blank lines     | a run of blank lines collapses to a single one.                                                                           |
+| Blank lines     | a run of blank lines collapses to a single one; blank lines at the start of the file are dropped.                                                                           |
 
 ## What `fmt` deliberately preserves
 

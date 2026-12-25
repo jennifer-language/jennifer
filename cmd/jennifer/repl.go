@@ -348,7 +348,11 @@ func printReplHelp(w io.Writer) {
 // the cursor isn't already on a clean line. Without this, a program
 // like `printf("%s", meta.VERSION);` (no trailing newline) would
 // have its output wiped by the next prompt's `\r ESC[K` redraw.
+//
+// mu orders the writers: the prompt's goroutine and every spawned task that
+// prints share one crlfWriter.
 type crlfWriter struct {
+	mu           sync.Mutex
 	w            io.Writer
 	lastByteIsNL bool
 }
@@ -357,6 +361,8 @@ func (c *crlfWriter) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	n := 0
 	last := 0
 	for i := 0; i < len(p); i++ {
@@ -384,4 +390,15 @@ func (c *crlfWriter) Write(p []byte) (int, error) {
 	}
 	c.lastByteIsNL = p[len(p)-1] == '\n'
 	return n, nil
+}
+
+// freshLine ends an unfinished line, so what is drawn next starts on a line
+// of its own.
+func (c *crlfWriter) freshLine() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.lastByteIsNL {
+		c.w.Write([]byte("\r\n"))
+		c.lastByteIsNL = true
+	}
 }

@@ -56,11 +56,8 @@ func (e *lineEditor) readLine(prompt string) (string, error) {
 	// If previous output (printf, error message, REPL value) didn't end
 	// in a newline, emit one now. Otherwise the redraw's `\r ESC[K` would
 	// erase the previous content on this line.
-	if cr, ok := e.out.(*crlfWriter); ok && !cr.lastByteIsNL {
-		// Direct write to the underlying terminal - bypass the wrapper so
-		// we don't accidentally bump the tracker for our own setup byte.
-		cr.w.Write([]byte("\r\n"))
-		cr.lastByteIsNL = true
+	if cr, ok := e.out.(*crlfWriter); ok {
+		cr.freshLine()
 	}
 	e.redraw()
 

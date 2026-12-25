@@ -68,7 +68,18 @@ func checkUnknownMember(c *checkCtx) {
 
 	// constRef checks `prefix.NAME` (a constant, or a module function used as a
 	// value).
+	enumRefs := capsEnumRefs(c)
 	constRef := func(n *parser.QualifiedConstRefExpr) {
+		if enumRefs[n] {
+			return
+		}
+		// A removed function named as a value gets L302, as a call does.
+		if r := fixRefRule(c, t, stems, n); r != nil && r.Gone() {
+			return
+		}
+		if _, removed := removedName(c, t, stems, n.Prefix, n.Name); removed {
+			return
+		}
 		if mod := c.cfg.Modules[n.Prefix]; mod != nil {
 			if exportedConst(mod, n.Name) == nil && exportedMethod(mod, n.Name) == nil {
 				report(n, moduleWhat(mod, n.Name, "constant"), n.Prefix, n.Name, moduleConsts(mod))

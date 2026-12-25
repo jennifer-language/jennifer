@@ -27,7 +27,8 @@ import (
 // branch that returns, throws, exits, breaks, continues or calls a same-file
 // function that always throws, after which P is known, and a variable copied
 // from a known P. An assignment to P or to a path P lies on forgets it; a loop
-// body starts from what holds before the loop minus what the body assigns. A
+// body starts from what holds before the loop minus what the body assigns, and
+// after a loop its exit condition holds, or what held at each `break`. A
 // spawn body starts from what holds where it is written, a func literal from
 // what holds there of the enclosing functions' variables (a global is read
 // when the literal runs). A global set to null in any function or literal may
@@ -40,6 +41,8 @@ func checkNullCall(c *checkCtx) {
 		noReturn:  map[string]bool{},
 		globals:   map[string]bool{},
 		globalMay: map[string]bool{},
+		candNames: map[string]bool{},
+		conds:     map[parser.Expr][2]nfSet{},
 	}
 	n.fieldCandidates()
 	n.findNoReturn()
@@ -95,13 +98,41 @@ func paramSet(m *parser.MethodDef) map[string]bool {
 	return o
 }
 
-// nfSet holds the paths known not to be null at a point.
-type nfSet map[string]bool
+// nfSet holds the paths known not to be null at a point, under the variable
+// each starts from (pathRoot), so forgetting a variable does not scan the
+// rest. A path list is never changed in place: a clone shares it.
+type nfSet map[string][]string
+
+// pathRoot is the variable a path starts from: `$x` of `$x.o[0].cb`.
+func pathRoot(key string) string {
+	if i := strings.IndexAny(key, ".["); i >= 0 {
+		return key[:i]
+	}
+	return key
+}
+
+func (s nfSet) has(key string) bool {
+	for _, k := range s[pathRoot(key)] {
+		if k == key {
+			return true
+		}
+	}
+	return false
+}
+
+func (s nfSet) add(key string) {
+	if s.has(key) {
+		return
+	}
+	root := pathRoot(key)
+	old := s[root]
+	s[root] = append(old[:len(old):len(old)], key)
+}
 
 func (s nfSet) clone() nfSet {
 	o := make(nfSet, len(s))
-	for k := range s {
-		o[k] = true
+	for root, ks := range s {
+		o[root] = ks
 	}
 	return o
 }
@@ -111,32 +142,73 @@ func (s nfSet) with(add nfSet) nfSet {
 		return s
 	}
 	o := s.clone()
-	for k := range add {
-		o[k] = true
+	for root, ks := range add {
+		if o[root] == nil {
+			o[root] = ks
+			continue
+		}
+		for _, k := range ks {
+			o.add(k)
+		}
 	}
 	return o
 }
 
 func intersect(a, b nfSet) nfSet {
 	o := nfSet{}
-	for k := range a {
-		if b[k] {
-			o[k] = true
+	for root, ks := range a {
+		if b[root] == nil {
+			continue
+		}
+		for _, k := range ks {
+			if b.has(k) {
+				o.add(k)
+			}
 		}
 	}
 	return o
 }
 
+// under reports whether path k goes through path key.
+func under(k, key string) bool {
+	return len(k) > len(key) && (k[len(key)] == '.' || k[len(key)] == '[') && k[:len(key)] == key
+}
+
 // kill forgets key and every path through it.
 func (s nfSet) kill(key string) {
-	if key == "" {
+	root := pathRoot(key)
+	ks := s[root]
+	if len(ks) == 0 {
 		return
 	}
-	for k := range s {
-		if k == key || strings.HasPrefix(k, key+".") || strings.HasPrefix(k, key+"[") {
-			delete(s, k)
+	if key == root {
+		delete(s, root)
+		return
+	}
+	var keep []string
+	for _, k := range ks {
+		if k != key && !under(k, key) {
+			keep = append(keep, k)
 		}
 	}
+	if keep == nil {
+		delete(s, root)
+	} else {
+		s[root] = keep
+	}
+}
+
+// matters reports whether knowing path key not to be null can change a
+// finding: only a variable or a field that may be null is worth recording,
+// which leaves the set empty in most functions.
+func (n *nullCall) matters(f *nfFunc, key string) bool {
+	if strings.HasSuffix(key, "]") {
+		return false // an element is not reported itself, only a field of it
+	}
+	if i := strings.LastIndexByte(key, '.'); i >= 0 {
+		return n.candNames[key[i+1:]]
+	}
+	return n.varMay(f, key[1:])
 }
 
 // assign records that path dst now holds value e: it is known when e is
@@ -148,19 +220,25 @@ func (n *nullCall) assign(f *nfFunc, st nfSet, dst string, e parser.Expr) {
 	src := pathKey(e)
 	var through []string
 	if src != "" {
-		for k := range st {
-			if strings.HasPrefix(k, src+".") || strings.HasPrefix(k, src+"[") {
+		for _, k := range st[pathRoot(src)] {
+			if under(k, src) {
 				through = append(through, dst+k[len(src):])
 			}
 		}
 	}
+	known := e != nil && n.matters(f, dst) && !n.mayNull(f, e, st)
 	st.kill(dst)
-	if e != nil && !n.mayNull(f, e, st) {
-		st[dst] = true
+	if known {
+		st.add(dst)
 	}
 	for _, k := range through {
-		st[k] = true
+		st.add(k)
 	}
+}
+
+// nfLoop collects the states a loop's body is left with early.
+type nfLoop struct {
+	breaks, continues []nfSet
 }
 
 type nullCall struct {
@@ -171,6 +249,13 @@ type nullCall struct {
 	noReturn  map[string]bool
 	globals   map[string]bool
 	globalMay map[string]bool
+	// candNames are the field names of fieldCand's accesses.
+	candNames map[string]bool
+	// conds holds what cond found per node: a chain of `and` / `or` asks for
+	// each operand at every level.
+	conds map[parser.Expr][2]nfSet
+	// loops are the loops around the statement being followed, innermost last.
+	loops []*nfLoop
 }
 
 // nfFunc is one function body being followed: its parameters, its locals and
@@ -200,9 +285,9 @@ func (n *nullCall) mayNull(f *nfFunc, e parser.Expr, st nfSet) bool {
 	case *parser.NullLit:
 		return true
 	case *parser.VarExpr:
-		return !st["$"+x.Name] && n.varMay(f, x.Name)
+		return !st.has("$"+x.Name) && n.varMay(f, x.Name)
 	case *parser.FieldAccessExpr:
-		if k := pathKey(x); k != "" && st[k] {
+		if k := pathKey(x); k != "" && st.has(k) {
 			return false
 		}
 		return n.fieldCand[x]
@@ -277,6 +362,7 @@ func (n *nullCall) fieldCandidates() {
 			_, nullDefault := f.Default.(*parser.NullLit)
 			if nullDefault || nulled[f.Name] {
 				n.fieldCand[fa] = true
+				n.candNames[fa.Field] = true
 			}
 		}
 	})
@@ -482,7 +568,10 @@ func (n *nullCall) body(f *nfFunc, ss []parser.Stmt, st nfSet) {
 	for changed := true; changed; {
 		changed = n.scanMay(f, ss)
 	}
+	loops := n.loops
+	n.loops = nil // a loop around a func literal or spawn body is not its own
 	n.stmts(f, ss, st)
+	n.loops = loops
 }
 
 func (n *nullCall) block(f *nfFunc, b *parser.Block, st nfSet) (nfSet, bool) {
@@ -537,9 +626,9 @@ func (n *nullCall) stmt(f *nfFunc, s parser.Stmt, st nfSet) (nfSet, bool) {
 	case *parser.WhileStmt:
 		base := n.minus(st, n.assignedKeys(stmtsOf(x.Body)))
 		n.expr(f, x.Cond, base)
-		yes, _ := n.cond(x.Cond)
-		n.block(f, x.Body, base.with(yes))
-		return base, false
+		yes, no := n.cond(f, x.Cond)
+		_, _, lp := n.loopBody(f, x.Body, base.with(yes))
+		return afterLoop(base, x.Cond, no, lp), false
 	case *parser.ForStmt:
 		if x.Init != nil {
 			st, _ = n.stmt(f, x.Init, st)
@@ -550,19 +639,30 @@ func (n *nullCall) stmt(f *nfFunc, s parser.Stmt, st nfSet) (nfSet, bool) {
 		}
 		base := n.minus(st, n.assignedKeys(loop))
 		n.expr(f, x.Cond, base)
-		yes, _ := n.cond(x.Cond)
-		n.stmts(f, loop, base.with(yes))
-		return base, false
+		yes, no := n.cond(f, x.Cond)
+		out, ends, lp := n.loopBody(f, x.Body, base.with(yes))
+		if next, ok := lp.next(out, ends); ok && x.Step != nil {
+			n.stmt(f, x.Step, next.clone())
+		}
+		return afterLoop(base, x.Cond, no, lp), false
 	case *parser.ForEachStmt:
 		n.expr(f, x.Coll, st)
 		base := n.minus(st, append(n.assignedKeys(stmtsOf(x.Body)), "$"+x.VarName))
-		n.block(f, x.Body, base)
+		n.loopBody(f, x.Body, base)
 		return base, false
 	case *parser.RepeatStmt:
 		base := n.minus(st, n.assignedKeys(stmtsOf(x.Body)))
-		out, _ := n.block(f, x.Body, base)
-		n.expr(f, x.Cond, out)
-		return base, false
+		out, ends, lp := n.loopBody(f, x.Body, base)
+		exits := lp.breaks
+		if next, ok := lp.next(out, ends); ok {
+			n.expr(f, x.Cond, next)
+			yes, _ := n.cond(f, x.Cond)
+			exits = append(exits, next.with(yes))
+		}
+		if len(exits) == 0 {
+			return base, false
+		}
+		return intersectAll(exits), false
 	case *parser.ReturnStmt:
 		n.expr(f, x.Value, st)
 		return st, true
@@ -572,7 +672,17 @@ func (n *nullCall) stmt(f *nfFunc, s parser.Stmt, st nfSet) (nfSet, bool) {
 	case *parser.ExitStmt:
 		n.expr(f, x.Code, st)
 		return st, true
-	case *parser.BreakStmt, *parser.ContinueStmt:
+	case *parser.BreakStmt:
+		if len(n.loops) > 0 {
+			lp := n.loops[len(n.loops)-1]
+			lp.breaks = append(lp.breaks, st)
+		}
+		return st, true
+	case *parser.ContinueStmt:
+		if len(n.loops) > 0 {
+			lp := n.loops[len(n.loops)-1]
+			lp.continues = append(lp.continues, st)
+		}
 		return st, true
 	case *parser.DeferStmt:
 		n.expr(f, x.Call, st)
@@ -620,6 +730,41 @@ func (n *nullCall) stmt(f *nfFunc, s parser.Stmt, st nfSet) (nfSet, bool) {
 	return st, false
 }
 
+// loopBody follows a loop's body from entry: the state at its end, whether
+// every path through it ends early, and the states it is left with early.
+func (n *nullCall) loopBody(f *nfFunc, b *parser.Block, entry nfSet) (nfSet, bool, *nfLoop) {
+	lp := &nfLoop{}
+	n.loops = append(n.loops, lp)
+	out, ends := n.block(f, b, entry)
+	n.loops = n.loops[:len(n.loops)-1]
+	return out, ends, lp
+}
+
+// next is the state in which the loop goes on after its body (the step of a
+// `for`, the condition of a `repeat`); false when the body never gets there.
+func (lp *nfLoop) next(out nfSet, ends bool) (nfSet, bool) {
+	states := lp.continues
+	if !ends {
+		states = append(states, out)
+	}
+	if len(states) == 0 {
+		return nil, false
+	}
+	return intersectAll(states), true
+}
+
+// afterLoop is the state after a `while` or `for`: its condition was false
+// (no holds what that proves), or its body broke out of it. A loop without a
+// condition, or with `true`, is only left by a `break`.
+func afterLoop(base nfSet, cond parser.Expr, no nfSet, lp *nfLoop) nfSet {
+	exits := lp.breaks
+	b, isLit := cond.(*parser.BoolLit)
+	if endless := cond == nil || (isLit && b.Value); !endless || len(exits) == 0 {
+		exits = append(exits, base.with(no))
+	}
+	return intersectAll(exits)
+}
+
 func intersectAll(sets []nfSet) nfSet {
 	o := sets[0]
 	for _, s := range sets[1:] {
@@ -636,12 +781,12 @@ func (n *nullCall) ifStmt(f *nfFunc, x *parser.IfStmt, st nfSet) (nfSet, bool) {
 		}
 	}
 	n.expr(f, x.Cond, st)
-	yes, no := n.cond(x.Cond)
+	yes, no := n.cond(f, x.Cond)
 	branch(x.Then, st.with(yes))
 	rest := st.with(no)
 	for i, c := range x.ElseIfs {
 		n.expr(f, c, rest)
-		yes, no := n.cond(c)
+		yes, no := n.cond(f, c)
 		branch(x.ElseIfBodies[i], rest.with(yes))
 		rest = rest.with(no)
 	}
@@ -657,31 +802,46 @@ func (n *nullCall) ifStmt(f *nfFunc, x *parser.IfStmt, st nfSet) (nfSet, bool) {
 }
 
 // cond returns the paths known not null when e is true and when it is false.
-func (n *nullCall) cond(e parser.Expr) (nfSet, nfSet) {
+func (n *nullCall) cond(f *nfFunc, e parser.Expr) (nfSet, nfSet) {
+	switch e.(type) {
+	case *parser.BinaryExpr, *parser.UnaryExpr:
+	default:
+		return nil, nil
+	}
+	r, ok := n.conds[e]
+	if !ok {
+		r[0], r[1] = n.condOf(f, e)
+		n.conds[e] = r
+	}
+	return r[0], r[1]
+}
+
+func (n *nullCall) condOf(f *nfFunc, e parser.Expr) (nfSet, nfSet) {
 	switch x := e.(type) {
 	case *parser.BinaryExpr:
 		switch x.Op {
 		case parser.OpEq, parser.OpNeq:
 			k := nullTested(x)
-			if k == "" {
+			if k == "" || !n.matters(f, k) {
 				return nil, nil
 			}
+			known := nfSet{pathRoot(k): {k}}
 			if x.Op == parser.OpNeq {
-				return nfSet{k: true}, nil
+				return known, nil
 			}
-			return nil, nfSet{k: true}
+			return nil, known
 		case parser.OpAnd:
-			ly, ln := n.cond(x.Left)
-			ry, rn := n.cond(x.Right)
-			return nfSet{}.with(ly).with(ry), intersect(ln, rn)
+			ly, ln := n.cond(f, x.Left)
+			ry, rn := n.cond(f, x.Right)
+			return ly.with(ry), intersect(ln, rn)
 		case parser.OpOr:
-			ly, ln := n.cond(x.Left)
-			ry, rn := n.cond(x.Right)
-			return intersect(ly, ry), nfSet{}.with(ln).with(rn)
+			ly, ln := n.cond(f, x.Left)
+			ry, rn := n.cond(f, x.Right)
+			return intersect(ly, ry), ln.with(rn)
 		}
 	case *parser.UnaryExpr:
 		if x.Op == parser.OpNot {
-			y, no := n.cond(x.Operand)
+			y, no := n.cond(f, x.Operand)
 			return no, y
 		}
 	}
@@ -715,10 +875,10 @@ func (n *nullCall) expr(f *nfFunc, e parser.Expr, st nfSet) {
 		n.expr(f, x.Left, st)
 		switch x.Op {
 		case parser.OpAnd:
-			yes, _ := n.cond(x.Left)
+			yes, _ := n.cond(f, x.Left)
 			n.expr(f, x.Right, st.with(yes))
 		case parser.OpOr:
-			_, no := n.cond(x.Left)
+			_, no := n.cond(f, x.Left)
 			n.expr(f, x.Right, st.with(no))
 		default:
 			n.expr(f, x.Right, st)
@@ -777,13 +937,9 @@ func (n *nullCall) expr(f *nfFunc, e parser.Expr, st nfSet) {
 // reads it (no parameter or local of f or the functions around it hides it).
 func (n *nullCall) withoutGlobals(f *nfFunc, st nfSet) nfSet {
 	o := nfSet{}
-	for k := range st {
-		name := strings.TrimPrefix(k, "$")
-		if i := strings.IndexAny(name, ".["); i >= 0 {
-			name = name[:i]
-		}
-		if n.isLocal(f, name) {
-			o[k] = true
+	for root, ks := range st {
+		if n.isLocal(f, strings.TrimPrefix(root, "$")) {
+			o[root] = ks
 		}
 	}
 	return o
@@ -804,7 +960,7 @@ func (n *nullCall) isLocal(f *nfFunc, name string) bool {
 // not to be at this point.
 func (n *nullCall) checkCall(f *nfFunc, call *parser.CallValueExpr, st nfSet) {
 	k := pathKey(call.Callee)
-	if k == "" || st[k] || !n.mayNull(f, call.Callee, st) {
+	if k == "" || st.has(k) || !n.mayNull(f, call.Callee, st) {
 		return
 	}
 	n.c.report("L125", call.Callee, fmt.Sprintf("`%s` may be null here: guard the call with `if (%s != null)`, or return or throw first when it is null", k, k))

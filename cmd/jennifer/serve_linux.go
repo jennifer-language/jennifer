@@ -10,8 +10,9 @@ import (
 	"syscall"
 )
 
-// setParentDeathSignal makes the kernel send the app SIGTERM when the watcher
-// dies, so a killed `serve --watch` does not leave it running.
+// setParentDeathSignal makes the kernel send the child SIGTERM when this
+// process dies, so a killed `serve --watch` or `test --isolated` does not leave
+// it running.
 func setParentDeathSignal(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}

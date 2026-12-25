@@ -6,7 +6,6 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -262,7 +261,7 @@ func (s *lspServer) file(path string) (*lspFile, bool) {
 			return &lspFile{path: path, text: d.text, toks: an.code}, true
 		}
 	}
-	b, err := os.ReadFile(path)
+	b, err := readSourceBeside(path)
 	if err != nil {
 		return nil, false
 	}

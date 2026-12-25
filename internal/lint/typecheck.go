@@ -14,7 +14,7 @@ import (
 
 // typedWalk runs a scope-aware walk with the typer wired in: for-each iterators
 // take their collection's element type, and the hooks see a resolver for the
-// current scope. Match-arm heads are skipped (a `when Variant(bind)` pattern
+// current scope. A match-arm head that may be a pattern is skipped (a `when Variant(bind)` pattern
 // parses as a call but is not one), as in L107 / L109.
 func typedWalk(c *checkCtx, onStmt func(*typer, parser.Stmt, func(string) *binding), onExpr func(*typer, parser.Expr, func(string) *binding)) {
 	t := newTyper(c)
@@ -88,21 +88,48 @@ func literalElemType(t *typer, coll parser.Expr, resolve func(string) *binding) 
 	return el, true
 }
 
-// matchArmHeads collects every `when` arm value, which checks that read calls
-// must skip.
+// matchArmHeads collects every `when` arm value that may be an enum variant
+// pattern, which checks that read calls must skip: a bare `Variant`, or
+// `Variant(bind)` with one bare name. Any other value is compared and so read
+// like an expression elsewhere.
 func matchArmHeads(p *parser.Program) map[parser.Expr]bool {
 	skip := map[parser.Expr]bool{}
+	for _, v := range whenValues(p) {
+		if e := v.(parser.Expr); patternShaped(e) {
+			skip[e] = true
+		}
+	}
+	return skip
+}
+
+// whenValues lists every `when` arm value of p.
+func whenValues(p *parser.Program) []parser.Node {
+	var out []parser.Node
 	w := walker{stmt: func(s parser.Stmt) {
 		if m, ok := s.(*parser.MatchStmt); ok {
 			for i := range m.Arms {
 				for _, v := range m.Arms[i].Values {
-					skip[v] = true
+					out = append(out, v)
 				}
 			}
 		}
 	}}
 	w.program(p)
-	return skip
+	return out
+}
+
+func patternShaped(e parser.Expr) bool {
+	switch x := e.(type) {
+	case *parser.ConstRefExpr:
+		return true
+	case *parser.CallExpr:
+		if len(x.Args) != 1 {
+			return false
+		}
+		_, bare := x.Args[0].(*parser.ConstRefExpr)
+		return bare
+	}
+	return false
 }
 
 // checkArgTypes (L110) flags a call argument whose static type certainly

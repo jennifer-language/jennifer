@@ -16,16 +16,20 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lexer"
+	sqllib "jennifer-lang.dev/jennifer/internal/lib/sql"
+	termlib "jennifer-lang.dev/jennifer/internal/lib/term"
 	testinglib "jennifer-lang.dev/jennifer/internal/lib/testing"
 	"jennifer-lang.dev/jennifer/internal/lint"
 	"jennifer-lang.dev/jennifer/internal/module"
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/preproc"
 	"jennifer-lang.dev/jennifer/internal/profile"
+	"jennifer-lang.dev/jennifer/internal/reqcheck"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
@@ -49,7 +53,7 @@ func runTest(args []string) int {
 		return testExitFailure
 	}
 	if opts.showHelp {
-		testUsage(os.Stdout)
+		testUsage(stdout)
 		return testExitPass
 	}
 
@@ -67,6 +71,14 @@ func runTest(args []string) int {
 	if opts.format == "tap" || opts.format == "junit" || (opts.coverage && opts.coverageFormat == "json") {
 		progOut = os.Stderr
 	}
+	// The tests run in this process, so what they leave behind goes with it as
+	// under `run`: a raw terminal, open sql handles, and the subprocess of an
+	// isolated test when a signal ends the runner.
+	defer termlib.RestoreAll()
+	defer sqllib.CloseAll()
+	var child isolatedChild
+	defer installTestSignals(child.kill)()
+
 	in, prog, code := loadForTestProg(opts.path, cov, progOut)
 	if in == nil {
 		return code
@@ -100,12 +112,13 @@ func runTest(args []string) int {
 	recs := make([]testinglib.Record, 0, len(tests))
 	for _, name := range tests {
 		if opts.isolated && cov == nil {
-			recs = append(recs, runIsolatedTest(opts.path, name, opts.timeout))
+			recs = append(recs, runIsolatedTest(&child, opts.path, name, opts.timeout))
 		} else {
 			recs = append(recs, runInProcessTest(in, name, hasSetUp, hasTearDown))
 		}
 	}
 
+	termlib.RestoreAll() // before the report, which a raw terminal would garble
 	report, err := testinglib.RenderReport(recs, opts.format)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "jennifer test: %s\n", err.Error())
@@ -165,6 +178,10 @@ func loadForTestProg(path string, cov *profile.Collector, out io.Writer) (*inter
 	if !ok {
 		return nil, nil, testExitFailure
 	}
+	if err := reqcheck.CheckRequirements(src, label); err != nil {
+		fmt.Fprintf(os.Stderr, "jennifer test: %s\n", err)
+		return nil, nil, testExitFailure
+	}
 	tokens, err := lexer.TokenizeWithFile(src, absPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", label, err.Error())
@@ -184,6 +201,14 @@ func loadForTestProg(path string, cov *profile.Collector, out io.Writer) (*inter
 	// tests (module context), so the module's `export` markers are legal.
 	moduleContext := false
 	if base := overlayBaseFor(absPath); base != "" {
+		// The module under test must be one this build can load, as an import of
+		// it checks. Lint splices the same file without this check.
+		if baseSrc, err := readSource(base); err == nil {
+			if err := reqcheck.CheckRequirements(string(baseSrc), base); err != nil {
+				fmt.Fprintf(os.Stderr, "jennifer test: %s\n", err)
+				return nil, nil, testExitFailure
+			}
+		}
 		baseToks, ok := tokenizeForSplice(base)
 		if !ok {
 			return nil, nil, testExitFailure
@@ -240,7 +265,7 @@ func overlayBaseFor(absPath string) string {
 		return ""
 	}
 	base := strings.TrimSuffix(absPath, suffix) + ".j"
-	if info, err := os.Stat(base); err == nil && !info.IsDir() {
+	if info, err := os.Stat(base); err == nil && info.Mode().IsRegular() {
 		return base
 	}
 	return ""
@@ -312,14 +337,14 @@ func runSingleTest(in *interpreter.Interpreter, name string) int {
 	// The hooks run around the test as they do in process.
 	rec := runInProcessTest(in, name, hasMethod(in, "setUp"), hasMethod(in, "tearDown"))
 	if rec.Passed {
-		fmt.Printf("PASS %s (%d ms)\n", name, rec.Ms)
+		fmt.Fprintf(stdout, "PASS %s (%d ms)\n", name, rec.Ms)
 		return testExitPass
 	}
 	pos := ""
 	if rec.File != "" {
 		pos = fmt.Sprintf(" %s:%d:%d", rec.File, rec.Line, rec.Col)
 	}
-	fmt.Printf("[%s]%s %s\n", rec.ErrorKind, pos, rec.ErrorMessage)
+	fmt.Fprintf(stdout, "[%s]%s %s\n", rec.ErrorKind, pos, rec.ErrorMessage)
 	return testExitFail
 }
 
@@ -367,11 +392,80 @@ func failOnTaskErrors(in *interpreter.Interpreter, rec *testinglib.Record) {
 	rec.ErrorKind, rec.ErrorMessage, rec.File, rec.Line, rec.Col = k, "unwaited spawn error: "+m, f, l, c
 }
 
+// isolatedChild is the subprocess of the isolated test that is running. kill
+// ends it for a signal that ends the runner, and keeps mu: the runner then
+// neither starts another test nor reports this one before it dies.
+type isolatedChild struct {
+	mu   sync.Mutex
+	proc *os.Process
+}
+
+// run runs cmd to its end.
+func (c *isolatedChild) run(cmd *exec.Cmd) error {
+	c.mu.Lock()
+	if err := cmd.Start(); err != nil {
+		c.mu.Unlock()
+		return err
+	}
+	c.proc = cmd.Process
+	c.mu.Unlock()
+	err := cmd.Wait()
+	c.mu.Lock()
+	c.proc = nil
+	c.mu.Unlock()
+	return err
+}
+
+func (c *isolatedChild) kill() {
+	c.mu.Lock()
+	if c.proc != nil {
+		_ = c.proc.Kill()
+	}
+}
+
+// isolatedOutputKeep is how much of an isolated test's output is kept, from its
+// start and again from its end.
+const isolatedOutputKeep = 64 << 10
+
+// clippedOutput keeps the first and the last isolatedOutputKeep bytes written
+// to it, so a test that prints without end cannot fill the runner's memory.
+type clippedOutput struct {
+	head, tail []byte
+	dropped    int64
+}
+
+func (o *clippedOutput) Write(p []byte) (int, error) {
+	n := len(p)
+	if room := isolatedOutputKeep - len(o.head); room > 0 {
+		k := min(room, len(p))
+		o.head = append(o.head, p[:k]...)
+		p = p[k:]
+	}
+	o.tail = append(o.tail, p...)
+	// Trimmed at twice the size kept, so each byte is moved once at most.
+	if over := len(o.tail) - isolatedOutputKeep; over > isolatedOutputKeep {
+		o.dropped += int64(over)
+		o.tail = append(o.tail[:0], o.tail[over:]...)
+	}
+	return n, nil
+}
+
+func (o *clippedOutput) String() string {
+	tail, dropped := o.tail, o.dropped
+	if over := len(tail) - isolatedOutputKeep; over > 0 {
+		tail, dropped = tail[over:], dropped+int64(over)
+	}
+	if dropped == 0 {
+		return string(o.head) + string(tail)
+	}
+	return strings.ToValidUTF8(fmt.Sprintf("%s\n... %d bytes of output left out ...\n%s", o.head, dropped, tail), "\uFFFD")
+}
+
 // runIsolatedTest fires this binary as a subprocess to run one test with a
 // clean interpreter state, recording the child's exit code and output.
 // Coarser than in-process (no structured kind/position), the trade for
 // isolation.
-func runIsolatedTest(path, name string, timeout time.Duration) testinglib.Record {
+func runIsolatedTest(child *isolatedChild, path, name string, timeout time.Duration) testinglib.Record {
 	self, err := os.Executable()
 	if err != nil {
 		return testinglib.Record{Name: name, Passed: false, ErrorKind: "isolated", ErrorMessage: "cannot locate self: " + err.Error()}
@@ -385,7 +479,10 @@ func runIsolatedTest(path, name string, timeout time.Duration) testinglib.Record
 	start := time.Now()
 	cmd := exec.CommandContext(ctx, self, "test", "--testing-single="+name, path)
 	cmd.WaitDelay = time.Second
-	out, runErr := cmd.CombinedOutput()
+	setParentDeathSignal(cmd)
+	var out clippedOutput
+	cmd.Stdout, cmd.Stderr = &out, &out // one writer: exec copies both from one goroutine
+	runErr := child.run(cmd)
 	rec := testinglib.Record{Name: name, Ms: time.Since(start).Milliseconds(), Passed: runErr == nil}
 	if ctx.Err() == context.DeadlineExceeded {
 		rec.Passed = false
@@ -395,7 +492,7 @@ func runIsolatedTest(path, name string, timeout time.Duration) testinglib.Record
 	}
 	if !rec.Passed {
 		rec.ErrorKind = "isolated"
-		rec.ErrorMessage = strings.TrimSpace(string(out))
+		rec.ErrorMessage = strings.TrimSpace(out.String())
 	}
 	return rec
 }
@@ -576,12 +673,12 @@ func parseTestArgs(args []string) (testOptions, bool) {
 	return opts, true
 }
 
-func testUsage(w *os.File) {
+func testUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: jennifer test [--filter=REGEX] [--format=text|tap|junit] [--isolated [--timeout=MS]] [--allow-empty] [--coverage[=text|json]] [--profile] <file.j>")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Discover and run the test functions in a Jennifer source file.")
 	fmt.Fprintln(w, "  default            run functions whose name starts with `test`")
-	fmt.Fprintln(w, "  --filter=REGEX     run functions matching the regex instead")
+	fmt.Fprintln(w, "  --filter=REGEX     of those, run only the ones whose name matches the regex")
 	fmt.Fprintln(w, "  --format=FMT       text (default), tap, or junit report")
 	fmt.Fprintln(w, "  --isolated         run each test in a fresh interpreter subprocess")
 	fmt.Fprintln(w, "  --timeout=MS       with --isolated: fail a test still running after MS ms")

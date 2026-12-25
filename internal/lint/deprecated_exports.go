@@ -101,19 +101,26 @@ func joinDeprecated(parts []string) string {
 }
 
 // reportDeprecatedExport reports (L301) a call to a module function whose
-// docblock carries `@deprecated`, with the tag's text. It returns whether e is
-// a call into an imported module, which the library checks then skip.
+// docblock carries `@deprecated`, or the function named as a value, with the
+// tag's text. It returns whether e names a member of an imported module, which
+// the library checks then skip.
 func reportDeprecatedExport(c *checkCtx, e parser.Expr) bool {
-	qc, ok := e.(*parser.QualifiedCallExpr)
-	if !ok || c.cfg.Modules[qc.Prefix] == nil {
+	var prefix, name string
+	switch n := e.(type) {
+	case *parser.QualifiedCallExpr:
+		prefix, name = n.Prefix, n.Callee
+	case *parser.QualifiedConstRefExpr:
+		prefix, name = n.Prefix, n.Name
+	}
+	if c.cfg.Modules[prefix] == nil {
 		return false
 	}
-	if text, ok := c.cfg.DeprecatedExports[qc.Prefix][qc.Callee]; ok {
-		msg := fmt.Sprintf("`%s.%s` is deprecated", qc.Prefix, qc.Callee)
+	if text, ok := c.cfg.DeprecatedExports[prefix][name]; ok {
+		msg := fmt.Sprintf("`%s.%s` is deprecated", prefix, name)
 		if text != "" {
 			msg += ": " + text
 		}
-		c.report("L301", qc, msg)
+		c.report("L301", e, msg)
 	}
 	return true
 }

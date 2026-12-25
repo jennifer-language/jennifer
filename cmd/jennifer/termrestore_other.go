@@ -11,3 +11,7 @@ package main
 // normal exit path there; only the signal-interception refinement is Unix-only,
 // mirroring diag_unix.go / diag_other.go. Returns a no-op stop function.
 func installTermSignalRestore() func() { return func() {} }
+
+// installTestSignals is a no-op here for the same reason: a signal that ends
+// `jennifer test` leaves the subprocess of an `--isolated` test to itself.
+func installTestSignals(func()) func() { return func() {} }

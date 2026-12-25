@@ -28,11 +28,14 @@ import (
 //     program that reaches no checkpoint within profileStopGrace (blocked in
 //     httpd.accept, say) gets the report written as it stands, and the process
 //     exits with that code.
+//   - SIGHUP, uncaught, ends the process without a report, the terminal
+//     restored first.
 //
 // runDone is closed when the run returns. Returns a stop function.
 func installProfileSignals(in *interpreter.Interpreter, rep *profileReport, runDone <-chan struct{}) func() {
 	ch := make(chan os.Signal, 4)
 	signal.Notify(ch, syscall.SIGUSR1, syscall.SIGINT, syscall.SIGTERM)
+	stopHangup := onTermSignals(termlib.RestoreAll, syscall.SIGHUP)
 	done := make(chan struct{})
 	go func() {
 		for {
@@ -68,6 +71,7 @@ func installProfileSignals(in *interpreter.Interpreter, rep *profileReport, runD
 	}()
 	return func() {
 		signal.Stop(ch)
+		stopHangup()
 		close(done)
 	}
 }

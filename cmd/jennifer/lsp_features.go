@@ -288,7 +288,7 @@ func (s *lspServer) semanticTokens(params json.RawMessage) (any, *rpcError) {
 	}
 	an := s.analysis(d)
 	ix := s.index(d)
-	spans := classify(an, ix, an.run.raw)
+	spans := classify(an, ix, an.run.raw, newSemNames(an))
 	sort.SliceStable(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
 	data := []int{}
 	prevLine, prevChar := 0, 0
@@ -375,8 +375,7 @@ func newSemNames(an *lspAnalysis) *semNames {
 
 // classify turns tokens into spans. Interpolation slots are lexed and
 // classified in place.
-func classify(an *lspAnalysis, ix textIndex, raw []lexer.Token) []semSpan {
-	names := newSemNames(an)
+func classify(an *lspAnalysis, ix textIndex, raw []lexer.Token, names *semNames) []semSpan {
 	var spans []semSpan
 	add := func(t lexer.Token, typ, mods int) {
 		a := ix.offset(t.Line, t.Col)
@@ -442,7 +441,7 @@ func classify(an *lspAnalysis, ix textIndex, raw []lexer.Token) []semSpan {
 		case lexer.TOKEN_STRING:
 			add(t, semString, 0)
 		case lexer.TOKEN_STRING_INTERP:
-			spans = append(spans, interpSpans(an, ix, t)...)
+			spans = append(spans, interpSpans(an, ix, t, names)...)
 		case lexer.TOKEN_VARREF:
 			switch {
 			case names.params[[2]int{t.Line, t.Col}]:
@@ -603,7 +602,7 @@ func isOperatorToken(t lexer.TokenType) bool {
 
 // interpSpans splits a cooked string with slots into its string pieces and
 // the classified tokens of each slot's expression.
-func interpSpans(an *lspAnalysis, ix textIndex, t lexer.Token) []semSpan {
+func interpSpans(an *lspAnalysis, ix textIndex, t lexer.Token, names *semNames) []semSpan {
 	start := ix.offset(t.Line, t.Col)
 	end := ix.offset(t.EndLine, t.EndCol)
 	var out []semSpan
@@ -620,7 +619,7 @@ func interpSpans(an *lspAnalysis, ix textIndex, t lexer.Token) []semSpan {
 		out = append(out, semSpan{cur, a, semString, 0})
 		toks, err := lexer.TokenizeAt(p.Text, t.File, p.Line, p.Col)
 		if err == nil {
-			out = append(out, classify(an, ix, toks)...)
+			out = append(out, classify(an, ix, toks, names)...)
 		}
 		cur = b
 	}

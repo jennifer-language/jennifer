@@ -151,7 +151,8 @@ Every valued flag also takes the `--flag=VALUE` form (`--commands=FILE`); see
 Ctrl-C while the program runs asks the next statement any task reaches to stop
 (`[task 1] interrupted: ...`). A second Ctrl-C before any task stopped (all of
 them blocked in builtins) ends the process. A program that catches SIGINT
-itself (`os.catchSignal("int")`) keeps it.
+itself (`os.catchSignal("int")`) keeps it. SIGTERM and SIGHUP end the session,
+the terminal restored first.
 
 **Exit status.** The program's, when it ran to its end (as under `run`,
 including an uncaught error, 1, and the unwaited-task scan). `quit` or the end
@@ -215,7 +216,7 @@ task stops for good at its next statement, a stopped one at once.
 | `threads` | `Tasks`: `main` (thread 1) and `task N (spawned at FILE:LINE)`. |
 | `stackTrace` | The stopped task's frames. For a task that is not stopped, one frame: the statement it runs (or ran last), with no scopes. |
 | `scopes` | `Locals` and `Globals` (the frame's program or module, a spawned task's own copy); a top-level frame has `Locals` only inside a block (a loop, an `if`) that declared variables, and lists just those there. |
-| `variables` | A frame's variables, or a compound value's parts: list items (`indexedVariables`, paged by `start` / `count`), map entries, struct and enum fields. Each compound value gets a `variablesReference` when listed, the same one for the rest of the stop, expanded only when asked. A moved variable shows `<moved>`. `evaluateName` is set (`$p.x`, `$xs[1]`, `$m["k"]`), so **Add to Watch** works. |
+| `variables` | A frame's variables, or a compound value's parts: list items (`indexedVariables`), map entries, struct and enum fields. `start` / `count` page each of them. Each compound value gets a `variablesReference` when listed, the same one for the rest of the stop, expanded only when asked. A moved variable shows `<moved>`. `evaluateName` is set (`$p.x`, `$xs[1]`, `$m["k"]`), so **Add to Watch** works. |
 | `evaluate` | `print`'s evaluator in the given frame (the innermost without `frameId`), with its refusals; a compound result is expandable. Needs a stopped task. |
 | `continue`, `next`, `stepIn`, `stepOut` | `continue`, `next`, `step`, `finish`, for the stopped task only; `stepOut` in the outermost frame is refused. |
 | `pause` | `RequestPause`: the next task to reach a statement stops (the `stopped` event names it), whichever thread was asked. |

@@ -4,6 +4,8 @@
 package lint
 
 import (
+	"fmt"
+
 	"jennifer-lang.dev/jennifer/internal/fix"
 	"jennifer-lang.dev/jennifer/internal/libsig"
 	"jennifer-lang.dev/jennifer/internal/parser"
@@ -25,6 +27,50 @@ func fixCallRule(c *checkCtx, t *typer, stems map[string]string, qc *parser.Qual
 		return libCallRule(t, lib, qc, resolve)
 	}
 	return nil
+}
+
+// fixRefRule is fixCallRule for a function named as a value (`def f as func
+// init json.decodeWith;`): only a rule for the name itself matches, a call
+// shape needs the arguments.
+func fixRefRule(c *checkCtx, t *typer, stems map[string]string, ref *parser.QualifiedConstRefExpr) *fix.Rule {
+	if c.cfg.Modules[ref.Prefix] != nil {
+		if stem, ok := stems[ref.Prefix]; ok {
+			return fix.RefRule("", stem, ref.Name)
+		}
+		return nil
+	}
+	if lib, ok := t.libCall(ref.Prefix); ok {
+		return fix.RefRule(lib, "", ref.Name)
+	}
+	return nil
+}
+
+// reportRemovedRef reports (L302) a removed builtin or bundled module function
+// named as a value.
+func reportRemovedRef(c *checkCtx, t *typer, stems map[string]string, ref *parser.QualifiedConstRefExpr) {
+	if r := fixRefRule(c, t, stems, ref); r != nil && r.Gone() {
+		c.report("L302", ref, r.Message(ref.Prefix)+" (`jennifer fix` rewrites or lists it)")
+		return
+	}
+	if r, gone := removedName(c, t, stems, ref.Prefix, ref.Name); gone {
+		c.report("L302", ref, fmt.Sprintf("`%s.%s` was removed in %s; use %s", ref.Prefix, ref.Name, r.Release, r.Instead))
+	}
+}
+
+// removedName reports whether prefix.name is a removed function of a bundled
+// module or a removed builtin, and what replaces it.
+func removedName(c *checkCtx, t *typer, stems map[string]string, prefix, name string) (libsig.Removal, bool) {
+	if stem, ok := stems[prefix]; ok {
+		return libsig.RemovedModuleFunc(stem, name)
+	}
+	if c.cfg.Modules[prefix] != nil {
+		return libsig.Removal{}, false
+	}
+	lib, ok := t.libCall(prefix)
+	if !ok {
+		return libsig.Removal{}, false
+	}
+	return libsig.Removed(lib, name)
 }
 
 // libCallRule is fix.CallRule for a call into the built-in library lib. A

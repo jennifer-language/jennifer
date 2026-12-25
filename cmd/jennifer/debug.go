@@ -27,6 +27,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/preproc"
 	"jennifer-lang.dev/jennifer/internal/reqcheck"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/termtext"
 )
 
 // debugPrompt is the debugger's prompt; a scripted session echoes each
@@ -57,7 +58,7 @@ func runDebugTo(args []string, cmdOut, progOut io.Writer) int {
 		return 2
 	}
 	if opts.showHelp {
-		debugUsage(os.Stdout)
+		debugUsage(stdout)
 		return 0
 	}
 	if opts.dap {
@@ -90,6 +91,7 @@ func runDebugTo(args []string, cmdOut, progOut io.Writer) int {
 	}
 
 	sess := &debugSession{sources: map[string][]string{}}
+	watchStarted := func() {} // hands SIGINT over to watchDebugSignals
 	if opts.commands != "" {
 		f, err := os.Open(opts.commands)
 		if err != nil {
@@ -127,14 +129,31 @@ func runDebugTo(args []string, cmdOut, progOut io.Writer) int {
 		defer cook()
 		if rawOK {
 			cook()
+			// A signal that ends the process at the prompt cooks the terminal
+			// first and keeps termMu, so no prompt makes it raw again.
+			var termMu sync.Mutex
+			started, stop := installDebugSignalRestore(func() {
+				termMu.Lock()
+				cook()
+				termlib.RestoreAll()
+			})
+			defer stop()
+			watchStarted = sync.OnceFunc(started)
+			defer watchStarted()
 			// The session writes through the editor's writer too, so the
 			// editor knows a prompt starts on a fresh line.
 			cw := &crlfWriter{w: tty}
 			sess.out = cw
 			editor := newLineEditor(tty, cw, newReplHistory())
 			sess.read = func(prompt string) (string, error) {
+				termMu.Lock()
 				raw()
-				defer cook()
+				termMu.Unlock()
+				defer func() {
+					termMu.Lock()
+					cook()
+					termMu.Unlock()
+				}()
 				for {
 					line, err := editor.readLine(prompt)
 					if errors.Is(err, errLineCancelled) {
@@ -199,6 +218,7 @@ func runDebugTo(args []string, cmdOut, progOut io.Writer) int {
 
 	defer termlib.RestoreAll()
 	defer sqllib.CloseAll()
+	watchStarted()
 	stopSignals := watchDebugSignals(d, &sess.running, func(s string) { sess.printf("%s\n", s) })
 	defer stopSignals()
 
@@ -295,11 +315,11 @@ func (s *debugSession) pos(file string, line, col int) string {
 	return fmt.Sprintf("%s:%d:%d", s.show(file), line, col)
 }
 
-// sourceLine returns line n of file, "" when it cannot be read.
+// sourceLine returns line n of file as it is shown, "" when it cannot be read.
 func (s *debugSession) sourceLine(file string, n int) (string, bool) {
 	lines, ok := s.sources[file]
 	if !ok {
-		data, err := os.ReadFile(file)
+		data, err := readSourceBeside(file)
 		if err == nil {
 			lines = strings.Split(string(data), "\n")
 		}
@@ -308,7 +328,7 @@ func (s *debugSession) sourceLine(file string, n int) (string, bool) {
 	if n < 1 || n > len(lines) {
 		return "", false
 	}
-	return strings.TrimRight(lines[n-1], "\r"), true
+	return termtext.Escape(strings.TrimRight(lines[n-1], "\r")), true
 }
 
 // beforeStart reads commands until one starts the program: continue (the
@@ -714,7 +734,7 @@ func parseDebugArgs(args []string) (debugOptions, bool) {
 	return opts, true
 }
 
-func debugUsage(w *os.File) {
+func debugUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: jennifer debug [--commands FILE] [--sysmoddir D] [-I DIR] [--vendor DIR] <file.j> [args...]")
 	fmt.Fprintln(w, "       jennifer debug --dap")
 	fmt.Fprintln(w)

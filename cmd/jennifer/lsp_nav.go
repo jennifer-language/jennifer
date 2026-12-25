@@ -596,12 +596,43 @@ type declLoc struct {
 }
 
 func (s *lspServer) location(loc declLoc) (lspLocation, bool) {
-	f, ok := s.file(loc.File)
+	return s.newLocator().location(loc)
+}
+
+// locator converts the positions of one answer, reading and indexing each
+// file once.
+type locator struct {
+	s     *lspServer
+	files map[string]*locFile // nil: the file cannot be read
+}
+
+type locFile struct {
+	uri string
+	f   *lspFile
+	ix  textIndex
+}
+
+func (s *lspServer) newLocator() *locator {
+	return &locator{s: s, files: map[string]*locFile{}}
+}
+
+func (l *locator) file(path string) *locFile {
+	lf, ok := l.files[path]
 	if !ok {
+		if f, readable := l.s.file(path); readable {
+			lf = &locFile{uri: pathURI(path), f: f, ix: l.s.textIndexFor(f.text)}
+		}
+		l.files[path] = lf
+	}
+	return lf
+}
+
+func (l *locator) location(loc declLoc) (lspLocation, bool) {
+	lf := l.file(loc.File)
+	if lf == nil {
 		return lspLocation{}, false
 	}
-	ix := s.textIndexFor(f.text)
-	return lspLocation{URI: pathURI(loc.File), Range: ix.rangeOf(loc.Line, loc.Col, loc.Line, loc.Col+loc.Len)}, true
+	return lspLocation{URI: lf.uri, Range: lf.ix.rangeOf(loc.Line, loc.Col, loc.Line, loc.Col+loc.Len)}, true
 }
 
 // nodeNameLoc finds the name token of a declaration node in its file.
@@ -1004,17 +1035,18 @@ func (s *lspServer) references(params json.RawMessage) (any, *rpcError) {
 	an := s.analysis(d)
 	sites, _ := s.refSites(an, tg)
 	out := []lspLocation{}
+	at := s.newLocator()
 	decl, hasDecl := s.declOf(an, tg)
 	for _, r := range sites {
 		if hasDecl && r.File == decl.File && r.Line == decl.Line && r.Col == decl.Col {
 			continue
 		}
-		if l, ok := s.location(declLoc(r)); ok {
+		if l, ok := at.location(declLoc(r)); ok {
 			out = append(out, l)
 		}
 	}
 	if p.Context.IncludeDeclaration && hasDecl && tg.kind != tFile {
-		if l, ok := s.location(decl); ok {
+		if l, ok := at.location(decl); ok {
 			out = append([]lspLocation{l}, out...)
 		}
 	}
@@ -1027,13 +1059,12 @@ func (s *lspServer) references(params json.RawMessage) (any, *rpcError) {
 // the server cannot type: they may be uses of the field (rename refuses).
 func (s *lspServer) refSites(an *lspAnalysis, tg *lspTarget) (sites []refSite, uncertain []refSite) {
 	n := utf8.RuneCountInString(tg.name)
+	seen := map[refSite]bool{}
 	add := func(file string, line, col, length int) {
-		for _, r := range sites {
-			if r.File == file && r.Line == line && r.Col == col {
-				return
-			}
+		if at := (refSite{File: file, Line: line, Col: col}); !seen[at] {
+			seen[at] = true
+			sites = append(sites, refSite{file, line, col, length})
 		}
-		sites = append(sites, refSite{file, line, col, length})
 	}
 	if decl, ok := s.declOf(an, tg); ok && tg.kind != tFile {
 		add(decl.File, decl.Line, decl.Col, decl.Len)
@@ -1041,6 +1072,10 @@ func (s *lspServer) refSites(an *lspAnalysis, tg *lspTarget) (sites []refSite, u
 	unitToks := an.unit
 	if unitToks == nil {
 		unitToks = an.code
+	}
+	switch tg.kind {
+	case tStruct, tEnum, tVariant:
+		unitToks = withSlotTokens(unitToks)
 	}
 	switch tg.kind {
 	case tBinding:
@@ -1141,8 +1176,9 @@ func (s *lspServer) refSites(an *lspAnalysis, tg *lspTarget) (sites []refSite, u
 	case tLibFunc, tLibConst, tLibStruct, tModConst:
 		s.qualifiedSites(an, tg, add)
 	case tLibrary, tModule:
-		for k, t := range an.code {
-			if t.Type == lexer.TOKEN_IDENT && t.Lexeme == tg.prefix && (k+1 < len(an.code) && an.code[k+1].Type == lexer.TOKEN_DOT) && (k == 0 || an.code[k-1].Type != lexer.TOKEN_DOT) {
+		toks := withSlotTokens(an.code)
+		for k, t := range toks {
+			if t.Type == lexer.TOKEN_IDENT && t.Lexeme == tg.prefix && (k+1 < len(toks) && toks[k+1].Type == lexer.TOKEN_DOT) && (k == 0 || toks[k-1].Type != lexer.TOKEN_DOT) {
 				add(t.File, t.Line, t.Col, utf8.RuneCountInString(tg.prefix))
 			}
 		}
@@ -1150,10 +1186,50 @@ func (s *lspServer) refSites(an *lspAnalysis, tg *lspTarget) (sites []refSite, u
 	return sites, uncertain
 }
 
+// withSlotTokens returns toks with the tokens of each interpolation slot after
+// the string that holds them (a string token itself is one token, whatever it
+// interpolates). The string's token stands before every slot, so the tokens of
+// one slot never look adjacent to those of another.
+func withSlotTokens(toks []lexer.Token) []lexer.Token {
+	first := -1
+	for k, t := range toks {
+		if t.Type == lexer.TOKEN_STRING_INTERP {
+			first = k
+			break
+		}
+	}
+	if first < 0 {
+		return toks
+	}
+	out := append(make([]lexer.Token, 0, len(toks)+len(toks)/4), toks[:first]...)
+	for _, t := range toks[first:] {
+		out = append(out, t)
+		if t.Type != lexer.TOKEN_STRING_INTERP {
+			continue
+		}
+		for _, p := range t.Parts {
+			if !p.IsExpr {
+				continue
+			}
+			slot, err := lexer.TokenizeAt(p.Text, t.File, p.Line, p.Col)
+			if err != nil {
+				continue
+			}
+			for _, st := range withSlotTokens(slot) {
+				if st.Type != lexer.TOKEN_EOF && !isTriviaToken(st.Type) {
+					out = append(out, st)
+				}
+			}
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // qualifiedSites adds the `prefix.name` occurrences in the document.
 func (s *lspServer) qualifiedSites(an *lspAnalysis, tg *lspTarget, add func(string, int, int, int)) {
 	n := utf8.RuneCountInString(tg.name)
-	toks := an.code
+	toks := withSlotTokens(an.code)
 	for k := 2; k < len(toks); k++ {
 		t := toks[k]
 		if t.Lexeme == tg.name && toks[k-1].Type == lexer.TOKEN_DOT && toks[k-2].Lexeme == tg.prefix && (k < 3 || toks[k-3].Type != lexer.TOKEN_DOT) {
@@ -1243,31 +1319,192 @@ func (s *lspServer) rename(params json.RawMessage) (any, *rpcError) {
 		u := uncertain[0]
 		return nil, reqFailed("%s:%d:%d accesses a field %s of a value whose struct the server cannot tell; rename it by hand", filepath.Base(u.File), u.Line, u.Col, tg.name)
 	}
-	changes := map[string][]lspTextEdit{}
+	outer, err := s.outerSites(d, an, tg, newName)
+	if err != nil {
+		return nil, reqFailed("%v", err)
+	}
+	seen := map[refSite]bool{}
 	for _, r := range sites {
-		f, ok := s.file(r.File)
-		if !ok {
+		seen[r] = true
+	}
+	for _, r := range outer {
+		if !seen[r] {
+			seen[r] = true
+			sites = append(sites, r)
+		}
+	}
+	changes := map[string][]lspTextEdit{}
+	at := s.newLocator()
+	checked := map[string]bool{an.real: true}
+	for _, r := range sites {
+		lf := at.file(r.File)
+		if lf == nil {
 			return nil, reqFailed("cannot read %s", r.File)
 		}
-		if r.File != an.real {
-			if err := s.diskMatches(r.File, f.text); err != nil {
+		if !checked[r.File] {
+			checked[r.File] = true
+			if err := s.diskMatches(r.File, lf.f.text); err != nil {
 				return nil, reqFailed("%v", err)
 			}
 		}
-		ix := s.textIndexFor(f.text)
-		uri := pathURI(r.File)
+		uri := lf.uri
 		if r.File == an.real {
 			uri = d.uri
 		}
-		changes[uri] = append(changes[uri], lspTextEdit{Range: ix.rangeOf(r.Line, r.Col, r.Line, r.Col+r.Len), NewText: newName})
+		changes[uri] = append(changes[uri], lspTextEdit{Range: lf.ix.rangeOf(r.Line, r.Col, r.Line, r.Col+r.Len), NewText: newName})
 	}
 	return lspWorkspaceEdit{Changes: changes}, nil
+}
+
+// outerSites lists the occurrences of a renamed target in the units that hold
+// the document without being its own: the `_test.j` overlay of its module and
+// the files that include it. A local name cannot be used there. A unit that
+// does not parse, or whose uses cannot all be told, refuses the rename: the
+// edit would leave it broken.
+func (s *lspServer) outerSites(d *lspDoc, an *lspAnalysis, tg *lspTarget, newName string) ([]refSite, error) {
+	if tg.kind == tBinding && tg.b.Kind != lint.BindGlobal {
+		return nil, nil
+	}
+	decl, ok := s.declOf(an, tg)
+	if !ok {
+		return nil, nil
+	}
+	var sites []refSite
+	var broken []string          // units that do not check on their own
+	covered := map[string]bool{} // the files of those that do
+	for _, path := range outerUnits(an.real, decl.File) {
+		od, err := s.docAt(path)
+		if err != nil {
+			return nil, err
+		}
+		oan := s.analysis(od)
+		base := filepath.Base(path)
+		if !oan.run.checked {
+			broken = append(broken, path)
+			continue
+		}
+		for _, t := range oan.unit {
+			covered[t.File] = true
+		}
+		otg := s.sameTarget(oan, tg, decl.File)
+		if otg == nil {
+			// The unit is read from disk, where the name may not be yet.
+			if err := s.diskMatches(an.real, d.text); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		found, uncertain := s.refSites(oan, otg)
+		if len(uncertain) > 0 {
+			u := uncertain[0]
+			return nil, fmt.Errorf("%s:%d:%d accesses a field %s of a value whose struct the server cannot tell; rename it by hand", filepath.Base(u.File), u.Line, u.Col, tg.name)
+		}
+		if err := s.checkNewName(oan, otg, newName); err != nil {
+			return nil, fmt.Errorf("in %s: %w", base, err)
+		}
+		for _, r := range found {
+			// The document's own uses are those of its current text.
+			if r.File != an.real {
+				sites = append(sites, r)
+			}
+		}
+	}
+	// The overlay of an included file may name what only the whole unit
+	// declares; that unit's own overlay then includes it and was searched.
+	for _, path := range broken {
+		if !covered[path] {
+			return nil, fmt.Errorf("%s uses this file but has errors; fix it first or rename by hand", filepath.Base(path))
+		}
+	}
+	return sites, nil
+}
+
+// outerUnits lists the files whose units hold one of files: the overlay of a
+// module and the files that include one, and theirs in turn.
+func outerUnits(files ...string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, f := range files {
+		seen[f] = true
+	}
+	for queue := files; len(queue) > 0; queue = queue[1:] {
+		visit := func(path, _ string) bool {
+			if !seen[path] {
+				seen[path] = true
+				out, queue = append(out, path), append(queue, path)
+			}
+			return true
+		}
+		if overlay := strings.TrimSuffix(queue[0], ".j") + "_test.j"; overlayBaseFor(overlay) == queue[0] {
+			if info, err := os.Stat(overlay); err == nil && info.Mode().IsRegular() {
+				visit(overlay, "")
+			}
+		}
+		eachIncluder(queue[0], 2, visit)
+	}
+	return out
+}
+
+// docAt returns the open document at path, or one made from the file on disk.
+func (s *lspServer) docAt(path string) (*lspDoc, error) {
+	for _, d := range s.docs {
+		if module.RealPath(d.path) == path {
+			return d, nil
+		}
+	}
+	b, err := readSourceBeside(path)
+	if err != nil {
+		return nil, err
+	}
+	d := &lspDoc{uri: pathURI(path), path: path}
+	d.setText(string(b))
+	return d, nil
+}
+
+// sameTarget finds tg, a top-level name or a struct's field declared in file,
+// in another unit that holds that file; nil when it is not declared there.
+func (s *lspServer) sameTarget(an *lspAnalysis, tg *lspTarget, file string) *lspTarget {
+	out := &lspTarget{kind: tg.kind, name: tg.name}
+	switch tg.kind {
+	case tBinding:
+		for _, b := range an.index().Bindings() {
+			if b.Kind == lint.BindGlobal && b.Name == tg.name && b.Decl != nil && b.Decl.Filename() == file {
+				out.b = b
+				return out
+			}
+		}
+	case tFunc:
+		if out.m = findMethod(an.prog, tg.name); out.m != nil && out.m.Filename() == file {
+			return out
+		}
+	case tStruct:
+		if out.sd = findStruct(an.prog, tg.name); out.sd != nil && out.sd.Filename() == file {
+			return out
+		}
+	case tEnum:
+		if out.ed = findEnum(an.prog, tg.name); out.ed != nil && out.ed.Filename() == file {
+			return out
+		}
+	case tField:
+		sd := findStruct(an.prog, tg.sd.Name)
+		if sd == nil || sd.Filename() != file {
+			return nil
+		}
+		for k, f := range sd.Fields {
+			if f.Name == tg.name {
+				out.sd, out.fi, out.owner = sd, k, sd.Name
+				out.ftype = types.Type{Kind: types.TypeStruct, StructName: sd.Name}
+				return out
+			}
+		}
+	}
+	return nil
 }
 
 // diskMatches refuses a rename into a file open with unsaved changes: the
 // unit was read from disk, so its positions are those of the saved text.
 func (s *lspServer) diskMatches(path, text string) error {
-	b, err := os.ReadFile(path)
+	b, err := readSourceBeside(path)
 	if err != nil {
 		return err
 	}

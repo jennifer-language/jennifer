@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/dnsconf"
 	"jennifer-lang.dev/jennifer/internal/interpreter"
@@ -26,6 +27,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/reqcheck"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/stdlib"
+	"jennifer-lang.dev/jennifer/internal/termtext"
 	"jennifer-lang.dev/jennifer/internal/version"
 )
 
@@ -335,34 +337,34 @@ func setupSysmoddir(cliFlag string) (module.Sysmoddir, error) {
 // where it came from: a flag, the environment, the build (PREFIX), or the
 // system.
 func printVersionVerbose() {
-	fmt.Println("jennifer " + version.Version)
-	fmt.Printf("toolchain: %s\n", version.Toolchain())
-	fmt.Printf("prefix: %s (build)\n", version.Prefix)
+	fmt.Fprintln(stdout, "jennifer "+version.Version)
+	fmt.Fprintf(stdout, "toolchain: %s\n", version.Toolchain())
+	fmt.Fprintf(stdout, "prefix: %s (build)\n", version.Prefix)
 
 	sm := module.ResolveSysmoddir("", os.Getenv)
-	fmt.Printf("system module dir: %s (%s)\n", sm.Dir, sysmoddirSource(sm.Source))
-	fmt.Printf("  build default: %s\n", module.CompileDefaultSysmoddir())
+	fmt.Fprintf(stdout, "system module dir: %s (%s)\n", sm.Dir, sysmoddirSource(sm.Source))
+	fmt.Fprintf(stdout, "  build default: %s\n", module.CompileDefaultSysmoddir())
 	if env := os.Getenv(module.SysmoddirEnv); env != "" {
-		fmt.Printf("  environment %s: %s\n", module.SysmoddirEnv, env)
+		fmt.Fprintf(stdout, "  environment %s: %s\n", module.SysmoddirEnv, env)
 	}
-	fmt.Printf("docs dir: %s (build)\n", version.DocDir())
+	fmt.Fprintf(stdout, "docs dir: %s (build)\n", version.DocDir())
 
 	dc := dnsconf.Load()
 	for _, line := range dc.Resolv.Describe("resolv.conf") {
-		fmt.Println(line)
+		fmt.Fprintln(stdout, line)
 	}
 	for _, line := range dc.Hosts.Describe("hosts") {
-		fmt.Println(line)
+		fmt.Fprintln(stdout, line)
 	}
 	if !dnsconf.CustomResolver {
-		fmt.Println("  (jennifer-tiny has no network library; the files are not read)")
+		fmt.Fprintln(stdout, "  (jennifer-tiny has no network library; the files are not read)")
 	}
 
 	tmpSrc := "system default"
 	if os.Getenv("TMPDIR") != "" {
 		tmpSrc = "environment TMPDIR"
 	}
-	fmt.Printf("temp dir: %s (%s)\n", os.TempDir(), tmpSrc)
+	fmt.Fprintf(stdout, "temp dir: %s (%s)\n", os.TempDir(), tmpSrc)
 
 	// Vendor root for `@scope/package` deck imports. Resolved relative to the
 	// current directory (the upward `vendor/` walk), since there is no program
@@ -373,12 +375,12 @@ func printVersionVerbose() {
 		if os.Getenv(module.VendorEnv) != "" {
 			src = "environment " + module.VendorEnv
 		}
-		fmt.Printf("vendor root: %s (%s)\n", vr, src)
+		fmt.Fprintf(stdout, "vendor root: %s (%s)\n", vr, src)
 	} else {
-		fmt.Printf("vendor root: (none; no %s and no vendor/ above cwd)\n", module.VendorEnv)
+		fmt.Fprintf(stdout, "vendor root: (none; no %s and no vendor/ above cwd)\n", module.VendorEnv)
 	}
 	if env := os.Getenv(module.VendorEnv); env != "" {
-		fmt.Printf("  environment %s: %s\n", module.VendorEnv, env)
+		fmt.Fprintf(stdout, "  environment %s: %s\n", module.VendorEnv, env)
 	}
 }
 
@@ -490,6 +492,20 @@ func readSource(path string) ([]byte, error) {
 		return nil, err
 	}
 	return data, nil
+}
+
+// readSourceBeside is readSource for a file the user did not name: one found
+// next to the source, or a source line shown again. Only a regular file is
+// read, so a FIFO or a device of that name cannot block the tool.
+func readSourceBeside(path string) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: not a regular file", path)
+	}
+	return readSource(path)
 }
 
 func runFile(path string, searchDirs []string, vendorFlag string) int {
@@ -733,7 +749,7 @@ func contextLine(key, src string, n int) (string, bool) {
 		(fi != nil && (c.file == nil || !os.SameFile(fi, c.file) || fi.Size() != c.file.Size() || !fi.ModTime().Equal(c.file.ModTime())))
 	if stale {
 		if src == "" {
-			b, err := os.ReadFile(key)
+			b, err := readSourceBeside(key)
 			if err != nil {
 				return "", false // can't load the included file: no snippet
 			}
@@ -775,11 +791,27 @@ func printErrorContextTo(w io.Writer, src, mainFile string, err error) {
 	if !ok {
 		return
 	}
-	srcLine, caretCol := clipToWindow(text, col)
-	fmt.Fprintf(w, "  %s\n", srcLine)
+	srcLine, caretCol := clipToWindow(strings.TrimSuffix(text, "\r"), col)
+	shown := termtext.Escape(srcLine)
+	fmt.Fprintf(w, "  %s\n", shown)
 	if col > 0 {
-		fmt.Fprintf(w, "  %s^\n", caretIndent(srcLine, caretCol))
+		if shown != srcLine {
+			// An escape is wider than the character it stands for.
+			caretCol = utf8.RuneCountInString(termtext.Escape(runePrefix(srcLine, caretCol-1))) + 1
+		}
+		fmt.Fprintf(w, "  %s^\n", caretIndent(shown, caretCol))
 	}
+}
+
+// runePrefix returns the first n runes of s, all of it when it has fewer.
+func runePrefix(s string, n int) string {
+	for i := range s {
+		if n <= 0 {
+			return s[:i]
+		}
+		n--
+	}
+	return s
 }
 
 // caretWindow is the number of runes of source context shown on either side of the
@@ -796,7 +828,10 @@ const caretWindow = 120
 // a multi-byte character. Only pathologically long lines are clipped; ordinary long
 // lines print in full.
 func clipToWindow(srcLine string, col int) (string, int) {
-	runes := []rune(srcLine)
+	if len(srcLine) <= 2*caretWindow {
+		return srcLine, col // no more runes than bytes
+	}
+	runes := lineRunes(srcLine)
 	if len(runes) <= 2*caretWindow {
 		return srcLine, col
 	}
@@ -826,6 +861,24 @@ func clipToWindow(srcLine string, col int) (string, int) {
 		b.WriteString("...")
 	}
 	return b.String(), prefix + (errIdx - start) + 1
+}
+
+// runesCache keeps the last long line lineRunes split.
+var runesCache struct {
+	sync.Mutex
+	line  string
+	runes []rune
+}
+
+// lineRunes is []rune(line), kept for the next call: lint can report thousands
+// of findings on one very long line. The caller must not change the result.
+func lineRunes(line string) []rune {
+	runesCache.Lock()
+	defer runesCache.Unlock()
+	if runesCache.runes == nil || runesCache.line != line {
+		runesCache.line, runesCache.runes = line, []rune(line)
+	}
+	return runesCache.runes
 }
 
 // caretIndent builds the indent string that places a caret under column `col`

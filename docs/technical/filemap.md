@@ -33,13 +33,14 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | `serve.go` | `serve` subcommand: run a program, `--watch` re-runs it in a child process on any change to the entry file. |
 | `serve_linux.go` / `serve_nolinux.go` | `serve --watch`: the child gets SIGTERM when the watcher dies (Linux `Pdeathsig`); no-op elsewhere. |
 | `stdout.go` | The tool subcommands' stdout writer: keeps the first write error so a full disk or closed pipe exits non-zero. |
-| `fmt_links_unix.go` / `fmt_links_other.go` | `hardLinks`: a file's link count, so `fmt -w` refuses a hard-linked file. |
+| `fmt_links_unix.go` / `fmt_links_other.go` | `hardLinks`: a file's link count, so `fmt -w` refuses a hard-linked file; `copyOwner`: the owner and group the rewritten file keeps. |
+| `fmt_xattr_linux.go` / `fmt_xattr_other.go` | `copyXattrs`: the ACL, `user.` attributes and SELinux label the rewritten file keeps (Linux); no-op elsewhere. |
 | `repl_signal_unix.go` / `repl_signal_other.go` | REPL SIGINT / SIGTERM / SIGHUP: Ctrl-C stops a running submission at its next checkpoint; under `debug`, Ctrl-C pauses the program; no-op elsewhere. |
 | `highlight.go` | ANSI token colouring of the REPL input line (categories mirror the `editors/` definitions). |
 | `diag_unix.go` / `diag_other.go` | `kill -USR1` interpreter diagnostics dump (Unix); no-op elsewhere. |
-| `termrestore_unix.go` / `termrestore_other.go` | Restore a raw-mode terminal on a terminating signal (Unix); no-op elsewhere. |
+| `termrestore_unix.go` / `termrestore_other.go` | Restore a raw-mode terminal, and end a running `test --isolated` subprocess, on a terminating signal (Unix); no-op elsewhere. |
 | `memlimit_std.go` / `memlimit_tinygo.go` | At startup, the Go soft memory limit: 90% of the machine or cgroup limit (`internal/memlimit`), unless `GOMEMLIMIT` is set; nothing on TinyGo. |
-| `devtools_tinygo.go`, `serve_tinygo.go`, `spawn_std.go`, `spawn_tinygo.go` | TinyGo build: run-only stubs for `tokens` / `ast` / `fmt` / `lint` / `fix` / `doc` / `profile` / `debug` / `test` (`tinygo && !tinygo_devtools`; the `tinygo_devtools` tag compiles the real ones into `jennifer-tiny-dev`), the `serve` stub (`tinygo`, no network stack), and `canSpawnSelf` (`test --isolated` needs `os/exec`). |
+| `devtools_tinygo.go`, `serve_tinygo.go`, `spawn_std.go`, `spawn_tinygo.go` | TinyGo build: run-only stubs for `tokens` / `ast` / `fmt` / `lint` / `fix` / `doc` / `profile` / `debug` / `test` (`tinygo && !tinygo_devtools`; the `tinygo_devtools` tag compiles the real ones into `jennifer-tiny-dev`), the `serve` stub (`tinygo`, no network stack), `canSpawnSelf` (`test --isolated` needs `os/exec`) and `signalIgnored` (TinyGo cannot tell). |
 
 ### CLI tests
 
@@ -88,6 +89,7 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | `resolver.go` | Parse-time scope / slot resolution; undefined-variable + shadowing errors; enum `match` patterns + exhaustiveness; borrowable-parameter / local and move-on-last-use marking. |
 | `fold.go` | Parse-time constant folding of literal-only subtrees. |
 | `ownership.go` | Ownership analysis run from `Resolve`: which functions return solely owned values (`ReturnsOwned`) and which `$v = f($v, ...)` and `return f($v, ...)` calls move their argument (`MoveArg`). |
+| `nameset.go` | `NameTable` / `NameSet`: bitsets of variable names, the per-function sets of the call-graph analyses (`topmove.go`, `interpreter/globalsafe.go`). |
 | `parser_test.go` / `fold_test.go` / `ownership_test.go` / `borrow_test.go` | Parser, constant-folding (incl. "runtime error stays runtime"), ownership, and borrow-analysis tests. |
 | `ranges_test.go` / `recover_test.go` | Node-range table over every node kind and range invariants; recovery cases, a corpus of workspace sources broken by truncation and token deletion (`testdata/corpus`), `FuzzParseAll`. |
 
@@ -110,6 +112,7 @@ interpreter.
 | `errors.go` | `RuntimeError`, `ErrorSignal`, `ExitSignal`, `RaiseError`, `KindedError`, `ClassifyError`, the canonical `Error` struct. |
 | `ctx.go` | `Builtin`, `BuiltinCtx` and the two interfaces the evaluator implements: `Host` (the callbacks) and `Registry` (what a library's `Install` registers on). |
 | `budget.go` | `AllocBudget`, the per-task allocation counter and its `"limit"` error. |
+| `nesting.go` | `NestHeight`: a value's nesting height, for the value nesting cap; `NativeNester`, an opaque payload holding program values (`heap.Heap`) that reports its own. |
 | `waitset.go` | Register-then-poll wait set behind `task.waitAny` / `waitAnyTimeout` / `channel.select` (no `reflect.Select`). |
 | `runecursor.go` | The rune cursor (M29.13): a 16-slot table keyed by a string's data pointer and length, so rune-position slices and `indexOf` resume their walk. |
 | `doc.go` | Package overview. |
@@ -132,7 +135,7 @@ interpreter.
 | `optional.go` | An optional last parameter (M32.13): `checkOptionalParams` (a struct type, at load), `omittedArg` / `withOmitted` (the struct made without fields for a left-out argument). |
 | `nullfunc.go` | An optional callback (M32.35): `nullToFunc` turns a null bound to a func type into the null func; `funcExprName` names a callee for the null-call error. |
 | `fielddefault.go` | Struct field defaults (M32.12): `checkFieldDefaults` (constant forms, at load), `fieldDefault` (evaluated once in the declaring module, memoised on the field), `libraryDefault` (a Go library's `types.Field.Default`). |
-| `nesting.go` | Value-nesting cap (M28.37): list / map / struct / enum literals and index / field / append writes check that the value they build stays within `limits.MaxNestingDepth` levels (`nestHeight`, cached in `Value.Nest`) and raise a catchable `"limit"` error. |
+| `nesting.go` | Value-nesting cap (M28.37): list / map / struct / enum literals and index / field / append writes check that the value they build stays within `limits.MaxNestingDepth` levels (`runtime.NestHeight`, cached in `Value.Nest`) and raise a catchable `"limit"` error. |
 | `stackguard_std.go` / `stackguard_tiny.go` | `stackTooDeep`: on `jennifer-tiny`, a call chain past 3 MB of the fixed 4 MB stack raises the call-depth `"limit"` error (M28.72); no-op on the default binary, which relies on `MaxCallDepth`. |
 | `profiling.go` | The optional `Profiler` interface and `eagerCopy` hook. |
 | `debug.go` | The `jennifer debug` engine: `Debugger` (breakpoints, catch, steps, task turns), the per-chain statement stack behind `execStmt`'s debugger check, `Stop` (frames, locals, side-effect-free `print`). |
@@ -254,6 +257,7 @@ interpreter.
 | `internal/lint/typepos.go` | `eachDeclType`: every type written in a program, nested ones included, for L112 / L114 / L121. |
 | `internal/lint/config.go` | `--checks` / `.jennifer-lint` selection parsing (selectable IDs only). |
 | `internal/lint/suppress.go` | `# lint-disable` directive parsing + application (a line directive also covers a multi-line string / block comment ending on its line, or a docblock right below a lone directive; a line comment may end in one); a malformed / unknown-ID directive becomes an L004 finding. |
+| `internal/termtext/termtext.go` | Control characters of a source line shown as `\uXXXX` (error, lint and debugger context, profile table). |
 | `internal/profile/profile.go` | `profile` collector: per-position hit counts + wall-clock (+ optional alloc counting). |
 | `internal/profile/table.go` | `Table`: the human-readable report (statement or function rows, max call depth, allocs) with `--top` / `--focus` and a run header. |
 | `internal/profile/view.go` | The report views: position -> enclosing-function index, per-function row aggregation, path display, `--focus` filter, source-line excerpts. |

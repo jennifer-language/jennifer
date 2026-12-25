@@ -245,6 +245,12 @@ func CallRule(lib, module, name string, nargs int) *Rule {
 	return nil
 }
 
+// RefRule returns the rule for the function name used as a value instead of
+// called: a rule for the name itself, not for one of its call shapes.
+func RefRule(lib, module, name string) *Rule {
+	return CallRule(lib, module, name, -1)
+}
+
 // FieldRule returns the rule for field of the struct structName of the bundled
 // module module, or nil.
 func FieldRule(module, structName, field string) *Rule {

@@ -96,8 +96,12 @@ Sites come from the parsed program, resolved as lint resolves them:
 
 A call written in a string, a raw string or a comment is never a site. A
 call inside an interpolation slot (`"{csv.parseWith(...)}"`) is listed.
-Only qualified calls are sites: a module calling its own deprecated
-function bare is left to the removal.
+Only qualified names are sites: a module calling its own deprecated
+function bare is left to the removal. A function named as a value
+(`def f as func init json.decodeWith;`) is a site of the rules for its name
+(not of a call shape, which needs the arguments): a rename applies, any
+other rule lists it. A struct literal written into a `when` value goes in
+parentheses.
 
 ## Floors
 
@@ -121,7 +125,8 @@ applied (its upper bound kept); a file without a pragma gets
 | neither | on the first line, then a blank line |
 
 A manifest below that floor is named on stderr and never edited.
-Markdown blocks are reviewed under every rule.
+Markdown blocks are reviewed under every rule. A rule without a `since` (the
+parameter rename) needs no release, so an upper bound never pins it.
 
 The output of a run contains no deprecated form a rule rewrites, so a
 second run changes nothing.
@@ -142,6 +147,8 @@ guessed:
 | an `orm` setter whose argument is not an `orm.column(s, name, kind[, opts])` call (a variable, another function's result), whose `opts` is not an `orm.ColumnOptions{...}` literal, or whose literal already sets the field | the column the setter decorates is not in the call, or its options cannot take the field; a person sets it on that column's `orm.column` call |
 | a comment inside the source a rewrite drops or moves | it would be lost |
 | inside an interpolation slot | the rewrite would put quotes and braces inside a string |
+| a function named as a value whose replacement is called differently (`def f as func init plot.defaults;`) | there is no call to rewrite |
+| a parameter whose new name passes 64 characters | the lexer reads no longer identifier |
 
 ## Snippets
 

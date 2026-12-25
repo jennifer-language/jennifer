@@ -26,3 +26,8 @@ func watchReplSignals(*interpreter.Interpreter, *atomic.Bool, *atomic.Bool, func
 func watchDebugSignals(*interpreter.Debugger, *atomic.Bool, func(string)) (stop func()) {
 	return func() {}
 }
+
+// installDebugSignalRestore is a no-op here for the reasons above.
+func installDebugSignalRestore(func()) (started, stop func()) {
+	return func() {}, func() {}
+}

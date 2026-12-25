@@ -48,7 +48,7 @@ func runFix(args []string) int {
 		return fixExitFailure
 	}
 	if opts.showHelp {
-		fixUsage(os.Stdout)
+		fixUsage(stdout)
 		return fixExitClean
 	}
 	if err := module.ResolveSysmoddir(opts.mods.sysmoddir, os.Getenv).Validate(os.Stat); err != nil {
@@ -310,7 +310,7 @@ func (fx *fixer) inherited(absPath string) *inheritedNames {
 // module spliced in front as `jennifer test` runs it; nil when it does not
 // parse.
 func unitProgram(path, dir string) *parser.Program {
-	src, err := os.ReadFile(path)
+	src, err := readSourceBeside(path)
 	if err != nil {
 		return nil
 	}

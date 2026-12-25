@@ -17,3 +17,18 @@ func hardLinks(info os.FileInfo) uint64 {
 	}
 	return 1
 }
+
+// copyOwner gives the file at path the owner and group of old, if it has
+// others.
+func copyOwner(old os.FileInfo, path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	want, ok1 := old.Sys().(*syscall.Stat_t)
+	have, ok2 := info.Sys().(*syscall.Stat_t)
+	if !ok1 || !ok2 || (want.Uid == have.Uid && want.Gid == have.Gid) {
+		return nil
+	}
+	return os.Chown(path, int(want.Uid), int(want.Gid))
+}

@@ -80,11 +80,11 @@ including a `meta.callMain` waiting for the host lock and the network wait insid
 a module such as `http` (which shows as the self time of the module's own lines).
 
 Below the table the statement profile also reports the **maximum call depth** -
-the deepest chain of nested function calls the run reached, overall and per deepest
-call site (top 10):
+the deepest nesting of calls, blocks and expressions the run reached, overall and
+per deepest call site (top 10). One function call adds several levels:
 
 ```text
-Max call depth (deepest chain of nested function calls): 6
+Max call depth (nested calls, blocks and expressions, as the depth limit counts them): 6
   DEPTH  FUNCTION     CALL SITE
       6  eagerCopies  examples/profile.j:31:23
       2  <top level>  examples/profile.j:71:42
@@ -249,6 +249,7 @@ on its own, so the profiler handles the signals that stop one (Unix):
   exits with that code. A program that reaches no checkpoint within a second
   (its main task blocked in `httpd.accept`, say) gets the report written as it
   stands then, without the rows of the statements still running.
+- **SIGHUP** ends the process without a report, the terminal restored.
 - A program that **catches the signal itself** (`os.catchSignal("int")`) keeps
   it: the profiler stays out of the way and writes the report at the program's
   own exit.

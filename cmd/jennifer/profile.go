@@ -19,10 +19,13 @@ import (
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lexer"
 	oslib "jennifer-lang.dev/jennifer/internal/lib/os"
+	sqllib "jennifer-lang.dev/jennifer/internal/lib/sql"
+	termlib "jennifer-lang.dev/jennifer/internal/lib/term"
 	"jennifer-lang.dev/jennifer/internal/module"
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/preproc"
 	"jennifer-lang.dev/jennifer/internal/profile"
+	"jennifer-lang.dev/jennifer/internal/reqcheck"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
@@ -50,7 +53,7 @@ func runProfile(args []string) int {
 		return 2
 	}
 	if opts.showHelp {
-		profileUsage(os.Stdout)
+		profileUsage(stdout)
 		return 0
 	}
 
@@ -66,6 +69,10 @@ func runProfile(args []string) int {
 	// does under `run`; 2 stays for usage and set-up errors.
 	src, label, absPath, baseDir, loaded := loadProgramSource(opts.path)
 	if !loaded {
+		return 1
+	}
+	if err := reqcheck.CheckRequirements(src, label); err != nil {
+		fmt.Fprintf(os.Stderr, "jennifer profile: %s\n", err)
 		return 1
 	}
 	tokens, err := lexer.TokenizeWithFile(src, absPath)
@@ -149,6 +156,11 @@ func runProfile(args []string) int {
 	stopSignals := installProfileSignals(in, rep, runDone)
 	defer stopSignals()
 
+	// As under `run`: the program's raw terminal and open sql handles go with
+	// it, on every way out.
+	defer termlib.RestoreAll()
+	defer sqllib.CloseAll()
+
 	start := time.Now()
 	col.SetWall(start, time.Time{})
 	code := 0
@@ -170,6 +182,7 @@ func runProfile(args []string) int {
 	stopSampling()
 	col.SetWall(start, time.Now())
 	close(runDone)
+	termlib.RestoreAll() // before the report, which a raw terminal would garble
 	if runErr == nil {
 		if unwaitedExit != nil {
 			code = unwaitedExit.Code
@@ -464,7 +477,7 @@ func parseProfileArgs(args []string) (profileOptions, bool) {
 	return opts, true
 }
 
-func profileUsage(w *os.File) {
+func profileUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: jennifer profile [--sample [--rate MS] | --allocs] [--format=table|pprof|trace] [--out FILE]")
 	fmt.Fprintln(w, "                        [--by=statement|function] [--top N] [--focus RE] <file.j> [args...]")
 	fmt.Fprintln(w)

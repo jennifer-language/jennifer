@@ -137,7 +137,8 @@ func runFmt(args []string) int {
 }
 
 // formatFile lexes and formats one source, returning its canonical text. ok is
-// false (with a diagnostic already printed) on a read or lex error.
+// false (with a diagnostic already printed) on a read or lex error, or when
+// the result would not be the same program.
 func formatFile(path string) (src, formatted string, ok bool) {
 	src, label, absPath, _, ok := loadProgramSource(path)
 	if !ok {
@@ -153,7 +154,15 @@ func formatFile(path string) (src, formatted string, ok bool) {
 		fmt.Fprintf(os.Stderr, "%s:%d:%d: bracket nesting exceeds %d levels\n", label, t.Line, t.Col, limits.MaxNestingDepth)
 		return "", "", false
 	}
-	return src, formatTokens(tokens), true
+	formatted = formatTokens(tokens)
+	// Self-check: refuse a result that changed anything but whitespace. fmt is
+	// token-preserving by design (implementation-note 8) and the tests pin it,
+	// but the result replaces source, in place or through a redirect.
+	if formatted != src && !sameCodeTokens(src, formatted) {
+		fmt.Fprintf(os.Stderr, "jennifer fmt: internal error - formatting %s would change its tokens; refusing (please report this)\n", label)
+		return "", "", false
+	}
+	return src, formatted, true
 }
 
 // tooDeepBracket returns the first opening bracket nested deeper than
@@ -200,14 +209,6 @@ func fmtInPlace(path string) int {
 	}
 	if formatted == src {
 		return 0
-	}
-	// Self-check: refuse to write if the format changed anything but whitespace.
-	// fmt is token-preserving by design (implementation-note 8) and the tests pin
-	// it, but -w mutates source in place, so re-verify per file - a future
-	// formatter bug can then never silently corrupt a file.
-	if !sameCodeTokens(src, formatted) {
-		fmt.Fprintf(os.Stderr, "jennifer fmt: internal error - formatting %s would change its tokens; refusing to write (please report this)\n", path)
-		return 1
 	}
 	// Resolve symlinks so `fmt -w link.j` rewrites the target rather than
 	// replacing the link itself with a regular file (the atomic rename otherwise
@@ -283,7 +284,8 @@ func codeTokens(src string) ([]lexer.Token, bool) {
 }
 
 // writeFileAtomic writes data to a temp file in path's directory, fsyncs and
-// chmods it, then renames it over path. The rename is atomic on POSIX, so a
+// chmods it, then renames it over path. The new file keeps the old one's owner,
+// group, ACL and `user.` attributes; when it cannot, nothing is written. The rename is atomic on POSIX, so a
 // reader (or a crash) never observes a partially written source file.
 //
 // The temp file is removed on EVERY exit path except a successful rename - via a
@@ -320,6 +322,16 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) (retErr error) 
 	}
 	if err := tmp.Close(); err != nil {
 		return err
+	}
+	// The rename gives path a new file: carry over what the old one had besides
+	// its text and mode. Before the chmod, as a chown clears mode bits.
+	if old, err := os.Stat(path); err == nil {
+		if err := copyOwner(old, tmpName); err != nil {
+			return fmt.Errorf("cannot keep the file's owner and group: %w", err)
+		}
+		if err := copyXattrs(path, tmpName); err != nil {
+			return err
+		}
 	}
 	if err := os.Chmod(tmpName, mode); err != nil {
 		return err
@@ -799,6 +811,9 @@ func (f *fmtState) emitTrivia(t, next lexer.Token) {
 		// The indent for the next real token is emitted lazily; we
 		// leave the formatter at line-start so the next separator
 		// decides what indent goes in.
+		if f.out.Len() == 0 {
+			return // a file starts with its first token or comment
+		}
 		if !f.atLineStart {
 			f.writeByte('\n')
 		}
@@ -1043,6 +1058,11 @@ func (f *fmtState) writeSeparator(t lexer.Token) {
 	// expression (IDENT, VARREF, RPAREN, RBRACKET, RBRACE-from-map) gets
 	// tight binding to a following `[`.
 	if t.Type == lexer.TOKEN_LBRACKET && noSpaceBeforeLBracket(f.prev.Type) {
+		return
+	}
+	// Two dots in a row stay apart: written together they are one `..`.
+	if dotToken(f.prev.Type) && dotToken(t.Type) {
+		f.writeByte(' ')
 		return
 	}
 	// Tight punctuation: nothing between `(`/`[`/map-`{` and the next
@@ -1574,6 +1594,9 @@ func inlineSepWidth(prev, cur lexer.Token, prevUnary bool) int {
 	if prev.Type == lexer.TOKEN_LBRACE || cur.Type == lexer.TOKEN_RBRACE {
 		return 0
 	}
+	if dotToken(prev.Type) && dotToken(cur.Type) {
+		return 1
+	}
 	switch cur.Type {
 	case lexer.TOKEN_RPAREN, lexer.TOKEN_COMMA, lexer.TOKEN_SEMI,
 		lexer.TOKEN_DOT, lexer.TOKEN_DOTDOT, lexer.TOKEN_RBRACKET, lexer.TOKEN_COLON, lexer.TOKEN_QUESTION:
@@ -1822,6 +1845,11 @@ func (f *fmtState) effectiveStartCol() int {
 	// is written, so add that separator's width to get the bracket's true
 	// landing column (else a mid-line literal is under-measured by the space).
 	return f.col + f.leadingSepWidth(f.tokenIdx)
+}
+
+// dotToken reports `.` and `..`.
+func dotToken(t lexer.TokenType) bool {
+	return t == lexer.TOKEN_DOT || t == lexer.TOKEN_DOTDOT
 }
 
 // leadingSepWidth predicts the width (0 or 1) of the separator writeSeparator

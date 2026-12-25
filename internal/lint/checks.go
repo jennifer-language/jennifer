@@ -12,6 +12,7 @@ import (
 	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
 
 	"jennifer-lang.dev/jennifer/internal/capabilities"
+	"jennifer-lang.dev/jennifer/internal/fix"
 	"jennifer-lang.dev/jennifer/internal/libsig"
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/reqcheck"
@@ -57,10 +58,12 @@ func checkUnusedImport(c *checkCtx) {
 		return
 	}
 	used := map[string]bool{}
+	usedType := map[string]bool{}
 	var markType func(t types.Type)
 	markType = func(t types.Type) {
 		if t.StructNS != "" {
 			used[t.StructNS] = true
+			usedType[t.StructNS] = true
 		}
 		if t.Element != nil {
 			markType(*t.Element)
@@ -142,7 +145,9 @@ func checkUnusedImport(c *checkCtx) {
 		if !ok {
 			continue
 		}
-		if !used[prefix] {
+		// A type may name the module by its file stem under another alias.
+		stem, _ := moduleImportPrefix(&parser.ModuleImportStmt{Path: mi.Path})
+		if !used[prefix] && !usedType[stem] {
 			c.report("L106", mi, fmt.Sprintf("unused import: `import %q` - the `%s` namespace is never referenced", mi.Path, prefix))
 		}
 	}
@@ -720,6 +725,20 @@ type accumState struct {
 	appended          bool   // grown with `[] =` (the accumulator signature for a struct / bytes value)
 	fromParam         string // a local copy of this parameter ("" for the parameter itself)
 	local             string // the local's name, for the report
+	order             int    // the local's place in declaration order
+}
+
+// localCopies lists the locals copied from parameter param, in declaration
+// order.
+func localCopies(cand map[string]*accumState, param string) []*accumState {
+	var out []*accumState
+	for _, ls := range cand {
+		if ls.fromParam == param {
+			out = append(out, ls)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].order < out[j].order })
+	return out
 }
 
 // accumType reports whether a parameter type is a compound a call deep-copies,
@@ -772,16 +791,17 @@ func checkAccumulatorParam(c *checkCtx) {
 			// x. The local copy happens on every call, whatever the call site looks
 			// like, so this is O(n^2) when accumulating in a loop with no exemption.
 			// Growth is required for the same builder reason as above.
-			for _, ls := range cand {
-				if ls.fromParam == p.Name && ls.appended && ls.returned {
+			for _, ls := range localCopies(cand, p.Name) {
+				if ls.appended && ls.returned {
 					if defMoved(m, ls.local) {
 						// The `def` takes the parameter's value by move (M30.5),
 						// so the shape costs what mutating the parameter does.
-						if !inPlaceAccumCalls(c, m, pi) {
-							c.report("L205", m, fmt.Sprintf(
-								"function `%s` takes %s parameter `%s`, mutates it (as local `%s`), and returns it - a copy-in / copy-out accumulator, O(n^2) in a loop unless every call is `$v = %s($v, ...)` or `return %s($v, ...)` on a local, or `$v = %s($v, ...)` at top level on a variable no called function names (outside a `try`), which updates in place; otherwise keep the accumulator in the caller",
-								m.Name, p.Type, p.Name, ls.local, m.Name, m.Name, m.Name))
+						if inPlaceAccumCalls(c, m, pi) {
+							continue // a later local may still copy it
 						}
+						c.report("L205", m, fmt.Sprintf(
+							"function `%s` takes %s parameter `%s`, mutates it (as local `%s`), and returns it - a copy-in / copy-out accumulator, O(n^2) in a loop unless every call is `$v = %s($v, ...)` or `return %s($v, ...)` on a local, or `$v = %s($v, ...)` at top level on a variable no called function names (outside a `try`), which updates in place; otherwise keep the accumulator in the caller",
+							m.Name, p.Type, p.Name, ls.local, m.Name, m.Name, m.Name))
 						break
 					}
 					c.report("L205", m, fmt.Sprintf(
@@ -936,7 +956,7 @@ func scanAccumStmt(s parser.Stmt, cand map[string]*accumState) {
 		// `def x as T init $p` on a candidate parameter: track x as its copy.
 		if ve, ok := st.InitExpr.(*parser.VarExpr); ok && !st.IsConst {
 			if ps := cand[ve.Name]; ps != nil && ps.fromParam == "" && cand[st.VarName] == nil {
-				cand[st.VarName] = &accumState{fromParam: ve.Name, local: st.VarName}
+				cand[st.VarName] = &accumState{fromParam: ve.Name, local: st.VarName, order: len(cand)}
 			}
 		}
 	case *parser.AssignStmt:
@@ -1238,20 +1258,9 @@ func checkUndefinedCall(c *checkCtx) {
 	// resolver cannot statically type the match subject (a method result, a spawn
 	// body, an imported enum) the arm is left as a CallExpr in its Values rather
 	// than rewritten into a pattern - so a variant name would read as an
-	// "undefined function". Skip every match-arm head value: a value-match arm
-	// whose value is a genuine call is rare, and a missed L107 there is acceptable
-	// where a false positive on every enum variant pattern is not.
-	skip := map[parser.Expr]bool{}
-	collect := walker{stmt: func(s parser.Stmt) {
-		if m, ok := s.(*parser.MatchStmt); ok {
-			for i := range m.Arms {
-				for _, v := range m.Arms[i].Values {
-					skip[v] = true
-				}
-			}
-		}
-	}}
-	collect.program(c.prog)
+	// "undefined function". Skip every arm head of that shape: a missed L107 is
+	// acceptable there, a false positive on every enum pattern is not.
+	skip := matchArmHeads(c.prog)
 
 	check := walker{expr: func(e parser.Expr) {
 		call, ok := e.(*parser.CallExpr)
@@ -1331,6 +1340,9 @@ func checkUndefinedConstant(c *checkCtx) {
 		}
 	}}
 	collectArms.program(c.prog)
+	for ref := range capsEnumRefs(c) {
+		skip[ref] = true
+	}
 
 	check := walker{expr: func(e parser.Expr) {
 		ref, ok := e.(*parser.ConstRefExpr)
@@ -1349,6 +1361,33 @@ func checkUndefinedConstant(c *checkCtx) {
 		}
 	}}
 	check.program(c.prog)
+}
+
+// capsEnumRefs returns the `RGB` and `m.RGB` of each `RGB.Red` and `m.RGB.Red`
+// that names an enum: the parser reads an enum named in capitals as a constant
+// whose field is taken.
+func capsEnumRefs(c *checkCtx) map[parser.Expr]bool {
+	refs := map[parser.Expr]bool{}
+	w := walker{expr: func(e parser.Expr) {
+		fa, ok := e.(*parser.FieldAccessExpr)
+		if !ok {
+			return
+		}
+		switch ref := fa.Target.(type) {
+		case *parser.ConstRefExpr:
+			for _, d := range c.prog.Enums {
+				if d.Name == ref.Name {
+					refs[ref] = true
+				}
+			}
+		case *parser.QualifiedConstRefExpr:
+			if mod := c.cfg.Modules[ref.Prefix]; mod != nil && exportedEnum(mod, ref.Name) != nil {
+				refs[ref] = true
+			}
+		}
+	}}
+	w.program(c.prog)
+	return refs
 }
 
 // checkUndeclaredNamespace (L112) flags a `ns.name` reference whose namespace is
@@ -1801,7 +1840,7 @@ func (c *checkCtx) reportLitFieldsAllowMissing(lit *parser.StructLit, declared [
 
 // checkDeprecated (L301) reports a call to a deprecated builtin (the table in
 // internal/libsig) or to a module function whose docblock carries
-// `@deprecated`, or a deprecated field of a bundled module's struct, with what
+// `@deprecated`, either named as a value, or a deprecated field of a bundled module's struct, with what
 // to use instead.
 func checkDeprecated(c *checkCtx) {
 	reportShadowingParams(c)
@@ -1809,6 +1848,17 @@ func checkDeprecated(c *checkCtx) {
 	typedWalk(c, nil, func(t *typer, e parser.Expr, resolve func(string) *binding) {
 		reportFixField(c, t, e, resolve, stems, false)
 		if reportDeprecatedExport(c, e) {
+			return
+		}
+		if ref, ok := e.(*parser.QualifiedConstRefExpr); ok {
+			if lib, ok := t.libCall(ref.Prefix); ok {
+				if d, ok := libsig.Deprecated(lib, ref.Name); ok {
+					c.report("L301", ref, fmt.Sprintf("`%s.%s` is deprecated and removed in %s; use %s", ref.Prefix, ref.Name, d.Removed, d.Instead))
+				}
+				if r := fix.RefRule(lib, "", ref.Name); r != nil && !r.Gone() {
+					c.report("L301", ref, r.Message(ref.Prefix))
+				}
+			}
 			return
 		}
 		qc, ok := e.(*parser.QualifiedCallExpr)
@@ -1955,6 +2005,10 @@ func checkRemoved(c *checkCtx) {
 	bundledStem := bundledStems(c)
 	typedWalk(c, nil, func(t *typer, e parser.Expr, resolve func(string) *binding) {
 		reportFixField(c, t, e, resolve, bundledStem, true)
+		if ref, ok := e.(*parser.QualifiedConstRefExpr); ok {
+			reportRemovedRef(c, t, bundledStem, ref)
+			return
+		}
 		qc, ok := e.(*parser.QualifiedCallExpr)
 		if !ok {
 			return

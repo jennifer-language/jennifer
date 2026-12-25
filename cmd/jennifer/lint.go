@@ -8,6 +8,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -46,7 +47,7 @@ func runLint(args []string) int {
 		return lintExitFailure
 	}
 	if opts.showHelp {
-		lintUsage(os.Stdout)
+		lintUsage(stdout)
 		return lintExitClean
 	}
 	// A module dir that is not there would silently turn off every check
@@ -276,15 +277,15 @@ var includeDirectiveRE = regexp.MustCompile(`(?m)^\s*include\s+"([^"]+)"\s*;`)
 // modules for their docblocks), for the language server.
 var lintFileCache map[string][]byte
 
-// lintReadFile is os.ReadFile through lintFileCache.
+// lintReadFile is readSourceBeside through lintFileCache.
 func lintReadFile(path string) ([]byte, error) {
 	if lintFileCache == nil {
-		return os.ReadFile(path)
+		return readSourceBeside(path)
 	}
 	if b, ok := lintFileCache[path]; ok {
 		return b, nil
 	}
-	b, err := os.ReadFile(path)
+	b, err := readSourceBeside(path)
 	if err == nil {
 		lintFileCache[path] = b
 	}
@@ -330,7 +331,17 @@ func includerTypesUncached(absPath string) []string {
 // findIncluder returns the file that `include`s absPath: a `.j` file in its
 // own directory or up to levels directories above (a deck's `src/<deck>.j`
 // over `src/topics/`), and that file's directory; "" when there is none.
-func findIncluder(absPath string, levels int) (string, string) {
+func findIncluder(absPath string, levels int) (includer, dir string) {
+	eachIncluder(absPath, levels, func(cand, d string) bool {
+		includer, dir = cand, d
+		return false
+	})
+	return includer, dir
+}
+
+// eachIncluder calls visit with every file findIncluder would accept, and its
+// directory, nearest directory first, until visit returns false.
+func eachIncluder(absPath string, levels int, visit func(cand, dir string) bool) {
 	d := filepath.Dir(absPath)
 	for i := 0; i <= levels; i, d = i+1, filepath.Dir(d) {
 		cands, _ := filepath.Glob(filepath.Join(d, "*.j"))
@@ -338,18 +349,20 @@ func findIncluder(absPath string, levels int) (string, string) {
 			if cand == absPath {
 				continue
 			}
-			src, err := os.ReadFile(cand)
+			src, err := readSourceBeside(cand)
 			if err != nil {
 				continue
 			}
 			for _, m := range includeDirectiveRE.FindAllStringSubmatch(string(src), -1) {
 				if filepath.Clean(filepath.Join(d, m[1])) == absPath {
-					return cand, d
+					if !visit(cand, d) {
+						return
+					}
+					break
 				}
 			}
 		}
 	}
-	return "", ""
 }
 
 // includerProgram parses the unit that includes absPath (see findIncluder)
@@ -360,7 +373,7 @@ func includerProgram(absPath string) (*parser.Program, string) {
 	if cand == "" {
 		return nil, ""
 	}
-	src, err := os.ReadFile(cand)
+	src, err := readSourceBeside(cand)
 	if err != nil {
 		return nil, ""
 	}
@@ -679,7 +692,7 @@ func parseLintArgs(args []string) (lintOptions, bool) {
 func findDotfile(startDir string) (string, bool) {
 	dir := startDir
 	for {
-		if b, err := os.ReadFile(filepath.Join(dir, ".jennifer-lint")); err == nil {
+		if b, err := readSourceBeside(filepath.Join(dir, ".jennifer-lint")); err == nil {
 			return string(b), true
 		}
 		parent := filepath.Dir(dir)
@@ -779,7 +792,7 @@ func ghProp(s string) string {
 }
 
 // lintUsage prints the subcommand's help.
-func lintUsage(w *os.File) {
+func lintUsage(w io.Writer) {
 	fmt.Fprintln(w, "usage: jennifer lint [--checks=IDS] [--format=human|json|github] [--sysmoddir DIR] [-I DIR]... [--vendor DIR] <file.j>...")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Report compile-legal but suspect patterns. Checks:")

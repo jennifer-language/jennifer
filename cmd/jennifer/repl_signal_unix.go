@@ -13,6 +13,7 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	oslib "jennifer-lang.dev/jennifer/internal/lib/os"
+	termlib "jennifer-lang.dev/jennifer/internal/lib/term"
 )
 
 // watchReplSignals handles SIGINT / SIGTERM / SIGHUP for the interactive
@@ -63,6 +64,14 @@ func watchReplSignals(in *interpreter.Interpreter, evaluating, interrupted *atom
 	}, true
 }
 
+// installDebugSignalRestore runs restore before a signal ends `jennifer
+// debug`, whose prompt holds the terminal raw. SIGINT is covered only until
+// started is called: from then on watchDebugSignals decides about it. stop
+// ends the watch.
+func installDebugSignalRestore(restore func()) (started, stop func()) {
+	return onTermSignals(restore, syscall.SIGINT), onTermSignals(restore, syscall.SIGTERM, syscall.SIGHUP)
+}
+
 // watchDebugSignals turns a Ctrl-C (SIGINT) while the program runs under
 // `jennifer debug` into a pause: the next task to reach a statement stops. A
 // second one before any task stopped (every task blocked in a builtin) ends
@@ -80,6 +89,7 @@ func watchDebugSignals(d *interpreter.Debugger, running *atomic.Bool, note func(
 					continue
 				}
 				if d.PausePending() {
+					termlib.RestoreAll()
 					signal.Reset(syscall.SIGINT)
 					_ = syscall.Kill(syscall.Getpid(), syscall.SIGINT)
 					return

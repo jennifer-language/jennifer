@@ -558,8 +558,18 @@ var stopBound = map[string]bool{
 	"stackTrace": true, "scopes": true, "variables": true, "evaluate": true, "exceptionInfo": true,
 }
 
+// recovered fails a request whose handler panicked, so a bug in one request
+// does not end the session and the program with it. Call it deferred.
+func (s *dapServer) recovered(req *dapRequest) {
+	if r := recover(); r != nil {
+		fmt.Fprintf(s.diag, "jennifer debug --dap: internal error in %s: %v\n", req.Command, r)
+		s.fail(req, "internal error: %v", r)
+	}
+}
+
 // handle runs one request on the main loop; true ends the session.
 func (s *dapServer) handle(req *dapRequest) bool {
+	defer s.recovered(req)
 	if req.Command != "initialize" && !s.initialized {
 		s.fail(req, "%s before initialize", req.Command)
 		return false
@@ -1312,6 +1322,7 @@ func (s *dapServer) threadArg(req *dapRequest) (int, error) {
 // stopped handles a request on the stopped task's goroutine; resume reports
 // that the task goes on, with mode.
 func (s *dapServer) stopped(cs *dapStop, req *dapRequest) (mode interpreter.StepMode, resume bool) {
+	defer s.recovered(req)
 	st := cs.st
 	switch req.Command {
 	case "continue", "next", "stepIn", "stepOut":
@@ -1484,9 +1495,14 @@ func (s *dapServer) stackTrace(cs *dapStop, req *dapRequest) {
 		s.positionTrace(req)
 		return
 	}
+	if a.StartFrame < 0 {
+		s.fail(req, "stackTrace: startFrame %d is negative", a.StartFrame)
+		return
+	}
 	frames := cs.st.Frames()
 	out := []map[string]any{}
-	for k := a.StartFrame; k < len(frames) && (a.Levels <= 0 || k < a.StartFrame+a.Levels); k++ {
+	start, end := dapPage(a.StartFrame, a.Levels, len(frames))
+	for k := start; k < end; k++ {
 		f := frames[k]
 		s.mu.Lock()
 		id, ok := s.frameRefs[k]
@@ -1501,6 +1517,18 @@ func (s *dapServer) stackTrace(cs *dapStop, req *dapRequest) {
 	s.respond(req, map[string]any{"stackFrames": out, "totalFrames": len(frames)})
 }
 
+// dapPage is the range [from, to) of n items that a request's start and count
+// select; a count of 0 or less asks for every item from start on.
+func dapPage(start, count, n int) (from, to int) {
+	if start < 0 || start > n {
+		start = n
+	}
+	if count > 0 && count < n-start {
+		return start, start + count
+	}
+	return start, n
+}
+
 // positionTrace answers stackTrace for a task that is not stopped: one frame,
 // the statement it runs (or ran last), with no variables.
 func (s *dapServer) positionTrace(req *dapRequest) {
@@ -1511,6 +1539,10 @@ func (s *dapServer) positionTrace(req *dapRequest) {
 	}
 	if a.ThreadID == nil {
 		s.fail(req, "stackTrace needs threadId")
+		return
+	}
+	if a.StartFrame < 0 {
+		s.fail(req, "stackTrace: startFrame %d is negative", a.StartFrame)
 		return
 	}
 	if s.d == nil {
@@ -1687,7 +1719,8 @@ func (s *dapServer) variables(cs *dapStop, req *dapRequest) {
 	defer s.mu.Unlock()
 	out := []map[string]any{}
 	if h.kind != hValue {
-		for _, v := range vars {
+		from, to := dapPage(a.Start, a.Count, len(vars))
+		for _, v := range vars[from:to] {
 			out = append(out, s.variable(h, v.Name, v.Type, v.Raw, v.Moved, v.Name))
 		}
 		s.respond(req, map[string]any{"variables": out})
@@ -1703,22 +1736,18 @@ func (s *dapServer) variables(cs *dapStop, req *dapRequest) {
 	switch v.Kind {
 	case runtime.KindList:
 		items := v.List()
-		start, end := a.Start, len(items)
-		if start < 0 || start > len(items) {
-			start = len(items)
-		}
-		if a.Count > 0 && start+a.Count < end {
-			end = start + a.Count
-		}
 		if a.Filt != "named" {
-			for k := start; k < end; k++ {
+			from, to := dapPage(a.Start, a.Count, len(items))
+			for k := from; k < to; k++ {
 				idx := fmt.Sprintf("[%d]", k)
 				out = append(out, s.variable(h, idx, "", items[k], false, sub(idx)))
 			}
 		}
 	case runtime.KindMap:
 		if a.Filt != "indexed" {
-			for _, e := range v.Map() {
+			entries := v.Map()
+			from, to := dapPage(a.Start, a.Count, len(entries))
+			for _, e := range entries[from:to] {
 				key := interpreter.ShowValue(e.Key)
 				eval := ""
 				switch e.Key.Kind {
@@ -1730,7 +1759,9 @@ func (s *dapServer) variables(cs *dapStop, req *dapRequest) {
 		}
 	case runtime.KindStruct, runtime.KindEnum:
 		if a.Filt != "indexed" {
-			for _, f := range v.Fields() {
+			fields := v.Fields()
+			from, to := dapPage(a.Start, a.Count, len(fields))
+			for _, f := range fields[from:to] {
 				eval := ""
 				if v.Kind == runtime.KindStruct {
 					eval = sub("." + f.Name)

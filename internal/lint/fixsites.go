@@ -10,7 +10,7 @@ import (
 )
 
 // FixSites finds what `jennifer fix` rewrites (M31.12): the qualified calls,
-// struct-literal fields and field accesses that a rule of internal/fix
+// functions named as values, struct-literal fields and field accesses that a rule of internal/fix
 // matches, resolved as L301 resolves them (a `use ... as` alias names its
 // library, an `import` prefix its module, a bundled module only when the
 // import found the system module dir's copy, an access's struct through the
@@ -36,6 +36,10 @@ func FixSites(prog *parser.Program, cfg Config) []fix.Site {
 			}
 			if r != nil {
 				sites = append(sites, fix.Site{Rule: r, Prefix: n.Prefix, Call: n})
+			}
+		case *parser.QualifiedConstRefExpr:
+			if r := fixRefRule(c, t, stems, n); r != nil {
+				sites = append(sites, fix.Site{Rule: r, Prefix: n.Prefix, Ref: n})
 			}
 		case *parser.StructLit:
 			if n.NS == "" || n.Enum != "" {
@@ -68,16 +72,21 @@ func FixSites(prog *parser.Program, cfg Config) []fix.Site {
 	for _, sp := range shadowingParams(prog) {
 		sites = append(sites, fix.Site{Rule: fix.ShadowingParam, Method: sp.Method, Param: sp.Index})
 	}
+	whens := whenValues(prog)
 	for i := range sites {
-		node := sites[i].Node()
-		for _, in := range interps {
-			if within(node, in) {
-				sites[i].InString = true
-				break
-			}
-		}
+		sites[i].InString = withinAny(sites[i].Node(), interps)
+		sites[i].InWhen = withinAny(sites[i].Node(), whens)
 	}
 	return sites
+}
+
+func withinAny(n parser.Node, outers []parser.Node) bool {
+	for _, o := range outers {
+		if within(n, o) {
+			return true
+		}
+	}
+	return false
 }
 
 // within reports whether n lies inside the source range of outer.

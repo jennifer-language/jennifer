@@ -172,6 +172,14 @@ func fileModTime(file string) int64 {
 	return info.ModTime().UnixNano()
 }
 
+// startWatched starts the app and returns the modification time a later change
+// of file is seen against. It is read before the start: a save made while the
+// app starts, which may have read the old text, then counts as a change.
+func startWatched(file string, start func() error) (int64, error) {
+	mod := fileModTime(file)
+	return mod, start()
+}
+
 // watchAndServe runs the app in a child process and restarts it on any change
 // to the entry file. Ctrl-C stops the loop. Only the entry file is watched;
 // changes to `include`d files or imported modules do not trigger a reload yet.
@@ -196,11 +204,11 @@ func watchAndServe(file string, f serveFlags) int {
 		cmd.Stdin = os.Stdin
 		setParentDeathSignal(cmd)
 		fmt.Fprintf(os.Stderr, "jennifer serve: starting %s (watching for changes, Ctrl-C to stop)\n", file)
-		if err := cmd.Start(); err != nil {
+		lastMod, err := startWatched(file, cmd.Start)
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "jennifer serve: cannot start: %v\n", err)
 			return 1
 		}
-		lastMod := fileModTime(file)
 		done := make(chan struct{})
 		go func() { _ = cmd.Wait(); close(done) }()
 

@@ -35,15 +35,16 @@ input, or on a framing error (a header line without CRLF, no or a repeated
 | `textDocument/completion` | after `$`: the variables in scope; after `lib.` / `module.` / `Enum.` / `alias.Enum.`: its members; after an expression `$x.a.`: the fields of its struct type; after `use `: the libraries; otherwise functions, types, constants, namespaces and keywords. Nothing inside a comment or string | `libsig`, module exports, lint's scope walk and typer |
 | `textDocument/definition` | functions, structs, enums, constants, variables, parameters, fields and variants, across `include`, `import` (local, system module dir, `-I`, `vendor/`); an import or include path opens its file | the parse of the unit and of each module |
 | `textDocument/references` | every occurrence in the unit (the file, what it includes, a `_test.j` overlay's module): variables by binding, functions by call and function value, fields by typed access and literal, types and variants by name; a library or module member in the file | lint's binding index (`lint.BuildIndex`), node ranges |
-| `textDocument/prepareRename`, `textDocument/rename` | renames a variable, parameter, constant, function, struct, enum or struct field of the unit, across its include files | the references above |
+| `textDocument/prepareRename`, `textDocument/rename` | renames a variable, parameter, constant, function, struct, enum or struct field of the unit, across its include files, and in the files around it: a module's `_test.j` overlay, a file that includes this one, and theirs. Uses inside interpolation slots are renamed too | the references above |
 | `textDocument/codeAction` | `quickfix`: each `jennifer fix` rewrite in the range, raising the version pragma as `fix` does; `source.fixAll`: every rewrite of the file | `jennifer fix` (`fix.Plan`, `fix.Rewrite`) |
 
 Rename refuses, with the reason: a name the language does not accept for the
 target (a keyword, a non-constant name for a constant), a name already bound
 where the target is visible, an exported declaration (importers are not
 renamed), a library or module member, an enum variant, a field accessed
-somewhere through a value whose struct the typer cannot tell, and an edit
-into another file open with unsaved changes.
+somewhere through a value whose struct the typer cannot tell, an edit
+into another file open with unsaved changes, and a file around this one (its
+overlay, an including file) that has errors.
 
 ## Behaviour
 
@@ -53,7 +54,7 @@ into another file open with unsaved changes.
 | Caches | Imported modules (system module dir, `-I`, `vendor/`), the files lint reads beside the source, and the unit that includes a file are read once and kept until a document is saved (`didSave`, `workspace/didChangeWatchedFiles`); then every open document is checked again. |
 | Includes | An include is read from disk. A source error in an included file shows on the `include` directive; its other findings show when that file is opened. When the preprocessor refuses the file (a missing include), the file is parsed alone for its outline and navigation. |
 | Positions | UTF-16 code units (the protocol's default); UTF-8 bytes when the client lists `utf-8` in `general.positionEncodings`. A position inside a character counts as its start, one past a line's end as its end. A leading BOM is not part of line 1. |
-| Errors | A request for a document that is not open, or one that cannot be answered (formatting a text that does not lex), fails with `RequestFailed` and its reason; an unknown request with `MethodNotFound`; a request before `initialize` with `ServerNotInitialized`. A panic in a handler fails that request only. |
+| Errors | A request for a document that is not open, or one that cannot be answered (formatting a text that does not lex), fails with `RequestFailed` and its reason; an unknown request with `MethodNotFound`; a request before `initialize` with `ServerNotInitialized`. A panic in a handler fails that request only; one while a document is checked is logged and leaves its last diagnostics. A header line over 64 KiB ends the session. |
 | Library summaries | Hover, signature help and completion show a library builtin's one-line summary from `librarySummary` (`libsig.Summary`, the summaries `jennifer doc --json` dumps). |
 
 ## Editor setup

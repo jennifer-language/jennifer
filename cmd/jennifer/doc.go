@@ -94,7 +94,7 @@ type docRetired struct {
 // NAME` (doc_name.go).
 func runDoc(args []string) int {
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
-		docUsage(os.Stdout)
+		docUsage(stdout)
 		return 0
 	}
 	if len(args) == 1 && args[0] == "--json" {

@@ -20,6 +20,9 @@ type Site struct {
 	Rule   *Rule
 	Prefix string // the namespace the call or literal is written with
 	Call   *parser.QualifiedCallExpr
+	// Ref is the function named as a value (`def f as func init
+	// json.decodeWith;`), where Call is nil.
+	Ref    *parser.QualifiedConstRefExpr
 	Lit    *parser.StructLit
 	Field  int
 	Access *parser.FieldAccessExpr
@@ -29,6 +32,9 @@ type Site struct {
 	Param  int
 	// InString marks a site inside an interpolation slot of a cooked string.
 	InString bool
+	// InWhen marks a site inside a `when` value, where a struct literal must
+	// stand in parentheses: a bare `{` opens the arm's body.
+	InWhen bool
 }
 
 // Node is the site's AST node, for its position.
@@ -36,6 +42,8 @@ func (s Site) Node() parser.Node {
 	switch {
 	case s.Call != nil:
 		return s.Call
+	case s.Ref != nil:
+		return s.Ref
 	case s.Lit != nil:
 		return s.Lit
 	case s.Method != nil:
@@ -157,6 +165,9 @@ func Plan(src *Source, site Site, env *Env) ([]Edit, error) {
 	if site.Call != nil && !r.Shape && r.Arity > 0 && len(site.Call.Args) != r.Arity {
 		return nil, unplaceable("`%s.%s` takes %d arguments, this call passes %d", c.p, r.Name, r.Arity, len(site.Call.Args))
 	}
+	if site.Ref != nil && r.Kind != KindRename {
+		return nil, unplaceable("`%s.%s` is used as a function value, and its replacement is called differently: %s", c.p, r.Name, strings.ReplaceAll(r.To, "{p}", c.p))
+	}
 	return r.plan(c)
 }
 
@@ -169,20 +180,25 @@ func (c *planCtx) text(n parser.Node) (string, error) {
 	return c.src.Text[a:b], nil
 }
 
-// calleeEdit renames the function of the site's call, checking the source
-// spells the call `prefix.name` where the parser put it.
+// calleeEdit renames the function the site calls or names as a value,
+// checking the source spells it `prefix.name` where the parser put it.
 func (c *planCtx) calleeEdit(to string) (Edit, error) {
-	call := c.site.Call
-	a, _, err := c.src.span(call)
+	var name string
+	if c.site.Ref != nil {
+		name = c.site.Ref.Name
+	} else {
+		name = c.site.Call.Callee
+	}
+	a, _, err := c.src.span(c.site.Node())
 	if err != nil {
 		return Edit{}, err
 	}
-	head := c.p + "." + call.Callee
+	head := c.p + "." + name
 	if !strings.HasPrefix(c.src.Text[a:], head) {
-		return Edit{}, unplaceable("the call is not written `%s` at its position", head)
+		return Edit{}, unplaceable("the function is not written `%s` at its position", head)
 	}
 	start := a + len(c.p) + 1
-	return Edit{start, start + len(call.Callee), to}, nil
+	return Edit{start, start + len(name), to}, nil
 }
 
 // noComment refuses a stretch of source an edit drops or moves that holds a
@@ -260,6 +276,23 @@ func planDropLast(to string) func(*planCtx) ([]Edit, error) {
 	}
 }
 
+// literal is the edits that make a struct literal of the site, in parentheses
+// where they are needed.
+func (c *planCtx) literal(edits ...Edit) ([]Edit, error) {
+	if !c.site.InWhen {
+		return edits, nil
+	}
+	a, _, err := c.src.span(c.site.Node())
+	if err != nil {
+		return nil, err
+	}
+	first, last := &edits[0], &edits[len(edits)-1]
+	first.Text = "(" + c.src.Text[a:first.Start] + first.Text
+	first.Start = a
+	last.Text += ")"
+	return edits, nil
+}
+
 // planLiteral replaces a call without arguments by an empty literal of the
 // module's struct typ: `barcode.defaults()` becomes `barcode.Options{}`.
 func planLiteral(typ string) func(*planCtx) ([]Edit, error) {
@@ -278,9 +311,12 @@ func planLiteral(typ string) func(*planCtx) ([]Edit, error) {
 		if err := c.noComment(e.End, end); err != nil {
 			return nil, err
 		}
-		return []Edit{e, {e.End, end + 1, "{}"}}, nil
+		return c.literal(e, Edit{e.End, end + 1, "{}"})
 	}
 }
+
+// maxNameLen is the longest identifier the lexer reads.
+const maxNameLen = 64
 
 // planRenameParam renames a function parameter that shares a global's name
 // (M32.25) to `<name>Arg`, or `<name>Arg2`, ... when that word already occurs
@@ -297,6 +333,9 @@ func planRenameParam(c *planCtx) ([]Edit, error) {
 	name := p.Name + "Arg"
 	for n := 2; wordIn(c.src.Text, name); n++ {
 		name = fmt.Sprintf("%sArg%d", p.Name, n)
+	}
+	if len(name) > maxNameLen {
+		return nil, unplaceable("parameter `%s` renamed to `%s` is longer than %d characters; rename it by hand", p.Name, name, maxNameLen)
 	}
 	at, err := c.src.Offset(p.Line, p.Col)
 	if err != nil {
@@ -495,7 +534,7 @@ func planCalendar(c *planCtx) ([]Edit, error) {
 	if err := c.noComment(argB, cp); err != nil {
 		return nil, err
 	}
-	return []Edit{{a, argA, c.p + ".Calendar{prodid: "}, {argB, cp + 1, "}"}}, nil
+	return c.literal(Edit{a, argA, c.p + ".Calendar{prodid: "}, Edit{argB, cp + 1, "}"})
 }
 
 // planAppendFlagged swaps appendWith's flags and message into appendFlagged's

@@ -90,7 +90,7 @@ func runLSP(args []string) int {
 		switch a {
 		case "--stdio":
 		case "-h", "--help":
-			lspUsage(os.Stdout)
+			lspUsage(stdout)
 			return 0
 		default:
 			rest = append(rest, a)
@@ -165,10 +165,14 @@ func (s *lspServer) readMessage() ([]byte, error) {
 	length := -1
 	sawHeader := false
 	for {
-		line, err := s.in.ReadString('\n')
+		raw, err := s.in.ReadSlice('\n')
+		line := string(raw)
 		if err != nil {
 			if err == io.EOF && line == "" && !sawHeader {
 				return nil, io.EOF
+			}
+			if err == bufio.ErrBufferFull {
+				return nil, fmt.Errorf("a header line longer than %d bytes", s.in.Size())
 			}
 			return nil, fmt.Errorf("reading a header: %w", errOr(err, io.ErrUnexpectedEOF))
 		}
@@ -449,12 +453,23 @@ func (s *lspServer) publishDirty() {
 		if d == nil {
 			continue
 		}
-		s.notify("textDocument/publishDiagnostics", map[string]any{
-			"uri":         uri,
-			"version":     d.version,
-			"diagnostics": s.diagnostics(d),
-		})
+		s.publish(d)
 	}
+}
+
+// publish publishes d's diagnostics. A bug in a check leaves that document's
+// last ones standing; the session goes on.
+func (s *lspServer) publish(d *lspDoc) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(s.logw, "jennifer lsp: internal error checking %s: %v\n", d.uri, r)
+		}
+	}()
+	s.notify("textDocument/publishDiagnostics", map[string]any{
+		"uri":         d.uri,
+		"version":     d.version,
+		"diagnostics": s.diagnostics(d),
+	})
 }
 
 // initialize negotiates the position encoding and reads the module
