@@ -39,7 +39,7 @@ and the [task](libraries/task.md) library. Niche needs are covered too:
 messaging, [ACME](modules/acme.md) certificate issuance, [TOTP](modules/totp.md)
 two-factor codes.
 The interpreter and its built-in libraries ship as **one self-contained static
-binary** (about 20 MB with everything, about 6 MB for the embeddable build),
+binary** (about 22 MB with everything, about 6 MB for the embeddable build),
 with no separate runtime and no dependency tree to install. The modules ship as plain `.j` source
 files (installed beside the binary and resolved through the module path),
 readable and editable with no compile step. Reaching past the built-ins is

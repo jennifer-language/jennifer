@@ -71,7 +71,7 @@ covered too: [WebDAV](docs/modules/webdav.md) files, strict
 [TOTP](docs/modules/totp.md) two-factor codes, and more.
 
 The interpreter and its built-in libraries ship as **one self-contained static
-binary** - about 20 MB with everything, about 6 MB for the embeddable build - with
+binary** - about 22 MB with everything, about 6 MB for the embeddable build - with
 no separate runtime and no dependency tree to resolve. The modules ship as plain
 `.j` source files (installed beside the binary and resolved through the module
 path), readable and editable with no compile step. Third-party **decks**
