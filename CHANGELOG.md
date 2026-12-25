@@ -162,6 +162,26 @@ Milestone M32.
   Code - OSS and VSCodium.
 - The Windows release zip carries the bundled modules in `modules/`; point
   `JENNIFER_SYSMODDIR` at that folder.
+- `label.send` takes a `SendOptions` with `timeoutMs`.
+- `redis.commandBytes(session, args)` sends any command and returns the reply's
+  values as `bytes`, for values that are not UTF-8.
+- `redis.Options` has `maxPending` and `maxPendingBytes`, the caps on the
+  messages queued while a `subscribe` or `unsubscribe` waits (65,536 messages
+  and 64 MiB by default; kind `"limit"` past them).
+- `transport.isLoopback(host)` reports whether a host is `localhost`,
+  `127.0.0.0/8` or `::1`.
+- `httpd.removeHeader(req, name)` drops a response header set earlier;
+  `web.resetForError(ctx)` drops those that describe a body before an error
+  answer replaces it.
+- `s3.get` takes `GetOptions` (`maxBytes`).
+- `mime.parseBytes`, `imap.fetchAllBytes` and `pop.fetchAllBytes` take mail in
+  any charset; `imap.fetchMessage` and `imap.search` do so too.
+- `imap`, `pop` and `smtp`: `Options.timeoutMs` and `maxBytes`; `imap` and
+  `pop` `maxTotalBytes` (256 MiB for a `fetchAll`); `smtp` `dataTimeoutMs`.
+- `ldap.passwordModify` returns a server-made password in
+  `Result.generatedPassword`.
+- `markdown.ParseOptions.maxNodes` lowers the node cap; `inlineMath` with
+  `math` reads only the inline form.
 
 ### Changed
 
@@ -270,13 +290,14 @@ Milestone M32.
   of `read`, `load`, `readCascade`, `resolve`, `loadCascade` and `autoload`.
   A checked file with invalid UTF-8 is kind `"encoding"` (was `"fs"`).
 - `redis`, `amqp` and `mqtt` refuse to send credentials over
-  `transport.Security.None` unless the new `allowInsecureAuth` option field
+  `transport.Security.None` to a host that is not loopback (`localhost`,
+  `127.0.0.0/8`, `::1`) unless the new `allowInsecureAuth` option field
   (default `false`) is set, as `smtp`, `imap`, `pop` and `ldap` do: a
   `password` for redis AUTH, a `user` or `password` for amqp's SASL PLAIN, a
   `username` or `password` in an MQTT CONNECT. The refusal is the module's
   kind, thrown before connecting. **Breaking:** a plaintext connection with
-  credentials (a local broker, `amqp.options(host, user, password)`) needs
-  `.Tls` or the opt-in (`amqp.withInsecureAuth(o)`, new).
+  credentials to another host needs `.Tls` or the opt-in
+  (`amqp.withAllowInsecureAuth(o)`, new).
 - `os.spawn` refuses `os.SpawnOptions{group: true}` with `stdin: "inherit"`
   (`"runtime"`): the new group is not the terminal's foreground group, so the
   child stopped (SIGTTIN) at its first read of a terminal and never ended.
@@ -424,6 +445,80 @@ Milestone M32.
   new `httpd.formParts`: after `web.csrfCheck` has read the token, or on a
   second call, it returns the same parts, or throws the same error, without
   parsing the body again (M32.30).
+- `zmq` refuses the PLAIN mechanism, which sends its credentials in clear text,
+  on an address that is not loopback unless the new `Options.allowInsecureAuth`
+  is set. **Breaking** for PLAIN between hosts and for a PLAIN listener on
+  every interface (`:5555`).
+- `redis` caps one reply at 1,048,576 values and 32 nested arrays (kind
+  `"limit"`), beside the 64 MiB. **Breaking** for a larger `LRANGE` or `KEYS`:
+  read it in parts.
+- `resque.enqueue` refuses an empty `class`, `redis.scan` a negative `count`,
+  `mqtt.connect` a `password` without a `username`, and `session` an id over
+  245 characters (was 250). **Breaking** for callers that passed one.
+- **Breaking:** `rest` refuses to send `Authorization`, `Proxy-Authorization`
+  or `Cookie` over `http://` to a non-loopback host (kind `"rest"`). Set
+  `Client.allowInsecureHttp = true` for a trusted network.
+- **Breaking:** `http` refuses headers whose names differ only in case, which
+  it sent twice. `rest.withHeader` and `webdav.withHeader` replace the header.
+- **Breaking:** `webdav.readDir`, `walk`, `propfind` and `parseMultistatus`
+  throw a `WebdavError` with `status` and `member` when the server reports
+  another failure than 404 for a member, or cut the listing short (507); such a
+  listing came back as complete.
+- `web.path` has the matched route's form: `/admin` for a request to `/admin/`
+  served by the `/admin` route, so a middleware comparing it cannot be passed
+  with a trailing slash. Under a wildcard route it is the path as sent.
+- `webapi` rate-limit keys start with `subject:` or `address:`, so a subject
+  cannot share an address's bucket. Stored counters start again once.
+- `web` and `webapi` refuse a `:` or `*` route segment without a name, and
+  `web.setCookie` a name that is not a token.
+- `http.basic` and `rest.basic` refuse a `:` in the user name.
+- **Breaking:** `mime.address` and `mime.multipart` throw `"mime"` for an email
+  or a boundary they changed silently before; `mime.encode` throws for a header
+  of over 998 characters without a space.
+- **Breaking:** `pop.quit` throws when the server answers `-ERR`: marked
+  messages may remain.
+- **Breaking:** `ldap.passwordModify` without any password is refused over
+  plaintext to another host, since the reply carries the new one.
+- **Breaking:** `snmp.agent` refuses a binding it cannot encode, and answers a
+  v2c SET of an unknown OID with `noCreation` (was `noSuchName`).
+- **Breaking:** `sasl.plain` and `sasl.bearer` refuse a value holding their
+  field separator.
+- **Breaking:** `ldap` server: a `userPassword` starting with an unknown
+  `{SCHEME}` never matches; it was compared as cleartext.
+- Bundled functions whose arguments broke the common order (what the call works
+  on before the key or position, the options struct last) have replacements; the
+  old names still work, are deprecated (lint L301) and are removed in 0.32.0;
+  `jennifer fix` rewrites them:
+  - `webhook`: `signStripe`, `verifyStripe`, `signSlack`, `verifySlack`,
+    `signTimestamped`, `verifyTimestamped` take body, signature, secret, as
+    `sign` / `verify` do; for `stripeSign`, `stripeVerify`, `slackSign`,
+    `slackVerify`, `timestampedSign`, `timestampedVerify`.
+  - `http.sendDigestAuth` (options last) for `sendDigest`; `label.textAt` and
+    `barcodeAt` (content before position) for `text` and `barcode`;
+    `mime.multipartOf(subtype, parts, boundary)` for `multipart`;
+    `orm.dropIndexOn(table, name, dialect)` for `dropIndex`;
+    `plot.writeFile(path, svg)` for `save`; `screen.buffer(cols, rows)` for
+    `newScreen`; `totp.keyUri(secret, issuer, account, opts?)` for `uri`.
+- Settings passed as arguments moved into an options struct, the old functions
+  deprecated likewise: `acme.waitAuthorization` and `finalizeOrder` with
+  `PollOptions{intervalMs, maxTries}` (default every 2 s, 30 times) for
+  `pollAuthorization` and `finalize`; `mqtt.publish` / `publishBytes` with
+  `PublishOptions{retain, qos}` for `publishRetain`, `publishBytesRetain` and
+  `publishQos1`; `jwt.verify` with `Policy{leewaySec}` for `verifyLeeway`.
+  `bloom.merge` is deprecated for `union`.
+- Duration fields name their unit; the old field still works, is deprecated and
+  is removed in 0.32.0: `jwt.Policy.leewaySec` (`leeway`),
+  `acme.AcmeError.retryAfterSec` (`retryAfter`), `mqtt.Options.keepaliveSec`
+  (`keepalive`),
+  `ratelimit.Limiter.windowSec` (`window`), `ratelimit.Result.retryAfterSec` and
+  `resetSec` (`retryAfter`, `resetSeconds`), `maxAgeSec` of `web.CookieOptions`
+  and `web.CorsOptions` (`maxAge`). Setting both names to different values
+  throws.
+- The options struct is optional in `http.connect`, `send`, `sendBytes`,
+  `sendFile`, `sendParts` and `openStream`, `sse.open`, `web.setCookie` and
+  `amqp.publishMandatory`; left out, it is the struct made without fields.
+- **Breaking:** `s3.get` stops at 64 MiB, as `getBytes` does, and throws
+  `"limit"`; `GetOptions{maxBytes: math.MAX_INT}` lifts the cap.
 
 ### Fixed
 
@@ -694,3 +789,268 @@ Milestone M32.
   wire, and the next command on the session read it as its reply.
 - `rst.parse` numbers auto-numbered footnotes nested on one line apart:
   `.. [#] .. [#] x` gave both the same number and id.
+
+- **Breaking:** `pdf.render` refuses a page that draws in an embedded font or
+  an image the document does not hold, or a glyph its font lacks; the file
+  opened without that text or image.
+- **Breaking:** `pdf.structure` refuses a link annotation claimed by an element
+  other than a `Link`. Under a PDF/UA claim `render` needs a unique id on each
+  `Note`, and under PDF/UA or PDF/A a glyph for every character.
+- `pdf`: characters an embedded font lacks no longer copy as one another, each
+  page lists only the images it draws, and a font without a family name is
+  written under its resource name.
+- **Breaking:** `pdf.loadImage` refuses a lossless, arithmetic-coded, 12-bit or
+  truncated JPEG, and reads one with fill bytes between its segments correctly.
+- **Breaking:** `pdf.textGlyphs` refuses a value that is no code point.
+- `font`: a composite glyph, a cmap range or an FDSelect pointing outside its
+  data is kind `"font"`; CFF fractions are added up before they are rounded.
+- `barcode`: code39 and code93 refuse `ı` and `ſ`, which encoded as `I` and
+  `S`.
+- `label` (ZPL): `>` in Code 128 data is printed as itself, and an ITF code
+  with a check digit is padded for it.
+- **Breaking:** `label` refuses what it dropped, clamped or ignored: a ZPL size
+  or `ratio` out of range, separators in a ZPL image name, a check digit on a
+  2D code, a cab setup with a width but no height or pitch, and Code 128 data
+  outside printable ASCII.
+- **Breaking:** `label` (cab) refuses control characters in fields (a line
+  break in text is still a space), and `[` unless the new
+  `CabSetup.allowSpecialFields` is set.
+- `plot`: axis labels and tooltips keep the digits of small values, a reference
+  line outside the data widens the axis, date ticks fall on calendar
+  boundaries, and extreme ranges draw or throw kind `"plot"`.
+- **Breaking:** `plot` refuses `xLog`, `yLog` and `xDate` on `bar`, `bars` and
+  `histogram`, a line at or below 0 on a log axis, `yErr` of the wrong length
+  or negative, and an empty `background`.
+- `screen`: F1 to F5 on the Linux console, rxvt's keys and Alt with `[`, `O` or
+  a non-ASCII character decode; an incomplete or oversized sequence no longer
+  blocks or ends the key reader.
+- **Breaking:** `screen` cursor moves by 0 write nothing; a negative count or
+  position is kind `"value"`.
+- `soap.parseWsdl`: a description whose operations name over 100000 message
+  parts together is kind `"limit"`; a 222 KB one could exhaust memory.
+- **Breaking:** `soap.call` throws `SoapError` for a reply header block that
+  must be understood (`mustUnderstand`), such as `wsse:Security`; read such a
+  reply with `soap.send`.
+- `mcp.listTools`, `listResources`, `listPrompts`: return every page
+  (`nextCursor`), not the first only; over 1000 pages or 64 Mi characters is
+  kind `"limit"`.
+- `mcp.initialize`: a server answering a protocol version other than
+  `2025-06-18`, `2025-03-26` or `2024-11-05` is refused; the new
+  `Client.protocolVersion` names an older one in later HTTP requests.
+- `mcp`: cancelling a stdio call stops the server process; an event with empty
+  data no longer fails the reply; `property` takes names with `/` and `~`.
+- **Breaking:** `mcp.handle`: `prompts/get` with `arguments` that are not an
+  object, or without a required one, is answered `-32602`.
+- `mcp.handle`, `jsonrpc.handle`, `soap.handle`: throw kind `"cancelled"` when
+  the calling task is cancelled; it became an error reply.
+- `graphql`, `jsonrpc`, `mcp`, `soap`: a malformed endpoint URL is the module's
+  own error with credentials set too; `graphql.GraphqlError` has the new reason
+  `"transport"`, also for a malformed HTTP answer.
+- `graphql.header`, `bearer`, `basic`: replace a header in any letter case; a
+  replaced credential was sent beside the new one.
+- `oauth.deviceWait`: goes on after a failed connection or a timeout, with a
+  doubled interval, until the code expires.
+- **Breaking:** `oauth.load`: a token file that group or others may access is
+  refused (`chmod 600`); `save` has always written `0600`.
+- `oauth`: an error for a malformed reply has its HTTP `status`, and the
+  provider's `errorCode` when there was one; `codeFromRedirect` takes a bare
+  query holding a `?`.
+- `jwt.verifyJwks`: finds the key fit for `alg` among keys sharing a `kid`.
+- `jwt`: a malformed JWKS or JWK, and an `exp` or `nbf` past 64 bits, are kind
+  `"value"`.
+- `oauth`, `jsonrpc`, `mcp`: an integer past 64 bits in a reply is the module's
+  own error, not kind `"json"`.
+- `acme`: an authorization offering a challenge type without a token
+  (`dns-persist-01`) is read; its `token` is `""`.
+- `acme.finalize`: the error for an invalid order carries the CA's `problem`,
+  `problemType` and `detail`.
+- `acme`: a refused nonce request keeps status and `retryAfterSec`; a malformed
+  URL or HTTP answer is an `AcmeError`; a client without an account is refused
+  before a request is sent.
+- **Breaking:** `validate.url`: refuses characters outside RFC 3986 (non-ASCII
+  letters, `\`, `"`, `<`, `{`, ...), an invalid IPv6 host and a second `@`.
+- `validate`: a hand-built rule of an unknown kind throws kind `"value"`; it
+  always passed.
+- `ipnet`: 6to4 addresses (`2002::/16`) are `Reserved`, not `Global`; they can
+  embed a loopback or private IPv4 address.
+- `totp`: a secret with a non-ASCII letter is refused; U+017F and U+0131
+  counted as `S` and `I`.
+- `password.generate`, `oauth.jwtAssertion`: a huge minimum or lifetime is the
+  module's error, not kind `"runtime"`.
+- `amqp`, `websocket` and `zmq` close the connection after a timeout, a
+  cancelled task or a cap inside a message. The next call read the rest of it
+  as a new message: `amqp.get` could return another queue's message.
+- `redis`, `memcache`, `amqp`, `mqtt` and `zmq` writes time out (kind
+  `"timeout"`) when the peer stops reading, instead of blocking forever, and
+  close the connection. **Breaking** for a `zmq` sender that relied on blocking
+  for longer than `timeoutMs` (5 s by default): raise it.
+- `redis` reads nested arrays and drains queued pub/sub messages in linear
+  time.
+- `amqp` checks a message's properties before sending any of it; a property
+  over 255 bytes left the connection unusable.
+- `mqtt`: a packet that straddles the end of a PUBACK wait no longer closes the
+  connection, one that stalls half-way times out after 30 s, and a malformed
+  QoS 1 message is no longer acknowledged.
+- `flatdb` writes through a store path that is a symbolic link (the save
+  replaced the link), and locks the file behind it. `unlock` of a lock no
+  longer held cannot let a second writer in.
+- `ratelimit`: a sliding window's `retryAfterSec` is long enough for the retry to
+  be allowed; `check` and `peek` refuse a `limit` or `window` out of range.
+- `redis.kvStore` gives a counter that expired mid-call its expiry, and
+  `memcache.kvStore`'s `incrWindow` no longer returns -1.
+- `memcache`: `getMulti` of no keys is an empty map, and a counter over 2^63 -
+  1 is an error that leaves the session open.
+- `resque`: a popped job that is not UTF-8 or has an empty `class` is a
+  `"resque"` error showing the payload, and an integer argument past the int
+  range keeps its digits.
+- `sse` counts an event's 16 MiB cap in bytes, and `bloom.optimal` throws
+  `"limit"` for any `n` too large.
+- `quit`, `close` and `disconnect` of a `redis`, `memcache`, `amqp`, `mqtt` or
+  `websocket` connection that is already closed do nothing.
+- `csv.fromJson`: a table over 10,000,000 fields (`csv.MAX_JSON_FIELDS`) is
+  kind `"limit"`; objects sharing no keys could exhaust memory.
+- `csv`: a task cancelled inside a reader call left the reader hanging for
+  others; later calls throw `"closed"`.
+- `semver`: `intersects`, `subset`, `simplifyRange`, `maxSatisfying` and
+  `minSatisfying` no longer slow down with the square of a range's clauses;
+  `subset` and `intersects` were wrong for some equal bounds, `minVersion` for
+  a prerelease-only floor.
+- **Breaking:** `semver`: an empty clause (`^1 ||`) is an invalid range; it was
+  accepted and matched nothing.
+- **Breaking:** `cron`: a step over the field's maximum (`*/60` minutes) is
+  refused; it ran as `0`.
+- `jsonl.appendFile` starts a new line when the file ends without one.
+- `ical.parse`: components nest at most 64 deep (`ical.MAX_DEPTH`, kind
+  `"limit"`); a `DUE` with a `TZID` was read as UTC and a `DUE` date written
+  back as a time (`Todo.dueAllDay`); an alarm keeps `RELATED` (`Alarm.related`)
+  and an absolute trigger.
+- **Breaking:** `ical`: an all-day or `TZID` event writes the date and clock
+  its times show in their own offset; a non-UTC time moved by the offset.
+- **Breaking:** `ical.parse` refuses a `VERSION` other than 2.0 and a `VTODO`
+  with neither `UID` nor `SUMMARY`; `ical.rule` an unknown frequency, an
+  interval below 1 and a negative count.
+- `vcard`: 2.1 text keeps its backslashes; repeated `CATEGORIES` and `NICKNAME`
+  add up, and the first `NOTE`, `TITLE`, `URL`, ... is kept; `URL` is written
+  unescaped; an inline photo becomes a `data:` URI; `TYPE="work","home"` reads
+  as `work,home`.
+- **Breaking:** `ical.encode` and `vcard.encode` refuse control characters.
+- `orm.exists` was wrong, or refused by the server, for a `distinct` query with
+  `offset` or `orderBy`, and for an `orderBy` on an alias; `exists` and `first`
+  keep a limit of 0.
+- **Breaking:** `orm.having` checks its value: a number for `COUNT` / `SUM` /
+  `AVG`, the column's kind for `MIN` / `MAX`, bound as `where` binds it.
+- **Breaking:** `orm.load` throws when a related key matches only by the
+  database's collation (`"ABC"`, `"abc"` on MySQL); the rows were left out.
+- **Breaking:** `args`: `command` refuses duplicate and option-like names;
+  positionals beside subcommands, after a variadic one, or required after an
+  optional one are refused; a subcommand's default wins over the parent's.
+- `log`: json records escape DEL and C1 controls; a syslog record over 65,507
+  bytes is cut, it threw at the caller.
+- `dotenv.load` / `loadCascade` set nothing when one entry is refused.
+- `feed`: an Atom entry keeps its text types (`titleType`, `summaryType`,
+  `contentType`), so HTML is not rebuilt as plain text. **Breaking:** `build`
+  refuses a negative enclosure length.
+- `docblock.parse` is linear in a file's structs; reads const types with digits
+  or `func` signatures, wrapped `@deprecated` / `@since`, and an untyped
+  `@param`'s text.
+- **Breaking:** `dot` refuses a DOT keyword as an attribute name.
+- `http.exchange`: a reply with thousands of cookies took quadratic time (now
+  at most 3000, else kind `"limit"`); a failing call leaked its connection; a
+  connection with bytes left over gave the next request a wrong answer; a 204
+  or 304 closed the connection; one the server closed while idle is replaced,
+  for a POST too.
+- `http`: an answer sent before the upload finished (a 413) is returned; a HEAD
+  redirected by 303 stays a HEAD; a malformed `Location` is kind `"http"`; a
+  digest challenge over 16 KiB is kind `"limit"`.
+- `web`: an error answer kept the failed handler's `Content-Encoding`,
+  `Cache-Control` and other body headers; it now drops them and is `no-store`.
+  An error outside a handler is logged and passed to `web.onError`.
+- `web.sendGzip` keeps `Vary: Origin` and honours `gzip;q=0`; `web.csrfToken`
+  keeps a valid token, so a second tab does not break the first; a control
+  character in a path does not reach the log.
+- `webapi`: a JSON key holding `/` or `~` was read as a path, and an integer
+  outside the `int` range was a 500.
+- `rest`: a query map on a path that has a query joins with `&`.
+- `uri.resolve` / `build` no longer turn a path into a host (`/.//host`); a
+  reference `?` clears the query. `idna` refuses an A-label hiding a full stop.
+- `s3`: every reply that is not UTF-8 is an `S3Error` with its status, a bad
+  metadata key or value an `S3Error`; `listObjectsFrom` refuses an empty token,
+  which made the paging loop endless.
+- `webdav.proppatch` reported success for a refused update; `delete`, `move`
+  and `copy` could name a member that succeeded; an error page that is not
+  UTF-8 hid the status; `connect` checks host, port and escapes.
+- `imap`, `pop`, `smtp`, `ldap`: a call that fails while reading closes the
+  connection. The next call could take the late reply, or message content the
+  sender chose, as its own answer.
+- `smtp`: the reply to the message data may take 10 minutes (was 30 s), so an
+  accepted message is no longer reported as failed.
+- `mime.parse`: at most 10000 parts, kind `"limit"`; deep nesting no longer
+  copies the body per level.
+- `mime.encode`: a parsed part keeps its bytes and headers in step, long
+  headers fold, and a decoded name with a comma stays one address.
+- `imap.search`: `since` / `before` no longer miss messages when the server is
+  in another time zone; `pollNotification(s, 0)` returns at once.
+- `ldap` server: goes on after a failed accept, drops a client that does not
+  read, honours `sizeLimit` and critical controls, reads escaped commas in a
+  DN.
+- `ntp.query`: the name lookup no longer counts as network delay.
+- `snmp` agent: a SET keeps octets that are not printable.
+- `imap`, `pop`, `smtp`, `ldap`: a loopback host needs no `allowInsecureAuth`;
+  IPv6 hosts work with and without brackets; a second close does nothing.
+- `rst`: references on one source line in different cells or terms keep their
+  own targets; ids are unique; chained targets share their URI; an embedded
+  alias defines its name; duplicate targets and note labels are reported.
+- `rst`: `.. class::` before a section title is kept, a line that opens another
+  element is no longer a title, a simple table ends at its second border, and a
+  line starting with a no-break space is not a block quote.
+- **Breaking:** `rst`: content under `image`, `rubric` and `contents`, a
+  repeated option, a bad `:depth:`, `:stub-columns:` or table `:align:` and
+  `csv-table`'s `:escape:` are errors; they were ignored.
+- `rst`: parsing takes linear time for the inputs that took quadratic time, and
+  what a short text expands to (contents lists, substitutions, URLs, simple
+  tables) is capped: kind `"limit"`.
+- `rst.write` with `onLoss: "drop"` keeps the text of nested inline markup and
+  inline targets, no longer loops on some documents, and leaves out all losses
+  at once; a bad list `start` or `headerRows` is kind `"doctree"`.
+- `doctree`: contents lists of more than 50,000 entries together, and
+  references repeating more than 16,777,216 characters, are kind `"limit"`
+  before they are built.
+- `doctree`: terminal output keeps every nested list of an item, text after a
+  nested list stays after it (terminal, PDF), and list items, blocks and line
+  breaks in cells, headings and styled runs no longer run together.
+- `doctree`: line ends in HTML source are spaces in PDF output; the panel of a
+  code block taller than a page ends with that page; images are at least 1 pt
+  wide and high.
+- `doctree`: a `ref` with a percent-encoded id finds its target, `meta.lang` is
+  cleaned for XHTML, and `number` with only `lastLevel` set numbers nothing
+  when every heading is deeper.
+- `markdown`, `myst`: tables, reference links, directives, contents lists and
+  copied titles count against the 200,000-node cap before they are built, for
+  the whole document. Text with many `<`, `[^` or `$$` parses in linear time.
+- `markdown`: `![^1]` and `[text][^1]` keep the footnote reference. Only spaces
+  and tabs make a blank line, a byte order mark is skipped, a tab ends a
+  fence's language.
+- `markdown.tablePretty` keeps extra cells, indentation and line endings and
+  leaves code blocks alone. `header`, `link` and `table` escape a closing `#`,
+  an entity in a URL and a CR in a cell.
+- `markdown.write`, `myst.write`: list items holding several blocks write back;
+  a list `start` out of range is a `"doctree"` loss; `onLoss: "drop"` is no
+  longer quadratic.
+- `myst`: `$` in code, raw HTML and URLs is left alone, inline maths may span
+  lines, problems carry the right line, and bad `:depth:` / `:header-rows:`
+  values are diagnostics rather than raw errors. `:scale:` is reported as not
+  applied. A local contents list holds every section.
+- `html.parse`: many comments parse in linear time, `<?xml ...?>` is skipped,
+  the first of two equal attributes wins, a `/` closes a tag only before `>`.
+- **Breaking:** `html.renderXhtml` output is XML: script text is escaped,
+  characters XML forbids become U+FFFD, names XML does not allow throw
+  `"html"`.
+- **Breaking:** `html` selectors: an empty step (`//li`) throws `"html"`; tag
+  names match in any case.
+- `tengine`: a trim marker beside a brace no longer forms a new `{{`, integers
+  compare exactly, `title` is linear, and the step cap counts operands and the
+  characters read.
+- **Breaking:** `tengine`: a bare word, an undefined variable, a wrong `printf`
+  argument count, a negative `truncate`, junk or `else` in a `define`, and a
+  trim marker without white space throw `"tengine"`. `%.Nf` rounds half to
+  even.

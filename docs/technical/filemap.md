@@ -319,7 +319,7 @@ is the full catalog; the table below is a representative selection.
 | `myst.j` (+ `myst_directives.inc.j`) | MyST -> a `doctree` document, on `markdown` (and `rst` for `eval-rst`). |
 | `rst.j` (+ `rst_inline` / `rst_refs` / `rst_tables` / `rst_directives` `.inc.j`) | reStructuredText -> a `doctree` document. |
 | `mime.j` | Build + parse MIME messages (RFC 5322 / 2045, RFC 2047 encoded-words). |
-| `smtp.j` / `pop.j` / `imap.j` | Mail clients over `net`: send (SMTP), receive (POP3 / IMAP4rev1). |
+| `smtp.j` / `pop.j` / `imap.j` (+ `mail_shared.inc.j`, also in `ldap.j`) | Mail clients over `net`: send (SMTP), receive (POP3 / IMAP4rev1). |
 | `sasl.j` | SASL auth encoders (`plain` / `login` / `bearer` XOAUTH2), pure base64. |
 | `idna.j` | Internationalized domain names (Punycode `toAscii` / `toUnicode`). |
 | `redis.j` | Redis RESP2 client over `net`. |

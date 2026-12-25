@@ -687,11 +687,12 @@ result, errors and examples (a unique prefix is enough).
 - **`heap`** - new peek pop push size; structs: Options; types: Heap. A value,
   not a handle: `$h = heap.push($h, x)`.
 - **`httpd`** `[full]` - accept address body etag formParts header host isOpen
-  listen maxInFlight method path query rawQuery remoteAddr requestValue respond
-  serveDir serveFile setHeader setMaxBufferBudget setMaxBufferBudgetFromRAM
-  setRequestValue shutdown timedOut; structs: Options Request Server. A pull
-  loop: `accept` a Request, `respond` to it; `spawn` several loops for a pool.
-  After `shutdown`, and on a finished request, calls throw "closed".
+  listen maxInFlight method path query rawQuery remoteAddr removeHeader
+  requestValue respond serveDir serveFile setHeader setMaxBufferBudget
+  setMaxBufferBudgetFromRAM setRequestValue shutdown timedOut; structs: Options
+  Request Server. A pull loop: `accept` a Request, `respond` to it; `spawn`
+  several loops for a pool. After `shutdown`, and on a finished request, calls
+  throw "closed".
 - **`i2c`** `[full]` - close open read readReg write writeRead writeReg;
   structs: Bus. Linux only.
 - **`images`** - alphaPixels colorPixels create crop decode dither draw encode
@@ -838,22 +839,24 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   param typed `Error` does not accept them. Also `ical.IcalError`,
   `vcard.VcardError`, `web.WebError`.
 - **Strict:** malformed replies, files and options throw (no silent default or
-  clamp). Credentials need TLS unless opted in: `allowInsecureAuth` (`imap`
-  `pop` `ldap` `smtp` Options), `allowInsecureHttp` (`graphql` `jsonrpc` `soap`
-  `mcp` `s3` `webdav` clients, `acme.connect` options). 8-bit mail as bytes:
-  `imap.fetchBytes pop.retrieveBytes`.
+  clamp). Credentials to a host that is not loopback need TLS unless opted in:
+  `allowInsecureAuth` (`imap` `pop` `ldap` `smtp` `redis` `amqp` `mqtt` `zmq`
+  options), `allowInsecureHttp` (`rest` `graphql` `jsonrpc` `soap` `mcp` `s3`
+  `webdav` clients, `acme.connect` options). 8-bit mail as bytes:
+  `imap.fetchBytes pop.retrieveBytes mime.parseBytes`.
 - Keyword names avoided: `listObjects readDir`, not `list`.
 
 - **`acme`** `[full]` - accept authorization challenge connect dnsRecord
-  downloadCertificate fetchOrder finalize keyAuthorization order
-  pollAuthorization register; structs: AcmeError Authorization Challenge Client
-  Options Order.
+  downloadCertificate fetchOrder finalizeOrder keyAuthorization order register
+  waitAuthorization; structs: AcmeError Authorization Challenge Client Options
+  Order PollOptions.
 - **`amqp`** `[full]` - ack bindQueue cancelConsume close confirmSelect connect
   consume declareExchange declareQueue declareQuorumQueue get nack options
   publish publishMandatory publishText qos receiveDelivery waitConfirm
-  withInsecureAuth withPort withVhost; structs: AmqpError Conn Delivery Message
-  Options Properties QueueInfo. `qos` before `consume`; `get` sets `empty` when
-  no message is ready; after `confirmSelect`, `waitConfirm` once per publish.
+  withAllowInsecureAuth withPort withVhost; structs: AmqpError Conn Delivery
+  Message Options Properties QueueInfo. `qos` before `consume`; `get` sets
+  `empty` when no message is ready; after `confirmSelect`, `waitConfirm` once
+  per publish.
 - **`ansi`** - bgColor bgColor256 black blue bold color color256 cyan dim gray
   green italic magenta red reverse rgb rgbToColor256 strike strip style
   underline white yellow. Off unless a TTY; honours `NO_COLOR` and
@@ -865,15 +868,15 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `--version` set `Result.done` and `helpText` instead of exiting.
 - **`barcode`** - encode matrix png svg terminal; structs: Options Symbol;
   enums: SymbolKind; constants: MAX_PIXELS.
-- **`bloom`** - add addAll deserialize merge mightContain new optimal serialize
-  union; structs: Filter.
+- **`bloom`** - add addAll deserialize mightContain new optimal serialize union;
+  structs: Filter.
 - **`cron`** - matches next parse; structs: Schedule. A calculator only: run
   your own `spawn` + `time.sleep` loop.
 - **`csv`** - closeReader closeWriter dialect format formatSafe fromJson
   fromRecords parse readRow reader readerEof toJson toRecords writeRow
   writeRowSafe writer; structs: Dialect Reader Writer; constants:
-  MAX_RECORD_BYTES. `formatSafe` / `writeRowSafe` defuse spreadsheet formulas in
-  untrusted cells.
+  MAX_JSON_FIELDS MAX_RECORD_BYTES. `formatSafe` / `writeRowSafe` defuse
+  spreadsheet formulas in untrusted cells.
 - **`docblock`** - parse; structs: ConstDoc Diagnostic EnumDoc FileDoc FuncDoc
   ModuleDoc ParamDoc ReturnDoc StructDoc ThrowDoc. Reports, never enforces:
   drift and orphaned comments are `Diagnostic`s; an unknown tag is ignored.
@@ -910,24 +913,26 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
 - **`html`** - attr attrOf boolAttr element escape findAll get has hasAttr parse
   raw render renderAll renderAllXhtml renderXhtml safeUrl text unescape;
   structs: Attr Node; enums: NodeKind. `raw` is unescaped; pass data-driven
-  `href` / `src` through `safeUrl`.
+  `href` / `src` through `safeUrl`. Selector steps match direct children; there
+  is no `//`.
 - **`http`** `[full]` - basic close closeStream connect defaultOptions delete
   digestAuthorization exchange get getBytes head header isCleartextRemote
-  openStream options patch post put readStream request send sendBytes sendDigest
-  sendFile sendParts; structs: BytesResponse Exchange Options Response Session
-  Stream StreamRead. Only `send` and `sendBytes` follow redirects and retry; a
-  text body must be UTF-8 (`getBytes` for binary). Transport failures are
-  `net.NetError`.
+  openStream options patch post put readStream request send sendBytes
+  sendDigestAuth sendFile sendParts; structs: BytesResponse Exchange Options
+  Response Session Stream StreamRead. Only `send` and `sendBytes` follow
+  redirects and retry; a text body must be UTF-8 (`getBytes` for binary).
+  Transport failures are `net.NetError`.
 - **`ical`** - add addAlarm addAttendee addExdate addRdate addTodo alarm
   attendee describe describeTodo encode event instantOf locate occurrences parse
   recur rule todo withAllDay withDue withOrganizer withStatus withZone; structs:
-  Alarm Attendee Calendar Event IcalError Todo.
+  Alarm Attendee Calendar Event IcalError Todo; constants: MAX_DEPTH.
 - **`idna`** - isAscii toAscii toUnicode.
 - **`imap`** `[full]` - addFlags append appendFlagged connect copy createFolder
-  criteria done expunge fetch fetchAll fetchBytes fetchHeaders fetchMessage
-  fetchPartial fetchPartialBytes flags folders idle logout move pollNotification
-  receiveNotification removeFlags search selectFolder status supportsIdle;
-  structs: Criteria Folder ImapError Notification Options Session Status.
+  criteria done expunge fetch fetchAll fetchAllBytes fetchBytes fetchHeaders
+  fetchMessage fetchPartial fetchPartialBytes flags folders idle logout move
+  pollNotification receiveNotification removeFlags search selectFolder status
+  supportsIdle; structs: Criteria Folder ImapError Notification Options Session
+  Status.
 - **`ipnet`** - aggregate broadcast compare contains equal firstUsable hostCount
   hosts isGlobal isLinkLocal isLoopback isMulticast isPrivate isUnspecified
   lastUsable netmask networkString next overlaps parse parseAddress prev scope
@@ -940,15 +945,15 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   INVALID_REQUEST METHOD_NOT_FOUND PARSE_ERROR. `handle` dispatches to top-level
   `func NAME(params as json.Value)`.
 - **`jwt`** - decode header jwksKeys sign signWithKid verify verifyJwks
-  verifyLeeway verifyWithKeys; structs: Policy. `decode` / `header` do not
-  verify. Without a `Policy`, `iss` / `aud` go unchecked and a token without
-  `exp` passes. RS, PS, ES need the default binary.
+  verifyWithKeys; structs: Policy. `decode` / `header` do not verify. Without a
+  `Policy`, `iss` / `aud` go unchecked and a token without `exp` passes. RS, PS,
+  ES need the default binary.
 - **`kvstore`** - delete fileStore get inProcessStore incrWindow remoteStore set
   touch; structs: Backend; enums: Store. `ttlSec` 0 never expires; the memcache
   / redis backends need the default binary.
-- **`label`** - barcode box cab image new quantity render send text zpl;
-  structs: BarcodeOptions CabSetup Device Field Label TextOptions. Units are mm;
-  `send` (port 9100) needs the default binary.
+- **`label`** - barcodeAt box cab image new quantity render send textAt zpl;
+  structs: BarcodeOptions CabSetup Device Field Label SendOptions TextOptions.
+  Units are mm; `send` (port 9100) needs the default binary.
 - **`ldap`** `[full]` - add addEntry allOf anyOf approx bind bindSasl change
   close connect delete deleteEntry directory entry equals escapeFilterValue
   firstValue getEntry greaterOrEqual group hasEntry lessOrEqual listEntries
@@ -975,13 +980,13 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   Session. Absent keys: `get` returns `""`, `incr` / `decr` -1.
 - **`mime`** - address attachment attachmentBytes attachments body contentType
   data decodeWord disposition encode encodeWord filename findParts headerValue
-  isAttachment multipart parse parts text textBodies walk withHeader; structs:
-  Header Part.
+  isAttachment multipartOf parse parseBytes parts text textBodies walk
+  withHeader; structs: Header Part.
 - **`mqtt`** `[full]` - connect disconnect ping poll publish publishBytes
-  publishBytesRetain publishQos1 publishRetain receive reconnect subscribe
-  subscribeQos1; structs: Client Message MqttError Options Subscription Will;
-  constants: MAX_PENDING MAX_PENDING_BYTES. Messages arriving during an ack wait
-  queue on the `Client`; past `maxPending` / `maxPendingBytes`: "limit".
+  receive reconnect subscribe subscribeQos1; structs: Client Message MqttError
+  Options PublishOptions Subscription Will; constants: MAX_PENDING
+  MAX_PENDING_BYTES. Messages arriving during an ack wait queue on the `Client`;
+  past `maxPending` / `maxPendingBytes`: "limit".
 - **`multipart`** - build buildBoundary buildParts field file fileFrom isFile
   parse text; structs: BodyPart Built Part Streamed.
 - **`myst`** - check frontMatter parse toAnsi toHtml toXhtml write; structs:
@@ -997,7 +1002,7 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `@deckyard/oauthext`.
 - **`orm`** `[full]` - addColumn addForeignKey aggregate all alterColumn
   belongsTo column countRows createIndex createTable delete deleteWhere distinct
-  dropColumn dropForeignKey dropIndex dropTable exists find findBy first from
+  dropColumn dropForeignKey dropIndexOn dropTable exists find findBy first from
   groupBy having insert insertMany insertReturning join joinRelation leftJoin
   limit load manyToMany offset oneToMany oneToOne orHaving orWhere orWhereIn
   orderBy page pluck related relatedOne renameColumn rightJoin rows save schema
@@ -1022,22 +1027,25 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   Page PageLabel StructElem StructKid; enums: DrawOp; constants: STRUCT_TAGS.
   Points, origin bottom-left; `text` takes the standard-14 fonts, other scripts
   `loadFont` + `textUnicode`.
-- **`plot`** - bar bars chart floats gantt histogram hline line points save
-  scatter series vline; structs: Options RefLine Series Task.
-- **`pop`** `[full]` - connect count deleteMessage fetchAll listSizes noop quit
-  reset retrieve retrieveBytes sizes stat top topBytes uidl uidlOne; structs:
-  MessageId MessageSize Options PopError Session Stat.
+- **`plot`** - bar bars chart floats gantt histogram hline line points scatter
+  series vline writeFile; structs: Options RefLine Series Task.
+- **`pop`** `[full]` - connect count deleteMessage fetchAll fetchAllBytes
+  listSizes noop quit reset retrieve retrieveBytes sizes stat top topBytes uidl
+  uidlOne; structs: MessageId MessageSize Options PopError Session Stat.
 - **`ratelimit`** - check fixedWindow peek slidingWindow; structs: Limiter
-  Result. `check` counts the request, `peek` does not.
-- **`redis`** `[full]` - command connect decr del discard errorOf exec exists
-  get getBytes hdel hget hgetAll hset incr keys kvStore llen lpop lpush lrange
-  multi ping pipeline psubscribe publish punsubscribe quit receiveMessage rpush
-  sadd scan scard set setBytes sismember smembers srem subscribe unsubscribe;
-  structs: Message Options RedisError Reply ScanResult Session. `subscribe`
-  returns once confirmed; messages meanwhile stay queued.
+  Result. `check` counts the request, `peek` does not; limiters on one store
+  share a key's count, so name the limit in the key (`login:IP`).
+- **`redis`** `[full]` - command commandBytes connect decr del discard errorOf
+  exec exists get getBytes hdel hget hgetAll hset incr keys kvStore llen lpop
+  lpush lrange multi ping pipeline psubscribe publish punsubscribe quit
+  receiveMessage rpush sadd scan scard set setBytes sismember smembers srem
+  subscribe unsubscribe; structs: Message Options RedisError Reply ScanResult
+  Session; constants: MAX_PENDING MAX_PENDING_BYTES. `subscribe` returns once
+  confirmed; messages meanwhile stay queued.
 - **`resque`** `[full]` - enqueue fail queueLength queues reserve
   reserveBlocking size; structs: Job. `reserve` returns an empty `class` once
-  drained.
+  drained; a malformed job is a `"resque"` error, already popped, with the
+  payload's start.
 - **`rest`** `[full]` - basic bearer client delete get getJson paginate
   paginateCursor patch patchJson post postJson put putJson withBackoff withCA
   withHeader withRedirects withRetries withSkipVerify withTimeout; structs:
@@ -1060,8 +1068,8 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   without the network: swap the import.
 - **`sasl`** - bearer cram loginPass loginUser negotiate plain scramClientFinal
   scramClientFirst scramFinalToken scramStart scramVerify; structs: Scram.
-- **`screen`** - begin box clear clearBuffer clearLine decodeKey diff down end
-  enterAlt exitAlt fill get hasKey hideCursor hline home left moveTo newScreen
+- **`screen`** - begin box buffer clear clearBuffer clearLine decodeKey diff
+  down end enterAlt exitAlt fill get hasKey hideCursor hline home left moveTo
   nextKey pollKey render right set setMany showCursor size startInput text
   textColor textMany up vline waitKey; structs: Buffer Input Key Plot Span.
   Output runs on both binaries, input needs the default one (`term`);
@@ -1095,13 +1103,14 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
 - **`sse`** `[full]` - close format next open parse; structs: Event Read
   SseError Stream.
 - **`tengine`** - add newSet render; structs: Set. Not auto-escaped: pipe HTML
-  through `html`.
-- **`totp`** - generate generateAt generateSecret generateSecretN hotp uri
+  through `html`. A trim marker needs white space (`{{- .x -}}`); a bare word or
+  undefined variable throws.
+- **`totp`** - generate generateAt generateSecret generateSecretN hotp keyUri
   verify verifyAt verifyWindow verifyWindowAt; structs: Options; enums:
   Algorithm. Zero `Options` = 6 digits, 30 s, SHA-1; secrets of at least 10
   bytes.
-- **`transport`** - checkReceiveSize encrypted; enums: Security; constants:
-  MAX_RECEIVED_BYTES. `redis`, `amqp` and `mqtt` refuse `Starttls`.
+- **`transport`** - checkReceiveSize encrypted isLoopback; enums: Security;
+  constants: MAX_RECEIVED_BYTES. `redis`, `amqp` and `mqtt` refuse `Starttls`.
 - **`uri`** - build buildQuery decode decodeForm encode encodeForm parse
   parseQuery resolve; structs: Uri. `parse` splits without validating; bad `%`
   escapes throw.
@@ -1118,11 +1127,13 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   cookie cors csrfCheck csrfToken delete etag form formValue get header html
   isOpen joinRoute method mount multipartForm new notFound onError onServerError
   param patch path post put query rawQuery redirect remoteAddr remoteHost
-  renewSession respond route run sendGzip sendJson serveDir serveFile serveOn
-  sessionId setCookie setHeader text; structs: App BasicCredentials Context
-  CookieOptions CorsOptions Route WebError. Handlers run concurrently: they read
-  globals live, assigning one throws "runtime"; share state via `kv`, `session`
-  or a channel. A throw is a logged 500.
+  renewSession resetForError respond route run sendGzip sendJson serveDir
+  serveFile serveOn sessionId setCookie setHeader text; structs: App
+  BasicCredentials Context CookieOptions CorsOptions Route WebError. Handlers
+  run concurrently: they read globals live, assigning one throws "runtime";
+  share state via `kv`, `session` or a channel. A throw is a logged 500. `path`
+  is the matched route's form (`/admin/` reads `/admin`); `httpd.path` is the
+  path as sent.
 - **`webapi`** `[full]` - alias attach authenticator delete denied deprecate
   deprecatedSince discovery evaluate fail failFields feature formData get guard
   identity jsonData limitKey limiter mount negotiate new notFound onError page
@@ -1134,9 +1145,9 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   propfind proppatch put readDir stat walk withBasicAuth withCA withHeader
   withSkipVerify withTimeout withToken; structs: Client GetOptions PutOptions
   Resource WebdavError; constants: DAV_NS ERROR_KIND MAX_WALK.
-- **`webhook`** - sign signedHeaders slackSign slackVerify stripeSign
-  stripeVerify timestampedSign timestampedVerify verify. Sign and verify the raw
-  body; an empty secret throws.
+- **`webhook`** - sign signSlack signStripe signTimestamped signedHeaders verify
+  verifySlack verifyStripe verifyTimestamped. Sign and verify the raw body; an
+  empty secret throws.
 - **`websocket`** `[full]` - close connect defaultOptions ping receive send
   sendBytes; structs: Conn Message Options.
 - **`zmq`** `[full]` - accept address close closeListener connect defaultOptions

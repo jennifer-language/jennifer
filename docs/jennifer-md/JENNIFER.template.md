@@ -657,10 +657,11 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   param typed `Error` does not accept them. Also `ical.IcalError`,
   `vcard.VcardError`, `web.WebError`.
 - **Strict:** malformed replies, files and options throw (no silent default or
-  clamp). Credentials need TLS unless opted in: `allowInsecureAuth` (`imap`
-  `pop` `ldap` `smtp` Options), `allowInsecureHttp` (`graphql` `jsonrpc` `soap`
-  `mcp` `s3` `webdav` clients, `acme.connect` options). 8-bit mail as bytes:
-  `imap.fetchBytes pop.retrieveBytes`.
+  clamp). Credentials to a host that is not loopback need TLS unless opted in:
+  `allowInsecureAuth` (`imap` `pop` `ldap` `smtp` `redis` `amqp` `mqtt` `zmq`
+  options), `allowInsecureHttp` (`rest` `graphql` `jsonrpc` `soap` `mcp` `s3`
+  `webdav` clients, `acme.connect` options). 8-bit mail as bytes:
+  `imap.fetchBytes pop.retrieveBytes mime.parseBytes`.
 - Keyword names avoided: `listObjects readDir`, not `list`.
 
 <!-- jennifer-md: module-index -->

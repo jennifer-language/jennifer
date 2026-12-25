@@ -15,8 +15,8 @@ release is tagged and the section moves to [milestones](milestones.md).
 
 | Milestone | Release | What |
 |---|---|---|
-| [M32](#m32---0310) | 0.31.0 | allocation-free map keys, types and function values without the AST, func literals, an optional options struct (one name per operation), struct field defaults, document speed-ups, `webapi.attach` and handlers as literals, Unicode normalization, multi-key `kv.update`, secret `.env` files, single-file executables, a calibrated benchmark suite, no shadowing without exception, listing environment variables, `orm` on MySQL as on PostgreSQL |
-| [M33](#m33---0320) | 0.32.0 | generic functions and typed variadics, a SQL `kvstore` backend, in-memory `web` requests for tests, streaming and WebSocket in `web`, a `diff` module, `orm` locks / expressions / composite keys, auto-escaping `tengine`, `sql` pool options |
+| [M32](#m32---0310) | 0.31.0 | allocation-free map keys, types and function values without the AST, func literals, an optional options struct (one name per operation), struct field defaults, document speed-ups, `webapi.attach` and handlers as literals, Unicode normalization, multi-key `kv.update`, secret `.env` files, a calibrated benchmark suite, no shadowing without exception, listing environment variables, `orm` on MySQL as on PostgreSQL |
+| [M33](#m33---0320) | 0.32.0 | generic functions and typed variadics, a SQL `kvstore` backend, in-memory `web` requests for tests, streaming and WebSocket in `web`, a `diff` module, `orm` locks / expressions / composite keys, auto-escaping `tengine`, `sql` pool options, single-file executables |
 | [1.0.0](#requirements-for-100-stable) | 1.0.0 | the requirements for a stable release, the licence terms included |
 | [M34](#m34---project-governance-licensing-and-contribution-policy-was-m33) | after 1.0.0, or before the first outside contribution | governance, CLA vs. DCO, contribution policy |
 | [M35](#m35---multiplatform-promote-macos--windows-to-supported-was-m34) | after 1.0.0 | macOS and Windows promoted to supported platforms |
@@ -27,10 +27,8 @@ release is tagged and the section moves to [milestones](milestones.md).
 
 Performance groundwork and the function model: map keys that allocate
 nothing, an engine-neutral runtime (types and function values without the
-AST), closures designed on that function reference, single-file
-executables on a runtime-only build (`jennifer-rt`), optionally compressed
-with UPX, the document speed-ups M31.10 measured (M32.8 to M32.10), struct
-field defaults with one name per operation (M32.12, M32.13), JENNIFER.md's
+AST), closures designed on that function reference, the document speed-ups
+M31.10 measured (M32.8 to M32.10), struct field defaults with one name per operation (M32.12, M32.13), JENNIFER.md's
 API part generated (M32.14), L203 in included files (M32.15), `web`
 routing without repeated work (M32.16) and the handler-taking modules moved
 to func literals (M32.17 to M32.19). The options inconsistencies M32.12's
@@ -43,7 +41,8 @@ deprecated (M32.25), and `serial` and `net` keep one name per operation
 `orm` schemas that run on MySQL as on PostgreSQL (M32.28). It also adds nested
 subcommands in `args` (M32.29), CSRF on upload forms in `web` (M32.30),
 exact text columns and column changes in `orm` (M32.31, M32.32), and Gantt
-charts in `plot` (M32.33). M32.2 moved to 0.29.0 as M30.48; M32.5, the HTTP serve
+charts in `plot` (M32.33). M32.2 moved to 0.29.0 as M30.48, M32.6 and
+M32.7 to 0.32.0 as M33.22 and M33.23; M32.5, the HTTP serve
 loop in Go, was measured and retired.
 
 #### M32.1 - allocation-free map keys
@@ -145,82 +144,6 @@ a measurable share. It is not, for an application:
 
 Routing in `web.j` took 58% of the hello world's statement time and 22% of
 the registry's; M32.16 takes that up.
-
-#### M32.6 - `jennifer pack`: single-file executables (was DRAFT#30)
-
-**Planned.** `jennifer pack app.j -o app` copies an interpreter binary and
-appends a payload; at startup a binary that finds the trailer (magic and
-length) at its end runs the payload instead of the CLI.
-
-| Part | Rule |
-|---|---|
-| Payload | the entry program and every file it reaches: imports, includes, bundled modules, vendored decks. Imports resolve inside the payload only. Source text first; a pre-parsed form can replace it later |
-| Pack-time checks | version and capability pragmas of every packed file against the target binary: a `net` program packed into `jennifer-tiny` fails at pack time |
-| Target info | every build embeds a build-info marker (version, capabilities, build kind), set at link time as the version is; `pack` reads it from the target's bytes without running it, so another platform's build is a valid target |
-| Payload format | chosen by the target's build kind: zip (deflate) for `jennifer` and `jennifer-rt`, tar for `jennifer-tiny`, which carries no deflate reader. `jennifer` and `jennifer-rt` read both; `jennifer-tiny` refuses a zip payload with a message naming the cause |
-| Trailer | at the end of the file: magic, format (`zip` or `tar`), format version, payload length |
-| Targets | `jennifer-rt` (below) by default; `--runtime PATH` packs into another binary: `jennifer`, `jennifer-tiny`, or another platform's build |
-| Arguments | a packed binary takes no interpreter flags; every argument reaches `os.ARGS` |
-| Not obfuscation | the source is readable in the file; appended data invalidates code signatures, so sign after packing |
-
-**`jennifer-rt`, the runtime-only build.** The full Go interpreter with every
-library, without the development tooling, for bundling into other projects
-and as the binary a packed program runs on.
-
-| Part | Rule |
-|---|---|
-| Subcommands | `run` (`-` reads stdin), `version`, `help`; everything else (`repl`, `tokens`, `ast`, `fmt`, `lint`, `profile`, `debug`, `test`, `serve`) is a stub that names the full `jennifer` binary and exits 2, as on `jennifer-tiny` |
-| Libraries | all of them, `testing` included (a program may `use` it); the runtime and its caps are the default binary's |
-| Build | a `jennifer_rt` build tag reusing the existing split: the dev subcommands are `//go:build !tinygo \|\| tinygo_devtools` with stubs in `devtools_tinygo.go`; the tag expressions grow a `!jennifer_rt` term, plus a `make build-rt` target |
-| Release | a tarball asset per architecture next to `jennifer` and `jennifer-tiny`; no `.deb` or Arch package until one is asked for |
-| CI | the golden examples run on it, as they do on `jennifer-tiny`; a test that every dev subcommand is stubbed |
-
-The size gain is small: the dev tooling is about 0.5 MB of the 20.5 MB
-stripped binary (`internal/lint` 168 KB, `internal/profile` 61 KB, the
-`cmd/jennifer` subcommands 216 KB; measured 2026-12-07). The point is the
-contract: a shipped binary that only runs programs, with no REPL, debugger,
-profiler or file watcher. Size is build-time library selection's job (on the
-horizon).
-
-Design the command family once: build-time library selection and
-compile-to-Go (both on the horizon) would share it.
-
-#### M32.7 - optional UPX compression for packed programs
-
-**Planned.** `jennifer pack --compress` runs an installed `upx` on the
-runtime before the program is appended, for deployments where disk size
-matters more than start-up time. Opt-in only: no binary the project ships is
-compressed, and `pack` without the flag never calls `upx`.
-
-Measured with UPX 5.2 on stripped release builds of the 0.29.0 tree,
-linux/amd64 (2026-12-07), a "hello" program:
-
-| Binary | Size | Start-up | Peak RSS |
-|---|---|---|---|
-| `jennifer` | 20.5 MB | 4 ms | 17.1 MB |
-| `jennifer`, `upx` | 7.5 MB | 74 ms | 24.6 MB |
-| `jennifer`, `upx --lzma` | 5.7 MB | 351 ms | 22.4 MB |
-| `jennifer-tiny` | 5.9 MB | 12 ms | 20.0 MB |
-| `jennifer-tiny`, `upx` | 1.6 MB | 34 ms | 20.9 MB |
-| `jennifer-tiny`, `upx --lzma` | 1.2 MB | 103 ms | 21.0 MB |
-
-The image is decompressed into memory on every start, so it is not paged in
-from disk or shared between processes: a short command pays the start-up on
-each run.
-
-| Part | Rule |
-|---|---|
-| Order | compress the runtime, then append the payload. A compressed binary with data appended still runs, and `/proc/self/exe` is the file on disk, so the payload is read back as without compression (checked with UPX 5.2) |
-| Level | `--compress` uses UPX's default; `--compress=lzma` the smaller, slower form. No other UPX options are passed |
-| Tool | `upx` from `PATH` or `--upx PATH`; missing, or older than the version CI tests, is an error naming it, never a silent uncompressed result |
-| Platforms | Linux targets. macOS (UPX breaks code signatures and does not support every architecture) and Windows (antivirus false positives on compressed executables) are refused with a message, unless `--compress` is forced explicitly for that target |
-| Not for packages | the `.deb`, Arch and container binaries stay uncompressed |
-
-CI: a compressed packed program on `jennifer-rt` and `jennifer-tiny` finds and
-runs its payload, `os.ARGS` arrive unchanged, and the sizes and start-up times
-above are re-measured per release (a regression note, not a gate).
-
-**Requires:** M32.6.
 
 #### M32.8 - PDF text measurement without the repeated work
 
@@ -1761,9 +1684,7 @@ What a built-in can do and a user function cannot: take a type parameter
 (`lists.sort` over any element type) and a variable number of arguments
 (`path.join`). Both change the function signature M32.3, M32.4 and M32.13
 reshape in 0.31.0, so they follow it closely, before the 1.0.0 freeze. The
-release also removes the `xWith` names M32.13 and M32.26 deprecate,
-`net.connectTLS`, and the parameter exception to no-shadowing M32.25
-deprecates; that entry is added when 0.31.0 is tagged. A SQL backend for `kvstore` (M33.3) builds on
+release also removes what 0.31.0 deprecates (M33.21). A SQL backend for `kvstore` (M33.3) builds on
 M32.4's closures; in-memory `web` requests for tests (M33.4) are a smaller
 library addition. From user feedback: streaming responses and a WebSocket
 server in `web` (M33.6, M33.7) on an `httpd` that can stream and upgrade a
@@ -1776,7 +1697,9 @@ ECDH on the NIST curves in `crypto.agree` (M33.11), any CBOR tag in `cbor`
 `sql` connection pool's limits as options (M33.14). For a Docker daemon on
 its socket or behind `ssh`: a child process's standard streams as a
 connection in `os.spawn` (M33.16), and `http` over a Unix socket or a
-connection the caller opened (M33.17).
+connection the caller opened (M33.17). Moved from 0.31.0: single-file
+executables on a runtime-only build, `jennifer-rt` (M33.22), optionally
+compressed with UPX (M33.23).
 
 #### M33.1 - generic functions (was DRAFT#33)
 
@@ -2589,6 +2512,116 @@ another system, such a deck fails at its first call.
 `apps/jvc`, `apps/registry` and `decks/deck-template` (then synced to every
 deck); the decks using `exec` (ssh, slurm, tesseract, pdftools, virtualbox,
 mikrotik, mactelnet, ...) declare it at their next release.
+
+#### M33.21 - remove what 0.31.0 deprecated
+
+**Planned.** **Breaking.** Every form 0.31.0 marks deprecated goes, as M31.27
+did for 0.29.0. The list is the `jennifer fix` rule table for 0.31.0
+([cli_fix.md](technical/cli_fix.md)); by origin:
+
+| Deprecated by | Gone |
+|---|---|
+| M32.13 | the `xWith` functions of the libraries and bundled modules, the `csv.*Dialect` functions, `oauth.discoverTls` / `discoverMetadataTls` |
+| M32.12 | `barcode.defaults`, `plot.defaults`, `ical.calendar`, `password.schema` |
+| M32.17 | `webapi.install` |
+| M32.25 | a function parameter that shares a global's name: a load error |
+| M32.26 | `serial.open(path, baud)`, `net.startTLS(conn, net.TLSOptions)`, `net.connectTLS` |
+| M32.28 | `orm.notNull`, `unique`, `autoIncrement`, `withDefault`, `count` |
+| argument order | `webhook.stripeSign` / `stripeVerify` / `slackSign` / `slackVerify` / `timestampedSign` / `timestampedVerify`, `http.sendDigest`, `label.text` / `barcode`, `mime.multipart`, `orm.dropIndex`, `plot.save`, `screen.newScreen`, `totp.uri` |
+| settings as arguments | `acme.pollAuthorization` / `finalize`, `jwt.verifyLeeway`, `mqtt.publishRetain` / `publishBytesRetain` / `publishQos1` |
+| a second name | `bloom.merge` |
+| duration fields without a unit | `acme.AcmeError.retryAfter`, `jwt.Policy.leeway`, `mqtt.Options.keepalive`, `ratelimit.Limiter.window`, `ratelimit.Result.retryAfter` / `resetSeconds`, `web.CookieOptions.maxAge`, `web.CorsOptions.maxAge` |
+
+- **Lint and fix:** 0.32.0 joins `removedReleases` in `internal/fix/rules.go`,
+  so L302 names each replacement; `jennifer fix` keeps the rules.
+- **With the fields go their fallbacks:** the helpers that read either name
+  (`web`'s `maxAgeOf`, `jwt`'s `leewayOf`, `ratelimit`'s `windowOf`, `mqtt`'s
+  `keepaliveOf`, `webapi`'s `retryAfterOf`).
+- **Callers first:** decks, apps, academy talks and rosetta are rewritten with
+  `jennifer fix -w` once their floor is 0.31.0, before this entry lands.
+- **Docs:** the module and library pages lose the deprecated rows, CHANGELOG
+  lists the removals, `JENNIFER.md` is regenerated.
+- **Tests:** the 0.31.0 rules reported as L302 and still rewritten (as
+  `TestFixRulesAreL302`), `TestGoneRulesAreRemoved` over the new release, the
+  tests of the old names deleted.
+
+**Requires:** the 0.31.0 release.
+
+#### M33.22 - `jennifer pack`: single-file executables (was M32.6, DRAFT#30)
+
+**Planned.** `jennifer pack app.j -o app` copies an interpreter binary and
+appends a payload; at startup a binary that finds the trailer (magic and
+length) at its end runs the payload instead of the CLI.
+
+| Part | Rule |
+|---|---|
+| Payload | the entry program and every file it reaches: imports, includes, bundled modules, vendored decks. Imports resolve inside the payload only. Source text first; a pre-parsed form can replace it later |
+| Pack-time checks | version and capability pragmas of every packed file against the target binary: a `net` program packed into `jennifer-tiny` fails at pack time |
+| Target info | every build embeds a build-info marker (version, capabilities, build kind), set at link time as the version is; `pack` reads it from the target's bytes without running it, so another platform's build is a valid target |
+| Payload format | chosen by the target's build kind: zip (deflate) for `jennifer` and `jennifer-rt`, tar for `jennifer-tiny`, which carries no deflate reader. `jennifer` and `jennifer-rt` read both; `jennifer-tiny` refuses a zip payload with a message naming the cause |
+| Trailer | at the end of the file: magic, format (`zip` or `tar`), format version, payload length |
+| Targets | `jennifer-rt` (below) by default; `--runtime PATH` packs into another binary: `jennifer`, `jennifer-tiny`, or another platform's build |
+| Arguments | a packed binary takes no interpreter flags; every argument reaches `os.ARGS` |
+| Not obfuscation | the source is readable in the file; appended data invalidates code signatures, so sign after packing |
+
+**`jennifer-rt`, the runtime-only build.** The full Go interpreter with every
+library, without the development tooling, for bundling into other projects
+and as the binary a packed program runs on.
+
+| Part | Rule |
+|---|---|
+| Subcommands | `run` (`-` reads stdin), `version`, `help`; everything else (`repl`, `tokens`, `ast`, `fmt`, `lint`, `profile`, `debug`, `test`, `serve`) is a stub that names the full `jennifer` binary and exits 2, as on `jennifer-tiny` |
+| Libraries | all of them, `testing` included (a program may `use` it); the runtime and its caps are the default binary's |
+| Build | a `jennifer_rt` build tag reusing the existing split: the dev subcommands are `//go:build !tinygo \|\| tinygo_devtools` with stubs in `devtools_tinygo.go`; the tag expressions grow a `!jennifer_rt` term, plus a `make build-rt` target |
+| Release | a tarball asset per architecture next to `jennifer` and `jennifer-tiny`; no `.deb` or Arch package until one is asked for |
+| CI | the golden examples run on it, as they do on `jennifer-tiny`; a test that every dev subcommand is stubbed |
+
+The size gain is small: the dev tooling is about 0.5 MB of the 20.5 MB
+stripped binary (`internal/lint` 168 KB, `internal/profile` 61 KB, the
+`cmd/jennifer` subcommands 216 KB; measured 2026-12-07). The point is the
+contract: a shipped binary that only runs programs, with no REPL, debugger,
+profiler or file watcher. Size is build-time library selection's job (on the
+horizon).
+
+Design the command family once: build-time library selection and
+compile-to-Go (both on the horizon) would share it.
+
+#### M33.23 - optional UPX compression for packed programs (was M32.7)
+
+**Planned.** `jennifer pack --compress` runs an installed `upx` on the
+runtime before the program is appended, for deployments where disk size
+matters more than start-up time. Opt-in only: no binary the project ships is
+compressed, and `pack` without the flag never calls `upx`.
+
+Measured with UPX 5.2 on stripped release builds of the 0.29.0 tree,
+linux/amd64 (2026-12-07), a "hello" program:
+
+| Binary | Size | Start-up | Peak RSS |
+|---|---|---|---|
+| `jennifer` | 20.5 MB | 4 ms | 17.1 MB |
+| `jennifer`, `upx` | 7.5 MB | 74 ms | 24.6 MB |
+| `jennifer`, `upx --lzma` | 5.7 MB | 351 ms | 22.4 MB |
+| `jennifer-tiny` | 5.9 MB | 12 ms | 20.0 MB |
+| `jennifer-tiny`, `upx` | 1.6 MB | 34 ms | 20.9 MB |
+| `jennifer-tiny`, `upx --lzma` | 1.2 MB | 103 ms | 21.0 MB |
+
+The image is decompressed into memory on every start, so it is not paged in
+from disk or shared between processes: a short command pays the start-up on
+each run.
+
+| Part | Rule |
+|---|---|
+| Order | compress the runtime, then append the payload. A compressed binary with data appended still runs, and `/proc/self/exe` is the file on disk, so the payload is read back as without compression (checked with UPX 5.2) |
+| Level | `--compress` uses UPX's default; `--compress=lzma` the smaller, slower form. No other UPX options are passed |
+| Tool | `upx` from `PATH` or `--upx PATH`; missing, or older than the version CI tests, is an error naming it, never a silent uncompressed result |
+| Platforms | Linux targets. macOS (UPX breaks code signatures and does not support every architecture) and Windows (antivirus false positives on compressed executables) are refused with a message, unless `--compress` is forced explicitly for that target |
+| Not for packages | the `.deb`, Arch and container binaries stay uncompressed |
+
+CI: a compressed packed program on `jennifer-rt` and `jennifer-tiny` finds and
+runs its payload, `os.ARGS` arrive unchanged, and the sizes and start-up times
+above are re-measured per release (a regression note, not a gate).
+
+**Requires:** M33.22.
 
 ---
 

@@ -580,7 +580,7 @@ Ideas for decks are collected in Deckyard's [IDEAS.md](https://github.com/deckya
     for free (`DRAFT#2`); a compiled binary has to carry the capability
     pragmas' checks; direct calls let the Go linker drop unused libraries
     (build-time library selection). Single-file deployment alone is
-    `jennifer pack` (M32.6), far cheaper.
+    `jennifer pack` (M33.22), far cheaper.
 - **Advanced scheduling knobs.** CPU affinity, work-stealing pool sizing,
   NUMA awareness, `GOMAXPROCS`-equivalent runtime tuning. Runtime-config
   surface for the spawn scheduler, not new language features. Ships when a
