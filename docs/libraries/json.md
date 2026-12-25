@@ -82,7 +82,7 @@ trailing **JSON Pointer** (RFC 6901) string, relative to the passed node
 | `json.length(v[, ptr])`     | `int`            | Element count of a list, or entry count of a map.           |
 | `json.asInt(v[, ptr])`      | `int`            | An `int` node: a number written without `.` or exponent that fits int64. A `float` node, `1.0` included, errors; an integer outside int64 is kind `"json"`. |
 | `json.asFloat(v[, ptr])`    | `float`          | A number node; an integral one promotes (JSON has one number type) when the float holds it exactly, else kind `"json"` (most integers past 2^53). |
-| `json.asDecimal(v[, ptr])`  | `decimal.Decimal` | A number node as a decimal: an integer with every digit (outside int64 too), a float through its shortest round-trip form. |
+| `json.asDecimal(v[, ptr])`  | `decimal.Decimal` | A number node as a decimal: an integer with every digit (outside int64 too), a decoded float with the digits it was written with (`5.40` stays `5.40`), any other float through its shortest round-trip form. |
 | `json.asFloats(v[, ptr])`   | `list of float`  | A list node whose every element is a number, each read as `asFloat` reads it; else an error naming the first bad index. One call, no per-element pointer. |
 | `json.asInts(v[, ptr])`     | `list of int`    | A list node whose every element is an `int` node, as `asInt` reads it (`1.0` errors); else an error naming the first bad index. |
 | `json.asStrings(v[, ptr])`  | `list of string` | A list node whose every element is a string node, as `asString` reads it. The first other element is an error naming its index. |
@@ -101,7 +101,7 @@ Every write is **non-mutating** and returns a fresh `json.Value`; the idiom is
 | `json.map(m)`               | `json.Value`     | A JSON map built from a Jennifer `map of string to V` in one step (insertion order). |
 | `json.list()`               | `json.Value`     | A fresh empty JSON list (array).                            |
 | `json.list(xs)`             | `json.Value`     | A JSON list built from a Jennifer `list` in one step; `json.Value` elements are shared, not copied. |
-| `json.scalar(x)`            | `json.Value`     | One string, int, float, bool or `null` as a `json.Value`; a list or map throws (`list` / `map` build those), and so does a `decimal.Decimal`: pass `decimal.toFloat($d)`, or `convert.toString($d)` to keep every digit. |
+| `json.scalar(x)`            | `json.Value`     | One string, int, float, bool or `null` as a `json.Value`; a list or map throws (`list` / `map` build those), and so does a `decimal.Decimal`: pass `json.decode(convert.toString($d))` to keep every digit, or `decimal.toFloat($d)`. |
 | `json.set(v, ptr, val)`     | `json.Value`     | Upsert a map key, or replace an in-range list index, at `ptr`. |
 | `json.insert(v, ptr, val)`  | `json.Value`     | Insert `val` into a list before index `ptr` (or `-` = at end). |
 | `json.append(v, ptr, val)`  | `json.Value`     | Push `val` onto the list addressed by `ptr` (sugar for insert at `/.../-`). |
@@ -216,6 +216,24 @@ An integer outside the int64 range keeps every digit: `typeOf` is `int`,
 `encode` writes it back unchanged, `asDecimal` reads it, and `asInt` refuses
 it (kind `"json"`, naming `asDecimal`). `yaml` does the same; `toml` refuses
 such a literal, as TOML 1.0 requires.
+
+A number with a fraction or exponent keeps the text it was written with:
+`encode` writes `5.40`, `1E5` or a twentieth digit back unchanged (canonical
+form writes ECMAScript's text), and `asDecimal` reads every digit. The text is
+not part of the value: `5.40` equals `5.4`, and `asFloat` returns the float.
+To write a `decimal.Decimal` with its digits, decode its text:
+
+```jennifer
+use io;
+use json;
+use convert;
+use decimal;
+
+def price as decimal.Decimal init decimal.from("5.40");
+def doc as json.Value init json.map();
+$doc = json.set($doc, "/price", json.decode(convert.toString($price)));
+io.printf("%s\n", json.encode($doc));   # {"price":5.40}
+```
 `convert.typeOf($doc)` is the generic `"object"`;
 `convert.objectType($doc)` is the specific `"json.Value"`.
 

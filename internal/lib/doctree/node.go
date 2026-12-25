@@ -54,7 +54,8 @@ const (
 
 // Node is one document value. Scalars keep their payload inline: num holds a
 // bool (0 / 1), an int64, a float64's bits, or a datetime's form tag; str holds
-// a string, the bytes of a bytes value, or a datetime's text. A list or map
+// a string, the bytes of a bytes value, a datetime's text, or a float's
+// source text (FloatText). A list or map
 // points at its container, so copying a Node (into a sub-tree handle, or a
 // rebuilt spine) never copies its children.
 type Node struct {
@@ -200,6 +201,14 @@ func Int(n int64) Node { return Node{k: KindInt, num: uint64(n)} }
 // Float returns a float node.
 func Float(f float64) Node { return Node{k: KindFloat, num: math.Float64bits(f)} }
 
+// FloatText returns a float node that keeps the text it was read from, so the
+// json encoder can write it back digit for digit (`5.40`) and asDecimal reads
+// every digit. The text does not take part in Equal. The caller has checked
+// that it is a number in its format's grammar and that f is its value.
+func FloatText(f float64, text string) Node {
+	return Node{k: KindFloat, num: math.Float64bits(f), str: text}
+}
+
 // BigInt returns an integer node from its decimal digits (an optional sign,
 // then ASCII digits; the caller has checked the grammar). The digits are kept
 // normalised (no '+', no leading zero), so two big ints compare by string; a
@@ -306,7 +315,8 @@ func (n Node) IntVal() int64 { return int64(n.num) }
 // FloatVal is a float node's value.
 func (n Node) FloatVal() float64 { return math.Float64frombits(n.num) }
 
-// Str is a string node's value, a bytes node's bytes, or a datetime's text.
+// Str is a string node's value, a bytes node's bytes, a datetime's text, or a
+// float's source text ("" when it has none).
 func (n Node) Str() string { return n.str }
 
 // Form is a datetime node's form tag.

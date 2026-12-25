@@ -537,7 +537,8 @@ func (d *decoder) parseNumber() (node, error) {
 	if err != nil {
 		return node{}, d.errf("invalid number %q", doctree.ShortNumber(tok))
 	}
-	return doctree.Float(f), nil
+	// The text goes along, a slice of the input as an unescaped string is.
+	return doctree.FloatText(f, tok), nil
 }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }

@@ -574,8 +574,9 @@ func (l *Lib) numberFloat(fnName, at string, n Node) (float64, bool, error) {
 }
 
 // asDecimal reads a number node as a decimal.Decimal, every digit of an
-// integer kept (one outside int64 too); a float goes through its shortest
-// round-trip form, as decimal.from takes it.
+// integer kept (one outside int64 too), and of a float that kept its source
+// text (FloatText); any other float goes through its shortest round-trip form,
+// as decimal.from takes it.
 func (l *Lib) asDecimal(fnName string, args []runtime.Value) (runtime.Value, error) {
 	n, err := l.nodeAt(fnName, args)
 	if err != nil {
@@ -592,7 +593,9 @@ func (l *Lib) asDecimal(fnName string, args []runtime.Value) (runtime.Value, err
 		if math.IsNaN(f) || math.IsInf(f, 0) {
 			return runtime.Null(), dataerr.New(l.Name, "%s: node is a non-finite float (%v), which has no Jennifer value", fnName, f)
 		}
-		text = strconv.FormatFloat(f, 'g', -1, 64)
+		if text = n.str; text == "" {
+			text = strconv.FormatFloat(f, 'g', -1, 64)
+		}
 	default:
 		return runtime.Null(), fmt.Errorf("%s: node is a %s, not a number", fnName, l.nodeType(n))
 	}

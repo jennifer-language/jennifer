@@ -287,6 +287,12 @@ func (e *encoder) node(n node, depth int) error {
 		}
 		e.sb.WriteString(n.Str())
 	case doctree.KindFloat:
+		// A decoded number is written as it was read (`5.40`); canonical form
+		// has its own text.
+		if text := n.Str(); text != "" && !e.canonical {
+			e.sb.WriteString(text)
+			return nil
+		}
 		return e.float(n.FloatVal())
 	case doctree.KindString:
 		e.string(n.Str())
