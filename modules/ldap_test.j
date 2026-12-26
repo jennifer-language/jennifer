@@ -730,7 +730,7 @@ func tlsSetupFailed(err as string) {
     return strings.contains($err, "caCert");
 }
 
-func testConnectWithPassesCaCert() {
+func testConnectPassesCaCert() {
     # Nothing listens: the invalid caCert is refused before any dial.
     def err as string init "";
     try {
@@ -755,18 +755,7 @@ func fakeStartTls(listener as net.Listener) {
     net.close($h);
 }
 
-# The deprecated connectWith still hands its options on.
-func testDeprecatedConnectWithPassesCaCert() {
-    def err as string init "";
-    try {
-        connectWith("127.0.0.1:1", transport.Security.Tls, badCaOptions());
-    } catch (e) {
-        $err = $e.message;
-    }
-    testing.assertTrue(tlsSetupFailed($err));
-}
-
-func testStartTlsWithPassesCaCert() {
+func testConnectStarttlsPassesCaCert() {
     def listener as net.Listener init listen("127.0.0.1:0");
     def addr as string init net.address($listener);
     def server as task of null init spawn {
@@ -789,8 +778,8 @@ func testStartTlsWithPassesCaCert() {
     testing.assertTrue(tlsSetupFailed($err));
 }
 
-# The deprecated startTlsWith still hands its options on.
-func testDeprecatedStartTlsWithPassesCaCert() {
+# startTls on an open connection hands its options on.
+func testStartTlsPassesCaCert() {
     def listener as net.Listener init listen("127.0.0.1:0");
     def addr as string init net.address($listener);
     def server as task of null init spawn {
@@ -799,7 +788,7 @@ func testDeprecatedStartTlsWithPassesCaCert() {
     def err as string init "";
     def c as Conn init connect($addr, transport.Security.None);
     try {
-        startTlsWith($c, badCaOptions());
+        startTls($c, badCaOptions());
     } catch (e) {
         $err = $e.message;
     }

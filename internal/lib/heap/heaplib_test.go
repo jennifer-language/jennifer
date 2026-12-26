@@ -51,11 +51,11 @@ def struct Job {
 func priorityOf(j as Job) as int {
     return $j.priority;
 }
-func drain(q as heap.Heap) {
-    while (heap.size($q) > 0) {
-        def j as Job init heap.peek($q);
+func drain(jobs as heap.Heap) {
+    while (heap.size($jobs) > 0) {
+        def j as Job init heap.peek($jobs);
         io.printf("%s ", $j.name);
-        $q = heap.pop($q);
+        $jobs = heap.pop($jobs);
     }
     io.printf("\n");
 }
@@ -134,8 +134,8 @@ func TestManyElementsSorted(t *testing.T) {
 	got := run(t, `
 use io;
 use heap;
-func id(x as int) as int {
-    return $x;
+func id(v as int) as int {
+    return $v;
 }
 def q as heap.Heap init heap.new(id);
 def x as int init 7;
@@ -184,8 +184,8 @@ func TestPushCopiesTheElement(t *testing.T) {
 	got := run(t, `
 use io;
 use heap;
-func first(xs as list of int) as int {
-    return $xs[0];
+func first(v as list of int) as int {
+    return $v[0];
 }
 def q as heap.Heap init heap.new(first);
 def xs as list of int init [1, 2];
@@ -206,8 +206,8 @@ use heap;
 func idf(x as float) as float {
     return $x;
 }
-func ids(s as string) as string {
-    return $s;
+func ids(v as string) as string {
+    return $v;
 }
 def f as heap.Heap init heap.new(idf);
 for (def x in [2.5, -1.0, 2.0]) {
@@ -321,7 +321,7 @@ try { heap.push($w, 1); } catch (e) { show($e); }
 def b as heap.Heap init heap.new(boom);
 try { $b = heap.push($b, 1); } catch (e) { show($e); }
 io.printf("%d\n", heap.size($b));
-try { heap.newWith(id, heap.Options{order: "desc"}); } catch (e) { show($e); }
+try { heap.new(id, heap.Options{order: "desc"}); } catch (e) { show($e); }
 try { heap.new(id, heap.Options{order: "desc"}); } catch (e) { show($e); }
 `)
 	want := "runtime: heap.peek: the heap is empty\n" +
@@ -330,7 +330,7 @@ try { heap.new(id, heap.Options{order: "desc"}); } catch (e) { show($e); }
 		"runtime: heap.push: the key function must return int, float, string or bool, got list\n" +
 		"custom: no key\n" +
 		"0\n" +
-		"runtime: heap.newWith: order \"desc\" is not \"min\" or \"max\"\n" +
+		"runtime: heap.new: order \"desc\" is not \"min\" or \"max\"\n" +
 		"runtime: heap.new: order \"desc\" is not \"min\" or \"max\"\n"
 	expect(t, got, want)
 }
@@ -388,15 +388,14 @@ func TestArguments(t *testing.T) {
 	if _, err := sizeFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(1)}); err == nil || !strings.Contains(err.Error(), "must be a heap.Heap") {
 		t.Errorf("size of an int: %v", err)
 	}
-	if _, err := newWithFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(1), runtime.IntVal(2)}); err == nil || !strings.Contains(err.Error(), "must be a func") {
-		t.Errorf("newWith with an int: %v", err)
+	if _, err := newFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(1), runtime.IntVal(2)}); err == nil || !strings.Contains(err.Error(), "must be a func") {
+		t.Errorf("new with an int key: %v", err)
 	}
 }
 
 // TestNewOptionalOptions: heap.new takes its heap.Options as an optional
 // last argument; empty options are the plain min-heap, a wrong-type options
-// argument and a third argument are refused naming heap.new, and newWith is
-// the same call under its own name.
+// argument and a third argument are refused naming heap.new.
 func TestNewOptionalOptions(t *testing.T) {
 	got := run(t, `
 use io;
@@ -407,16 +406,14 @@ func id(x as int) as int {
 def plain as heap.Heap init heap.new(id);
 def empty as heap.Heap init heap.new(id, heap.Options{});
 def maxQ as heap.Heap init heap.new(id, heap.Options{order: "max"});
-def alias as heap.Heap init heap.newWith(id, heap.Options{order: "max"});
 for (def x in [3, 1, 2]) {
     $plain = heap.push($plain, $x);
     $empty = heap.push($empty, $x);
     $maxQ = heap.push($maxQ, $x);
-    $alias = heap.push($alias, $x);
 }
-io.printf("%d %d %d %d %t\n", heap.peek($plain), heap.peek($empty), heap.peek($maxQ), heap.peek($alias), $plain == $empty);
+io.printf("%d %d %d %t\n", heap.peek($plain), heap.peek($empty), heap.peek($maxQ), $plain == $empty);
 `)
-	expect(t, got, "1 1 3 3 true\n")
+	expect(t, got, "1 1 3 true\n")
 	key := runtime.Value{Kind: runtime.KindFunc}
 	if _, err := newFn(runtime.BuiltinCtx{}, []runtime.Value{key, runtime.StringVal("max")}); err == nil || !strings.Contains(err.Error(), "heap.new: options must be a heap.Options, got string") {
 		t.Errorf("new with a string option: %v", err)

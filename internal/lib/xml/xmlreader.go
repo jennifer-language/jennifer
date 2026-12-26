@@ -64,7 +64,7 @@ const (
 // stream is a document being read event by event.
 type stream struct {
 	d          decoder
-	seed       *nsScope // bindings in scope at the root (readerWith's namespaces)
+	seed       *nsScope // bindings in scope at the root (DecodeOptions.namespaces)
 	open       []openElement
 	phase      int
 	pendingEnd bool  // a self-closing tag's end event comes next
@@ -278,7 +278,6 @@ func installReader(in runtime.Registry) {
 		{Name: "node", Type: valueType()},
 	})
 	in.RegisterNamespaced(LibraryName, "reader", readerFn)
-	in.RegisterNamespaced(LibraryName, "readerWith", readerWithFn)
 	in.RegisterNamespaced(LibraryName, "next", nextFn)
 	in.RegisterNamespaced(LibraryName, "nextElement", nextElementFn)
 	in.RegisterNamespaced(LibraryName, "close", closeFn)
@@ -297,8 +296,8 @@ func readerSource(fn string, v runtime.Value) (string, error) {
 	return "", fmt.Errorf("%s: argument 1 must be string or bytes, got %s", fn, v.Kind)
 }
 
-// readerFn: xml.reader(src) -> xml.Reader over a string or bytes document;
-// readerWith with zero options.
+// readerFn: xml.reader(src) -> xml.Reader over a string or bytes document,
+// with an optional xml.DecodeOptions.
 func readerFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "xml.reader"
 	if len(args) == 2 {
@@ -312,11 +311,6 @@ func readerFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 		return runtime.Null(), err
 	}
 	return openReader(fn, src, runtime.Null(), defaultCaps())
-}
-
-// readerWithFn: xml.readerWith, the deprecated alias of reader with options.
-func readerWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return readerOpts("xml.readerWith", args)
 }
 
 // readerOpts: xml.reader(src, xml.DecodeOptions) -> xml.Reader under lower

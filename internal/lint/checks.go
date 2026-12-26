@@ -1843,7 +1843,6 @@ func (c *checkCtx) reportLitFieldsAllowMissing(lit *parser.StructLit, declared [
 // `@deprecated`, either named as a value, or a deprecated field of a bundled module's struct, with what
 // to use instead.
 func checkDeprecated(c *checkCtx) {
-	reportShadowingParams(c)
 	stems := bundledStems(c)
 	typedWalk(c, nil, func(t *typer, e parser.Expr, resolve func(string) *binding) {
 		reportFixField(c, t, e, resolve, stems, false)
@@ -1983,8 +1982,10 @@ func isStringLit(e parser.Expr) bool {
 // call shapes removed in 0.28.0 that only their arguments tell apart:
 // `io.printf($v)` / `sprintf` / `eprintf` with one value that is certainly
 // not a string, the two-bound `lists.range(a, b)`, and the radix form
-// `convert.toString(n, radix)`.
+// `convert.toString(n, radix)`. Also the forms the fix table marks removed, and
+// a parameter named like a global.
 func checkRemoved(c *checkCtx) {
+	reportShadowingParams(c)
 	// A bundled module removed from the bundle, imported by its bare name:
 	// reported only when the import resolves to nothing, so a file of the
 	// user's own under that name is never flagged. A removed function of a

@@ -24,10 +24,7 @@ func unavailable(fn string) (Value, error) {
 // ResetForTest is a no-op where no state exists.
 func ResetForTest() {}
 
-func openFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("serial.open") }
-func openWithFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
-	return unavailable("serial.openWith")
-}
+func openFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)  { return unavailable("serial.open") }
 func readFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)  { return unavailable("serial.read") }
 func writeFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("serial.write") }
 func flushFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("serial.flush") }

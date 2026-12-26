@@ -466,18 +466,6 @@ export func formatSafe(rows as list of list of string, d? as Dialect) as string 
     return formatCore($safe, $d);
 }
 
-/**
- * Injection-safe CSV under a Dialect.
- * @param rows {list of list of string} the rows of fields to format
- * @param d {Dialect} the dialect
- * @return {string} the formatted, injection-neutralised text
- * @throws {Error} kind `"csv"` as formatSafe
- * @deprecated use `csv.formatSafe`; removed in 0.32.0
- */
-export func formatSafeDialect(rows as list of list of string, d as Dialect) as string {
-    return formatSafe($rows, $d);
-}
-
 # --- dialects (exported) -------------------------------------------
 
 /**
@@ -1274,18 +1262,6 @@ func parseCore(s as string, d as Dialect) as list of list of string {
     return $g.rows;
 }
 
-/**
- * Parse CSV text under a Dialect.
- * @param text {string} the CSV text to parse
- * @param d {Dialect} the dialect
- * @return {list of list of string} the parsed rows of fields
- * @throws {Error} kind `"csv"` as parse
- * @deprecated use `csv.parse`; removed in 0.32.0
- */
-export func parseDialect(text as string, d as Dialect) as list of list of string {
-    return parse($text, $d);
-}
-
 # needsQuoteQ reports whether a field must be quoted to read back unchanged
 # under the dialect: it holds the delimiter, the quote or a line break; it has
 # surrounding whitespace that trimming would strip; or it is a record's first
@@ -1366,18 +1342,6 @@ func formatCore(rows as list of list of string, d as Dialect) {
     return strings.join($lines, "\r\n");
 }
 
-/**
- * Format rows under a Dialect.
- * @param rows {list of list of string} the rows of fields to format
- * @param d {Dialect} the dialect
- * @return {string} the formatted text
- * @throws {Error} kind `"csv"` as format
- * @deprecated use `csv.format`; removed in 0.32.0
- */
-export func formatDialect(rows as list of list of string, d as Dialect) as string {
-    return format($rows, $d);
-}
-
 # --- streaming handles (exported) ----------------------------------
 
 /**
@@ -1418,18 +1382,6 @@ export func reader(file as fs.File, d? as Dialect) as Reader {
     def state as channel of ReadState init channel.make(1);
     channel.send($state, $st);
     return Reader{file: $file, delim: $d.delimiter, state: $state, dialect: $d};
-}
-
-/**
- * Wrap an open, read-mode `fs.File` as a streaming reader under a Dialect.
- * @param file {fs.File} an open read-mode file handle
- * @param d {Dialect} the dialect
- * @return {Reader} the reader
- * @throws {Error} kind `"csv"` on a bad dialect
- * @deprecated use `csv.reader`; removed in 0.32.0
- */
-export func readerDialect(file as fs.File, d as Dialect) as Reader {
-    return reader($file, $d);
 }
 
 # Chunk is readChunk's result: the text read, whether the file ended, and the
@@ -1719,19 +1671,6 @@ export func writer(file as fs.File, d? as Dialect) as Writer {
     def state as channel of WriteState init channel.make(1);
     channel.send($state, WriteState{width: $width, rows: 0});
     return Writer{file: $file, delim: $d.delimiter, state: $state, dialect: $d};
-}
-
-/**
- * Wrap an open write/append-mode `fs.File` as a streaming writer under a
- * Dialect.
- * @param file {fs.File} an open write- or append-mode file handle
- * @param d {Dialect} the dialect
- * @return {Writer} the writer
- * @throws {Error} kind `"csv"` on a bad dialect
- * @deprecated use `csv.writer`; removed in 0.32.0
- */
-export func writerDialect(file as fs.File, d as Dialect) as Writer {
-    return writer($file, $d);
 }
 
 /**

@@ -143,18 +143,6 @@ export def struct Options {
 };
 
 /**
- * Sensible defaults: a 640x400 canvas, no title / labels, blue data on white, a
- * sans-serif 11px base font, gridlines and a top-right legend on, linear scales,
- * grouped bars, tooltips on, no data labels, no reference lines: `Options{}`.
- * @return {Options} the default options
- * @deprecated use `plot.Options{}`; removed in 0.32.0
- */
-export func defaults() as Options {
-    def o as Options;
-    return $o;
-}
-
-/**
  * One plotted data series. For line / scatter / area `xs` and `ys` are the
  * coordinates; for `bars` only `ys` (the per-category values) is used. `yErr`,
  * one error per value, draws symmetric error bars (linear y only);
@@ -2203,15 +2191,4 @@ export func gantt(tasks as list of Task, opts? as Options) as string {
 export func writeFile(path as string, svg as string) as string {
     fs.writeString($path, $svg);
     return $path;
-}
-
-/**
- * `writeFile` with the SVG first.
- * @param svg {string} the SVG document (from any chart function)
- * @param path {string} the destination file path
- * @return {string} the path written
- * @deprecated use `plot.writeFile`; removed in 0.32.0
- */
-export func save(svg as string, path as string) as string {
-    return writeFile($path, $svg);
 }

@@ -8,7 +8,6 @@ func init() {
 	add("xml", "-- note: Path indices `name[k]` are 1-based; namespaced names need a prefix map argument.")
 	add("xml", `
 decode(string, xml.DecodeOptions?) xml.Value -- Parses an XML document into its root element under the options' caps and root prefix bindings; malformed XML throws kind "xml" with line and column.
-decodeWith(string, xml.DecodeOptions) xml.Value -- Deprecated alias of xml.decode with the options (removed in 0.32.0).
 encode(xml.Value) string -- Serializes the element as compact XML text.
 encodePretty(xml.Value) string -- Serializes the element with 2-space indentation, keeping an element with text inline so its character data stays exact.
 typeOf(xml.Value) string -- Returns "element" or "text" for the node.
@@ -33,7 +32,6 @@ setAttrNS(xml.Value, string, string, string) xml.Value -- Returns a copy of the 
 setText(xml.Value, string) xml.Value -- Returns a copy of the element with its children replaced by one text node.
 append(xml.Value, xml.Value) xml.Value -- Returns a copy of the parent element with the child element appended.
 reader(string|bytes, xml.DecodeOptions?) xml.Reader -- Returns a streaming reader over the XML document that yields one event at a time, under the options as decode takes them.
-readerWith(string|bytes, xml.DecodeOptions) xml.Reader -- Deprecated alias of xml.reader with the options (removed in 0.32.0).
 next(xml.Reader) xml.Event -- Returns the reader's next event: "start", "text" or "end", then "eof" on every later call.
 nextElement(xml.Reader, string, map of string to string?) xml.Event -- Skips to the next element matching the path step at any depth and returns it whole as an "element" event, or "eof".
 close(xml.Reader) null -- Drops the reader's input early; a later call other than close throws kind "closed".

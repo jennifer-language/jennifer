@@ -25,9 +25,6 @@ func unavailable(fnName string) (Value, error) {
 func ResetForTest() {}
 
 func listenFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("httpd.listen") }
-func listenWithFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
-	return unavailable("httpd.listenWith")
-}
 func setMaxBufferBudgetFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.setMaxBufferBudget")
 }

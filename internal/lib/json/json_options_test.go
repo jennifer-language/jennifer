@@ -24,11 +24,11 @@ func opts(indent int64, sortKeys, rawHtml, canonical bool) runtime.Value {
 	})
 }
 
-func encWith(t *testing.T, v, o runtime.Value) string {
+func encOpts(t *testing.T, v, o runtime.Value) string {
 	t.Helper()
-	out, err := encodeWithFn("json.encode", []runtime.Value{v, o})
+	out, err := encodeOptsFn("json.encode", []runtime.Value{v, o})
 	if err != nil {
-		t.Fatalf("encodeWith: %v", err)
+		t.Fatalf("encode: %v", err)
 	}
 	return out.Str()
 }
@@ -51,14 +51,14 @@ func sample(t *testing.T) runtime.Value {
 // The zero options are json.encode exactly, and indent 2 is encodePretty.
 func TestEncodeWithDefaults(t *testing.T) {
 	v := sample(t)
-	if got, want := encWith(t, v, opts(0, false, false, false)), enc(t, v); got != want {
+	if got, want := encOpts(t, v, opts(0, false, false, false)), enc(t, v); got != want {
 		t.Errorf("EncodeOptions{} = %s, encode = %s", got, want)
 	}
 	pretty, err := encodeFn([]runtime.Value{v}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := encWith(t, v, opts(2, false, false, false)); got != pretty.Str() {
+	if got := encOpts(t, v, opts(2, false, false, false)); got != pretty.Str() {
 		t.Errorf("indent 2 = %s\nencodePretty = %s", got, pretty.Str())
 	}
 }
@@ -66,13 +66,13 @@ func TestEncodeWithDefaults(t *testing.T) {
 func TestEncodeWithIndent(t *testing.T) {
 	v := doc(t, `{"a": [1, {}], "b": []}`)
 	want := "{\n    \"a\": [\n        1,\n        {}\n    ],\n    \"b\": []\n}"
-	if got := encWith(t, v, opts(4, false, false, false)); got != want {
+	if got := encOpts(t, v, opts(4, false, false, false)); got != want {
 		t.Errorf("indent 4 =\n%s\nwant\n%s", got, want)
 	}
 }
 
 func TestEncodeWithSortKeys(t *testing.T) {
-	got := encWith(t, sample(t), opts(0, true, false, false))
+	got := encOpts(t, sample(t), opts(0, true, false, false))
 	want := `{"c":7,"k":{"age":36.0,"name":"` + `<a&b>` + `\u2028"},"m":{"a":{"x":null,"y":true},"b":[3,2],"z":1}}`
 	want = strings.NewReplacer(`<`, `\`+"u003c", `>`, `\`+"u003e", `&`, `\`+"u0026").Replace(want)
 	if got != want {
@@ -82,7 +82,7 @@ func TestEncodeWithSortKeys(t *testing.T) {
 	e := runtime.EnumVal("", "", "S", "C", []runtime.StructField{
 		{Name: "r", Value: runtime.IntVal(1)}, {Name: "a", Value: runtime.IntVal(2)},
 	})
-	if got := encWith(t, e, opts(0, true, false, false)); got != `{"C":{"a":2,"r":1}}` {
+	if got := encOpts(t, e, opts(0, true, false, false)); got != `{"C":{"a":2,"r":1}}` {
 		t.Errorf("sorted enum = %s", got)
 	}
 }
@@ -90,7 +90,7 @@ func TestEncodeWithSortKeys(t *testing.T) {
 func TestEncodeWithRawHtml(t *testing.T) {
 	v := runtime.StringVal("<a&b>" + "\u2028" + "\u2029" + "\x01\"")
 	want := "\"<a&b>" + "\u2028\u2029" + `\` + "u0001" + `\""`
-	if got := encWith(t, v, opts(0, false, true, false)); got != want {
+	if got := encOpts(t, v, opts(0, false, true, false)); got != want {
 		t.Errorf("rawHtml = %q, want %q", got, want)
 	}
 }
@@ -108,11 +108,11 @@ func TestEncodeWithCanonical(t *testing.T) {
 		})},
 	})
 	want := `{"a":[1,0,1e+21,1e-7,0.000001,2.5,9007199254740992,-9007199254740992,"<` + "\u2028" + `>"],"b":1}`
-	if got := encWith(t, v, opts(0, false, false, true)); got != want {
+	if got := encOpts(t, v, opts(0, false, false, true)); got != want {
 		t.Errorf("canonical =\n%s\nwant\n%s", got, want)
 	}
 	for _, n := range []int64{1<<53 + 1, -(1<<53 + 1), math.MaxInt64} {
-		if _, err := encodeWithFn("json.encode", []runtime.Value{runtime.IntVal(n), opts(0, false, false, true)}); err == nil ||
+		if _, err := encodeOptsFn("json.encode", []runtime.Value{runtime.IntVal(n), opts(0, false, false, true)}); err == nil ||
 			!strings.Contains(err.Error(), "2^53") {
 			t.Errorf("canonical %d: err = %v, want a 2^53 error", n, err)
 		}
@@ -127,7 +127,7 @@ func TestCanonicalKeyOrder(t *testing.T) {
 	for i, k := range keys {
 		entries[i] = runtime.MapEntry{Key: runtime.StringVal(k), Value: runtime.IntVal(int64(i))}
 	}
-	got := encWith(t, runtime.MapVal(types.Type{}, types.Type{}, entries), opts(0, false, false, true))
+	got := encOpts(t, runtime.MapVal(types.Type{}, types.Type{}, entries), opts(0, false, false, true))
 	want := `{"\r":1,"1":3,"` + "\u0080" + `":5,"` + "\u00f6" + `":6,"` + "\u20ac" + `":0,"` + "\U0001f600" + `":4,"` + "\ufb33" + `":2}`
 	if got != want {
 		t.Errorf("canonical key order =\n%q\nwant\n%q", got, want)
@@ -145,11 +145,11 @@ func TestEncodeWithErrors(t *testing.T) {
 		{runtime.IntVal(2), "must be a json.EncodeOptions"},
 	}
 	for _, c := range cases {
-		if _, err := encodeWithFn("json.encode", []runtime.Value{runtime.IntVal(1), c.o}); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := encodeOptsFn("json.encode", []runtime.Value{runtime.IntVal(1), c.o}); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("err = %v, want %q", err, c.want)
 		}
 	}
-	if _, err := encodeWithFn("json.encode", []runtime.Value{runtime.IntVal(1)}); err == nil {
+	if _, err := encodeOptsFn("json.encode", []runtime.Value{runtime.IntVal(1)}); err == nil {
 		t.Error("one argument: want an arity error")
 	}
 }

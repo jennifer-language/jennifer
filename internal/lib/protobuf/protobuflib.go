@@ -65,13 +65,12 @@ func Install(in runtime.Registry) {
 		{Name: "offset", Type: intType},
 	})
 
-	// decode's options (and decodeWith's, its deprecated alias): maxFields lowers the field budget (0 keeps it).
+	// decode's options: maxFields lowers the field budget (0 keeps it).
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", []types.Field{
 		{Name: "maxFields", Type: intType},
 	})
 
 	in.RegisterNamespacedOwned(LibraryName, "decode", decodeFn)
-	in.RegisterNamespacedOwned(LibraryName, "decodeWith", decodeWithFn)
 	in.RegisterNamespacedOwned(LibraryName, "encode", encodeFn)
 	in.RegisterNamespaced(LibraryName, "find", findFn)
 	in.RegisterNamespaced(LibraryName, "first", firstFn)
@@ -282,12 +281,6 @@ func decodeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 		return runtime.Null(), err
 	}
 	return decodeFields(ctx, fn, b, maxFields)
-}
-
-// decodeWithFn is `protobuf.decodeWith`, the deprecated alias of decode with
-// options.
-func decodeWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	return decodeOpts(ctx, "protobuf.decodeWith", args)
 }
 
 // decodeOpts is `protobuf.decode(bytes, protobuf.DecodeOptions)` (fn names

@@ -32,10 +32,10 @@ use encoding;
 import %q as graphql;
 
 # Stub GraphQL server: pick the reply from a marker in the request body.
-func serve(srv as httpd.Server) {
+func serve(s as httpd.Server) {
     while (true) {
         try {
-            def req as httpd.Request init httpd.accept($srv);
+            def req as httpd.Request init httpd.accept($s);
             def body as string init encoding.decode("utf-8", httpd.body($req));
             if (strings.contains($body, "causeHttp")) {
                 httpd.respond($req, 500, "upstream exploded");
@@ -168,13 +168,13 @@ import %q as graphql;
 
 # The stub counts the flaky requests itself and reports the counts, with the
 # last Accept header, when asked for "stats".
-func serve(srv as httpd.Server) {
+func serve(s as httpd.Server) {
     def queries as int init 0;
     def mutations as int init 0;
     def accept as string init "";
     while (true) {
         try {
-            def req as httpd.Request init httpd.accept($srv);
+            def req as httpd.Request init httpd.accept($s);
             def body as string init encoding.decode("utf-8", httpd.body($req));
             if (strings.contains($body, "flakyQ")) {
                 $queries = $queries + 1;
@@ -200,9 +200,9 @@ def srv as httpd.Server init httpd.listen("127.0.0.1:0");
 def server as task of null init spawn { serve($srv); };
 def c as graphql.Client init graphql.withBackoff(graphql.withRetries(graphql.client("http://" + httpd.address($srv)), 2), 1);
 
-func fails(c as graphql.Client, doc as string) {
+func fails(cl as graphql.Client, doc as string) {
     try {
-        graphql.query($c, $doc, json.map());
+        graphql.query($cl, $doc, json.map());
     } catch (e) {
         return $e.message;
     }

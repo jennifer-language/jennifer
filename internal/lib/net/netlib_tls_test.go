@@ -3,7 +3,7 @@
 
 //go:build !tinygo
 
-// Internal tests for net TLS (connectTLS / startTLS). Internal (package
+// Internal tests for net TLS (connect with tls / startTLS). Internal (package
 // netlib) so they can inject a trusted root for a self-signed local
 // server through the unexported testTLSConfig seam and call the Fn
 // entry points directly. Uses only loopback sockets - no external
@@ -153,9 +153,9 @@ func TestConnectTLSRoundTrip(t *testing.T) {
 	port := tlsEchoServer(t, cert)
 	trust(t, pool)
 
-	conn, err := connectTLSFn(ctx(), []Value{runtime.StringVal("localhost:" + strconv.Itoa(port))})
+	conn, err := dialTLS(runtime.StringVal("localhost:"+strconv.Itoa(port)), tlsOpts(false, nil))
 	if err != nil {
-		t.Fatalf("connectTLS: %v", err)
+		t.Fatalf("connect over TLS: %v", err)
 	}
 	if _, err := writeBytesFn(ctx(), []Value{conn, runtime.BytesVal([]byte("ping"))}); err != nil {
 		t.Fatal(err)
@@ -178,7 +178,7 @@ func TestConnectTLSRejectsUntrustedCert(t *testing.T) {
 	port := tlsEchoServer(t, cert)
 	testRootCAs = nil // verify against system roots -> self-signed cert is untrusted
 
-	_, err := connectTLSFn(ctx(), []Value{runtime.StringVal("localhost:" + strconv.Itoa(port))})
+	_, err := dialTLS(runtime.StringVal("localhost:"+strconv.Itoa(port)), tlsOpts(false, nil))
 	if err == nil {
 		t.Fatal("expected a certificate-verification error for a self-signed cert")
 	}
@@ -191,10 +191,9 @@ func TestConnectTLSSkipVerify(t *testing.T) {
 	port := tlsEchoServer(t, cert)
 	testRootCAs = nil // untrusted...
 
-	conn, err := connectTLSFn(ctx(), []Value{
-		runtime.StringVal("localhost:" + strconv.Itoa(port)), tlsOpts(true, nil)})
+	conn, err := dialTLS(runtime.StringVal("localhost:"+strconv.Itoa(port)), tlsOpts(true, nil))
 	if err != nil {
-		t.Fatalf("connectTLS with skipVerify: %v", err)
+		t.Fatalf("connect over TLS with skipVerify: %v", err)
 	}
 	if _, err := writeBytesFn(ctx(), []Value{conn, runtime.BytesVal([]byte("x"))}); err != nil {
 		t.Fatal(err)
@@ -216,10 +215,9 @@ func TestConnectTLSWithCACert(t *testing.T) {
 	port := tlsEchoServer(t, cert)
 	testRootCAs = nil // trust via caCert, not the test seam
 
-	conn, err := connectTLSFn(ctx(), []Value{
-		runtime.StringVal("localhost:" + strconv.Itoa(port)), tlsOpts(false, caPEM)})
+	conn, err := dialTLS(runtime.StringVal("localhost:"+strconv.Itoa(port)), tlsOpts(false, caPEM))
 	if err != nil {
-		t.Fatalf("connectTLS with caCert: %v", err)
+		t.Fatalf("connect over TLS with caCert: %v", err)
 	}
 	if _, err := writeBytesFn(ctx(), []Value{conn, runtime.BytesVal([]byte("ca"))}); err != nil {
 		t.Fatal(err)
@@ -237,8 +235,7 @@ func TestConnectTLSWithCACert(t *testing.T) {
 // An invalid caCert PEM errors before dialling.
 func TestConnectTLSBadCACert(t *testing.T) {
 	ResetForTest()
-	_, err := connectTLSFn(ctx(), []Value{
-		runtime.StringVal("localhost:443"), tlsOpts(false, []byte("-----not a pem-----"))})
+	_, err := dialTLS(runtime.StringVal("localhost:443"), tlsOpts(false, []byte("-----not a pem-----")))
 	if err == nil {
 		t.Fatal("expected an error for an invalid caCert PEM")
 	}
@@ -291,11 +288,11 @@ func TestStartTLSUpgradesInPlace(t *testing.T) {
 func TestTLSArgErrors(t *testing.T) {
 	ResetForTest()
 	// arity / kind
-	if _, err := connectTLSFn(ctx(), []Value{runtime.StringVal("no-port")}); err == nil {
-		t.Error("connectTLS: address without a port should error")
+	if _, err := dialTLS(runtime.StringVal("no-port"), tlsOpts(false, nil)); err == nil {
+		t.Error("connect over TLS: address without a port should error")
 	}
-	if _, err := connectTLSFn(ctx(), []Value{runtime.IntVal(1)}); err == nil {
-		t.Error("connectTLS: non-string address should error")
+	if _, err := dialTLS(runtime.IntVal(1), tlsOpts(false, nil)); err == nil {
+		t.Error("connect over TLS: non-string address should error")
 	}
 	if _, err := startTLSFn(ctx(), []Value{runtime.IntVal(1)}); err == nil {
 		t.Error("startTLS: non-Conn argument should error")
@@ -309,6 +306,11 @@ func connectOpts(timeoutMs int64, useTLS bool, tlsOptions Value) Value {
 		{Name: "tls", Value: runtime.BoolVal(useTLS)},
 		{Name: "tlsOptions", Value: tlsOptions},
 	})
+}
+
+// dialTLS is connect over TLS with the given net.TLSOptions.
+func dialTLS(addr, opts Value) (Value, error) {
+	return connectFn(ctx(), []Value{addr, connectOpts(0, true, opts)})
 }
 
 // echoes writes msg on conn and wants it back.
@@ -326,67 +328,51 @@ func echoes(t *testing.T, conn Value, msg string) {
 	}
 }
 
-// connectWith with tls and a caCert in tlsOptions shakes hands and verifies,
-// and connectTLS with options is the same call.
-func TestConnectWithTLSOptions(t *testing.T) {
+// connect with tls and a caCert in tlsOptions shakes hands and verifies.
+func TestConnectTLSOptions(t *testing.T) {
 	ResetForTest()
 	cert, _, caPEM := genCert(t)
 	port := tlsEchoServer(t, cert)
 	testRootCAs = nil
 	addr := runtime.StringVal("localhost:" + strconv.Itoa(port))
 
-	conn, err := connectWithFn(ctx(), []Value{addr, connectOpts(5000, true, tlsOpts(false, caPEM))})
+	conn, err := connectFn(ctx(), []Value{addr, connectOpts(5000, true, tlsOpts(false, caPEM))})
 	if err != nil {
-		t.Fatalf("connectWith: %v", err)
+		t.Fatalf("connect: %v", err)
 	}
 	echoes(t, conn, "with")
 	closeFn(ctx(), []Value{conn})
 
-	conn, err = connectTLSFn(ctx(), []Value{addr, tlsOpts(false, caPEM)})
-	if err != nil {
-		t.Fatalf("connectTLS: %v", err)
-	}
-	echoes(t, conn, "tls")
-	closeFn(ctx(), []Value{conn})
-
 	// Without the caCert the self-signed certificate is refused.
-	if _, err := connectWithFn(ctx(), []Value{addr, connectOpts(5000, true, tlsOpts(false, nil))}); err == nil {
-		t.Fatal("connectWith: an untrusted certificate was accepted")
+	if _, err := connectFn(ctx(), []Value{addr, connectOpts(5000, true, tlsOpts(false, nil))}); err == nil {
+		t.Fatal("connect: an untrusted certificate was accepted")
 	}
 }
 
-// startTLS with a net.ConnectOptions (M32.26) and its deprecated alias
-// startTLSWith upgrade in place with the options' tlsOptions (the server's CA
-// is only in them); the tls flag is ignored.
-func TestStartTLSWithUpgrades(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		fn   func(runtime.BuiltinCtx, []Value) (Value, error)
-	}{{"startTLS", startTLSFn}, {"startTLSWith", startTLSWithFn}} {
-		t.Run(c.name, func(t *testing.T) {
-			ResetForTest()
-			cert, _, caPEM := genCert(t)
-			port := startTLSEchoServer(t, cert)
-			testRootCAs = nil
+// startTLS with a net.ConnectOptions (M32.26) upgrades in place with the options'
+// tlsOptions (the server's CA is only in them); the tls flag is ignored.
+func TestStartTLSOptionsUpgrade(t *testing.T) {
+	ResetForTest()
+	cert, _, caPEM := genCert(t)
+	port := startTLSEchoServer(t, cert)
+	testRootCAs = nil
 
-			conn, err := connectWithFn(ctx(), []Value{runtime.StringVal("localhost:" + strconv.Itoa(port)), connectOpts(0, false, tlsOpts(false, nil))})
-			if err != nil {
-				t.Fatalf("connectWith: %v", err)
-			}
-			if _, err := writeBytesFn(ctx(), []Value{conn, runtime.BytesVal([]byte("STARTTLS\n"))}); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := readBytesFn(ctx(), []Value{conn, runtime.IntVal(8)}); err != nil {
-				t.Fatal(err)
-			}
-			up, err := c.fn(ctx(), []Value{conn, connectOpts(5000, false, tlsOpts(false, caPEM))})
-			if err != nil {
-				t.Fatalf("%s: %v", c.name, err)
-			}
-			echoes(t, up, "secret")
-			closeFn(ctx(), []Value{up})
-		})
+	conn, err := connectFn(ctx(), []Value{runtime.StringVal("localhost:" + strconv.Itoa(port)), connectOpts(0, false, tlsOpts(false, nil))})
+	if err != nil {
+		t.Fatalf("connect: %v", err)
 	}
+	if _, err := writeBytesFn(ctx(), []Value{conn, runtime.BytesVal([]byte("STARTTLS\n"))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readBytesFn(ctx(), []Value{conn, runtime.IntVal(8)}); err != nil {
+		t.Fatal(err)
+	}
+	up, err := startTLSFn(ctx(), []Value{conn, connectOpts(5000, false, tlsOpts(false, caPEM))})
+	if err != nil {
+		t.Fatalf("startTLS: %v", err)
+	}
+	echoes(t, up, "secret")
+	closeFn(ctx(), []Value{up})
 }
 
 // startTLS restores the read and write deadlines the caller armed once its

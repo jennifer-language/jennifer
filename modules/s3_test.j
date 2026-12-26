@@ -617,7 +617,7 @@ func testListObjectsWithQuery() {
     def zero as ListOptions;
     listObjects($c, "b");
     listObjects($c, "b", $zero);
-    listObjectsWith($c, "b", ListOptions{prefix: "p", delimiter: "", continuationToken: ""});
+    listObjects($c, "b", ListOptions{prefix: "p", delimiter: "", continuationToken: ""});
     listObjects($c, "b", ListOptions{prefix: "a b/", delimiter: "/", continuationToken: "t+/="});
     listObjectsFrom($c, "b", "t+/=");
     def seen as list of string init task.wait($t);
@@ -633,18 +633,18 @@ func testListObjectsWithQuery() {
         ]);
 }
 
-# The deprecated xWith names still send their options.
-func testDeprecatedWithNames() {
+# getBytes, put and putBytes take their options.
+func testObjectOptions() {
     def f as Fake init fake([
         Canned{status: 200, headers: {}, body: "0123456789"},
         Canned{status: 200, headers: {}, body: ""},
         Canned{status: 200, headers: {}, body: ""}
     ]);
     def c as Client init connect($f.url, "us-east-1", "AK", "SK");
-    testing.assertEqual(len(getBytesWith($c, "b", "k", GetOptions{maxBytes: 10}).body), 10);
+    testing.assertEqual(len(getBytes($c, "b", "k", GetOptions{maxBytes: 10}).body), 10);
     def o as PutOptions init PutOptions{contentType: "text/plain", metadata: {}};
-    testing.assertEqual(putWith($c, "b", "k", "x", $o).status, 200);
-    testing.assertEqual(putBytesWith($c, "b", "k", encoding.encode("utf-8", "x"), $o).status, 200);
+    testing.assertEqual(put($c, "b", "k", "x", $o).status, 200);
+    testing.assertEqual(putBytes($c, "b", "k", encoding.encode("utf-8", "x"), $o).status, 200);
     finish($f);
 }
 

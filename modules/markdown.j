@@ -1052,18 +1052,6 @@ export func parse(md as string, opts? as ParseOptions) as doctree.Node {
     return $doc;
 }
 
-/**
- * Parse Markdown with explicit options.
- * @param md {string} the Markdown source
- * @param opts {ParseOptions} the parse options
- * @return {doctree.Node} the document root node
- * @throws {Error} as `parse`
- * @deprecated use `markdown.parse`; removed in 0.32.0
- */
-export func parseWith(md as string, opts as ParseOptions) as doctree.Node {
-    return parse($md, $opts);
-}
-
 # --- front matter (M31.2) --------------------------------------------
 
 # A front-matter block split off a source: its YAML, and the source with the
@@ -1289,17 +1277,6 @@ export func toXhtml(md as string) as string {
 }
 
 /**
- * Render Markdown to HTML with explicit options.
- * @param md {string} the Markdown source
- * @param opts {HtmlOptions} the render options
- * @return {string} the rendered HTML
- * @deprecated use `markdown.toHtml`; removed in 0.32.0
- */
-export func toHtmlWith(md as string, opts as HtmlOptions) as string {
-    return toHtml($md, $opts);
-}
-
-/**
  * Render Markdown to styled terminal text, blocks separated by a blank line.
  * @param md {string} the Markdown source
  * @return {string} the rendered terminal text
@@ -1319,17 +1296,6 @@ export func toAnsi(md as string) as string {
  */
 export func toPdf(md as string, opts? as doctree.PdfOptions) as bytes {
     return doctree.renderPdf(parse($md), $opts);
-}
-
-/**
- * Render a Markdown string to PDF bytes with the given options.
- * @param md {string} the Markdown source
- * @param opts {doctree.PdfOptions} the page geometry and fonts
- * @return {bytes} the PDF document
- * @deprecated use `markdown.toPdf`; removed in 0.32.0
- */
-export func toPdfWith(md as string, opts as doctree.PdfOptions) as bytes {
-    return toPdf($md, $opts);
 }
 
 # --- authoring: build Markdown source (exported) -------------------

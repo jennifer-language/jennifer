@@ -347,12 +347,6 @@ func logisticRegressionFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime
 	return fitLogistic("logisticRegression", x, y, defaultLearningRate, defaultEpochs, ctx.Cancel)
 }
 
-// logisticRegressionWithFn implements `ml.logisticRegressionWith`, the
-// deprecated alias of logisticRegression with options.
-func logisticRegressionWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return logisticRegressionOpts(ctx, "logisticRegressionWith", args)
-}
-
 // logisticRegressionOpts implements `ml.logisticRegression(X, y,
 // ml.LogisticOptions{learningRate, epochs})`; name names the call.
 func logisticRegressionOpts(ctx runtime.BuiltinCtx, name string, args []runtime.Value) (runtime.Value, error) {

@@ -78,7 +78,6 @@ func installWatch(in runtime.Registry) {
 		{Name: "intervalMs", Type: types.PrimitiveType(types.TypeInt), Default: strconv.Itoa(defaultWatchIntervalMs)},
 	})
 	in.RegisterNamespaced(LibraryName, "watch", watchFn)
-	in.RegisterNamespaced(LibraryName, "watchWith", watchWithFn)
 	in.RegisterNamespaced(LibraryName, "next", watchNextFn)
 	in.RegisterNamespaced(LibraryName, "hasEvent", watchHasEventFn)
 	// fs.close (handles.go) stops a watcher too - it dispatches on the struct.
@@ -140,16 +139,6 @@ func watchFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		return runtime.Null(), fmt.Errorf("fs.watch expects 1 or 2 arguments (path, fs.WatchOptions), got %d", len(args))
 	}
 	return watchAs("fs.watch", args)
-}
-
-// watchWithFn implements `fs.watchWith(path, fs.WatchOptions) -> fs.Watcher`,
-// the deprecated alias of fs.watch with the options.
-func watchWithFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
-	const fn = "fs.watchWith"
-	if len(args) != 2 {
-		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (path, fs.WatchOptions), got %d", fn, len(args))
-	}
-	return watchAs(fn, args)
 }
 
 // watchAs is watch named fn: args holds the path and, optionally, an

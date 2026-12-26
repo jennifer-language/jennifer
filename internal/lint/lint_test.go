@@ -998,7 +998,7 @@ def r as int init run(3);`, 1},
 	}
 }
 
-// lintSrcResolved is lintSrc after parser.Resolve, as `jennifer lint` runs it.
+// lintSrcResolved is lintSrc after parser.ResolveForLint, as `jennifer lint` runs it.
 func lintSrcResolved(t *testing.T, src string, enabled map[string]bool, cfg lint.Config) []lint.Diagnostic {
 	t.Helper()
 	raw, err := lexer.TokenizeWithFile(src, "test.j")
@@ -1011,7 +1011,7 @@ func lintSrcResolved(t *testing.T, src string, enabled map[string]bool, cfg lint
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
-	if err := parser.Resolve(prog); err != nil {
+	if err := parser.ResolveForLint(prog); err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
 	return lint.Check(prog, raw, src, "test.j", enabled, cfg)

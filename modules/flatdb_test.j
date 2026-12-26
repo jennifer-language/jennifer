@@ -1196,22 +1196,21 @@ func testToSqlManyColumnsLinear() {
     testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
 }
 
-# The deprecated xWith names still call the merged functions, and Options /
-# SaveOptions made without fields are the omitted argument.
-func testDeprecatedWithNames() {
-    def path as string init scratchStore("deprecated");
+# Options / SaveOptions made without fields are the omitted argument.
+func testOptionsWithoutFields() {
+    def path as string init scratchStore("emptyoptions");
     def o as Options;
     def so as SaveOptions;
     testing.assertEqual($so, saveDefaults());
-    def db as DB init saveWith(set(openWith($path, $o), "/n", json.decode("1")), $so);
+    def db as DB init save(set(open($path, $o), "/n", json.decode("1")), $so);
     testing.assertEqual(fs.readString($path), '{"n":1}');
     $db = save(set($db, "/n", json.decode("2")), $so);
     testing.assertEqual(fs.readString($path), '{"n":2}');
-    def copy as string init scratchStore("deprecatedcopy");
-    saveAsWith($db, $copy, $so);
+    def copy as string init scratchStore("emptyoptionscopy");
+    saveAs($db, $copy, $so);
     testing.assertEqual(fs.readString($copy), '{"n":2}');
-    unlock(lockWith($path, $o));
-    updateWith($path, incrementCount, $o);
+    unlock(lock($path, $o));
+    update($path, incrementCount, $o);
     update($path, incrementCount, $o);
     testing.assertEqual(json.asInt(get(open($path, $o), "/count")), 2);
     fs.remove($path);

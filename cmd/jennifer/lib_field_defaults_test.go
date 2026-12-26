@@ -60,15 +60,15 @@ try { fs.watch(".", fs.WatchOptions{intervalMs: 0}); io.printf("accepted\n"); } 
 def o as serial.Options;
 io.printf("%d %d %s %d %s\n", $o.baud, $o.dataBits, $o.parity, $o.stopBits, $o.flowControl);
 for (def bad in [serial.Options{}, serial.Options{baud: 0}, serial.Options{dataBits: 0}, serial.Options{parity: ""}, serial.Options{stopBits: 0}, serial.Options{flowControl: ""}]) {
-    try { serial.openWith("/no/such/tty", $bad); } catch (e) { io.printf("%s\n", $e.message); }
+    try { serial.open("/no/such/tty", $bad); } catch (e) { io.printf("%s\n", $e.message); }
 }`,
 			"9600 8 none 1 none\n" +
-				"serial.openWith: /no/such/tty: no such file or directory\n" +
-				"serial.openWith: unsupported baud rate 0 (use a standard rate, e.g. 9600 / 19200 / 115200)\n" +
-				"serial.openWith: data bits must be 5, 6, 7, or 8, got 0\n" +
-				"serial.openWith: parity must be \"none\", \"even\", or \"odd\", got \"\"\n" +
-				"serial.openWith: stop bits must be 1 or 2, got 0\n" +
-				"serial.openWith: flowControl must be \"none\", \"rtscts\", or \"xonxoff\", got \"\"\n"},
+				"serial.open: /no/such/tty: no such file or directory\n" +
+				"serial.open: unsupported baud rate 0 (use a standard rate, e.g. 9600 / 19200 / 115200)\n" +
+				"serial.open: data bits must be 5, 6, 7, or 8, got 0\n" +
+				"serial.open: parity must be \"none\", \"even\", or \"odd\", got \"\"\n" +
+				"serial.open: stop bits must be 1 or 2, got 0\n" +
+				"serial.open: flowControl must be \"none\", \"rtscts\", or \"xonxoff\", got \"\"\n"},
 		{"spi", true, `
 io.printf("%d %d %d\n", spi.Options{}.mode, spi.Options{}.speedHz, spi.Options{}.bitsPerWord);
 for (def o in [spi.Options{}, spi.Options{speedHz: 0}, spi.Options{bitsPerWord: 0}]) {
@@ -115,8 +115,8 @@ try { compress.pack("lzw", $raw, compress.PackOptions{level: "best"}); } catch (
 			}
 			src := `use io; use strings; use binary; use heap; use decimal; use images; use ml; use fs;
 use serial; use spi; use archive; use os; use compress;
-func id(x as int) as int {
-    return $x;
+func id(v as int) as int {
+    return $v;
 }
 ` + c.body + "\n"
 			out, err := runProgramOutput("defaults.j", src)

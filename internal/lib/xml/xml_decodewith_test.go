@@ -32,7 +32,7 @@ func prefixes(kv ...string) runtime.Value {
 	return runtime.MapVal(st, st, es)
 }
 
-// M29.47: decodeWith lowers the caps (a reached one is "limit"), 0 keeps the
+// M29.47: decode options lower the caps (a reached one is "limit"), 0 keeps the
 // default, a value above the default or a negative one is "runtime".
 func TestDecodeWithCaps(t *testing.T) {
 	doc := sval(`<a><b><c/></b><d x="1">t</d></a>`)
@@ -41,7 +41,7 @@ func TestDecodeWithCaps(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, o := range []runtime.Value{xmlOpts(0, 0, runtime.Null()), xmlOpts(3, 6, prefixes())} {
-		got, err := decodeWithFn([]runtime.Value{doc, o})
+		got, err := decodeFn([]runtime.Value{doc, o})
 		if err != nil || !got.Equal(plain) {
 			t.Errorf("options %v: %v, want decode's value", o, err)
 		}
@@ -50,7 +50,7 @@ func TestDecodeWithCaps(t *testing.T) {
 		"depth": xmlOpts(2, 0, runtime.Null()),
 		"nodes": xmlOpts(0, 5, runtime.Null()),
 	} {
-		_, err := decodeWithFn([]runtime.Value{doc, o})
+		_, err := decodeFn([]runtime.Value{doc, o})
 		if k := dataerr.KindOf(err); k != "limit" {
 			t.Errorf("%s cap: kind %q, want limit (%v)", name, k, err)
 		}
@@ -61,7 +61,7 @@ func TestDecodeWithCaps(t *testing.T) {
 		"negative depth":          xmlOpts(-1, 0, runtime.Null()),
 		"negative nodes":          xmlOpts(0, -1, runtime.Null()),
 	} {
-		_, err := decodeWithFn([]runtime.Value{doc, o})
+		_, err := decodeFn([]runtime.Value{doc, o})
 		if err == nil || dataerr.KindOf(err) != "" {
 			t.Errorf("%s: %v, want a runtime error", name, err)
 		}
@@ -72,7 +72,7 @@ func TestDecodeWithCaps(t *testing.T) {
 func TestDecodeWithNamespaces(t *testing.T) {
 	frag := sval(`<gpx:wpt lat="1"><gpx:name>a</gpx:name><x:ext/></gpx:wpt>`)
 	ns := prefixes("gpx", "urn:gpx", "x", "urn:x", "", "urn:d")
-	got, err := decodeWithFn([]runtime.Value{frag, xmlOpts(0, 0, ns)})
+	got, err := decodeFn([]runtime.Value{frag, xmlOpts(0, 0, ns)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,11 +83,11 @@ func TestDecodeWithNamespaces(t *testing.T) {
 		t.Errorf("x:ext namespace = %q", got)
 	}
 	// Without the bindings the prefixes are undeclared.
-	if _, err := decodeWithFn([]runtime.Value{frag, xmlOpts(0, 0, runtime.Null())}); dataerr.KindOf(err) != "xml" {
+	if _, err := decodeFn([]runtime.Value{frag, xmlOpts(0, 0, runtime.Null())}); dataerr.KindOf(err) != "xml" {
 		t.Errorf("no namespaces: %v, want kind xml", err)
 	}
 	// A bad binding is misuse, as with the positional map.
-	if _, err := decodeWithFn([]runtime.Value{frag, xmlOpts(0, 0, prefixes("xmlns", "urn:y"))}); err == nil {
+	if _, err := decodeFn([]runtime.Value{frag, xmlOpts(0, 0, prefixes("xmlns", "urn:y"))}); err == nil {
 		t.Error("binding the xmlns prefix should be refused")
 	}
 }

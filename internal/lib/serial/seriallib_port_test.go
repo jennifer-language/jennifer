@@ -52,7 +52,7 @@ func TestOpenWithDefaults(t *testing.T) {
 	ResetForTest()
 	_, slave := ptyPair(t)
 	opts := options(runtime.StructField{Name: "baud", Value: runtime.IntVal(19200)})
-	p, err := openWithFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(slave), opts})
+	p, err := openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(slave), opts})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestOpenWithDefaults(t *testing.T) {
 func TestCloseWakesRead(t *testing.T) {
 	ResetForTest()
 	_, slave := ptyPair(t)
-	p, err := openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(slave), runtime.IntVal(9600)})
+	p, err := openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(slave), baud(9600)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestCloseWakesRead(t *testing.T) {
 func TestPortStaysNonBlocking(t *testing.T) {
 	ResetForTest()
 	master, slave := ptyPair(t)
-	p, err := openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(slave), runtime.IntVal(9600)})
+	p, err := openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(slave), baud(9600)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -54,10 +54,10 @@ var maxDecodeBytes = 2 * limits.MaxDecodedNodes
 
 // converter carries the per-decode budget counters and caps.
 type converter struct {
-	verb     string // yaml.decode / yaml.decodeAll / yaml.decodeWith, the messages' prefix
+	verb     string // yaml.decode / yaml.decodeAll, the messages' prefix
 	nodes    int
-	maxDepth int // maxNestingDepth or lower (decodeWith)
-	maxNodes int // maxNodes or lower (decodeWith)
+	maxDepth int // maxNestingDepth or lower (DecodeOptions)
+	maxNodes int // maxNodes or lower (DecodeOptions)
 	// anchored holds each anchored node's conversion, so an alias shares it
 	// instead of converting the subtree again: the tree is immutable, and a
 	// document that reuses a block of defaults stays one copy in memory.
@@ -97,7 +97,7 @@ func defaultCaps() doctree.DecodeCaps {
 	return doctree.DecodeCaps{Depth: maxNestingDepth, Nodes: maxNodes}
 }
 
-// decodeYamlCaps is decodeYaml under the given caps (yaml.decodeWith); verb
+// decodeYamlCaps is decodeYaml under the given caps (yaml.DecodeOptions); verb
 // opens every message.
 func decodeYamlCaps(verb, src string, caps doctree.DecodeCaps) (node, error) {
 	docs, err := decodeStream(verb, src, caps)

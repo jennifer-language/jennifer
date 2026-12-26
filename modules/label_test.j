@@ -296,14 +296,12 @@ func testCabSetupPreamble() {
             "T 2.2,10.0,0,5,pt8;U260322\nA 1\n");
 }
 
-# CabSetup made without fields is cab()'s default; cabWith still builds the
-# same device.
+# CabSetup made without fields is cab()'s default.
 func testCabSetupOptional() {
     def none as CabSetup;
     testing.assertEqual(cab($none), cab());
     def s as CabSetup;
     $s.jobName = "J1";
-    testing.assertEqual(cabWith($s), cab($s));
     testing.assertEqual(cab($s).cab.jobName, "J1");
 }
 
@@ -759,15 +757,4 @@ func testSendTimeout() {
     testing.assertEqual(sendTimeout($none), 30000);
     testing.assertEqual(sendTimeout(SendOptions{timeoutMs: 250}), 250);
     testing.assertThrowsArgs("sendTimeout", [SendOptions{timeoutMs: -1}], "label");
-}
-
-# The names 0.31.0 deprecates place the same fields.
-func testDeprecatedNames() {
-    def l as Label init new(40.0, 20.0);
-    testing.assertEqual(
-        text($l, 1.0, 2.0, plainMm(3.0), "x"),
-        textAt($l, "x", 1.0, 2.0, plainMm(3.0)));
-    testing.assertEqual(
-        barcode($l, "qr", 1.0, 2.0, noopts(), "x"),
-        barcodeAt($l, "qr", "x", 1.0, 2.0));
 }

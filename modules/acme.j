@@ -33,8 +33,8 @@
  *
  * Every request goes over `https://` (RFC 8555 6.1): a directory or endpoint
  * URL with `http://` to a non-loopback host throws an `AcmeError` before
- * anything is sent, unless the client comes from `connectWith` with
- * `allowInsecureHttp` set (a test CA on a trusted network only). `http://` to
+ * anything is sent, unless `connect` was given
+ * `Options{allowInsecureHttp: true}` (a test CA on a trusted network only). `http://` to
  * `localhost`, `127.0.0.0/8` or `[::1]` is always allowed.
  * @module acme
  * @example
@@ -295,7 +295,6 @@ def const PROBLEM_MAX as int init 1024;
  * (`urn:ietf:params:acme:error:rateLimited`, `...:badCSR`, `...:unauthorized`, ...), "" when the
  * answer had none
  * @field detail {string} the problem document's `detail`, "" when none
- * @field retryAfter {int} deprecated, removed in 0.32.0: use `retryAfterSec`
  * @field retryAfterSec {int} the `Retry-After` header (a rate limit, or a pending order); 0 when
  * absent or given as a date
  * @field problem {json.Value} the whole problem document (with `subproblems` and `identifier`);
@@ -320,7 +319,6 @@ export def struct AcmeError {
     status as int,
     problemType as string,
     detail as string,
-    retryAfter as int init 0,
     retryAfterSec as int init 0,
     problem as json.Value
 };
@@ -333,7 +331,6 @@ func acmeError(message as string, status as int) {
         status: $status,
         problemType: "",
         detail: "",
-        retryAfter: 0,
         retryAfterSec: 0,
         problem: json.decode("null")
     };
@@ -356,7 +353,6 @@ func problemError(message as string, resp as http.Response) {
             def ra as string init strings.trim($resp.headers[$k]);
             if (regex.matches('^[0-9]{1,9}$', $ra)) {
                 $err.retryAfterSec = convert.toInt($ra);
-                $err.retryAfter = $err.retryAfterSec;
             }
         }
     }
@@ -548,19 +544,6 @@ export func connect(directoryUrl as string, accountKey as bytes, options? as Opt
         requireHttps($u, $out.allowInsecureHttp);
     }
     return $out;
-}
-
-/**
- * `connect` with options.
- * @param directoryUrl {string} the CA's ACME directory URL
- * @param accountKey {bytes} the account private key, PEM-encoded
- * @param options {Options} the connection options
- * @return {Client} the configured client (kid empty until `register`)
- * @throws {AcmeError} as `connect`
- * @deprecated use `acme.connect`; removed in 0.32.0
- */
-export func connectWith(directoryUrl as string, accountKey as bytes, options as Options) as Client {
-    return connect($directoryUrl, $accountKey, $options);
 }
 
 /**
@@ -852,27 +835,6 @@ export func waitAuthorization(
 }
 
 /**
- * `waitAuthorization` with the polling as two arguments.
- * @param client {Client} a registered client
- * @param authzUrl {string} the authorization URL
- * @param intervalMs {int} milliseconds between polls
- * @param maxTries {int} maximum number of polls
- * @return {Authorization} the `valid` authorization
- * @throws {AcmeError} as `waitAuthorization`
- * @deprecated use `acme.waitAuthorization`; removed in 0.32.0
- */
-export func pollAuthorization(
-    client as Client,
-    authzUrl as string,
-    intervalMs as int,
-    maxTries as int) as Authorization {
-    return waitAuthorization(
-        $client,
-        $authzUrl,
-        PollOptions{intervalMs: $intervalMs, maxTries: $maxTries});
-}
-
-/**
  * Finalize an order by submitting a CSR, then poll the order until it is `valid`
  * (the certificate is ready) or `invalid`. `csrDer` is a DER PKCS#10 request
  * (`crypto.csr(certKey, domains)`) for the same domains as the order.
@@ -908,30 +870,6 @@ export func finalizeOrder(
         time.sleep(time.fromMilliseconds($opts.intervalMs));
     }
     throw acmeError("acme.finalizeOrder: certificate not issued after {$opts.maxTries} tries", 0);
-}
-
-/**
- * `finalizeOrder` with the polling as two arguments.
- * @param client {Client} a registered client
- * @param order {Order} the (ready) order
- * @param csrDer {bytes} the DER CSR
- * @param intervalMs {int} milliseconds between status polls
- * @param maxTries {int} maximum number of polls
- * @return {Order} the finalized order (`certificate` set when valid)
- * @throws {AcmeError} as `finalizeOrder`
- * @deprecated use `acme.finalizeOrder`; removed in 0.32.0
- */
-export func finalize(
-    client as Client,
-    order as Order,
-    csrDer as bytes,
-    intervalMs as int,
-    maxTries as int) as Order {
-    return finalizeOrder(
-        $client,
-        $order,
-        $csrDer,
-        PollOptions{intervalMs: $intervalMs, maxTries: $maxTries});
 }
 
 /**

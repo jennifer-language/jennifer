@@ -36,7 +36,18 @@ func Resolve(p *Program) error {
 	return r.resolveProgram(p)
 }
 
+// ResolveForLint is Resolve that accepts a function parameter sharing its name
+// with a global, a load error since 0.32.0: lint reports each of them and
+// `jennifer fix` renames them, both of which need the resolved program.
+func ResolveForLint(p *Program) error {
+	r := &resolver{allowGlobalParams: true}
+	return r.resolveProgram(p)
+}
+
 type resolver struct {
+	// allowGlobalParams accepts a parameter named like a global
+	// (ResolveForLint); the parameter then hides the global in the body.
+	allowGlobalParams bool
 	// fn is the function whose body is being resolved, nil at top level and
 	// inside a spawn body (whose `return` ends the task): a `return` is
 	// stamped with it when it declares a return type (M30.21).
@@ -285,6 +296,12 @@ func (r *resolver) resolveMethod(m *MethodDef, numGlobals int, globals *scopeFra
 		if _, ok := callFrame.slots[p.Name]; ok {
 			return &ParseError{
 				Msg:  fmt.Sprintf("parameter %q duplicated in function %q", p.Name, m.Name),
+				File: p.File, Line: p.Line, Col: p.Col,
+			}
+		}
+		if _, clash := globals.slots[p.Name]; clash && !r.allowGlobalParams {
+			return &ParseError{
+				Msg:  fmt.Sprintf("parameter %q of function %q shares its name with a top-level variable or constant", p.Name, m.Name),
 				File: p.File, Line: p.Line, Col: p.Col,
 			}
 		}

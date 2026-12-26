@@ -161,7 +161,6 @@ func testProblemDocumentsReachTheError() {
     testing.assertEqual($e.problemType, "urn:ietf:params:acme:error:rateLimited");
     testing.assertEqual($e.detail, "too many certificates");
     testing.assertEqual($e.retryAfterSec, 3600);
-    testing.assertEqual($e.retryAfter, 3600);
     testing.assertEqual(json.asInt($e.problem, "/status"), 429);
     $resp.body = "<html>bad gateway</html>";
     $resp.headers = {"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"};
@@ -344,12 +343,12 @@ func testConnectRefusesAMalformedDirectory() {
     } catch (e) {
         testing.assertEqual($e.kind, "acme");
     }
-    # the opt-in, by the merged name and the deprecated one
+    # the opt-in
     def insecure as Options init Options{allowInsecureHttp: true};
     testing.assertEqual(
         connect($base + "/remotedir", $key, $insecure).newNonce,
         "http://192.0.2.1/n");
-    testing.assertTrue(connectWith($base + "/remotedir", $key, $insecure).allowInsecureHttp);
+    testing.assertTrue(connect($base + "/remotedir", $key, $insecure).allowInsecureHttp);
     task.wait($server);
 }
 

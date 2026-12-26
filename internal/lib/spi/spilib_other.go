@@ -22,9 +22,6 @@ func unavailable(fn string) (Value, error) {
 func ResetForTest() {}
 
 func openFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("spi.open") }
-func openWithFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
-	return unavailable("spi.openWith")
-}
 func transferFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("spi.transfer")
 }

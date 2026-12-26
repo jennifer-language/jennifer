@@ -134,7 +134,6 @@ func testOptionsFieldDefaults() {
     testing.assertEqual($o.ecLevel, "M");
     testing.assertEqual($o.foreground, "#000000");
     testing.assertTrue($o.humanReadable);
-    testing.assertTrue($o == defaults());
     def bad as Options init $o;
     $bad.scale = 0;
     testing.assertThrowsArgs("svgWith", [$bad], "barcode");

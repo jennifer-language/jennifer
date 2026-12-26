@@ -10,7 +10,6 @@ func init() {
 	add("sql", `
 -- full
 open(string, string, sql.Options?) sql.Connection -- Opens a connection pool for the driver ("mysql" or "postgres") and DSN with the options, applying the TLS rules and pinging the server.
-openWith(string, string, sql.Options) sql.Connection -- Deprecated alias of sql.open with the options (removed in 0.32.0).
 close(sql.Connection) null -- Closes the connection pool and the statements prepared on it; a second close does nothing.
 # params: placeholder values, or one list spread into the parameter sequence
 query(sql.Connection|sql.Tx, string, int|float|string|bool|bytes|null|list of any...) sql.Rows -- Runs the query on the connection or transaction with the placeholder parameters and returns a row cursor.

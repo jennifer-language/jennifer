@@ -294,15 +294,3 @@ export func union(a as Filter, b as Filter) as Filter {
     }
     return $a;
 }
-
-/**
- * The old name of `union`.
- * @param a {Filter} the first filter
- * @param b {Filter} the second filter
- * @return {Filter} a filter holding the members of both
- * @throws {Error} kind "bloom" if the two filters differ in size or k
- * @deprecated use `bloom.union`; removed in 0.32.0
- */
-export func merge(a as Filter, b as Filter) as Filter {
-    return union($a, $b);
-}

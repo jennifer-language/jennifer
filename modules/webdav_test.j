@@ -484,24 +484,15 @@ func testExists() {
 }
 
 # A file over get's maxBytes is the generic kind "limit", with the request in
-# the message, not a WebdavError; the deprecated getWith caps the same.
+# the message, not a WebdavError.
 func testGetOverMaxBytesIsLimit() {
-    def f as Fake init fake([
-        reply(200, strings.replicate("x", 4096)),
-        reply(200, strings.replicate("x", 4096))
-    ]);
+    def f as Fake init fake([reply(200, strings.replicate("x", 4096))]);
     try {
         get(connect($f.url), "/big.bin", GetOptions{maxBytes: 1024});
         missed();
     } catch (e) {
         testing.assertEqual($e.kind, "limit");
         testing.assertContains($e.message, "webdav: GET /big.bin: ");
-    }
-    try {
-        getWith(connect($f.url), "/big.bin", GetOptions{maxBytes: 1024});
-        missed();
-    } catch (e) {
-        testing.assertEqual($e.kind, "limit");
     }
     finish($f);
 }
@@ -612,9 +603,9 @@ func testGetAndPut() {
     } catch (e) {
         testing.assertContains(messageOf($e), "PUT /a.txt: HTTP 412");
     }
-    # the deprecated putWith still sends its options
+    # onlyIfNew sends If-None-Match
     testing.assertEqual(
-        putWith(
+        put(
             $c,
             "/n.txt",
             $data,

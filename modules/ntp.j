@@ -343,15 +343,3 @@ export func query(host as string, o? as Options) as Result {
         time.fromUnixNanos(0));
     return Result{serverTime: $xmt, offset: $offset, delay: $delay};
 }
-
-/**
- * Query an NTP server with `Options` (port, timeout).
- * @param host {string} the server host name or IP address, without a port
- * @param o {Options} the settings
- * @return {Result} the server time, clock offset, and round-trip delay
- * @throws {NtpError} as `query`
- * @deprecated use `ntp.query`; removed in 0.32.0
- */
-export func queryWith(host as string, o as Options) as Result {
-    return query($host, $o);
-}

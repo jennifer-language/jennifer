@@ -924,12 +924,10 @@ func testFoldAndUnescapeAvoidPerCharacterScan() {
     testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
 }
 
-# Calendar declares the Jennifer PRODID, so a zero Calendar is what the
-# deprecated calendar() returns.
+# Calendar declares the Jennifer PRODID, so a zero Calendar has it.
 func testCalendarFieldDefaults() {
     def c as Calendar;
     testing.assertEqual($c.prodid, "-//Jennifer//ical//EN");
-    testing.assertTrue($c == calendar());
     testing.assertTrue(strings.contains(encode($c), "PRODID:-//Jennifer//ical//EN\r\n"));
 }
 

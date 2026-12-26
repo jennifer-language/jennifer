@@ -72,7 +72,6 @@ def const SUPPORTED as list of string init [
  * @field iss {string} the expected issuer ("" skips the check)
  * @field aud {string} the expected audience, in a string or array `aud` ("" skips the check)
  * @field requireExp {bool} refuse a token that has no `exp` claim
- * @field leeway {int} deprecated, removed in 0.32.0: use `leewaySec`
  * @field leewaySec {int} the clock difference allowed for `exp` / `nbf`, 0 to 86400 (one day): a token
  *   is accepted while `now < exp + leewaySec` and `now >= nbf - leewaySec`
  */
@@ -80,7 +79,6 @@ export def struct Policy {
     iss as string,
     aud as string,
     requireExp as bool,
-    leeway as int init 0,
     leewaySec as int init 0
 };
 
@@ -564,44 +562,8 @@ func signHeader(claims as json.Value, key as bytes, alg as string, headerJson as
  *   not-yet-valid token, a mismatched issuer / audience, or a missing `exp` the policy requires
  */
 export func verify(alg as string, token as string, key as bytes, policy? as Policy) as json.Value {
-    def claims as json.Value init verifyToken($alg, $token, $key, leewayOf($policy));
+    def claims as json.Value init verifyToken($alg, $token, $key, $policy.leewaySec);
     return applyPolicy("jwt.verify", $claims, $policy);
-}
-
-/**
- * `verify` with a clock tolerance and no other policy.
- * @param alg {string} the algorithm the caller requires (e.g. "HS256", "RS256")
- * @param token {string} the compact JWT
- * @param key {bytes} the verification key (HMAC secret / PEM public / Ed25519 public)
- * @param leeway {int} clock-skew tolerance in seconds (0..86400)
- * @return {json.Value} the verified claims
- * @throws {Error} as `verify`
- * @deprecated use `jwt.verify`; removed in 0.32.0
- */
-export func verifyLeeway(
-    alg as string,
-    token as string,
-    key as bytes,
-    leeway as int) as json.Value {
-    def policy as Policy;
-    $policy.leewaySec = $leeway;
-    return verify($alg, $token, $key, $policy);
-}
-
-# leewayOf is a policy's clock tolerance in seconds, by `leewaySec` or by its
-# deprecated name `leeway`; two different values are refused.
-func leewayOf(policy as Policy) as int {
-    if ($policy.leewaySec == 0) {
-        return $policy.leeway;
-    }
-    if ($policy.leeway != 0 and $policy.leeway != $policy.leewaySec) {
-        throw Error{
-            kind: "value",
-            message: "jwt: Policy.leewaySec ({$policy.leewaySec}) and leeway ({$policy.leeway}) " +
-                "differ; set leewaySec"
-        };
-    }
-    return $policy.leewaySec;
 }
 
 # verifyToken checks the signature, the header and the time claims, the last
@@ -679,24 +641,6 @@ func audienceMatches(claims as json.Value, want as string) {
     return false;
 }
 
-/**
- * Verify a JWT and enforce a claim policy.
- * @param alg {string} the algorithm the caller requires (e.g. "HS256", "RS256")
- * @param token {string} the compact JWT
- * @param key {bytes} the verification key (HMAC secret / PEM public / Ed25519 public)
- * @param policy {Policy} the expected issuer / audience, the `exp` requirement, and the leeway
- * @return {json.Value} the verified claims
- * @throws {Error} as `verify`
- * @deprecated use `jwt.verify`; removed in 0.32.0
- */
-export func verifyWith(
-    alg as string,
-    token as string,
-    key as bytes,
-    policy as Policy) as json.Value {
-    return verify($alg, $token, $key, $policy);
-}
-
 # applyPolicy enforces a Policy on already-verified claims - a required `exp`,
 # the expected issuer, the expected audience - for every verifier, so the
 # key-set forms check exactly what verify checks. fnName prefixes the errors.
@@ -772,7 +716,7 @@ export func verifyWithKeys(
     keysByKid as map of string to string,
     policy? as Policy) as json.Value {
     def fnName as string init "jwt.verifyWithKeys";
-    def claims as json.Value init keysVerify($fnName, $token, $keysByKid, $alg, leewayOf($policy));
+    def claims as json.Value init keysVerify($fnName, $token, $keysByKid, $alg, $policy.leewaySec);
     return applyPolicy($fnName, $claims, $policy);
 }
 
@@ -851,25 +795,6 @@ func jwkPem(fnName as string, jwkText as string) {
 }
 
 /**
- * `verifyWithKeys` with a claim policy.
- * @param alg {string} the algorithm the caller requires (e.g. "HS256", "RS256")
- * @param token {string} the compact JWT
- * @param keysByKid {map of string to string} `kid` -> HMAC secret, PEM key text, or a JWK (RS\* /
- *   PS\* / ES\*)
- * @param policy {Policy} the expected issuer / audience, the `exp` requirement, and the leeway
- * @return {json.Value} the verified claims
- * @throws {Error} as `verifyWithKeys`
- * @deprecated use `jwt.verifyWithKeys`; removed in 0.32.0
- */
-export func verifyWithKeysWith(
-    alg as string,
-    token as string,
-    keysByKid as map of string to string,
-    policy as Policy) as json.Value {
-    return verifyWithKeys($alg, $token, $keysByKid, $policy);
-}
-
-/**
  * Verify a JWT against a **JWKS** (a JSON Web Key Set), selecting the key by the
  * header's `kid`. Reads `kid` from the (unverified) header, finds the matching
  * JWK in the set's `keys` array (of keys sharing a `kid`, the first fit for
@@ -909,7 +834,7 @@ export func verifyJwks(
     jwksJson as string,
     policy? as Policy) as json.Value {
     def fnName as string init "jwt.verifyJwks";
-    def claims as json.Value init jwksVerify($fnName, $token, $jwksJson, $alg, leewayOf($policy));
+    def claims as json.Value init jwksVerify($fnName, $token, $jwksJson, $alg, $policy.leewaySec);
     return applyPolicy($fnName, $claims, $policy);
 }
 
@@ -1007,24 +932,6 @@ func jwkUsable(fnName as string, jwk as json.Value, alg as string) {
         return false;
     }
     return true;
-}
-
-/**
- * `verifyJwks` with a claim policy.
- * @param alg {string} the algorithm the caller requires (e.g. "RS256", "ES256")
- * @param token {string} the compact JWT
- * @param jwksJson {string} the JWKS JSON (`{"keys":[{...}, ...]}`)
- * @param policy {Policy} the expected issuer / audience, the `exp` requirement, and the leeway
- * @return {json.Value} the verified claims
- * @throws {Error} as `verifyJwks`
- * @deprecated use `jwt.verifyJwks`; removed in 0.32.0
- */
-export func verifyJwksWith(
-    alg as string,
-    token as string,
-    jwksJson as string,
-    policy as Policy) as json.Value {
-    return verifyJwks($alg, $token, $jwksJson, $policy);
 }
 
 /**

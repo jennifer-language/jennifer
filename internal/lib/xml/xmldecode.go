@@ -36,7 +36,7 @@ type decoder struct {
 	line    int
 	col     int
 	nodes   int // elements / attributes / text nodes built so far, gated by addNodes
-	// The caps: maxDepth / maxDecodedNodes, or lower (xml.decodeWith).
+	// The caps: maxDepth / maxDecodedNodes, or lower (xml.DecodeOptions).
 	capDepth int
 	capNodes int
 	// Shared scratch stacks: an element's children and attributes are pushed

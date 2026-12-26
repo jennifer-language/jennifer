@@ -1059,83 +1059,6 @@ func fkClause(
     return $out;
 }
 
-# lastColumnIndex returns the index of the most-recently-added column, throwing
-# if the schema has none (a fluent setter was called before any `column`).
-func lastColumnIndex(s as Schema) {
-    if (len($s.columns) == 0) {
-        fail("no column to decorate; call orm.column first");
-    }
-    return len($s.columns) - 1;
-}
-
-/**
- * A copy of `s` marking its most-recently-added column `NOT NULL`.
- * @param s {Schema} the source schema
- * @return {Schema} the schema with the last column made non-nullable
- * @deprecated use orm.column(s, name, kind, orm.ColumnOptions{...}); removed in 0.32.0
- */
-export func notNull(s as Schema) as Schema {
-    def out as Schema init $s;
-    def idx as int init lastColumnIndex($out);
-    def c as Column init $out.columns[$idx];
-    $c.nullable = false;
-    $out.columns[$idx] = $c;
-    return $out;
-}
-
-/**
- * A copy of `s` adding a `UNIQUE` constraint to its most-recently-added column.
- * @param s {Schema} the source schema
- * @return {Schema} the schema with the last column made unique
- * @deprecated use orm.column(s, name, kind, orm.ColumnOptions{...}); removed in 0.32.0
- */
-export func unique(s as Schema) as Schema {
-    def out as Schema init $s;
-    def idx as int init lastColumnIndex($out);
-    def c as Column init $out.columns[$idx];
-    $c.unique = true;
-    $out.columns[$idx] = $c;
-    return $out;
-}
-
-/**
- * A copy of `s` marking its most-recently-added column auto-incrementing
- * (`SERIAL` on Postgres, `AUTO_INCREMENT` on MySQL).
- * @param s {Schema} the source schema
- * @return {Schema} the schema with the last column auto-incrementing
- * @throws {Error} kind "orm" when the column is no `Int` or has a default
- * @deprecated use orm.column(s, name, kind, orm.ColumnOptions{...}); removed in 0.32.0
- */
-export func autoIncrement(s as Schema) as Schema {
-    def out as Schema init $s;
-    def idx as int init lastColumnIndex($out);
-    def c as Column init $out.columns[$idx];
-    $c.autoIncrement = true;
-    checkColumn($c);
-    $out.columns[$idx] = $c;
-    return $out;
-}
-
-/**
- * A copy of `s` giving its most-recently-added column a `DEFAULT`, in the record
- * form of its kind (see `ColumnOptions.default`).
- * @param s {Schema} the source schema
- * @param value {string} the default value (interpreted per the column kind)
- * @return {Schema} the schema with the last column defaulted
- * @throws {Error} kind "orm" for a value the kind does not take
- * @deprecated use orm.column(s, name, kind, orm.ColumnOptions{...}); removed in 0.32.0
- */
-export func withDefault(s as Schema, value as string) as Schema {
-    def out as Schema init $s;
-    def idx as int init lastColumnIndex($out);
-    def c as Column init $out.columns[$idx];
-    $c.hasDefault = true;
-    $c.default = $value;
-    checkColumn($c);
-    $out.columns[$idx] = $c;
-    return $out;
-}
-
 # ---- placeholder / dialect helpers ----
 
 # ph renders the n-th placeholder for the dialect: `?` (mysql) or `$n` (postgres).
@@ -1618,19 +1541,6 @@ export func selectLength(q as Query, col as string, alias as string) as Query {
     checkIdent($col, "length column");
     checkBare($alias, "length alias");
     $q.selects[] = SelectItem{func: "OCTET_LENGTH", column: $col, alias: $alias};
-    return $q;
-}
-
-/**
- * A copy of `q` adding `COUNT(*) AS alias` to the projection.
- * @param q {Query} the source query
- * @param alias {string} the result-column alias
- * @return {Query} the extended query
- * @deprecated use `orm.aggregate(q, "COUNT", "*", alias)`, or `orm.countRows` for a row count;
- *   removed in 0.32.0
- */
-export func count(q as Query, alias as string) as Query {
-    $q.selects[] = aggItem("COUNT", "*", $alias);
     return $q;
 }
 
@@ -2980,18 +2890,6 @@ export func dropIndexOn(table as string, name as string, dialect as Dialect) as 
         when Postgres { return "DROP INDEX " + qi($name, $dialect); }
         when Mysql { return "DROP INDEX " + qi($name, $dialect) + " ON " + qi($table, $dialect); }
     }
-}
-
-/**
- * `dropIndexOn` with the index name first.
- * @param name {string} the index name
- * @param table {string} the table the index is on
- * @param dialect {Dialect} the SQL dialect
- * @return {string} the DROP INDEX statement
- * @deprecated use `orm.dropIndexOn`; removed in 0.32.0
- */
-export func dropIndex(name as string, table as string, dialect as Dialect) as string {
-    return dropIndexOn($table, $name, $dialect);
 }
 
 /**

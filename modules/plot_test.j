@@ -48,7 +48,6 @@ func testFieldDefaults() {
     testing.assertEqual($o.barMode, "grouped");
     testing.assertEqual($o.marginLeft, 55);
     testing.assertTrue($o.grid and $o.legend and $o.hover);
-    testing.assertTrue($o == defaults());
     def s as Series;
     testing.assertEqual($s.mark, "line");
     testing.assertEqual($s.shape, "circle");

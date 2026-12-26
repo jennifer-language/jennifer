@@ -1039,15 +1039,6 @@ func listenFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	return listenAs("httpd.listen", args)
 }
 
-// listenWithFn implements `httpd.listenWith(address, httpd.Options)`, the
-// deprecated alias of httpd.listen with the options.
-func listenWithFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) != 2 {
-		return runtime.Null(), fmt.Errorf("httpd.listenWith expects 2 arguments (address, httpd.Options), got %d", len(args))
-	}
-	return listenAs("httpd.listenWith", args)
-}
-
 // listenAs is listen named fn: args holds the address and, optionally, an
 // httpd.Options.
 func listenAs(fn string, args []Value) (Value, error) {

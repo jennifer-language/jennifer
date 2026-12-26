@@ -154,15 +154,8 @@ func Install(in runtime.Registry) {
 		}
 		return lib.Wrap(tree), nil
 	})
-	// Options of decode (and its deprecated alias decodeWith): caps, each at most toml.decode's and 0 for that default.
+	// Options of decode: caps, each at most toml.decode's and 0 for that default.
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", doctree.DecodeOptionFields())
-	in.RegisterNamespaced(LibraryName, "decodeWith", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-		tree, err := decodeWithFn(args)
-		if err != nil {
-			return runtime.Null(), err
-		}
-		return lib.Wrap(tree), nil
-	})
 
 	in.RegisterNamespaced(LibraryName, "encode", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return encodeFn(args, false)
@@ -170,12 +163,6 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "encodePretty", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return encodeFn(args, true)
 	})
-}
-
-// decodeWithFn implements `toml.decodeWith`, the deprecated alias of
-// decode with options.
-func decodeWithFn(args []runtime.Value) (node, error) {
-	return decodeOptsFn("toml.decodeWith", args)
 }
 
 // decodeOptsFn implements `toml.decode(text, toml.DecodeOptions)` (fn names

@@ -11,7 +11,7 @@ import (
 )
 
 // TestRemovedNetShapes: L302 reports the removed builtin `net.eof` and the
-// removed `net` call shapes: a trailing timeoutMs on connect, connectTLS and
+// removed `net` call shapes: a trailing timeoutMs on connect and
 // startTLS (a lone second argument only when it is certainly an int), and the
 // trailing idle timeout of readAll / readN. It is a warning, and the arity
 // (L109) and argument-type (L110) checks leave the old shapes to it.
@@ -28,13 +28,14 @@ func TestRemovedNetShapes(t *testing.T) {
 		{"aliased connect with a timeout", "use net as n;\ndef c as n.Conn init n.connect(\"h:1\", 500);", 1, "use `n.connect(addr, n.ConnectOptions{"},
 		{"connect", "use net;\ndef c as net.Conn init net.connect(\"h:1\");", 0, ""},
 		{"connect options", "use net;\ndef c as net.Conn init net.connect(\"h:1\", net.ConnectOptions{timeoutMs: 500, tls: true});", 0, ""},
-		{"connectTLS with an int", "use net;\ndef c as net.Conn init net.connectTLS(\"h:1\", 500);", 1, "`net.connectTLS(..., timeoutMs)`"},
-		{"connectTLS with options", head + "def d as net.Conn init net.connectTLS(\"h:1\", $o);", 0, ""},
-		{"connectTLS with options and an int", head + "def d as net.Conn init net.connectTLS(\"h:1\", $o, 500);", 1, "`net.connectTLS(..., timeoutMs)`"},
-		{"startTLS with an int variable", head + "def ms as int init 500;\nnet.startTLS($c, $ms);", 1, "`net.startTLSWith(conn,"},
-		{"startTLS with options", head + "net.startTLS($c, $o);", 0, ""},
+		{"connectTLS with an int", "use net;\ndef c as net.Conn init net.connectTLS(\"h:1\", 500);", 1, "`net.connectTLS` was removed in 0.32.0; use `net.connect(address, net.ConnectOptions{tls: true"},
+		{"connectTLS with options", head + "def d as net.Conn init net.connectTLS(\"h:1\", $o);", 1, "`net.connectTLS` was removed in 0.32.0"},
+		{"connectTLS with options and an int", head + "def d as net.Conn init net.connectTLS(\"h:1\", $o, 500);", 1, "`net.connectTLS` was removed in 0.32.0; use `net.connect(address, net.ConnectOptions{tls: true"},
+		{"startTLS with an int variable", head + "def ms as int init 500;\nnet.startTLS($c, $ms);", 1, "use `net.startTLS(conn, net.ConnectOptions{timeoutMs"},
+		{"startTLS with TLS options", head + "net.startTLS($c, $o);", 1, "`net.startTLS(conn, net.TLSOptions{...})` was removed in 0.32.0"},
+		{"startTLS with options", head + "net.startTLS($c, net.ConnectOptions{timeoutMs: 500});", 0, ""},
 		{"startTLS with options and an int", head + "net.startTLS($c, $o, 500);", 1, "`net.startTLS(..., timeoutMs)`"},
-		{"startTLSWith", head + "net.startTLSWith($c, net.ConnectOptions{timeoutMs: 500});", 0, ""},
+		{"startTLSWith", head + "net.startTLSWith($c, net.ConnectOptions{timeoutMs: 500});", 1, "`net.startTLSWith` was removed in 0.32.0; use `net.startTLS`"},
 		{"readAll with an idle timeout", head + "def b as bytes init net.readAll($c, 100, 500);", 1, "`net.setIdleTimeout(conn, ms)` before `net.readAll(conn, net.ReadOptions{maxBytes: ...})`"},
 		{"readAll with a cap", head + "def b as bytes init net.readAll($c, 100);", 1, "`net.readAll(conn, maxBytes)` was removed in 0.30.0"},
 		{"readAll", head + "def b as bytes init net.readAll($c);", 0, ""},

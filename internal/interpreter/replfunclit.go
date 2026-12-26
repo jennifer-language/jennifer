@@ -17,8 +17,10 @@ const replNestedFuncLitMsg = "a func literal at the prompt must be written at th
 	"(outside any function or block), or in a file: REPL input is not resolved, so a literal here " +
 	"would capture nothing and read enclosing names when called"
 
-// checkReplFuncLits refuses, at load, the func literals of a REPL input that
-// would not behave as in a file, since EvalInteractive never runs
+// checkReplFuncLits refuses, at load, a function whose parameter shares its
+// name with a global (the session's or one this input defines), as a file
+// does, and the func literals of a REPL input that would not behave as in a
+// file, since EvalInteractive never runs
 // parser.Resolve and a literal captures nothing:
 //   - one nested in a function body, a block (if / while / for-each / try /
 //     match body), a `for` statement, a spawn or another literal, whose
@@ -76,6 +78,14 @@ func (i *Interpreter) checkReplFuncLits(prog *parser.Program) error {
 		})
 	}
 	for _, m := range prog.Methods {
+		for _, p := range m.Params {
+			if isGlobal(p.Name) {
+				return &runtime.RuntimeError{
+					Msg:  fmt.Sprintf("parameter %q of function %q shares its name with a top-level variable or constant", p.Name, m.Name),
+					File: p.File, Line: p.Line, Col: p.Col,
+				}
+			}
+		}
 		if scan(m.Body, true); err != nil {
 			return err
 		}

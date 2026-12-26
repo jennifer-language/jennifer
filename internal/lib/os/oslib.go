@@ -67,7 +67,6 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespacedOwned(LibraryName, "run", runFn)
 	in.RegisterNamespacedOwned(LibraryName, "runBytes", runBytesFn)
 	in.RegisterNamespaced(LibraryName, "spawn", spawnFn)
-	in.RegisterNamespaced(LibraryName, "spawnWith", spawnWithFn)
 	in.RegisterNamespacedOwned(LibraryName, "wait", waitFn)
 	in.RegisterNamespacedOwned(LibraryName, "waitBytes", waitBytesFn)
 	in.RegisterNamespacedOwned(LibraryName, "waitTimeout", waitTimeoutFn)

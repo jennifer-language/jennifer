@@ -585,13 +585,13 @@ func testBadCredentialsAreAccessRefused() {
 }
 
 # publish sends no properties when they are left out or made without fields,
-# and the given ones otherwise; the deprecated publishWith sends the same.
+# and the given ones otherwise.
 func testPublishProperties() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def server as task of list of string init spawn {
         def conn as net.Conn init net.accept($listener);
         def seen as list of string init [];
-        for (def i in 0..4) {
+        for (def i in 0..3) {
             readMethod($conn, 5000, 0);
             def hf as Frame init readFrame($conn, 5000, 0);
             $seen[] = hex($hf.payload[12..len($hf.payload)]);
@@ -612,14 +612,12 @@ func testPublishProperties() {
     publish($c, "", "q", $body);
     publish($c, "", "q", $body, $none);
     publish($c, "", "q", $body, $p);
-    publishWith($c, "", "q", $body, $p);
     def seen as list of string init task.wait($server);
     net.close($c.socket);
     net.close($listener);
     testing.assertEqual($seen[0], "0000");
     testing.assertEqual($seen[1], "0000");
     testing.assertEqual($seen[2], hex(encodeProperties($p)));
-    testing.assertEqual($seen[3], $seen[2]);
 }
 
 # A mandatory publish no queue takes comes back as Basic.Return before its

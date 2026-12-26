@@ -44,7 +44,7 @@ func openSlave(t *testing.T, path string) int {
 
 func openWith(t *testing.T, path string, fields ...runtime.StructField) Value {
 	t.Helper()
-	p, err := openWithFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(path), options(fields...)})
+	p, err := openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(path), options(fields...)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,6 +55,9 @@ func openWith(t *testing.T, path string, fields ...runtime.StructField) Value {
 func field(name string, v Value) runtime.StructField {
 	return runtime.StructField{Name: name, Value: v}
 }
+
+// baud is a serial.Options at n baud.
+func baud(n int64) Value { return options(field("baud", runtime.IntVal(n))) }
 
 // TestRawModeClearsLeftoverFlags: serial.open clears CRTSCTS / IXOFF / IXANY /
 // INPCK / IUCLC / IMAXBEL / CMSPAR left on a port by another program, which
@@ -140,11 +143,11 @@ func TestExclusiveOpen(t *testing.T) {
 	}
 	ResetForTest()
 	_, slave := ptyPair(t)
-	p, err := openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(slave), runtime.IntVal(9600)})
+	p, err := openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(slave), baud(9600)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(slave), runtime.IntVal(9600)})
+	_, err = openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(slave), baud(9600)})
 	if err == nil || !strings.Contains(err.Error(), "serial.open: "+slave+": device or resource busy (another program") {
 		t.Fatalf("second open: %v", err)
 	}
@@ -164,28 +167,28 @@ func TestOpenErrors(t *testing.T) {
 		args []Value
 		want string
 	}{
-		{openFn, []Value{runtime.StringVal("/dev/null"), runtime.IntVal(9600)},
+		{openFn, []Value{runtime.StringVal("/dev/null"), baud(9600)},
 			"serial.open: /dev/null: configuring the port: inappropriate ioctl for device (not a serial port)"},
-		{openFn, []Value{runtime.StringVal("/no/such/tty"), runtime.IntVal(14400)},
+		{openFn, []Value{runtime.StringVal("/no/such/tty"), baud(14400)},
 			"serial.open: unsupported baud rate 14400"},
-		{openFn, []Value{runtime.StringVal("/no/such/tty"), runtime.IntVal(9600)},
+		{openFn, []Value{runtime.StringVal("/no/such/tty"), baud(9600)},
 			"serial.open: /no/such/tty: no such file or directory"},
-		{openWithFn, []Value{runtime.StringVal("/no/such/tty"), options(field("flowControl", runtime.StringVal("dtrdsr")))},
-			`serial.openWith: flowControl must be "none", "rtscts", or "xonxoff", got "dtrdsr"`},
-		{openWithFn, []Value{runtime.StringVal("/no/such/tty"), options(field("parity", runtime.StringVal("mark")))},
-			`serial.openWith: parity must be`},
+		{openFn, []Value{runtime.StringVal("/no/such/tty"), options(field("flowControl", runtime.StringVal("dtrdsr")))},
+			`serial.open: flowControl must be "none", "rtscts", or "xonxoff", got "dtrdsr"`},
+		{openFn, []Value{runtime.StringVal("/no/such/tty"), options(field("parity", runtime.StringVal("mark")))},
+			`serial.open: parity must be`},
 		// The fields declare their defaults (M32.12): an explicit 0 or "" is
 		// an invalid setting.
-		{openWithFn, []Value{runtime.StringVal("/no/such/tty"), options(field("baud", runtime.IntVal(0)))},
-			"serial.openWith: unsupported baud rate 0"},
-		{openWithFn, []Value{runtime.StringVal("/no/such/tty"), options(field("dataBits", runtime.IntVal(0)))},
-			"serial.openWith: data bits must be 5, 6, 7, or 8, got 0"},
-		{openWithFn, []Value{runtime.StringVal("/no/such/tty"), options(field("parity", runtime.StringVal("")))},
-			`serial.openWith: parity must be "none", "even", or "odd", got ""`},
-		{openWithFn, []Value{runtime.StringVal("/no/such/tty"), options(field("stopBits", runtime.IntVal(0)))},
-			"serial.openWith: stop bits must be 1 or 2, got 0"},
-		{openWithFn, []Value{runtime.StringVal("/no/such/tty"), options(field("flowControl", runtime.StringVal("")))},
-			`serial.openWith: flowControl must be "none", "rtscts", or "xonxoff", got ""`},
+		{openFn, []Value{runtime.StringVal("/no/such/tty"), options(field("baud", runtime.IntVal(0)))},
+			"serial.open: unsupported baud rate 0"},
+		{openFn, []Value{runtime.StringVal("/no/such/tty"), options(field("dataBits", runtime.IntVal(0)))},
+			"serial.open: data bits must be 5, 6, 7, or 8, got 0"},
+		{openFn, []Value{runtime.StringVal("/no/such/tty"), options(field("parity", runtime.StringVal("")))},
+			`serial.open: parity must be "none", "even", or "odd", got ""`},
+		{openFn, []Value{runtime.StringVal("/no/such/tty"), options(field("stopBits", runtime.IntVal(0)))},
+			"serial.open: stop bits must be 1 or 2, got 0"},
+		{openFn, []Value{runtime.StringVal("/no/such/tty"), options(field("flowControl", runtime.StringVal("")))},
+			`serial.open: flowControl must be "none", "rtscts", or "xonxoff", got ""`},
 	}
 	for _, c := range cases {
 		_, err := c.fn(runtime.BuiltinCtx{}, c.args)
@@ -219,7 +222,7 @@ func errKind(err error) (string, string) {
 func TestHangup(t *testing.T) {
 	ResetForTest()
 	master, slave := ptyPair(t)
-	p, err := openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(slave), runtime.IntVal(9600)})
+	p, err := openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(slave), baud(9600)})
 	if err != nil {
 		t.Fatal(err)
 	}

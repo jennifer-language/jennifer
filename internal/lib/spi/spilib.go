@@ -36,7 +36,6 @@ func Install(in runtime.Registry) {
 		{Name: "bitsPerWord", Type: types.PrimitiveType(types.TypeInt), Default: "8"},
 	})
 	in.RegisterNamespaced(LibraryName, "open", openFn)
-	in.RegisterNamespaced(LibraryName, "openWith", openWithFn)
 	in.RegisterNamespaced(LibraryName, "transfer", transferFn)
 	in.RegisterNamespaced(LibraryName, "close", closeFn)
 }

@@ -49,7 +49,6 @@ eof(fs.File) bool -- Reports whether the next read on the handle would hit end o
 seek(fs.File, int) null -- Moves the handle to the byte offset from the start of the file; append handles and unseekable files throw.
 tell(fs.File) int -- Returns the handle's current position in bytes from the start of the file.
 watch(string, fs.WatchOptions?) fs.Watcher -- Starts polling the file, or the directory recursively, for changes every intervalMs of the options (at least 20; about 300 ms by default).
-watchWith(string, fs.WatchOptions) fs.Watcher -- Deprecated alias of fs.watch with the options (removed in 0.32.0).
 next(fs.Watcher) fs.Event -- Blocks until the watcher sees the next change and returns it; throws kind "closed" once the watcher is closed.
 hasEvent(fs.Watcher) bool -- Reports without blocking whether the watcher has an event queued.
 `)

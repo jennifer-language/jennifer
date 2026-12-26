@@ -84,8 +84,8 @@ func (fx *fixer) run(files []string) int {
 }
 
 // fixFiles expands the arguments: a file stands for itself, a directory for
-// every `.j` and `.md` file under it, outside `vendor/` and hidden
-// directories, in name order.
+// every `.j` and `.md` file and every script whose `#!` line runs jennifer
+// under it, outside `vendor/` and hidden directories, in name order.
 func fixFiles(paths []string) ([]string, error) {
 	var out []string
 	for _, p := range paths {
@@ -109,7 +109,8 @@ func fixFiles(paths []string) ([]string, error) {
 				}
 				return nil
 			}
-			if strings.HasSuffix(path, ".j") || strings.HasSuffix(path, ".md") {
+			if strings.HasSuffix(path, ".j") || strings.HasSuffix(path, ".md") ||
+				(d.Type().IsRegular() && jenniferScript(path)) {
 				found = append(found, path)
 			}
 			return nil
@@ -121,6 +122,43 @@ func fixFiles(paths []string) ([]string, error) {
 		out = append(out, found...)
 	}
 	return out, nil
+}
+
+// jenniferScript reports whether path's first line is a `#!` line that runs
+// jennifer (or jennifer-tiny), directly or through `env`. A file it cannot
+// read is none.
+func jenniferScript(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 256)
+	n, _ := io.ReadFull(f, head)
+	line, _, _ := strings.Cut(string(head[:n]), "\n")
+	rest, ok := strings.CutPrefix(line, "#!")
+	if !ok {
+		return false
+	}
+	words := strings.Fields(rest)
+	if len(words) > 0 && filepath.Base(words[0]) == "env" {
+		words = words[1:]
+		// env's own flags and assignments; `-S` may be joined to its string
+		for len(words) > 0 {
+			if cmd, ok := strings.CutPrefix(words[0], "-S"); ok && cmd != "" {
+				words[0] = cmd
+			} else if strings.HasPrefix(words[0], "-") || strings.Contains(words[0], "=") {
+				words = words[1:]
+			} else {
+				break
+			}
+		}
+	}
+	if len(words) == 0 {
+		return false
+	}
+	name := filepath.Base(words[0])
+	return name == "jennifer" || name == "jennifer-tiny"
 }
 
 // fixer carries one run's options and output streams.
@@ -411,7 +449,7 @@ func (fx *fixer) analyze(text, absPath, baseDir string, inh *inheritedNames, fil
 	// A snippet may use variables it never declares (`$s` of the text
 	// around it); scope resolution is for whole files.
 	if file {
-		if err := parser.Resolve(prog); err != nil {
+		if err := parser.ResolveForLint(prog); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -766,9 +804,10 @@ func fixUsage(w io.Writer) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Rewrite uses of deprecated APIs. --diff (the default) prints a unified diff;")
 	fmt.Fprintln(w, "-w / --write writes the files and formats them. A directory stands for its")
-	fmt.Fprintln(w, ".j and .md files. Markdown `jennifer` blocks and docblock @example sections")
-	fmt.Fprintln(w, "are reviewed on stderr, never written. Exit 0 nothing to do, 1 a rewrite or")
-	fmt.Fprintln(w, "a listed site is pending, 2 failure. Rules:")
+	fmt.Fprintln(w, ".j and .md files and the scripts whose #! line runs jennifer. Markdown")
+	fmt.Fprintln(w, "`jennifer` blocks and docblock @example sections are reviewed on stderr, never")
+	fmt.Fprintln(w, "written. Exit 0 nothing to do, 1 a rewrite or a listed site is pending, 2")
+	fmt.Fprintln(w, "failure. Rules:")
 	for _, r := range fix.Rules {
 		ns := r.Lib
 		if ns == "" {

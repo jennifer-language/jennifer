@@ -212,18 +212,6 @@ export func open(path as string, o? as Options) as DB {
     return openCapped($path, $o.maxBytes);
 }
 
-/**
- * `open` with a size cap.
- * @param path {string} the backing file path
- * @param o {Options} the cap
- * @return {DB} the loaded store
- * @throws {Error} as `open`
- * @deprecated use `flatdb.open`; removed in 0.32.0
- */
-export func openWith(path as string, o as Options) as DB {
-    return open($path, $o);
-}
-
 # openWhole reads the whole file, as `fs.readString` caps it.
 func openWhole(path as string) {
     def text as string init "";
@@ -571,18 +559,6 @@ export func save(db as DB, opts? as SaveOptions) as DB {
     }
 }
 
-/**
- * `save` with options.
- * @param db {DB} the store to persist
- * @param opts {SaveOptions} how to write
- * @return {DB} a fresh DB bound to the written file
- * @throws {Error} kind "flatdb" as `save`
- * @deprecated use `flatdb.save`; removed in 0.32.0
- */
-export func saveWith(db as DB, opts as SaveOptions) as DB {
-    return save($db, $opts);
-}
-
 # asFlatdb turns a filesystem failure (kind "fs", or "runtime" from a write)
 # into the documented kind "flatdb"; every other kind ("flatdb", the generic
 # "limit" / "timeout" / ...) passes through as it is.
@@ -714,19 +690,6 @@ export func saveAs(db as DB, path as string, opts? as SaveOptions) as DB {
         throw asFlatdb("flatdb.saveAs", $e);
     }
     return DB{path: $path, data: $db.data, version: tokenOf($text)};
-}
-
-/**
- * `saveAs` with options.
- * @param db {DB} the store whose data to write
- * @param path {string} the destination file path
- * @param opts {SaveOptions} how to write
- * @return {DB} a new DB bound to `path` (its data equals `db`'s)
- * @throws {Error} kind "flatdb" as `saveAs`
- * @deprecated use `flatdb.saveAs`; removed in 0.32.0
- */
-export func saveAsWith(db as DB, path as string, opts as SaveOptions) as DB {
-    return saveAs($db, $path, $opts);
 }
 
 # --- advisory locking ------------------------------------------------------
@@ -961,18 +924,6 @@ export func lock(dbPath as string, o? as Options) as Lock {
     return acquire(storeFile($dbPath) + ".lock", waitOf($o), LOCK_STALE_SECONDS, "flatdb.lock");
 }
 
-/**
- * `lock` with the caller's own wait bound.
- * @param dbPath {string} the store's backing file path
- * @param o {Options} the wait bound
- * @return {Lock} the held lock (pass to unlock)
- * @throws {Error} as `lock`
- * @deprecated use `flatdb.lock`; removed in 0.32.0
- */
-export func lockWith(dbPath as string, o as Options) as Lock {
-    return lock($dbPath, $o);
-}
-
 # acquire takes the lock file at lockPath, polling for at most waitMs, and breaks
 # a holder older than staleSeconds. `who` names the caller in its errors. It is
 # both the store's write lock (`lock`) and the save lock (`save`).
@@ -1080,19 +1031,6 @@ export func update(path as string, transform as func, o? as Options) as DB {
     def so as SaveOptions init saveDefaults();
     $so.skipDirSync = $o.skipDirSync;
     return save($edited, $so);
-}
-
-/**
- * `update` with options.
- * @param path {string} the store's backing file path
- * @param transform {func} func(db as DB) -> DB, the edit to apply under the lock
- * @param o {Options} the wait bound, size cap and fsync opt-out
- * @return {DB} the saved DB (its version is the freshly-written file's)
- * @throws {Error} as `update`
- * @deprecated use `flatdb.update`; removed in 0.32.0
- */
-export func updateWith(path as string, transform as func, o as Options) as DB {
-    return update($path, $transform, $o);
 }
 
 # --- SQL dump (toSql) -------------------------------------------------

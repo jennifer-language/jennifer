@@ -41,25 +41,8 @@ func TestDecodeOptions(t *testing.T) {
 	fails(t, decodeFn, "images.decode expects 1 or 2 arguments", png, decodeOpts(0), num(1))
 }
 
-// images.decodeWith is the deprecated alias of decode with options, its
-// errors naming itself.
-func TestDecodeWithAlias(t *testing.T) {
-	png := call(t, encodeFn, str("png"), checker(4, 3))
-	got := call(t, decodeWithFn, png, decodeOpts(0))
-	if !payload(t, got).EqualNative(payload(t, call(t, decodeFn, png))) {
-		t.Error("decodeWith differs from decode")
-	}
-	_, err := decodeWithFn(runtime.BuiltinCtx{}, []Value{png, decodeOpts(11)})
-	if k := errorKind(t, err); k != "limit" {
-		t.Errorf("decodeWith maxPixels 11: kind %q, want limit", k)
-	}
-	fails(t, decodeWithFn, "images.decodeWith: options must be an images.DecodeOptions", png, num(12))
-	fails(t, decodeWithFn, "images.decodeWith expects 2 arguments", png)
-}
-
 // encode, resize and fit take their options struct as an optional last
-// argument, refuse another type and one argument more, and keep their
-// deprecated xWith aliases.
+// argument, and refuse another type and one argument more.
 func TestOptionalOptions(t *testing.T) {
 	m := checker(8, 6)
 	// The default options are the plain call.
@@ -78,9 +61,6 @@ func TestOptionalOptions(t *testing.T) {
 	sameBytes("encode", call(t, encodeFn, str("jpeg"), m, encodeOpts(num(0))), call(t, encodeFn, str("jpeg"), m))
 	same("resize", call(t, resizeFn, m, num(4), num(3), resizeOpts(str("catmullrom"))), call(t, resizeFn, m, num(4), num(3)))
 	same("fit", call(t, fitFn, m, num(4), num(4), resizeOpts(str("catmullrom"))), call(t, fitFn, m, num(4), num(4)))
-	same("resizeWith", call(t, resizeWithFn, m, num(4), num(3), resizeOpts(str("nearest"))), call(t, resizeFn, m, num(4), num(3), resizeOpts(str("nearest"))))
-	same("fitWith", call(t, fitWithFn, m, num(4), num(4), resizeOpts(str("bilinear"))), call(t, fitFn, m, num(4), num(4), resizeOpts(str("bilinear"))))
-	sameBytes("encodeWith", call(t, encodeWithFn, str("jpeg"), m, encodeOpts(num(50))), call(t, encodeFn, str("jpeg"), m, encodeOpts(num(50))))
 
 	fails(t, encodeFn, "images.encode: options must be an images.EncodeOptions", str("jpeg"), m, num(80))
 	fails(t, resizeFn, "images.resize: options must be an images.ResizeOptions", m, num(4), num(3), str("nearest"))
@@ -89,7 +69,6 @@ func TestOptionalOptions(t *testing.T) {
 	fails(t, resizeFn, "images.resize expects 3 or 4 arguments", m, num(4), num(3), resizeOpts(str("")), num(1))
 	fails(t, fitFn, "images.fit expects 3 or 4 arguments", m, num(4), num(4), resizeOpts(str("")), num(1))
 	fails(t, resizeFn, "images.resize: unknown filter", m, num(4), num(3), resizeOpts(str("lanczos")))
-	fails(t, resizeWithFn, "images.resizeWith: unknown filter", m, num(4), num(3), resizeOpts(str("lanczos")))
 	// filter declares the default "catmullrom" (M32.12): an explicit "" is an
 	// unknown filter.
 	fails(t, resizeFn, `images.resize: unknown filter ""`, m, num(4), num(3), resizeOpts(str("")))

@@ -32,7 +32,6 @@ append(toml.Value, string, any) toml.Value -- Returns a copy with the value push
 remove(toml.Value, string) toml.Value -- Returns a copy without the map member or list element at the path; a path that does not resolve throws.
 move(toml.Value, string, string) toml.Value -- Returns a copy with the subtree at the first path removed and set at the second path.
 decode(string, toml.DecodeOptions?) toml.Value -- Parses a TOML 1.0 document into a toml.Value under the options' lower depth and node caps; malformed text or an integer outside int64 throws kind "toml".
-decodeWith(string, toml.DecodeOptions) toml.Value -- Deprecated alias of toml.decode with the options (removed in 0.32.0).
 encode(any) string -- Encodes a toml.Value or native value as TOML text; the root must be a table, and a null throws.
 encodePretty(any) string -- Encodes as encode does, with a blank line before each [table] and [[array]] section.
 `)

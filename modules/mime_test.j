@@ -981,8 +981,3 @@ func testUndecodableFilename() {
     testing.assertEqual(nameOf("filename*0*=utf-8''%ff; filename*1=.pdf"), "%ff.pdf");
     testing.assertEqual(nameOf("filename*=shift_jis''%82%a0.pdf"), "%82%a0.pdf");
 }
-
-func testDeprecatedMultipart() {
-    def kids as list of Part init [text("text/plain", "A")];
-    testing.assertEqual(multipart("mixed", "BX", $kids), multipartOf("mixed", $kids, "BX"));
-}

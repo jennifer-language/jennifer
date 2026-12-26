@@ -71,7 +71,6 @@ func Install(in runtime.Registry) {
 
 	// Lifecycle.
 	in.RegisterNamespaced(LibraryName, "listen", listenFn)
-	in.RegisterNamespaced(LibraryName, "listenWith", listenWithFn)
 	in.RegisterNamespaced(LibraryName, "setMaxBufferBudget", setMaxBufferBudgetFn)
 	in.RegisterNamespaced(LibraryName, "setMaxBufferBudgetFromRAM", setMaxBufferBudgetFromRAMFn)
 	in.RegisterNamespaced(LibraryName, "address", addressFn)

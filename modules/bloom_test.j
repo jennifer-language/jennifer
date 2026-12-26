@@ -307,9 +307,3 @@ func testDeserializeRejectsSetPadding() {
     def f as Filter init addAll(new(12, 3), ["a", "b", "c", "d", "e", "f", "g"]);
     testing.assertEqual(serialize(deserialize(serialize($f))), serialize($f));
 }
-
-func testMergeIsUnion() {
-    def a as Filter init add(new(64, 3), "a");
-    def b as Filter init add(new(64, 3), "b");
-    testing.assertEqual(merge($a, $b), union($a, $b));
-}

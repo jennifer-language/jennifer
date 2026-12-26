@@ -35,7 +35,7 @@ import (
 // decompressed payload summed across all entries, and the member count. A small
 // "zip bomb" cannot expand past them (a per-entry cap alone would still let N
 // entries expand to N times it). Vars (not consts) so tests can lower them;
-// archive.unpackWith lets a caller set its own. Exceeding any cap raises a
+// archive.UnpackOptions lets a caller set its own. Exceeding any cap raises a
 // catchable Error{kind: "limit"} - resource exhaustion, distinct from a "runtime"
 // bug - so a caller can tell "the archive was too big" from "something broke".
 // The total default is limits.MaxAllocBytes (256 MiB, 32 MiB on jennifer-tiny).
@@ -205,7 +205,6 @@ func Install(in runtime.Registry) {
 	})
 	in.RegisterNamespacedOwned(LibraryName, "pack", packFn)
 	in.RegisterNamespacedOwned(LibraryName, "unpack", unpackFn)
-	in.RegisterNamespacedOwned(LibraryName, "unpackWith", unpackWithFn)
 }
 
 // makeEntry builds the Jennifer-side `archive.Entry` value.
@@ -335,12 +334,6 @@ func unpackFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 	}
 	entries, err := unpackBytes(args[1].Bytes(), args[0].Str(), defaultUnpackCaps())
 	return finishUnpack(ctx, "archive.unpack", entries, err)
-}
-
-// unpackWithFn implements `archive.unpackWith`, the deprecated alias of
-// archive.unpack with options (removed in 0.32.0).
-func unpackWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return unpackOptsFn(ctx, "archive.unpackWith", args)
 }
 
 // unpackOptsFn is unpack with caller-set caps, errors naming fn. A 0 option
@@ -542,7 +535,7 @@ func checkEntryName(name string) error {
 // unless the caller opted into skipping via UnpackOptions.skipSpecial.
 func specialError(name, what string) error {
 	return fmt.Errorf("archive entry %q is a %s, which an archive.Entry cannot represent; "+
-		"pass archive.UnpackOptions{skipSpecial: true, ...} to archive.unpackWith to skip such entries", name, what)
+		"pass archive.UnpackOptions{skipSpecial: true, ...} to archive.unpack to skip such entries", name, what)
 }
 
 // GNU tar header types archive/tar has no constant for.

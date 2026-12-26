@@ -486,10 +486,10 @@ func TestAliasNestedBorrow(t *testing.T) {
 		}
 		func takesInts(xs as list of int) { return len($xs); }
 		func firstToInts(m as list of list of float) { return takesInts($m[0]); }
-		def m as list of list of float init [[1.0, 2.0], [3.0]];
-		io.printf("%s\n", "{total($m)}");
-		def scaled as list of list of float init passOn($m);
-		io.printf("%a %a\n", $m, $scaled);
+		def rows as list of list of float init [[1.0, 2.0], [3.0]];
+		io.printf("%s\n", "{total($rows)}");
+		def scaled as list of list of float init passOn($rows);
+		io.printf("%a %a\n", $rows, $scaled);
 		def g as map of string to list of int init {"a": [1, 2], "b": [3]};
 		io.printf("%d %a\n", lens($g), $g);
 		try {
@@ -499,7 +499,7 @@ func TestAliasNestedBorrow(t *testing.T) {
 		    io.printf("refused\n");
 		}
 		try {
-		    firstToInts($m);
+		    firstToInts($rows);
 		    io.printf("accepted\n");
 		} catch (e) {
 		    io.printf("refused\n");

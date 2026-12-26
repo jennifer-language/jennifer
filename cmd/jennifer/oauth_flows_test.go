@@ -278,10 +278,10 @@ import %q as http;
 func browse(url as string) {
     return http.get($url, {}).status;
 }
-func signIn(cfg as oauth.Config, hint as string) {
+func signIn(c as oauth.Config, hint as string) {
     def srv as httpd.Server init httpd.listen("127.0.0.1:0");
     defer httpd.shutdown($srv);
-    def req as oauth.AuthRequest init oauth.authorize($cfg, "http://" + httpd.address($srv) + "/callback");
+    def req as oauth.AuthRequest init oauth.authorize($c, "http://" + httpd.address($srv) + "/callback");
     def b as task of int init spawn {
         return browse($req.url + $hint);
     };
@@ -293,7 +293,7 @@ func signIn(cfg as oauth.Config, hint as string) {
         throw $e;
     }
     testing.assertEqual(task.waitTimeout($b, 10000), 200);
-    return oauth.exchangeCode($cfg, $req, $code);
+    return oauth.exchangeCode($c, $req, $code);
 }
 def zero as oauth.Config;
 def cfg as oauth.Config init oauth.Config{tokenUrl: %q, deviceUrl: "", authorizeUrl: %q,
@@ -411,8 +411,8 @@ testing.assertEqual($d.config.tokenUrl, $base + "/token");
 testing.assertEqual($d.userinfoUrl, $base + "/userinfo");
 testing.assertEqual(json.asString($d.metadata, "/jwks_uri"), "https://keys.example/");
 def cfg as oauth.Config init $d.config;
-func poll(cfg as oauth.Config, code as string) {
-    return oauth.devicePoll($cfg, oauth.DeviceAuth{deviceCode: $code, userCode: "", verificationUri: "",
+func poll(c as oauth.Config, code as string) {
+    return oauth.devicePoll($c, oauth.DeviceAuth{deviceCode: $code, userCode: "", verificationUri: "",
         intervalSec: 5, expiresAt: 0});
 }
 testing.assertEqual(poll($cfg, "pending").state, "pending");

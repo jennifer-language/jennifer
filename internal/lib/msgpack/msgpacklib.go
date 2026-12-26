@@ -64,7 +64,7 @@ func timeNode(v runtime.Value) (node, bool, error) {
 	return timestamp(sec, uint32(nsec)), true, nil
 }
 
-// defaultCaps are decode's caps; decodeWith may lower them.
+// defaultCaps are decode's caps; msgpack.DecodeOptions may lower them.
 func defaultCaps() doctree.DecodeCaps {
 	return doctree.DecodeCaps{Depth: limits.MaxNestingDepth, Nodes: limits.MaxDecodedNodes}
 }
@@ -82,7 +82,6 @@ func Install(in runtime.Registry) {
 	})
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", doctree.DecodeOptionFields())
 	in.RegisterNamespaced(LibraryName, "decode", decodeFn)
-	in.RegisterNamespaced(LibraryName, "decodeWith", decodeWithFn)
 	in.RegisterNamespacedOwned(LibraryName, "encode", encodeFn)
 }
 
@@ -126,12 +125,6 @@ func decodeFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 		return runtime.Null(), fmt.Errorf("%s: argument must be bytes, got %s", fn, args[0].Kind)
 	}
 	return decodeBytes(ctx, fn, args[0].Bytes(), defaultCaps())
-}
-
-// decodeWithFn is `msgpack.decodeWith`, the deprecated alias of decode with
-// options.
-func decodeWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return decodeOpts(ctx, "msgpack.decodeWith", args)
 }
 
 // decodeOpts is `msgpack.decode(bytes, msgpack.DecodeOptions)` (fn names the call):

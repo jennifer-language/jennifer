@@ -41,7 +41,7 @@ const maxVarintLen = protowire.MaxVarintLen
 const fieldNodes = 2
 
 // maxFields is the per-decode field-count budget (1M on the default build,
-// 128K on jennifer-tiny): the node budget over fieldNodes. decodeWith's
+// 128K on jennifer-tiny): the node budget over fieldNodes. DecodeOptions'
 // maxFields lowers it for one call. Every field costs
 // at least two input bytes, so the input size bounds the work too, and the
 // budget bounds the Field list it builds.

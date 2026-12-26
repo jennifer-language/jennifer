@@ -50,7 +50,7 @@ func guardDepth(src string) error {
 	return err
 }
 
-// guardText is guardDepth with verb (yaml.decode, yaml.decodeWith, ...)
+// guardText is guardDepth with verb (yaml.decode, yaml.decodeAll)
 // opening its messages. It returns the text for yaml.v3, which accepts only
 // `%YAML 1.1`: a `%YAML 1.2` directive is spelled 1.1 there. That changes
 // nothing else, as yaml.v3 only checks the version, and offsets stay the same.

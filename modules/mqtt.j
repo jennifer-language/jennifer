@@ -74,7 +74,6 @@ export def struct Will {
  * @field host {string} the broker host
  * @field port {int} the broker port, 1-65535 (1883 plaintext, 8883 TLS by convention); no default
  * @field clientId {string} the client identifier the broker sees
- * @field keepalive {int} deprecated, removed in 0.32.0: use `keepaliveSec`
  * @field keepaliveSec {int} the keepalive interval, 0 (off) to 65535 (checked at connect)
  * @field security {transport.Security} `transport.Security.None` (plaintext) or `.Tls` (mqtts);
  *     `.Starttls` is rejected (MQTT has no in-band upgrade)
@@ -98,7 +97,6 @@ export def struct Options {
     host as string,
     port as int,
     clientId as string,
-    keepalive as int init 0,
     keepaliveSec as int init 0,
     security as transport.Security,
     username as string,
@@ -315,27 +313,13 @@ func noWill() {
     return Will{topic: "", payload: emptyBytes(), qos: 0, retain: false};
 }
 
-# keepaliveOf is the keepalive interval in seconds, by `keepaliveSec` or by its
-# deprecated name `keepalive`; two different values are refused.
-func keepaliveOf(opts as Options) as int {
-    if ($opts.keepaliveSec == 0) {
-        return $opts.keepalive;
-    }
-    if ($opts.keepalive != 0 and $opts.keepalive != $opts.keepaliveSec) {
-        throw mqttError(
-            "mqtt: Options.keepaliveSec ({$opts.keepaliveSec}) and keepalive ({$opts.keepalive}) " +
-                "differ; set keepaliveSec");
-    }
-    return $opts.keepaliveSec;
-}
-
 # buildConnectFull builds the CONNECT packet (type 1) for the given options,
 # Last-Will, and clean-session flag. A `will` with an empty topic sets no will
 # flags; `cleanSession` false asks the broker to resume a persistent session.
 func buildConnectFull(opts as Options, will as Will, cleanSession as bool) {
     # Both go into fixed-width fields: a keepalive over 16 bits would be sent
     # truncated, a will QoS of 3 makes a malformed CONNECT.
-    def keepalive as int init keepaliveOf($opts);
+    def keepalive as int init $opts.keepaliveSec;
     if ($keepalive < 0 or $keepalive > 65535) {
         throw mqttError("mqtt: keepaliveSec must be 0 to 65535, got {$keepalive}");
     }
@@ -369,8 +353,8 @@ func buildConnectFull(opts as Options, will as Will, cleanSession as bool) {
         $flags = $flags | 0x40;
     }
     $vh[] = $flags;
-    $vh[] = (keepaliveOf($opts) >> 8) & 0xff;
-    $vh[] = keepaliveOf($opts) & 0xff;
+    $vh[] = ($keepalive >> 8) & 0xff;
+    $vh[] = $keepalive & 0xff;
     def pl as bytes;
     $pl = putString($pl, $opts.clientId);
     if ($hasWill) {
@@ -944,46 +928,6 @@ export func publish(
     message as string,
     opts? as PublishOptions) as null {
     publishBytes($client, $topic, encoding.encode("utf-8", $message), $opts);
-    return;
-}
-
-/**
- * Publish a raw byte payload at QoS 0 with a retain flag.
- * @param c {Client} the open client
- * @param topic {string} the topic to publish to
- * @param msg {bytes} the message bytes
- * @param retain {bool} whether the broker retains the message
- * @deprecated use `mqtt.publishBytes`; removed in 0.32.0
- */
-export func publishBytesRetain(c as Client, topic as string, msg as bytes, retain as bool) as null {
-    publishBytes($c, $topic, $msg, PublishOptions{retain: $retain, qos: 0});
-    return;
-}
-
-/**
- * Publish a text message at QoS 0 with a retain flag (UTF-8 encoded).
- * @param c {Client} the open client
- * @param topic {string} the topic to publish to
- * @param text {string} the message text
- * @param retain {bool} whether the broker retains the message
- * @deprecated use `mqtt.publish`; removed in 0.32.0
- */
-export func publishRetain(c as Client, topic as string, text as string, retain as bool) as null {
-    publish($c, $topic, $text, PublishOptions{retain: $retain, qos: 0});
-    return;
-}
-
-/**
- * Publish a raw byte payload at QoS 1 and wait for the PUBACK.
- * @param c {Client} the open client
- * @param topic {string} the topic to publish to
- * @param payload {bytes} the message bytes
- * @param retain {bool} whether the broker retains the message
- * @throws {MqttError} as `publishBytes`
- * @deprecated use `mqtt.publishBytes`; removed in 0.32.0
- */
-export func publishQos1(c as Client, topic as string, payload as bytes, retain as bool) as null {
-    publishBytes($c, $topic, $payload, PublishOptions{retain: $retain, qos: 1});
     return;
 }
 

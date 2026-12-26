@@ -56,9 +56,9 @@ func goTLSServer(t *testing.T, cfg *tls.Config) (Value, <-chan tls.ConnectionSta
 	return runtime.StringVal("localhost:" + strconv.Itoa(portOf(ln.Addr()))), out
 }
 
-// clientDial runs connectTLS with opts against addr and closes the result.
+// clientDial connects over TLS with opts against addr and closes the result.
 func clientDial(addr, opts Value) error {
-	conn, err := connectTLSFn(ctx(), []Value{addr, opts})
+	conn, err := dialTLS(addr, opts)
 	if err == nil {
 		closeFn(ctx(), []Value{conn})
 	}
@@ -116,10 +116,10 @@ func TestClientTLSOptionErrors(t *testing.T) {
 		opts Value
 		want string
 	}{
-		{tlsOptsWith("1.1", "default"), `net.connectTLS: net.TLSOptions.minVersion must be "auto", "1.2" or "1.3", got "1.1"`},
-		{tlsOptsWith("", "default"), `net.connectTLS: net.TLSOptions.minVersion must be "auto", "1.2" or "1.3", got ""`},
-		{tlsOptsWith("auto", ""), `net.connectTLS: net.TLSOptions.keyExchange must be "default", "hybrid" or "classical", got ""`},
-		{tlsOptsWith("auto", "pq"), `net.connectTLS: net.TLSOptions.keyExchange must be "default", "hybrid" or "classical", got "pq"`},
+		{tlsOptsWith("1.1", "default"), `net.connect: net.TLSOptions.minVersion must be "auto", "1.2" or "1.3", got "1.1"`},
+		{tlsOptsWith("", "default"), `net.connect: net.TLSOptions.minVersion must be "auto", "1.2" or "1.3", got ""`},
+		{tlsOptsWith("auto", ""), `net.connect: net.TLSOptions.keyExchange must be "default", "hybrid" or "classical", got ""`},
+		{tlsOptsWith("auto", "pq"), `net.connect: net.TLSOptions.keyExchange must be "default", "hybrid" or "classical", got "pq"`},
 		{tlsOptsWith("1.2", "hybrid"), `keyExchange "hybrid" needs TLS 1.3`},
 		{runtime.NamespacedStructVal(LibraryName, "TLSOptions", []runtime.StructField{
 			{Name: "keyExchange", Value: runtime.IntVal(1)},
@@ -128,12 +128,12 @@ func TestClientTLSOptionErrors(t *testing.T) {
 	for _, c := range cases {
 		err := clientDial(addr, c.opts)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("connectTLS: error %v, want %q", err, c.want)
+			t.Errorf("connect: error %v, want %q", err, c.want)
 		}
 	}
-	_, err := connectWithFn(ctx(), []Value{addr, connectOpts(1000, true, tlsOptsWith("1.4", "default"))})
-	if err == nil || !strings.Contains(err.Error(), `net.connectWith: net.TLSOptions.minVersion must be`) {
-		t.Errorf("connectWith: %v", err)
+	_, err := connectFn(ctx(), []Value{addr, connectOpts(1000, true, tlsOptsWith("1.4", "default"))})
+	if err == nil || !strings.Contains(err.Error(), `net.connect: net.TLSOptions.minVersion must be`) {
+		t.Errorf("connect: %v", err)
 	}
 }
 
@@ -153,12 +153,12 @@ func TestClientTLSAutoMinVersion(t *testing.T) {
 		{"no options", nil, tls.VersionTLS12},
 	}
 	for _, c := range cases {
-		set, err := tlsOptions("net.connectTLS", c.args, 0)
+		set, err := tlsOptions("net.connect", c.args, 0)
 		if err != nil {
 			t.Errorf("%s: %v", c.name, err)
 			continue
 		}
-		cfg, err := clientTLSConfig("net.connectTLS", "localhost", set)
+		cfg, err := clientTLSConfig("net.connect", "localhost", set)
 		if err != nil {
 			t.Fatal(err)
 		}

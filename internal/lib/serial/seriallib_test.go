@@ -70,7 +70,7 @@ func TestSerialPTYLoopback(t *testing.T) {
 	}
 	out, err := runSerial(t, fmt.Sprintf(`use serial; use io; use convert;
 use encoding;
-def p as serial.Port init serial.open(%q, 115200);
+def p as serial.Port init serial.open(%q, serial.Options{baud: 115200});
 # serial.read is up-to-n (one blocking read syscall), so a fixed-length frame is
 # accumulated in a loop until all 5 bytes arrive - a single read can return a
 # partial chunk when the PTY splits the write (the source of the old flake).
@@ -114,13 +114,13 @@ serial.close($p);`, slave))
 
 func TestSerialErrors(t *testing.T) {
 	// Opening a missing device is a positioned error, not a crash.
-	if _, err := runSerial(t, `use serial; def p as serial.Port init serial.open("/dev/tty-does-not-exist-xyz", 9600);`); err == nil {
+	if _, err := runSerial(t, `use serial; def p as serial.Port init serial.open("/dev/tty-does-not-exist-xyz", serial.Options{baud: 9600});`); err == nil {
 		t.Error("expected an error opening a missing device")
 	}
 	// A non-standard baud rate is rejected up front.
 	master, slave := openPTY(t)
 	defer master.Close()
-	_, err := runSerial(t, fmt.Sprintf(`use serial; def p as serial.Port init serial.open(%q, 12345);`, slave))
+	_, err := runSerial(t, fmt.Sprintf(`use serial; def p as serial.Port init serial.open(%q, serial.Options{baud: 12345});`, slave))
 	if err == nil || !contains(err.Error(), "baud") {
 		t.Errorf("expected an unsupported-baud error, got %v", err)
 	}

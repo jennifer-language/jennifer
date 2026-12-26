@@ -211,6 +211,65 @@ func TestFixWriteInsertsPragma(t *testing.T) {
 	}
 }
 
+// A directory stands for its scripts too: a file whose `#!` line runs jennifer
+// is rewritten and keeps its mode. Other files, vendored and hidden ones and
+// symlinks are left alone.
+func TestFixDirectoryTakesScripts(t *testing.T) {
+	call := "use decimal;\ndef d as decimal.Decimal init decimal.div(1, 3, 2);\n"
+	take := map[string]string{
+		"bin/run":    "#!/usr/bin/env -S jennifer run",
+		"bin/serve":  "#!/usr/bin/env -S jennifer serve",
+		"bin/direct": "#! /usr/bin/jennifer run",
+		"bin/tiny":   "#!/usr/bin/env jennifer-tiny",
+		"bin/joined": "#!/usr/bin/env -Sjennifer run",
+		"bin/vars":   "#!/usr/bin/env -S -i A=1 jennifer run",
+	}
+	skip := map[string]string{
+		"bin/plain":      "# jennifer",
+		"bin/shell":      "#!/bin/sh jennifer",
+		"bin/envsh":      "#!/usr/bin/env -S sh jennifer",
+		"bin/other":      "#!/usr/bin/env jennifer-other",
+		"bin/bare":       "#!",
+		"bin/env":        "#!/usr/bin/env",
+		"vendor/tool":    "#!/usr/bin/env -S jennifer run",
+		".git/hooks/pre": "#!/usr/bin/env -S jennifer run",
+	}
+	files := map[string]string{"empty": ""}
+	for _, m := range []map[string]string{take, skip} {
+		for name, line := range m {
+			files[name] = line + "\n" + call
+		}
+	}
+	dir := writeTemp(t, files)
+	if err := os.Symlink("run", filepath.Join(dir, "bin/link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(dir, "bin/run"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := fixFiles([]string{dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(take) {
+		t.Errorf("took %v, want the %d scripts", got, len(take))
+	}
+	for _, p := range got {
+		if rel, _ := filepath.Rel(dir, p); take[rel] == "" {
+			t.Errorf("took %s", rel)
+		}
+		if _, stderr, code := fixRun(t, true, p); code != fixExitClean {
+			t.Errorf("%s: exit %d: %s", p, code, stderr)
+		}
+		if b, _ := os.ReadFile(p); !strings.Contains(string(b), "decimal.divRound(1, 3, 2)") {
+			t.Errorf("%s not rewritten:\n%s", p, b)
+		}
+	}
+	if info, err := os.Stat(filepath.Join(dir, "bin/run")); err != nil || info.Mode().Perm() != 0o755 {
+		t.Errorf("bin/run: mode %v, %v; want 0755", info.Mode(), err)
+	}
+}
+
 // The floor gates the rules: code that already needs the release that
 // removes the old form is left alone, a pragma whose upper bound keeps the
 // file below the replacement's release is listed, and a deck's manifest
@@ -414,41 +473,47 @@ func TestFixCorpusLintsClean(t *testing.T) {
 	}
 }
 
-// Every rule of the table is a form 0.30.0 removed (M31.27): linting the
-// corpus' calls of each gives an L302 naming the replacement and the release,
-// and no deprecation, arity, argument-type, struct-field or unknown-member
-// finding besides. `jennifer fix` still rewrites them (TestFixCorpus).
+// Every rule of the table is a removed form (M31.27, M33.21): linting the
+// corpus' calls, and a bare use of each module form the corpus lacks, gives an
+// L302 naming the replacement and the release, and for the corpus no deprecation, arity, argument-type, struct-field or
+// unknown-member finding besides. `jennifer fix` still rewrites them
+// (TestFixCorpus).
 func TestFixRulesAreL302(t *testing.T) {
 	mods, _ := filepath.Abs("../../modules")
-	diags, _, _, failed := lintComputeDiags("testdata/fix/rules.j", lintOptions{sysmoddir: mods, checks: "L109,L110,L113,L114,L301,L302", hasChecks: true})
-	if failed {
-		t.Fatal("lint failed")
-	}
+	files, _ := filepath.Glob("testdata/fix/*.j")
 	var msgs []string
-	for _, d := range diags {
-		if d.ID != "L302" {
-			t.Errorf("%d:%d: %s [%s]", d.Line, d.Col, d.Message, d.ID)
-			continue
+	for _, f := range files {
+		diags, _, _, failed := lintComputeDiags(f, lintOptions{sysmoddir: mods, checks: "L109,L110,L113,L114,L301,L302", hasChecks: true})
+		if failed {
+			t.Fatalf("%s: lint failed", f)
 		}
-		if !strings.Contains(d.Message, " was removed in 0.30.0; use ") {
-			t.Errorf("%d:%d: %s", d.Line, d.Col, d.Message)
+		for _, d := range diags {
+			if d.ID != "L302" {
+				t.Errorf("%s:%d:%d: %s [%s]", f, d.Line, d.Col, d.Message, d.ID)
+				continue
+			}
+			msgs = append(msgs, d.Message)
 		}
-		msgs = append(msgs, d.Message)
 	}
 	all := strings.Join(msgs, "\n")
+	bare := filepath.Join(t.TempDir(), "bare.j")
 	for _, r := range fix.Rules {
-		if !r.Gone() {
-			continue // a 0.31.0 rename (M32.13), still deprecated
-		}
 		ns := r.Lib
 		if ns == "" {
 			ns = r.Module
 		}
-		if ns == "decimal" {
-			ns = "dec"
-		}
-		if want := r.Message(ns); !strings.Contains(all, want) {
-			t.Errorf("no L302 %q", want)
+		if !strings.Contains(all, r.Message(ns)) && !(ns == "decimal" && strings.Contains(all, r.Message("dec"))) {
+			use := ns + "." + r.Name + "(" + strings.TrimSuffix(strings.Repeat("null, ", r.Arity), ", ") + ");"
+			if r.Field != "" {
+				use = "def v as " + ns + "." + r.Name + ";\n$v." + r.Field + ";"
+			}
+			if err := os.WriteFile(bare, []byte("import \""+r.Module+".j\";\n"+use+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			diags, _, _, _ := lintComputeDiags(bare, lintOptions{sysmoddir: mods, checks: "L302", hasChecks: true})
+			if r.Module == "" || len(diags) != 1 || !strings.Contains(diags[0].Message, r.Message(ns)) {
+				t.Errorf("%q: got %v, want an L302 %q", use, diags, r.Message(ns))
+			}
 		}
 	}
 }

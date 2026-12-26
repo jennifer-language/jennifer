@@ -36,7 +36,6 @@ import "./kvstore.j" as kvstore;
  * `slidingWindow`.
  * @field store {kvstore.Store} the backend store
  * @field limit {int} the maximum hits allowed per window
- * @field window {int} deprecated, removed in 0.32.0: use `windowSec`
  * @field algorithm {string} "fixed" (the default) or "sliding"; any other value (also "") is
  *   refused by `check` / `peek` with kind "ratelimit"
  * @field windowSec {int} the window length
@@ -44,25 +43,20 @@ import "./kvstore.j" as kvstore;
 export def struct Limiter {
     store as kvstore.Store,
     limit as int,
-    window as int init 0,
     algorithm as string init "fixed",
-    windowSec as int init 0
+    windowSec as int
 };
 
 /**
  * The outcome of a `check` / `peek`.
  * @field allowed {bool} whether this hit is within the limit
  * @field remaining {int} hits left in the window before the limit (0 once exhausted)
- * @field retryAfter {int} deprecated, removed in 0.32.0: use `retryAfterSec`
- * @field resetSeconds {int} deprecated, removed in 0.32.0: use `resetSec`
  * @field retryAfterSec {int} the wait before a retry (0 when allowed): the `Retry-After` value
  * @field resetSec {int} the time until the current window rolls over
  */
 export def struct Result {
     allowed as bool,
     remaining as int,
-    retryAfter as int init 0,
-    resetSeconds as int init 0,
     retryAfterSec as int,
     resetSec as int
 };
@@ -76,13 +70,7 @@ export def struct Result {
  */
 export func fixedWindow(store as kvstore.Store, limit as int, windowSec as int) as Limiter {
     requirePositive($limit, $windowSec);
-    return Limiter{
-        store: $store,
-        limit: $limit,
-        window: $windowSec,
-        windowSec: $windowSec,
-        algorithm: "fixed"
-    };
+    return Limiter{store: $store, limit: $limit, windowSec: $windowSec, algorithm: "fixed"};
 }
 
 # requirePositive rejects a non-positive limit / window up front, with a clear
@@ -114,43 +102,19 @@ func requirePositive(limit as int, window as int) {
  */
 export func slidingWindow(store as kvstore.Store, limit as int, windowSec as int) as Limiter {
     requirePositive($limit, $windowSec);
-    return Limiter{
-        store: $store,
-        limit: $limit,
-        window: $windowSec,
-        windowSec: $windowSec,
-        algorithm: "sliding"
-    };
+    return Limiter{store: $store, limit: $limit, windowSec: $windowSec, algorithm: "sliding"};
 }
 
 # --- helpers (private) ---------------------------------------------
 
-# result is a Result, with its deprecated field names filled in too.
+# result builds a Result.
 func result(allowed as bool, remaining as int, retrySec as int, resetSec as int) as Result {
     return Result{
         allowed: $allowed,
         remaining: $remaining,
-        retryAfter: $retrySec,
-        resetSeconds: $resetSec,
         retryAfterSec: $retrySec,
         resetSec: $resetSec
     };
-}
-
-# windowOf is a limiter's window in seconds, by `windowSec` or by its deprecated
-# name `window`; two different values are refused.
-func windowOf(lim as Limiter) as int {
-    if ($lim.windowSec == 0) {
-        return $lim.window;
-    }
-    if ($lim.window != 0 and $lim.window != $lim.windowSec) {
-        throw Error{
-            kind: "ratelimit",
-            message: "ratelimit: Limiter.windowSec ({$lim.windowSec}) and window ({$lim.window}) " +
-                "differ; set windowSec"
-        };
-    }
-    return $lim.windowSec;
 }
 
 func nowSeconds() {
@@ -184,7 +148,7 @@ func clampLow(n as int, lo as int) {
 # records a hit when `record` is true. Split out so the overlay can drive window
 # boundaries deterministically without waiting on the clock.
 func fixedAt(lim as Limiter, key as string, now as int, record as bool) {
-    def w as int init windowOf($lim);
+    def w as int init $lim.windowSec;
     def idx as int init $now // $w;
     def resetIn as int init ($idx + 1) * $w - $now;
     def wk as string init winKey($key, $idx);
@@ -212,7 +176,7 @@ func fixedAt(lim as Limiter, key as string, now as int, record as bool) {
 # `prevCount` in the previous one is within the limit `elapsed` seconds into the
 # window. The previous window weighs 1.0 at the start and 0 at the end.
 func slidingFits(lim as Limiter, count as int, prevCount as int, elapsed as int) {
-    def w as int init windowOf($lim);
+    def w as int init $lim.windowSec;
     return $count + $prevCount * (($w - $elapsed) / $w) <= $lim.limit;
 }
 
@@ -220,7 +184,7 @@ func slidingFits(lim as Limiter, count as int, prevCount as int, elapsed as int)
 # `count` hits plus the decaying `prevCount` is within the limit; the length
 # itself when none earlier is.
 func fitsFrom(lim as Limiter, count as int, prevCount as int) as int {
-    def w as int init windowOf($lim);
+    def w as int init $lim.windowSec;
     if (slidingFits($lim, $count, $prevCount, 0)) {
         return 0;
     }
@@ -246,7 +210,7 @@ func slidingRetry(
     elapsed as int,
     resetIn as int) {
     def at as int init fitsFrom($lim, $curCount + 1, $prevCount);
-    if ($at < windowOf($lim)) {
+    if ($at < $lim.windowSec) {
         return math.max($at - $elapsed, 1);
     }
     return $resetIn + fitsFrom($lim, 1, $curCount);
@@ -254,7 +218,7 @@ func slidingRetry(
 
 # slidingAt evaluates the sliding-window algorithm at an explicit `now`.
 func slidingAt(lim as Limiter, key as string, now as int, record as bool) {
-    def w as int init windowOf($lim);
+    def w as int init $lim.windowSec;
     def idx as int init $now // $w;
     def elapsed as int init $now - $idx * $w;
     def resetIn as int init ($idx + 1) * $w - $now;
@@ -290,7 +254,7 @@ func slidingAt(lim as Limiter, key as string, now as int, record as bool) {
 # --- dispatch (exported) -------------------------------------------
 
 func evalAt(lim as Limiter, key as string, now as int, record as bool) {
-    requirePositive($lim.limit, windowOf($lim)); # a Limiter can be built by hand
+    requirePositive($lim.limit, $lim.windowSec); # a Limiter can be built by hand
     if ($lim.algorithm == "fixed") {
         return fixedAt($lim, $key, $now, $record);
     }
@@ -310,7 +274,7 @@ func evalAt(lim as Limiter, key as string, now as int, record as bool) {
  * @param limiter {Limiter} the configured limiter
  * @param key {string} the counter key (an IP, user, or API token)
  * @return {Result} the decision and rate-limit metadata
- * @throws {Error} kind "ratelimit" on an unknown `algorithm`, or a `limit` or `window` out of range
+ * @throws {Error} kind "ratelimit" on an unknown `algorithm`, or a `limit` or `windowSec` out of range
  */
 export func check(limiter as Limiter, key as string) as Result {
     return evalAt($limiter, $key, nowSeconds(), true);
@@ -323,7 +287,7 @@ export func check(limiter as Limiter, key as string) as Result {
  * @param limiter {Limiter} the configured limiter
  * @param key {string} the counter key
  * @return {Result} the current rate-limit state
- * @throws {Error} kind "ratelimit" on an unknown `algorithm`, or a `limit` or `window` out of range
+ * @throws {Error} kind "ratelimit" on an unknown `algorithm`, or a `limit` or `windowSec` out of range
  */
 export func peek(limiter as Limiter, key as string) as Result {
     return evalAt($limiter, $key, nowSeconds(), false);

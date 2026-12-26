@@ -637,12 +637,3 @@ func testLimitKeysDoNotMix() {
     testing.assertEqual(channel.recvTimeout($keys, 1000), "address:127.0.0.1");
     testing.assertEqual(channel.recvTimeout($keys, 1000), "subject:127.0.0.1");
 }
-
-func testRetryAfterOf() {
-    def r as ratelimit.Result;
-    testing.assertEqual(retryAfterOf($r), 0);
-    $r.retryAfter = 7;
-    testing.assertEqual(retryAfterOf($r), 7);
-    $r.retryAfterSec = 9;
-    testing.assertEqual(retryAfterOf($r), 9);
-}

@@ -43,9 +43,9 @@ func TestErrorKinds(t *testing.T) {
 			return err
 		}
 	}
-	unpackWith := func(format string, b []byte, opts runtime.Value) func() error {
+	unpackOpt := func(format string, b []byte, opts runtime.Value) func() error {
 		return func() error {
-			_, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str(format), runtime.BytesVal(b), opts})
+			_, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str(format), runtime.BytesVal(b), opts})
 			return err
 		}
 	}
@@ -98,8 +98,8 @@ func TestErrorKinds(t *testing.T) {
 		{"tar dangling hard link", unpack("tar", danglingLink), "archive"},
 		{"tar.gz not gzip", unpack("tar.gz", tarB), "archive"},
 		{"tar.gz truncated", unpack("tar.gz", tgzB[:len(tgzB)/2]), "archive"},
-		{"unpackWith corrupt", unpackWith("zip", []byte("junk"), opts), "archive"},
-		{"unpackWith entry cap", unpackWith("tar", tarB, opts), "limit"},
+		{"unpack corrupt", unpackOpt("zip", []byte("junk"), opts), "archive"},
+		{"unpack entry cap", unpackOpt("tar", tarB, opts), "limit"},
 		{"unknown format", unpack("rar", tarB), ""},
 		{"unpack not bytes", func() error {
 			_, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str("tar"), str("x")})

@@ -40,30 +40,30 @@ func decodeOpts(depth, nodes int64) runtime.Value {
 	})
 }
 
-// M29.47: decodeWith lowers the caps (a reached one is "limit"), 0 keeps the
+// M29.47: decode options lower the caps (a reached one is "limit"), 0 keeps the
 // default, a value above the default or a negative one is "runtime".
 func TestDecodeWithCaps(t *testing.T) {
 	s := runtime.StringVal
 	doc := "a = [[1, 2], [3]]\nb = { c = 1 }\n"
 	plain := mustToml(t, "decode", s(doc))
-	if got := mustToml(t, "decodeWith", s(doc), decodeOpts(0, 0)); !got.Equal(plain) {
+	if got := mustToml(t, "decode", s(doc), decodeOpts(0, 0)); !got.Equal(plain) {
 		t.Errorf("zero options = %v, want %v", got, plain)
 	}
-	mustToml(t, "decodeWith", s(doc), decodeOpts(2, 8))
+	mustToml(t, "decode", s(doc), decodeOpts(2, 8))
 	for name, o := range map[string]runtime.Value{
 		"depth": decodeOpts(1, 0),
 		"nodes": decodeOpts(0, 5),
 	} {
-		_, err := tomlCall(t, "decodeWith", s(doc), o)
+		_, err := tomlCall(t, "decode", s(doc), o)
 		if k := dataerr.KindOf(err); k != "limit" {
 			t.Errorf("%s cap: kind %q, want limit (%v)", name, k, err)
 		}
-		if err != nil && !strings.HasPrefix(err.Error(), "toml.decodeWith: ") {
+		if err != nil && !strings.HasPrefix(err.Error(), "toml.decode: ") {
 			t.Errorf("%s cap: message %q", name, err)
 		}
 	}
 	// The header path counts against the depth cap too.
-	if _, err := tomlCall(t, "decodeWith", s("[a.b.c]\nx = 1\n"), decodeOpts(2, 0)); dataerr.KindOf(err) != "limit" {
+	if _, err := tomlCall(t, "decode", s("[a.b.c]\nx = 1\n"), decodeOpts(2, 0)); dataerr.KindOf(err) != "limit" {
 		t.Errorf("header depth: %v, want limit", err)
 	}
 	for name, o := range map[string]runtime.Value{
@@ -72,7 +72,7 @@ func TestDecodeWithCaps(t *testing.T) {
 		"negative depth":          decodeOpts(-1, 0),
 		"negative nodes":          decodeOpts(0, -1),
 	} {
-		_, err := tomlCall(t, "decodeWith", s(doc), o)
+		_, err := tomlCall(t, "decode", s(doc), o)
 		if err == nil || dataerr.KindOf(err) != "" {
 			t.Errorf("%s: %v, want a runtime error", name, err)
 		}
@@ -180,9 +180,9 @@ func TestDecodeMessageShape(t *testing.T) {
 			t.Errorf("%q: kind %q, want toml", c.src, k)
 		}
 	}
-	_, err := tomlCall(t, "decodeWith", runtime.StringVal("a = "), decodeOpts(0, 0))
-	if err == nil || err.Error() != "toml.decodeWith: unexpected end of input at line 1, column 5" {
-		t.Errorf("decodeWith message: %v", err)
+	_, err := tomlCall(t, "decode", runtime.StringVal("a = "), decodeOpts(0, 0))
+	if err == nil || err.Error() != "toml.decode: unexpected end of input at line 1, column 5" {
+		t.Errorf("decode message: %v", err)
 	}
 }
 
@@ -197,12 +197,12 @@ func TestDecodeWithNodesCountTables(t *testing.T) {
 		"x = {a.b.c.d.e = 1}\n",
 		"[a.b.c.d.e]\n",
 	} {
-		_, err := tomlCall(t, "decodeWith", s(doc), decodeOpts(0, 3))
+		_, err := tomlCall(t, "decode", s(doc), decodeOpts(0, 3))
 		if k := dataerr.KindOf(err); k != "limit" {
 			t.Errorf("%q: kind %q, want limit (%v)", doc, k, err)
 		}
 	}
-	mustToml(t, "decodeWith", s("[a]\n[b]\nx = 1\n"), decodeOpts(0, 3))
+	mustToml(t, "decode", s("[a]\n[b]\nx = 1\n"), decodeOpts(0, 3))
 	saved := maxDecodedNodes
 	maxDecodedNodes = 100
 	defer func() { maxDecodedNodes = saved }()

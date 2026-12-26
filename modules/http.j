@@ -1310,7 +1310,7 @@ func digestAnswer(
  * (SHA-256, then SHA-256-sess, MD5, MD5-sess), `qop=auth` when offered, else
  * `auth-int` (which hashes `body`), with a fresh random client nonce and
  * `nc=00000001`. For a request made with `sendBytes`, a `Session` or any
- * other call: `sendDigest` does the whole round trip for `send`.
+ * other call: `sendDigestAuth` does the whole round trip for `send`.
  * @param challenge {string} the 401 response's `WWW-Authenticate` value
  * @param method {string} the method of the request to authenticate
  * @param url {string} its URL; the `uri` answered is its request target
@@ -1403,31 +1403,6 @@ export func sendDigestAuth(
         $tries = $tries + 1;
     }
     return $r;
-}
-
-/**
- * `sendDigestAuth` with the options before the user name.
- * @param method {string} the HTTP method
- * @param url {string} the absolute request URL
- * @param headers {map of string to string} request headers ({} for none); an
- *   `Authorization` among them is replaced
- * @param body {string} the request body ("" for none)
- * @param options {Options} the request policy
- * @param user {string} the user name
- * @param password {string} the password
- * @return {Response} the final response
- * @throws {Error} kind "http" as `send`, or as `digestAuthorization`
- * @deprecated use `http.sendDigestAuth`; removed in 0.32.0
- */
-export func sendDigest(
-    method as string,
-    url as string,
-    headers as map of string to string,
-    body as string,
-    options as Options,
-    user as string,
-    password as string) as Response {
-    return sendDigestAuth($method, $url, $headers, $body, $user, $password, $options);
 }
 
 # isAllDigits reports whether s is one or more ASCII digits (a numeric header).

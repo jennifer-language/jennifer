@@ -189,7 +189,7 @@ func TestCloseDuringStartTLS(t *testing.T) {
 		}
 		upgraded := make(chan error, 1)
 		go func() {
-			_, err := startTLSFn(runtime.BuiltinCtx{}, []Value{v, tlsOpts(true, nil)})
+			_, err := startTLSFn(runtime.BuiltinCtx{}, []Value{v, connectOpts(0, false, tlsOpts(true, nil))})
 			upgraded <- err
 		}()
 		// The client swaps its connection right after this. Nothing but the

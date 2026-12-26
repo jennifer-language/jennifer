@@ -97,10 +97,10 @@ func TestBorrowOffWhenSpawnReentersHost(t *testing.T) {
 				task.wait($w);
 				return $p[0];
 			}
-			func viaChannel(p as list of int, go as channel of int, ack as channel of int) {
+			func viaChannel(p as list of int, start as channel of int, done as channel of int) {
 				def before as int init $p[0];
-				channel.send($go, 1);
-				channel.recv($ack);
+				channel.send($start, 1);
+				channel.recv($done);
 				return $before * 1000 + $p[0];
 			}
 			io.printf("%d ", viaSpawn($g));

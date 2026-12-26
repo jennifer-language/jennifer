@@ -33,7 +33,7 @@ func evalLineErr(t *testing.T, src string, setup ...string) error {
 func TestReplNestedFuncLitRefused(t *testing.T) {
 	const want = "must be written at the top level of an input"
 	for _, src := range []string{
-		"func h(p as int) as func() as int { return func() as int { return $p; }; }",
+		"func h(q as int) as func() as int { return func() as int { return $p; }; }",
 		"def fs as list of func() as int init []; for (def i in 0..3) { $fs[] = func() as int { return $i; }; }",
 		"if (true) { def f as func() as int init func() as int { return 1; }; }",
 		"spawn { def f as func() as int init func() as int { return 1; }; };",
@@ -67,6 +67,21 @@ func TestReplFuncLitShadowRefused(t *testing.T) {
 		if err := evalLineErr(t, c.src, setup...); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s:\n got %v, want %q", c.src, err, c.want)
 		}
+	}
+}
+
+// A function's parameter may not share its name with a global of the session or
+// of the same input (M33.21).
+func TestReplParamSharingAGlobalsName(t *testing.T) {
+	const want = `parameter "p" of function "f" shares its name with a top-level variable or constant`
+	if err := evalLineErr(t, "func f(p as int) { return $p; }", "def p as int init 42;"); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("session global: got %v, want %q", err, want)
+	}
+	if err := evalLineErr(t, "def p as int init 42; func f(p as int) { return $p; }"); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("same input: got %v, want %q", err, want)
+	}
+	if err := evalLineErr(t, "func f(q as int) { return $q; }", "def p as int init 42;"); err != nil {
+		t.Errorf("a name of its own: %v", err)
 	}
 }
 

@@ -243,17 +243,17 @@ func testEmptyDialectIsStandard() {
     testing.assertEqual(formatSafe($rows, $empty), formatSafe($rows));
 }
 
-# The deprecated Dialect names still call the merged functions.
-func testDeprecatedDialectNames() {
+# Every function with a dialect argument uses it.
+func testDialectArgument() {
     def d as Dialect init dialect(";");
-    testing.assertEqual(parseDialect("a;b", $d), parse("a;b", $d));
-    testing.assertEqual(formatDialect([["a", "b"]], $d), "a;b");
-    testing.assertEqual(formatSafeDialect([["=a", "b"]], $d), "'=a;b");
+    testing.assertEqual(parse("a;b", $d), [["a", "b"]]);
+    testing.assertEqual(format([["a", "b"]], $d), "a;b");
+    testing.assertEqual(formatSafe([["=a", "b"]], $d), "'=a;b");
     def path as string init fs.makeTempFile("", "csv-", ".csv");
-    def w as Writer init writerDialect(fs.open($path, "write"), $d);
+    def w as Writer init writer(fs.open($path, "write"), $d);
     writeRow($w, ["x", "y"]);
     closeWriter($w);
-    def r as Reader init readerDialect(fs.open($path, "read"), $d);
+    def r as Reader init reader(fs.open($path, "read"), $d);
     testing.assertEqual(readRow($r), ["x", "y"]);
     closeReader($r);
     fs.remove($path);

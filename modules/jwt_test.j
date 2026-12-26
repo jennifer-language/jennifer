@@ -324,7 +324,7 @@ func verifyBadAud() {
         Policy{iss: "", aud: "wrong-aud", requireExp: false, leewaySec: 0});
 }
 
-# ---- verifyLeeway: clock-skew tolerance ----
+# ---- Policy.leewaySec: clock-skew tolerance ----
 
 # expiredBy builds a token whose exp is `secondsAgo` seconds in the past.
 func expiredBy(secondsAgo as int) {
@@ -641,21 +641,21 @@ func testEmptyPolicyIsOmitted() {
         verifyJwks("ES256", $ecTok, jwksFor($priv, "ec1")));
 }
 
-# The deprecated xWith names still verify, with the policy applied.
-func testDeprecatedWithNames() {
+# Each verifier applies the policy it is given.
+func testPolicyAccepted() {
     def priv as bytes init crypto.keypair("p256").private;
     def c as json.Value init claimsFor("good-aud", true);
     def hs as string init sign("HS256", $c, secret());
-    testing.assertEqual(verifyWith("HS256", $hs, secret(), strictPolicy()), $c);
+    testing.assertEqual(verify("HS256", $hs, secret(), strictPolicy()), $c);
     def kidTok as string init signWithKid("HS256", $c, secret(), "k2");
-    testing.assertEqual(verifyWithKeysWith("HS256", $kidTok, keyRing(), strictPolicy()), $c);
+    testing.assertEqual(verifyWithKeys("HS256", $kidTok, keyRing(), strictPolicy()), $c);
     def ecTok as string init signWithKid("ES256", $c, $priv, "ec1");
-    testing.assertEqual(verifyJwksWith("ES256", $ecTok, jwksFor($priv, "ec1"), strictPolicy()), $c);
-    testing.assertThrows("deprecatedForeignAud", "value");
+    testing.assertEqual(verifyJwks("ES256", $ecTok, jwksFor($priv, "ec1"), strictPolicy()), $c);
+    testing.assertThrows("foreignAud", "value");
 }
-func deprecatedForeignAud() {
+func foreignAud() {
     def tok as string init sign("HS256", claimsFor("other-service", true), secret());
-    verifyWith("HS256", $tok, secret(), strictPolicy());
+    verify("HS256", $tok, secret(), strictPolicy());
 }
 
 # A non-string iss is a policy mismatch, not a json accessor error.
@@ -781,7 +781,7 @@ func testAudienceArrayOfNumbersIsMismatch() {
     testing.assertThrows("audOnlyNumbers", "value");
 }
 
-# ---- Policy.leeway ----
+# ---- Policy.leewaySec bounds ----
 
 func recentlyExpiredToken() {
     def c as json.Value init json.set(sampleClaims(), "/exp", time.unix(time.now()) - 10);
@@ -1132,18 +1132,4 @@ func leewayPolicy(seconds as int) as Policy {
     def p as Policy;
     $p.leewaySec = $seconds;
     return $p;
-}
-
-# The deprecated spellings of a clock tolerance work alike; two different
-# values are refused.
-func testDeprecatedLeeway() {
-    def old as Policy;
-    $old.leeway = 60;
-    testing.assertEqual(
-        json.asString(verify("HS256", expiredBy(5), secret(), $old), "/sub"),
-        json.asString(verifyLeeway("HS256", expiredBy(5), secret(), 60), "/sub"));
-    $old.leewaySec = 60;
-    verify("HS256", expiredBy(5), secret(), $old);
-    $old.leewaySec = 61;
-    testing.assertThrowsArgs("verify", ["HS256", expiredBy(5), secret(), $old], "value");
 }

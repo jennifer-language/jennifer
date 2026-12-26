@@ -355,7 +355,7 @@ func testCorsRegisters() {
     testing.assertFalse(corsEnabled($app));
 }
 
-# M32.20: a negative CORS maxAge is refused by web.cors and, set directly on
+# M32.20: a negative CORS maxAgeSec is refused by web.cors and, set directly on
 # the App, by serveOn, as is a negative allocBudget set directly.
 func corsNegativeMaxAge() {
     def opts as CorsOptions;
@@ -842,20 +842,4 @@ func testLogSafe() {
     testing.assertEqual(
         logSafe("/a\nFAKE\t" + convert.fromCodepoint(27) + "[31m\u0085é"),
         "/a?FAKE??[31m?é");
-}
-
-# `maxAge`, deprecated for `maxAgeSec`, still sets the lifetime; two different
-# values are refused.
-func testDeprecatedMaxAge() {
-    testing.assertEqual(maxAgeOf(0, 0), 0);
-    testing.assertEqual(maxAgeOf(60, 0), 60);
-    testing.assertEqual(maxAgeOf(0, -1), -1);
-    testing.assertEqual(maxAgeOf(60, 60), 60);
-    testing.assertThrowsArgs("maxAgeOf", [60, 61], "web");
-    def cors as CorsOptions;
-    $cors.maxAge = -1;
-    testing.assertThrowsArgs("checkCors", [$cors], "web");
-    $cors.maxAge = 0;
-    $cors.maxAgeSec = -1;
-    testing.assertThrowsArgs("checkCors", [$cors], "web");
 }

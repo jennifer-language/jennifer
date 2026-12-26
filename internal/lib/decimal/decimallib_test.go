@@ -277,8 +277,7 @@ func TestHelpers(t *testing.T) {
 
 // round and divRound take their decimal.RoundOptions as an optional last
 // argument: empty options are the plain call, another type and one argument
-// more are refused naming the function, and the roundWith / divRoundWith
-// aliases behave the same under their own names.
+// more are refused naming the function.
 func TestRoundOptionalOptions(t *testing.T) {
 	empty := runtime.NamespacedStructVal(LibraryName, "RoundOptions", nil)
 	if a, b := s(call(t, roundFn, str("2.675"), num(2), empty)), s(call(t, roundFn, str("2.675"), num(2))); a != b {
@@ -287,17 +286,16 @@ func TestRoundOptionalOptions(t *testing.T) {
 	if a, b := s(call(t, divRoundFn, str("1"), str("8"), num(2), empty)), s(call(t, divRoundFn, str("1"), str("8"), num(2))); a != b {
 		t.Errorf("divRound with empty options = %s, plain = %s", a, b)
 	}
-	if got := s(call(t, roundWithFn, str("2.5"), num(0), roundOpts("up"))); got != "3" {
-		t.Errorf("roundWith up = %s, want 3", got)
+	if got := s(call(t, roundFn, str("2.5"), num(0), roundOpts("up"))); got != "3" {
+		t.Errorf("round up = %s, want 3", got)
 	}
-	if got := s(call(t, divRoundWithFn, str("1"), str("8"), num(2), roundOpts("half-up"))); got != "0.13" {
-		t.Errorf("divRoundWith half-up = %s, want 0.13", got)
+	if got := s(call(t, divRoundFn, str("1"), str("8"), num(2), roundOpts("half-up"))); got != "0.13" {
+		t.Errorf("divRound half-up = %s, want 0.13", got)
 	}
 	fails(t, "runtime", "decimal.round: options must be a decimal.RoundOptions, got string", roundFn, str("1.5"), num(0), str("up"))
 	fails(t, "runtime", "decimal.divRound: options must be a decimal.RoundOptions", divRoundFn, str("1"), str("3"), num(2), str("up"))
 	fails(t, "runtime", "decimal.round expects 2 or 3 arguments", roundFn, str("1.5"), num(0), empty, empty)
 	fails(t, "runtime", "decimal.divRound expects 3 or 4 arguments", divRoundFn, str("1"), str("3"), num(2), empty, empty)
-	fails(t, "runtime", "decimal.roundWith: options must be", roundWithFn, str("1.5"), num(0), str("up"))
-	fails(t, "runtime", "decimal.divRoundWith: unknown rounding mode", divRoundWithFn, str("1"), str("3"), num(2), roundOpts("nearest"))
+	fails(t, "runtime", "decimal.divRound: unknown rounding mode", divRoundFn, str("1"), str("3"), num(2), roundOpts("nearest"))
 	fails(t, "runtime", "decimal.divRound(a, b, scale, decimal.RoundOptions{mode: \"up\"})", divFn, str("1"), str("3"), num(2), str("up"))
 }

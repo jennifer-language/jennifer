@@ -237,11 +237,11 @@ func cpuLoop(n as int) as int {
     }
     return $total;
 }
-func sortLoop(xs as list of int, reps as int) as int {
+func sortLoop(src as list of int, reps as int) as int {
     def k as int init 0;
     def s as int init 0;
     while ($k < $reps) {
-        def ys as list of int init lists.sort($xs);
+        def ys as list of int init lists.sort($src);
         $s = $s + $ys[0];
         $k = $k + 1;
     }

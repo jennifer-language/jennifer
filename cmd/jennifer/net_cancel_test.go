@@ -113,8 +113,8 @@ func fetch(url as string) {
     return http.send("GET", $url, {}, "", $o).status;
 }
 
-func readRaw(addr as string) {
-    def c as net.Conn init net.connect($addr, net.ConnectOptions{timeoutMs: 5000});
+func readRaw(address as string) {
+    def c as net.Conn init net.connect($address, net.ConnectOptions{timeoutMs: 5000});
     defer net.close($c);
     net.writeBytes($c, encoding.encode("utf-8", "GET /raw HTTP/1.1\r\n\r\n"));
     while (true) {
@@ -125,8 +125,8 @@ func readRaw(addr as string) {
 
 def ctl as net.Conn init net.connect(%q);
 
-func cancelled(ctl as net.Conn, t as task of int) {
-    net.readN($ctl, 1);
+func cancelled(sock as net.Conn, t as task of int) {
+    net.readN($sock, 1);
     task.cancel($t);
     def msg as string init "";
     try {

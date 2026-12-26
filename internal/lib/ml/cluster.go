@@ -49,12 +49,6 @@ func kMeansArgs(name string, args []runtime.Value) ([][]float64, int, error) {
 	return x, k, nil
 }
 
-// kMeansWithFn implements `ml.kMeansWith`, the deprecated alias of kMeans
-// with options.
-func kMeansWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return kMeansOpts(ctx, "kMeansWith", args)
-}
-
 // kMeansOpts implements `ml.kMeans(X, k, ml.KMeansOptions{maxIter})`; name
 // names the call.
 func kMeansOpts(ctx runtime.BuiltinCtx, name string, args []runtime.Value) (runtime.Value, error) {

@@ -203,7 +203,8 @@ func lintText(src, absPath, baseDir string, opts lintOptions) lintRun {
 	// it `lint` passed clean on a file `run` refuses to load - the opposite of
 	// what a pre-commit check is for. Cross-module enum matches still need the
 	// modules loaded, so those are reported by `run` / `test`, not here.
-	if err := parser.Resolve(prog); err != nil {
+	// A parameter named like a global is left to L302, which reports them all.
+	if err := parser.ResolveForLint(prog); err != nil {
 		run.diags = []lint.Diagnostic{sourceErrorDiag("L002", err, absPath)}
 		return run
 	}

@@ -16,9 +16,9 @@ import (
 // list once in total, not once per call (about 1.6 GB of copies).
 func TestTopLevelMoveAppendIsLinear(t *testing.T) {
 	const src = `
-func add(xs as list of int, v as int) as list of int {
-    $xs[] = $v;
-    return $xs;
+func add(a as list of int, v as int) as list of int {
+    $a[] = $v;
+    return $a;
 }
 def xs as list of int init [];
 for (def i in 0..20000) {
@@ -122,14 +122,6 @@ func bump(a as list of int) as list of int {
 def g as func init bump;
 $xs = $g($xs);
 io.printf("%a\n", $xs);`, "1 [99, 2]\n"},
-		{"a parameter named like the global is not the global", `
-def xs as list of int init [1, 2];
-func bump(xs as list of int) as list of int {
-    $xs[0] = 99;
-    return $xs;
-}
-$xs = bump($xs);
-io.printf("%a\n", $xs);`, "[99, 2]\n"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

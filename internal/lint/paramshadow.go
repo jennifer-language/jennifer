@@ -10,8 +10,7 @@ import (
 )
 
 // shadowingParam is a named function's parameter that shares its name with a
-// global of the same program (M32.25): the one exception to no-shadowing,
-// deprecated in 0.31.0 and removed in 0.32.0.
+// global of the same program (M32.25), a load error since 0.32.0 (M33.21).
 type shadowingParam struct {
 	Method *parser.MethodDef
 	Index  int
@@ -38,12 +37,12 @@ func shadowingParams(prog *parser.Program) []shadowingParam {
 	return out
 }
 
-// reportShadowingParams is L301 for each of them.
+// reportShadowingParams is L302 for each of them.
 func reportShadowingParams(c *checkCtx) {
 	for _, sp := range shadowingParams(c.prog) {
 		p := sp.Method.Params[sp.Index]
-		c.reportAt("L301", p.File, p.Line, p.Col, fmt.Sprintf(
-			"parameter `%s` of `%s` shares its name with a global, which is deprecated and removed in 0.32.0 (no shadowing, M32.25); rename the parameter (`jennifer fix` renames it to `%sArg`)",
+		c.reportAt("L302", p.File, p.Line, p.Col, fmt.Sprintf(
+			"parameter `%s` of `%s` shares its name with a global, which was removed in 0.32.0 (no shadowing); rename the parameter (`jennifer fix` renames it to `%sArg`)",
 			p.Name, sp.Method.Name, p.Name))
 	}
 }

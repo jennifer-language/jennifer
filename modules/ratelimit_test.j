@@ -115,8 +115,8 @@ func testAlgorithmDefault() {
 }
 
 # retriesWhenTold drives `hits` hits at `now`, checks that one second less than
-# the last one's retryAfter would not do, and reports whether a hit after
-# exactly retryAfter is allowed.
+# the last one's retryAfterSec would not do, and reports whether a hit after
+# exactly retryAfterSec is allowed.
 func retriesWhenTold(limit as int, window as int, hits as int, now as int) as bool {
     def lim as Limiter init slidingWindow(kvstore.inProcessStore(), $limit, $window);
     def last as Result;
@@ -124,10 +124,10 @@ func retriesWhenTold(limit as int, window as int, hits as int, now as int) as bo
         $last = slidingAt($lim, "k", $now, true);
     }
     testing.assertFalse($last.allowed);
-    testing.assertFalse(slidingAt($lim, "k", $now + $last.retryAfter - 1, false).allowed);
+    testing.assertFalse(slidingAt($lim, "k", $now + $last.retryAfterSec - 1, false).allowed);
     return slidingAt($lim, "k", $now + $last.retryAfterSec, true).allowed;
 }
-# A client that waits retryAfter is let in: a full window still weighs on the
+# A client that waits retryAfterSec is let in: a full window still weighs on the
 # next one after the roll.
 func testSlidingRetryAfterIsEnough() {
     testing.assertTrue(retriesWhenTold(10, 60, 11, 6000));
@@ -151,7 +151,7 @@ func evalWith(limit as int, window as int) {
         Limiter{
             store: kvstore.inProcessStore(),
             limit: $limit,
-            window: $window,
+            windowSec: $window,
             algorithm: "sliding"
         },
         "k",
@@ -161,25 +161,4 @@ func evalWith(limit as int, window as int) {
 func testAHandBuiltLimiterIsChecked() {
     testing.assertThrowsArgs("evalWith", [5, 0], "ratelimit");
     testing.assertThrowsArgs("evalWith", [0, 60], "ratelimit");
-}
-
-# The names 0.31.0 deprecates: a Limiter built with `window`, and a Result
-# holding each time under both names.
-func testDeprecatedFields() {
-    def lim as Limiter init Limiter{
-        store: kvstore.inProcessStore(),
-        limit: 1,
-        window: 60,
-        algorithm: "fixed"
-    };
-    def r as Result init fixedAt($lim, "old", 130, true);
-    testing.assertEqual($r.resetSec, 50);
-    testing.assertEqual($r.resetSeconds, 50);
-    $r = fixedAt($lim, "old", 131, true);
-    testing.assertEqual($r.retryAfterSec, 49);
-    testing.assertEqual($r.retryAfter, 49);
-    $lim.windowSec = 60;
-    testing.assertEqual(windowOf($lim), 60);
-    $lim.windowSec = 30;
-    testing.assertThrowsArgs("windowOf", [$lim], "ratelimit");
 }

@@ -257,7 +257,7 @@ func TestUnpackMaxBytes(t *testing.T) {
 
 // pack, unpack and stream take their options struct as an optional last
 // argument: empty options are the plain call, another type and one argument
-// more are refused naming the function; the xWith aliases behave the same.
+// more are refused naming the function.
 func TestOptionalOptions(t *testing.T) {
 	ctx := runtime.BuiltinCtx{}
 	must := func(v runtime.Value, err error) runtime.Value {
@@ -283,21 +283,13 @@ func TestOptionalOptions(t *testing.T) {
 			t.Error("lzw with the default level differs from pack")
 		}
 	}
-	if got := must(packWithFn(ctx, []runtime.Value{str("gzip"), data, packOpts("best")})); string(got.Bytes()) != string(must(packFn(ctx, []runtime.Value{str("gzip"), data, packOpts("best")})).Bytes()) {
-		t.Error("packWith differs from pack with options")
-	}
 	empty := runtime.NamespacedStructVal(LibraryName, "UnpackOptions", nil)
 	if got := must(unpackFn(ctx, []runtime.Value{str("gzip"), plain, empty})); string(got.Bytes()) != string(data.Bytes()) {
 		t.Error("unpack with empty options differs from unpack")
 	}
-	if got := must(unpackWithFn(ctx, []runtime.Value{str("gzip"), plain, empty})); string(got.Bytes()) != string(data.Bytes()) {
-		t.Error("unpackWith differs from unpack")
-	}
-	for _, fn := range []runtime.Builtin{streamFn, streamWithFn} {
-		s := must(fn(ctx, []runtime.Value{str("deflate"), packOpts("fast")}))
-		if _, err := discardFn(ctx, []runtime.Value{s}); err != nil {
-			t.Fatal(err)
-		}
+	s := must(streamFn(ctx, []runtime.Value{str("deflate"), packOpts("fast")}))
+	if _, err := discardFn(ctx, []runtime.Value{s}); err != nil {
+		t.Fatal(err)
 	}
 	for _, c := range []struct {
 		fn   runtime.Builtin
@@ -311,8 +303,6 @@ func TestOptionalOptions(t *testing.T) {
 		{unpackFn, []runtime.Value{str("gzip"), plain, empty, str("x")}, "compress.unpack expects 2 or 3 arguments"},
 		{streamFn, []runtime.Value{str("gzip"), packOpts(""), str("x")}, "compress.stream expects 1 or 2 arguments"},
 		{packFn, []runtime.Value{str("gzip"), data, packOpts("turbo")}, "compress.pack: unknown level"},
-		{packWithFn, []runtime.Value{str("gzip"), data, packOpts("turbo")}, "compress.packWith: unknown level"},
-		{streamWithFn, []runtime.Value{str("gzip"), str("fast")}, "compress.streamWith: options must be a compress.PackOptions"},
 		// level declares the default "default" (M32.12): an explicit "" is
 		// an unknown level.
 		{packFn, []runtime.Value{str("gzip"), data, packOpts("")}, `compress.pack: unknown level ""`},

@@ -341,19 +341,6 @@ export func client(host as string, community as string, o? as Options) as Client
 }
 
 /**
- * Construct a client for an agent with `Options`.
- * @param host {string} the agent host name or IP address, without a port
- * @param community {string} the community string
- * @param o {Options} the port, version, timing and walk cap
- * @return {Client} the configured client
- * @throws {SnmpError} kind "snmp" as `client`
- * @deprecated use `snmp.client`; removed in 0.32.0
- */
-export func clientWith(host as string, community as string, o as Options) as Client {
-    return client($host, $community, $o);
-}
-
-/**
  * Build an integer-valued binding for snmp.set.
  * @param oid {string} the object identifier, dotted
  * @param n {int} the integer value

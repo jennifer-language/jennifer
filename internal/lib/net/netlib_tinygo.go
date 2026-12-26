@@ -40,21 +40,6 @@ func connectFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 func setIdleTimeoutFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("net.setIdleTimeout")
 }
-func connectWithFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
-	return unavailable("net.connectWith")
-}
-func startTLSWithFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
-	return unavailable("net.startTLSWith")
-}
-func lookupWithFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
-	return unavailable("net.lookupWith")
-}
-func reverseLookupWithFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
-	return unavailable("net.reverseLookupWith")
-}
-func connectTLSFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
-	return unavailable("net.connectTLS")
-}
 func startTLSFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("net.startTLS")
 }
@@ -69,9 +54,6 @@ func readBytesFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 }
 func readAllFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("net.readAll")
-}
-func readAllWithFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
-	return unavailable("net.readAllWith")
 }
 func readNFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("net.readN")

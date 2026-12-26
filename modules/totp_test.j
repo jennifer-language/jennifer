@@ -317,9 +317,3 @@ func testNonAsciiSecretLettersRefused() {
     testing.assertThrows("dotlessI", "totp");
     testing.assertEqual(generateAt("jbsw y3dp ehpk 3pxp", 0), generateAt("JBSWY3DPEHPK3PXP", 0));
 }
-
-func testDeprecatedUri() {
-    testing.assertEqual(
-        uri("Acme", "a@b", "JBSWY3DPEHPK3PXP"),
-        keyUri("JBSWY3DPEHPK3PXP", "Acme", "a@b"));
-}

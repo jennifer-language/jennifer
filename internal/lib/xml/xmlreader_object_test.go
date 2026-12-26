@@ -157,12 +157,11 @@ func TestReaderConcurrentUse(t *testing.T) {
 	}
 }
 
-// readerWith lowers the depth and node caps of a stream ("limit" when
+// Options lower the depth and node caps of a stream ("limit" when
 // reached), 0 keeps the default, a value above it or a negative one is
-// "runtime", and namespaces are in scope at the root. reader is readerWith
-// with zero options.
-func TestReaderWith(t *testing.T) {
-	readerWith := readerBuiltin(t, "readerWith")
+// "runtime", and namespaces are in scope at the root.
+func TestReaderOptions(t *testing.T) {
+	reader := readerBuiltin(t, "reader")
 	next := readerBuiltin(t, "next")
 	nextElement := readerBuiltin(t, "nextElement")
 	drain := func(r runtime.Value) error {
@@ -178,7 +177,7 @@ func TestReaderWith(t *testing.T) {
 	}
 	doc := sval(`<a><b><c/></b><d x="1" y="2" z="3">t</d></a>`)
 	for _, o := range []runtime.Value{xmlOpts(0, 0, runtime.Null()), xmlOpts(3, 4, prefixes())} {
-		r, err := readerWith(noCtx, []runtime.Value{doc, o})
+		r, err := reader(noCtx, []runtime.Value{doc, o})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -186,15 +185,15 @@ func TestReaderWith(t *testing.T) {
 			t.Errorf("options %v: %v", o, err)
 		}
 	}
-	r, _ := readerWith(noCtx, []runtime.Value{doc, xmlOpts(2, 0, runtime.Null())})
+	r, _ := reader(noCtx, []runtime.Value{doc, xmlOpts(2, 0, runtime.Null())})
 	if err := drain(r); dataerr.KindOf(err) != "limit" {
 		t.Errorf("depth 2: %v, want kind limit", err)
 	}
-	r, _ = readerWith(noCtx, []runtime.Value{doc, xmlOpts(0, 3, runtime.Null())})
+	r, _ = reader(noCtx, []runtime.Value{doc, xmlOpts(0, 3, runtime.Null())})
 	if err := drain(r); dataerr.KindOf(err) != "limit" {
 		t.Errorf("3 nodes, an element with 3 attributes: %v, want kind limit", err)
 	}
-	r, _ = readerWith(noCtx, []runtime.Value{doc, xmlOpts(0, 1, runtime.Null())})
+	r, _ = reader(noCtx, []runtime.Value{doc, xmlOpts(0, 1, runtime.Null())})
 	if _, err := nextElement(noCtx, []runtime.Value{r, sval("b")}); dataerr.KindOf(err) != "limit" {
 		t.Errorf("1 node, a 2-element sub-tree: %v, want kind limit", err)
 	}
@@ -204,11 +203,11 @@ func TestReaderWith(t *testing.T) {
 		"negative depth":          xmlOpts(-1, 0, runtime.Null()),
 		"negative nodes":          xmlOpts(0, -1, runtime.Null()),
 	} {
-		if _, err := readerWith(noCtx, []runtime.Value{doc, o}); err == nil || dataerr.KindOf(err) != "" {
+		if _, err := reader(noCtx, []runtime.Value{doc, o}); err == nil || dataerr.KindOf(err) != "" {
 			t.Errorf("%s: %v, want a runtime error", name, err)
 		}
 	}
-	r, err := readerWith(noCtx, []runtime.Value{sval(`<p:a/>`), xmlOpts(0, 0, prefixes("p", "urn:p"))})
+	r, err := reader(noCtx, []runtime.Value{sval(`<p:a/>`), xmlOpts(0, 0, prefixes("p", "urn:p"))})
 	if err != nil {
 		t.Fatal(err)
 	}

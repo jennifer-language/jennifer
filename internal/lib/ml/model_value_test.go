@@ -97,43 +97,43 @@ func TestOptionsDefaults(t *testing.T) {
 	}
 
 	lOld := modelOf(ok(t, logisticRegressionFn, X, y)).(*logisticModel)
-	lNew := modelOf(ok(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(0.1)), f("epochs", iv(1000))))).(*logisticModel)
+	lNew := modelOf(ok(t, logisticRegressionFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(0.1)), f("epochs", iv(1000))))).(*logisticModel)
 	if lOld.b != lNew.b || lOld.w[0] != lNew.w[0] || lOld.w[1] != lNew.w[1] {
 		t.Errorf("logistic defaults differ: %v %v / %v %v", lOld.w, lOld.b, lNew.w, lNew.b)
 	}
 	tOld := modelOf(ok(t, decisionTreeFn, X, y)).(*treeModel)
-	tNew := modelOf(ok(t, decisionTreeWithFn, X, y, opt("TreeOptions", f("maxDepth", iv(0))))).(*treeModel)
+	tNew := modelOf(ok(t, decisionTreeFn, X, y, opt("TreeOptions", f("maxDepth", iv(0))))).(*treeModel)
 	if depth(tOld.root) != depth(tNew.root) {
 		t.Errorf("tree defaults differ")
 	}
 	fOld := modelOf(ok(t, randomForestFn, X, y)).(*forestModel)
-	fNew := modelOf(ok(t, randomForestWithFn, X, y, opt("ForestOptions", f("nTrees", iv(10)), f("maxDepth", iv(0))))).(*forestModel)
+	fNew := modelOf(ok(t, randomForestFn, X, y, opt("ForestOptions", f("nTrees", iv(10)), f("maxDepth", iv(0))))).(*forestModel)
 	if len(fOld.trees) != 10 || len(fNew.trees) != 10 {
 		t.Errorf("forest defaults: %d / %d trees", len(fOld.trees), len(fNew.trees))
 	}
 	kOld := modelOf(ok(t, kMeansFn, X, iv(2))).(*kMeansModel)
-	kNew := modelOf(ok(t, kMeansWithFn, X, iv(2), opt("KMeansOptions", f("maxIter", iv(0))))).(*kMeansModel)
+	kNew := modelOf(ok(t, kMeansFn, X, iv(2), opt("KMeansOptions", f("maxIter", iv(0))))).(*kMeansModel)
 	if len(kOld.centroids) != len(kNew.centroids) {
 		t.Errorf("kMeans defaults differ")
 	}
 
 	// Negative throws; past the cap is "limit"; a set value is used.
-	fails(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(-0.1)), f("epochs", iv(1000))))
-	fails(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(0.1)), f("epochs", iv(-1))))
+	fails(t, logisticRegressionFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(-0.1)), f("epochs", iv(1000))))
+	fails(t, logisticRegressionFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(0.1)), f("epochs", iv(-1))))
 	// learningRate declares its default and refuses an explicit 0 (M32.12);
 	// the counts are cost caps, where 0 is the default.
-	fails(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(0)), f("epochs", iv(1000))))
-	ok(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(0.1)), f("epochs", iv(0))))
-	ok(t, randomForestWithFn, X, y, opt("ForestOptions", f("nTrees", iv(0)), f("maxDepth", iv(0))))
-	fails(t, decisionTreeWithFn, X, y, opt("TreeOptions", f("maxDepth", iv(-1))))
-	fails(t, randomForestWithFn, X, y, opt("ForestOptions", f("nTrees", iv(-1)), f("maxDepth", iv(0))))
-	fails(t, kMeansWithFn, X, iv(2), opt("KMeansOptions", f("maxIter", iv(-5))))
-	fails(t, kMeansWithFn, X, iv(2), opt("TreeOptions", f("maxDepth", iv(1))))
+	fails(t, logisticRegressionFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(0)), f("epochs", iv(1000))))
+	ok(t, logisticRegressionFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(0.1)), f("epochs", iv(0))))
+	ok(t, randomForestFn, X, y, opt("ForestOptions", f("nTrees", iv(0)), f("maxDepth", iv(0))))
+	fails(t, decisionTreeFn, X, y, opt("TreeOptions", f("maxDepth", iv(-1))))
+	fails(t, randomForestFn, X, y, opt("ForestOptions", f("nTrees", iv(-1)), f("maxDepth", iv(0))))
+	fails(t, kMeansFn, X, iv(2), opt("KMeansOptions", f("maxIter", iv(-5))))
+	fails(t, kMeansFn, X, iv(2), opt("TreeOptions", f("maxDepth", iv(1))))
 	var ce *limits.CapError
-	if _, err := randomForestWithFn(runtime.BuiltinCtx{}, []runtime.Value{X, y, opt("ForestOptions", f("nTrees", iv(maxForestTrees+1)), f("maxDepth", iv(0)))}); !errors.As(err, &ce) {
+	if _, err := randomForestFn(runtime.BuiltinCtx{}, []runtime.Value{X, y, opt("ForestOptions", f("nTrees", iv(maxForestTrees+1)), f("maxDepth", iv(0)))}); !errors.As(err, &ce) {
 		t.Errorf("nTrees past the cap: %T %v", err, err)
 	}
-	one := modelOf(ok(t, decisionTreeRegressorWithFn, X, y, opt("TreeOptions", f("maxDepth", iv(1))))).(*treeModel)
+	one := modelOf(ok(t, decisionTreeRegressorFn, X, y, opt("TreeOptions", f("maxDepth", iv(1))))).(*treeModel)
 	if depth(one.root) != 1 {
 		t.Errorf("maxDepth 1: depth %d", depth(one.root))
 	}

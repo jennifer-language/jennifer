@@ -37,7 +37,7 @@ const LibraryName = "net"
 type Value = runtime.Value
 
 // Install registers the net surface with the interpreter.
-// The actual implementations of connect / connectWith / listen / accept / read /
+// The actual implementations of connect / listen / accept / read /
 // write / address / listenUDP / sendTo / recvFrom / lookup /
 // reverseLookup are provided by the build-tag-selected file
 // (netlib_std.go or netlib_tinygo.go); this file registers them
@@ -75,8 +75,7 @@ func Install(in runtime.Registry) {
 		{Name: "minVersion", Type: types.PrimitiveType(types.TypeString), Default: `"auto"`},
 		{Name: "keyExchange", Type: types.PrimitiveType(types.TypeString), Default: `"default"`},
 	})
-	// Options of connect / startTLSWith;
-	// the zero value is a plaintext connect within the default deadline.
+	// Options of connect / startTLS; the zero value is a plaintext connect within the default deadline.
 	// timeoutMs: 0 = DefaultTimeoutMs, the largest int = none, negative throws.
 	in.RegisterNamespacedStruct(LibraryName, "ConnectOptions", []types.Field{
 		{Name: "timeoutMs", Type: types.PrimitiveType(types.TypeInt)},
@@ -126,15 +125,11 @@ func Install(in runtime.Registry) {
 
 	// TCP.
 	in.RegisterNamespaced(LibraryName, "connect", connectFn)
-	in.RegisterNamespaced(LibraryName, "connectWith", connectWithFn)
-	in.RegisterNamespaced(LibraryName, "connectTLS", connectTLSFn)
 	in.RegisterNamespaced(LibraryName, "startTLS", startTLSFn)
-	in.RegisterNamespaced(LibraryName, "startTLSWith", startTLSWithFn)
 	in.RegisterNamespaced(LibraryName, "listen", listenFn)
 	in.RegisterNamespaced(LibraryName, "accept", acceptFn)
 	in.RegisterNamespacedOwned(LibraryName, "readBytes", readBytesFn)
 	in.RegisterNamespacedOwned(LibraryName, "readAll", readAllFn)
-	in.RegisterNamespacedOwned(LibraryName, "readAllWith", readAllWithFn)
 	in.RegisterNamespacedOwned(LibraryName, "readN", readNFn)
 	in.RegisterNamespaced(LibraryName, "writeBytes", writeBytesFn)
 	in.RegisterNamespaced(LibraryName, "setReadDeadline", setReadDeadlineFn)
@@ -162,9 +157,7 @@ func Install(in runtime.Registry) {
 
 	// DNS.
 	in.RegisterNamespacedOwned(LibraryName, "lookup", lookupFn)
-	in.RegisterNamespacedOwned(LibraryName, "lookupWith", lookupWithFn)
 	in.RegisterNamespacedOwned(LibraryName, "reverseLookup", reverseLookupFn)
-	in.RegisterNamespacedOwned(LibraryName, "reverseLookupWith", reverseLookupWithFn)
 
 	// Polymorphic close - dispatches on the argument's struct tag.
 	// Lives here (not in the build-tag files) because dispatch is

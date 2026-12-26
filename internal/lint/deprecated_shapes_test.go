@@ -77,20 +77,19 @@ func TestRemovedShapes(t *testing.T) {
 	}
 }
 
-// L301 reports each builtin xWith 0.31.0 deprecates (M32.13), naming x and the
-// removal, through an alias too; x with the options passes.
-func TestDeprecatedLibWith(t *testing.T) {
+// L302 reports each builtin xWith 0.32.0 removed (M33.21), naming x, through an alias too; x with the options passes.
+func TestRemovedLibWith(t *testing.T) {
 	cfg := lint.DefaultConfig()
 	cases := []struct{ src, want string }{
-		{"use json;\ndef v as json.Value init json.decodeWith(\"1\", json.DecodeOptions{});", "`json.decodeWith` is deprecated and removed in 0.32.0; use `json.decode`"},
-		{"use json as j;\ndef s as string init j.encodeWith(1, j.EncodeOptions{});", "`j.encodeWith` is deprecated and removed in 0.32.0; use `j.encode`"},
+		{"use json;\ndef v as json.Value init json.decodeWith(\"1\", json.DecodeOptions{});", "`json.decodeWith` was removed in 0.32.0; use `json.decode`"},
+		{"use json as j;\ndef s as string init j.encodeWith(1, j.EncodeOptions{});", "`j.encodeWith` was removed in 0.32.0; use `j.encode`"},
 		{"use images;\ndef i as images.Image init images.resizeWith(images.create(4, 4), 2, 2, images.ResizeOptions{});", "use `images.resize`"},
 		{"use decimal;\ndef d as decimal.Decimal init decimal.roundWith(\"1.5\", 0, decimal.RoundOptions{});", "use `decimal.round`"},
 	}
 	for _, c := range cases {
 		diags := lintSrcResolved(t, c.src, only("L301", "L302", "L109", "L110"), cfg)
-		if len(diags) != 1 || diags[0].ID != "L301" || !strings.Contains(diags[0].Message, c.want) {
-			t.Errorf("%q: got %v, want one L301 with %q", c.src, diags, c.want)
+		if len(diags) != 1 || diags[0].ID != "L302" || !strings.Contains(diags[0].Message, c.want) {
+			t.Errorf("%q: got %v, want one L302 with %q", c.src, diags, c.want)
 		}
 	}
 	for _, src := range []string{

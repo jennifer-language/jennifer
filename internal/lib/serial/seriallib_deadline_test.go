@@ -64,7 +64,7 @@ func TestReadDeadline(t *testing.T) {
 	start := time.Now()
 	out, err := runSerialTasks(t, fmt.Sprintf(`use serial; use io; use convert;
 use encoding; use time; use probe;
-def p as serial.Port init serial.open(%q, 9600);
+def p as serial.Port init serial.open(%q, serial.Options{baud: 9600});
 def t0 as time.Time init time.now();
 serial.setReadDeadline($p, 150);
 try { serial.read($p, 4); } catch (e) { io.printf("%%s %%s;", $e.kind, $e.message); }
@@ -94,7 +94,7 @@ func TestDeadlineArguments(t *testing.T) {
 	defer master.Close()
 	out, err := runSerialTasks(t, fmt.Sprintf(`use serial; use io; use convert;
 use encoding;
-def p as serial.Port init serial.open(%q, 9600);
+def p as serial.Port init serial.open(%q, serial.Options{baud: 9600});
 try { serial.setReadDeadline($p, -1); } catch (e) { io.printf("%%s;", $e.message); }
 serial.setWriteDeadline($p, 1000);
 serial.write($p, encoding.encode("utf-8", "ok"));
@@ -119,7 +119,7 @@ func TestCancelWakesRead(t *testing.T) {
 	defer master.Close()
 	out, err := runSerialTasks(t, fmt.Sprintf(`use serial; use io; use convert;
 use encoding; use task; use time; use probe;
-def p as serial.Port init serial.open(%q, 9600);
+def p as serial.Port init serial.open(%q, serial.Options{baud: 9600});
 def reader as task of string init spawn {
     try { serial.read($p, 4); } catch (e) { return $e.message; }
     return "read returned";
@@ -146,7 +146,7 @@ func TestCloseIsKindClosed(t *testing.T) {
 	master, slave := openPTY(t)
 	defer master.Close()
 	out, err := runSerialTasks(t, fmt.Sprintf(`use serial; use io; use task; use probe;
-def p as serial.Port init serial.open(%q, 9600);
+def p as serial.Port init serial.open(%q, serial.Options{baud: 9600});
 def reader as task of string init spawn {
     try { serial.read($p, 4); } catch (e) { return $e.kind + " " + $e.message; }
     return "read returned";

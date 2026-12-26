@@ -49,7 +49,7 @@ func checkDocName(t *testing.T, index string) {
 		{"csv.MAX_RECORD_BYTES", 0, []string{"csv.MAX_RECORD_BYTES as int"}, nil},
 		// A library: header with marker and note, one line per symbol, the
 		// retired names last.
-		{"httpd", 0, []string{"httpd (library, default binary only)", "A pull loop", "httpd.accept(httpd.Server) httpd.Request  -- ", "def struct httpd.Options", "deprecated: listenWith", "removed: listenTLS"}, nil},
+		{"httpd", 0, []string{"httpd (library, default binary only)", "A pull loop", "httpd.accept(httpd.Server) httpd.Request  -- ", "def struct httpd.Options", "removed: listenTLS listenTLSWith listenWith"}, nil},
 		// A module.
 		{"csv", 0, []string{"csv (module) - RFC 4180", "csv.parse(s as string, d? as Dialect)", "def struct csv.Dialect", "csv.MAX_RECORD_BYTES as int"}, nil},
 		// Unique prefixes of a symbol and of a module.

@@ -165,7 +165,7 @@ type decodeState struct {
 	maxNodes int
 }
 
-// decodeTreeCaps is decodeTree under the given caps (asn1.decodeWith); fn
+// decodeTreeCaps is decodeTree under the given caps (asn1.DecodeOptions); fn
 // names the call in the trailing-bytes message.
 func decodeTreeCaps(fn string, data []byte, caps doctree.DecodeCaps) (*elem, error) {
 	st := &decodeState{fn: fn, maxDepth: caps.Depth, maxNodes: caps.Nodes}

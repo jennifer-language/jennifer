@@ -299,13 +299,6 @@ func decisionTreeRegressorFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runt
 	return fitTree("decisionTreeRegressor", args, true, ctx.Cancel)
 }
 
-func decisionTreeWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return fitTreeWith("decisionTreeWith", args, false, ctx.Cancel)
-}
-func decisionTreeRegressorWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return fitTreeWith("decisionTreeRegressorWith", args, true, ctx.Cancel)
-}
-
 // Defaults of ml.TreeOptions' and ml.ForestOptions' zero fields.
 const (
 	defaultMaxDepth = 8
@@ -333,9 +326,8 @@ func fitTree(name string, args []runtime.Value, regress bool, ts *runtime.TaskSt
 	return trainTree(x, y, defaultMaxDepth, regress, ts)
 }
 
-// fitTreeWith implements `ml.decisionTree[Regressor](X, y, ml.TreeOptions)`
-// and the deprecated alias `ml.decisionTree[Regressor]With`; name names the
-// call.
+// fitTreeWith implements `ml.decisionTree[Regressor](X, y, ml.TreeOptions)`; name
+// names the call.
 func fitTreeWith(name string, args []runtime.Value, regress bool, ts *runtime.TaskState) (runtime.Value, error) {
 	if len(args) != 3 {
 		return runtime.Null(), fmt.Errorf("ml.%s expects 3 arguments (X, y, ml.TreeOptions), got %d", name, len(args))
@@ -418,16 +410,8 @@ func fitForest(name string, args []runtime.Value, regress bool, ts *runtime.Task
 	return trainForest(x, y, defaultNTrees, defaultMaxDepth, regress, ts)
 }
 
-func randomForestWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return fitForestWith("randomForestWith", args, false, ctx.Cancel)
-}
-func randomForestRegressorWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return fitForestWith("randomForestRegressorWith", args, true, ctx.Cancel)
-}
-
-// fitForestWith implements `ml.randomForest[Regressor](X, y, ml.ForestOptions)`
-// and the deprecated alias `ml.randomForest[Regressor]With`; name names the
-// call.
+// fitForestWith implements `ml.randomForest[Regressor](X, y, ml.ForestOptions)`; name
+// names the call.
 func fitForestWith(name string, args []runtime.Value, regress bool, ts *runtime.TaskState) (runtime.Value, error) {
 	if len(args) != 3 {
 		return runtime.Null(), fmt.Errorf("ml.%s expects 3 arguments (X, y, ml.ForestOptions), got %d", name, len(args))

@@ -63,9 +63,7 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "RoundOptions", []types.Field{
 		{Name: "mode", Type: types.PrimitiveType(types.TypeString), Default: `"half-even"`},
 	})
-	reg("roundWith", roundWithFn)
 	reg("divRound", divRoundFn)
-	reg("divRoundWith", divRoundWithFn)
 	reg("pow", powFn)
 	reg("sum", sumFn)
 	reg("compare", compareFn)
@@ -290,12 +288,6 @@ func roundOptions(fn string, o Value) (mode, error) {
 	return halfEven, nil
 }
 
-// roundWithFn implements `decimal.roundWith`, the deprecated alias of
-// decimal.round with options (removed in 0.32.0).
-func roundWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	return roundOptsFn(ctx, "roundWith", args)
-}
-
 // roundOptsFn is round with a decimal.RoundOptions, errors naming
 // decimal.<fn>.
 func roundOptsFn(ctx runtime.BuiltinCtx, fn string, args []Value) (Value, error) {
@@ -332,12 +324,6 @@ func divRoundFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 		return runtime.Null(), fmt.Errorf("decimal.divRound expects 3 or 4 arguments (a, b, scale[, decimal.RoundOptions]), got %d", len(args))
 	}
 	return divAtScale(ctx, "divRound", args, halfEven)
-}
-
-// divRoundWithFn implements `decimal.divRoundWith`, the deprecated alias of
-// decimal.divRound with options (removed in 0.32.0).
-func divRoundWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	return divRoundOptsFn(ctx, "divRoundWith", args)
 }
 
 // divRoundOptsFn is divRound with a decimal.RoundOptions, errors naming

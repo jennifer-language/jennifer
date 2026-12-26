@@ -11,11 +11,11 @@ import (
 )
 
 // removedNetShape names the fix for a `net` call shape removed in 0.29.0
-// (M30.25): the trailing timeoutMs of connect / connectTLS / startTLS, and the
-// trailing idle timeout of readAll / readN. A two-argument connectTLS /
-// startTLS is the old shape only when its second argument is certainly an int
-// (a net.TLSOptions is the current form), a two-argument connect when its
-// second argument certainly is not a net.ConnectOptions (M32.13).
+// (M30.25): the trailing timeoutMs of connect / startTLS, and the trailing idle
+// timeout of readAll / readN. A two-argument startTLS is this shape only when
+// its second argument is certainly an int (a net.TLSOptions is the shape
+// removed in 0.32.0), a two-argument connect when its second argument
+// certainly is not a net.ConnectOptions (M32.13).
 func removedNetShape(t *typer, qc *parser.QualifiedCallExpr, resolve func(string) *binding) string {
 	p, n := qc.Prefix, len(qc.Args)
 	const removed = "was removed in 0.29.0"
@@ -26,10 +26,8 @@ func removedNetShape(t *typer, qc *parser.QualifiedCallExpr, resolve func(string
 	switch {
 	case qc.Callee == "connect" && n == 2 && lastArgNotOptions(t, "net", qc, resolve):
 		return fmt.Sprintf("`%s.connect(addr, timeoutMs)` %s; use `%s.connect(addr, %s.ConnectOptions{timeoutMs: ...})`", p, removed, p, p)
-	case qc.Callee == "connectTLS" && (n == 3 || (n == 2 && intArg(1))):
-		return fmt.Sprintf("`%s.connectTLS(..., timeoutMs)` %s; use `%s.connect(addr, %s.ConnectOptions{timeoutMs: ..., tls: true, tlsOptions: ...})`", p, removed, p, p)
 	case qc.Callee == "startTLS" && (n == 3 || (n == 2 && intArg(1))):
-		return fmt.Sprintf("`%s.startTLS(..., timeoutMs)` %s; use `%s.startTLSWith(conn, %s.ConnectOptions{timeoutMs: ..., tlsOptions: ...})`", p, removed, p, p)
+		return fmt.Sprintf("`%s.startTLS(..., timeoutMs)` %s; use `%s.startTLS(conn, %s.ConnectOptions{timeoutMs: ..., tlsOptions: ...})`", p, removed, p, p)
 	case qc.Callee == "readAll" && n == 3:
 		return fmt.Sprintf("`%s.readAll(conn, maxBytes, idleTimeoutMs)` %s; use `%s.setIdleTimeout(conn, ms)` before `%s.readAll(conn, %s.ReadOptions{maxBytes: ...})`", p, removed, p, p, p)
 	case qc.Callee == "readN" && n == 3:
@@ -50,7 +48,7 @@ func removedArityShape(lib string, qc *parser.QualifiedCallExpr) bool {
 		switch qc.Callee {
 		case "connect":
 			return n == 2
-		case "connectTLS", "startTLS", "readAll", "readN":
+		case "startTLS", "readAll", "readN":
 			return n == 3
 		}
 	case "ml":

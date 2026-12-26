@@ -932,20 +932,6 @@ export func multipartOf(subtype as string, parts as list of Part, boundary as st
 }
 
 /**
- * `multipartOf` with the boundary before the parts.
- * @param subtype {string} the multipart subtype (e.g. "mixed", "alternative")
- * @param boundary {string} the boundary delimiter separating children
- * @param parts {list of Part} the child parts
- * @return {Part} the multipart container part
- * @throws {Error} kind "mime" for a boundary that is not 1 to 70 printable ASCII characters, holds
- *   a `"` or `\`, or ends in a space
- * @deprecated use `mime.multipartOf`; removed in 0.32.0
- */
-export func multipart(subtype as string, boundary as string, parts as list of Part) as Part {
-    return multipartOf($subtype, $parts, $boundary);
-}
-
-/**
  * Return a copy of the part with `name` set (replaced or appended).
  * @param part {Part} the part to copy
  * @param name {string} the header name to set

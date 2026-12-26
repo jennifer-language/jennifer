@@ -15,7 +15,7 @@ import (
 )
 
 // M29.45: fs.watch takes the poll interval in an optional fs.WatchOptions
-// (M32.13); fs.watchWith is its deprecated alias.
+// (M32.13).
 
 func watchOpts(ms int64) Value {
 	return runtime.NamespacedStructVal(LibraryName, "WatchOptions", []runtime.StructField{
@@ -24,8 +24,7 @@ func watchOpts(ms int64) Value {
 }
 
 // TestWatchWithDeliversEvents: a 20 ms interval reports a change, and the
-// options made without the field (the 300 ms default) and the alias start a
-// watcher too.
+// options made without the field (the 300 ms default) start a watcher too.
 func TestWatchWithDeliversEvents(t *testing.T) {
 	ResetWatchersForTest()
 	defer ResetWatchersForTest()
@@ -63,9 +62,6 @@ func TestWatchWithDeliversEvents(t *testing.T) {
 	if err != nil || !isWatcher(w) {
 		t.Fatalf("options without the field: %v, %v", w, err)
 	}
-	if w, err := watchWithFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(dir), watchOpts(300)}); err != nil || !isWatcher(w) {
-		t.Fatalf("fs.watchWith: %v, %v", w, err)
-	}
 }
 
 // TestWatchWithRejects: an interval below 20 ms (negative too) or too large for
@@ -92,9 +88,6 @@ func TestWatchWithRejects(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.frag) {
 			t.Errorf("err = %v, want %q", err, c.frag)
 		}
-	}
-	if _, err := watchWithFn(runtime.BuiltinCtx{}, []Value{dir}); err == nil || !strings.Contains(err.Error(), "fs.watchWith expects 2 arguments") {
-		t.Errorf("fs.watchWith with 1 argument: %v", err)
 	}
 	watchMu.Lock()
 	n := len(watchers)

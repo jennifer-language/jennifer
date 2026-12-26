@@ -343,9 +343,6 @@ func TestOpenRefusesWeakTLS(t *testing.T) {
 	if _, err := openFn(ctx(), []Value{sv("mysql"), sv("u:p@/db"), options(false, 0), options(false, 0)}); err == nil || !strings.Contains(err.Error(), "sql.open expects 2 or 3 arguments (driver, dsn, sql.Options), got 4") {
 		t.Errorf("open with 4 arguments: %v", err)
 	}
-	if _, err := openWithFn(ctx(), []Value{sv("mysql"), sv("u:p@/db")}); err == nil || !strings.Contains(err.Error(), "sql.openWith expects 3 arguments") {
-		t.Errorf("openWith with 2 arguments: %v", err)
-	}
 	if _, err := openFn(ctx(), []Value{sv("sqlite"), sv("x")}); err == nil || !strings.Contains(err.Error(), `use "mysql" or "postgres"`) {
 		t.Errorf("unknown driver: %v", err)
 	}
@@ -361,8 +358,8 @@ func TestDriverAliasesRefused(t *testing.T) {
 		if _, err := openFn(ctx(), []Value{sv(c.alias), sv(c.dsn)}); err == nil || errKind(err) != "runtime" || !strings.Contains(err.Error(), "sql.open: "+c.want) {
 			t.Errorf("open(%q): %v", c.alias, err)
 		}
-		if _, err := openWithFn(ctx(), []Value{sv(c.alias), sv(c.dsn), options(false, 0)}); err == nil || !strings.Contains(err.Error(), "sql.openWith: "+c.want) {
-			t.Errorf("openWith(%q): %v", c.alias, err)
+		if _, err := openFn(ctx(), []Value{sv(c.alias), sv(c.dsn), options(false, 0)}); err == nil || !strings.Contains(err.Error(), "sql.open: "+c.want) {
+			t.Errorf("open(%q) with options: %v", c.alias, err)
 		}
 	}
 }

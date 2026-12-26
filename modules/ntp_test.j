@@ -252,19 +252,6 @@ func testStrayDatagramsAreSkipped() {
     net.close($srv);
 }
 
-# The deprecated queryWith still queries with its options.
-func testDeprecatedQueryWith() {
-    def srv as net.UDPSocket init net.listenUDP("127.0.0.1:0");
-    def t as task of null init spawn {
-        fakeServer($srv, 0);
-        return;
-    };
-    def r as Result init queryWith("127.0.0.1", Options{port: portOf($srv), timeoutMs: 2000});
-    testing.assertTrue(time.unix($r.serverTime) > 0);
-    task.wait($t);
-    net.close($srv);
-}
-
 # A server that never answers is the generic kind "timeout" (not "ntp").
 func testNoReplyIsTimeout() {
     def silent as net.UDPSocket init net.listenUDP("127.0.0.1:0");

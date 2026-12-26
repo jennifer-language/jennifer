@@ -40,21 +40,21 @@ func yamlOpts(depth, nodes int64) runtime.Value {
 	})
 }
 
-// M29.47: decodeWith lowers the caps (a reached one is "limit"), 0 keeps the
+// M29.47: decode options lower the caps (a reached one is "limit"), 0 keeps the
 // default, a value above the default or a negative one is "runtime".
 func TestDecodeWithCaps(t *testing.T) {
 	s := runtime.StringVal
 	doc := "a:\n  b:\n    - 1\n    - 2\nc: 3\n"
 	plain := mustYaml(t, "decode", s(doc))
-	if got := mustYaml(t, "decodeWith", s(doc), yamlOpts(0, 0)); !got.Equal(plain) {
+	if got := mustYaml(t, "decode", s(doc), yamlOpts(0, 0)); !got.Equal(plain) {
 		t.Errorf("zero options = %v, want %v", got, plain)
 	}
-	mustYaml(t, "decodeWith", s(doc), yamlOpts(4, 7))
+	mustYaml(t, "decode", s(doc), yamlOpts(4, 7))
 	for name, o := range map[string]runtime.Value{
 		"depth": yamlOpts(2, 0),
 		"nodes": yamlOpts(0, 5),
 	} {
-		_, err := yamlCall(t, "decodeWith", s(doc), o)
+		_, err := yamlCall(t, "decode", s(doc), o)
 		if k := dataerr.KindOf(err); k != "limit" {
 			t.Errorf("%s cap: kind %q, want limit (%v)", name, k, err)
 		}
@@ -62,7 +62,7 @@ func TestDecodeWithCaps(t *testing.T) {
 	// An alias expansion counts against a lowered node cap.
 	bomb := "a: &a [1, 2, 3, 4]\nb: [*a, *a, *a]\n"
 	mustYaml(t, "decode", s(bomb))
-	if _, err := yamlCall(t, "decodeWith", s(bomb), yamlOpts(0, 10)); dataerr.KindOf(err) != "limit" {
+	if _, err := yamlCall(t, "decode", s(bomb), yamlOpts(0, 10)); dataerr.KindOf(err) != "limit" {
 		t.Errorf("alias expansion: %v, want limit", err)
 	}
 	for name, o := range map[string]runtime.Value{
@@ -71,12 +71,12 @@ func TestDecodeWithCaps(t *testing.T) {
 		"negative depth":          yamlOpts(-1, 0),
 		"negative nodes":          yamlOpts(0, -1),
 	} {
-		_, err := yamlCall(t, "decodeWith", s(doc), o)
+		_, err := yamlCall(t, "decode", s(doc), o)
 		if err == nil || dataerr.KindOf(err) != "" {
 			t.Errorf("%s: %v, want a runtime error", name, err)
 		}
 	}
-	if _, err := yamlCall(t, "decodeWith", s(doc), s("x")); err == nil {
+	if _, err := yamlCall(t, "decode", s(doc), s("x")); err == nil {
 		t.Error("a string for options should be refused")
 	}
 }
@@ -84,13 +84,13 @@ func TestDecodeWithCaps(t *testing.T) {
 // The document wrapper is not counted: the caps allow exactly what json's do.
 func TestDecodeWithCapsAreExact(t *testing.T) {
 	s := runtime.StringVal
-	mustYaml(t, "decodeWith", s("[1]"), yamlOpts(1, 2))
-	mustYaml(t, "decodeWith", s("1"), yamlOpts(0, 1))
+	mustYaml(t, "decode", s("[1]"), yamlOpts(1, 2))
+	mustYaml(t, "decode", s("1"), yamlOpts(0, 1))
 	for doc, o := range map[string]runtime.Value{
 		"[[1]]":  yamlOpts(1, 0),
 		"[1, 2]": yamlOpts(0, 2),
 	} {
-		if _, err := yamlCall(t, "decodeWith", s(doc), o); dataerr.KindOf(err) != "limit" {
+		if _, err := yamlCall(t, "decode", s(doc), o); dataerr.KindOf(err) != "limit" {
 			t.Errorf("%s: %v, want limit", doc, err)
 		}
 	}

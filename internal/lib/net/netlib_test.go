@@ -678,7 +678,7 @@ func TestReadAllWholeBody(t *testing.T) {
 	}
 }
 
-// TestReadAllCapRejects proves readAllWith's maxBytes cap fails with a
+// TestReadAllCapRejects proves readAll's maxBytes cap fails with a
 // catchable error rather than an unbounded allocation.
 func TestReadAllCapRejects(t *testing.T) {
 	addr := pickListenerAddr(t)
@@ -735,7 +735,7 @@ func TestReadAllWithUnlimited(t *testing.T) {
 		t.Fatalf("run: %v", runErr)
 	}
 	if out != fmt.Sprintf("%d", len(payload)) {
-		t.Fatalf("readAllWith(MAX_INT) length = %s, want %d", out, len(payload))
+		t.Fatalf("readAll(MAX_INT) length = %s, want %d", out, len(payload))
 	}
 }
 

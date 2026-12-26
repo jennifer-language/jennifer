@@ -13,7 +13,7 @@
  *
  * `generate` / `verify` read the clock; `generateAt` / `verifyAt` take an
  * explicit Unix time (deterministic - use them in tests). `verify` accepts a
- * +/-1-step clock-skew window. `uri` builds the `otpauth://` provisioning
+ * +/-1-step clock-skew window. `keyUri` builds the `otpauth://` provisioning
  * string an authenticator app scans as a QR code.
  * @module totp
  * @note Zero `Options` = 6 digits, 30 s, SHA-1; secrets of at least 10 bytes.
@@ -363,19 +363,4 @@ export func keyUri(
         "&digits=" + convert.toString(digitsOf($opts)) +
         "&period=" + convert.toString(periodOf($opts));
     return "otpauth://totp/" + $label + "?" + $query;
-}
-
-/**
- * `keyUri` with the secret last.
- * @param issuer {string} the service name (e.g. "ACME")
- * @param account {string} the account name (e.g. "jane@acme.example")
- * @param secret {string} the base32 shared secret
- * @param opts? {Options} digits / periodSec / algorithm; left out, the defaults (`Options{}`)
- * @return {string} the otpauth provisioning URI
- * @throws {Error} kind "totp" on a secret that is not valid base32 or too short,
- *   or on invalid digits / period
- * @deprecated use `totp.keyUri`; removed in 0.32.0
- */
-export func uri(issuer as string, account as string, secret as string, opts? as Options) as string {
-    return keyUri($secret, $issuer, $account, $opts);
 }

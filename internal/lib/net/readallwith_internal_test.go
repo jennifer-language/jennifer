@@ -20,15 +20,15 @@ func readOptions(maxBytes int64) Value {
 	})
 }
 
-// net.readAllWith (M30.53): maxBytes 0 is the default cap, a positive value
+// net.readAll (M30.53): maxBytes 0 is the default cap, a positive value
 // caps (kind "limit"), math.MAX_INT reads without a cap, a negative value
-// throws, as the options of every other xWith cap.
-func TestReadAllWith(t *testing.T) {
+// throws, as every other maxBytes does.
+func TestReadAllMaxBytes(t *testing.T) {
 	read := func(maxBytes int64, payload string) (string, error) {
 		_, client, server, _ := unixPair(t)
 		call(t, writeBytesFn, client, bv(payload))
 		call(t, closeFn, client)
-		v, err := readAllWithFn(noCtx, []Value{server, readOptions(maxBytes)})
+		v, err := readAllFn(noCtx, []Value{server, readOptions(maxBytes)})
 		if err != nil {
 			return "", err
 		}
@@ -41,21 +41,20 @@ func TestReadAllWith(t *testing.T) {
 	}
 	_, err := read(4, "hello")
 	var re *runtime.RuntimeError
-	if !errors.As(err, &re) || re.Kind != "limit" || !strings.Contains(err.Error(), "net.readAllWith: stream exceeds the 4-byte limit") {
+	if !errors.As(err, &re) || re.Kind != "limit" || !strings.Contains(err.Error(), "net.readAll: stream exceeds the 4-byte limit") {
 		t.Errorf("maxBytes 4: %v, want the kind limit error", err)
 	}
 	if _, err := read(-1, "x"); !errHas(err, "must be 0 (the default), positive, or math.MAX_INT") {
 		t.Errorf("maxBytes -1: %v", err)
 	}
 	_, _, server, _ := unixPair(t)
-	if _, err := readAllWithFn(noCtx, []Value{server, runtime.IntVal(5)}); !errHas(err, "must be a net.ReadOptions") {
+	if _, err := readAllFn(noCtx, []Value{server, runtime.IntVal(5)}); !errHas(err, "must be a net.ReadOptions") {
 		t.Errorf("an int for the options: %v", err)
 	}
 }
 
 // net.readAll takes the net.ReadOptions as an optional second argument
-// (M32.13): with it, it reads as readAllWith does, naming net.readAll; without
-// it, under the default cap; a third argument or an int is refused.
+// (M32.13): with it, it reads under that cap; without it, under the default cap; a third argument or an int is refused.
 func TestReadAllOptional(t *testing.T) {
 	read := func(args ...Value) (string, error) {
 		_, client, server, _ := unixPair(t)

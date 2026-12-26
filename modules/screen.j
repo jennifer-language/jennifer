@@ -263,18 +263,6 @@ export func buffer(cols as int, rows as int) as Buffer {
 }
 
 /**
- * `buffer` with the rows first.
- * @param rows {int} the number of rows (must be positive)
- * @param cols {int} the number of columns (must be positive)
- * @return {Buffer} the blank buffer
- * @throws {Error} as `buffer`
- * @deprecated use `screen.buffer`; removed in 0.32.0
- */
-export func newScreen(rows as int, cols as int) as Buffer {
-    return buffer($cols, $rows);
-}
-
-/**
  * A copy of `buf` with the single cell at `(x, y)` set to `cell` (one column).
  * Out-of-range coordinates are clipped (returns `buf` unchanged).
  * @param buf {Buffer} the source buffer

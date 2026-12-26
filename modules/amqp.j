@@ -1366,25 +1366,6 @@ export func publish(
 }
 
 /**
- * Publish a message body carrying message properties.
- * @param c {Conn} the connection
- * @param exchange {string} the exchange name ("" for the default)
- * @param routingKey {string} the routing key
- * @param body {bytes} the message body
- * @param props {Properties} the message properties
- * @throws {AmqpError} kind "amqp" on failure
- * @deprecated use `amqp.publish`; removed in 0.32.0
- */
-export func publishWith(
-    c as Conn,
-    exchange as string,
-    routingKey as string,
-    body as bytes,
-    props as Properties) as null {
-    publish($c, $exchange, $routingKey, $body, $props);
-}
-
-/**
  * Publish a message with the mandatory flag: a message no queue takes (no
  * binding matches its routing key) comes back to the publisher as a
  * Basic.Return instead of being dropped. Use it in confirm mode: the return

@@ -2459,20 +2459,6 @@ export func parseWsdl(text as string, o? as WsdlOptions) as Wsdl {
 }
 
 /**
- * Read a WSDL 1.1 description and the WSDL documents it imports.
- *
- * @param text {string} the WSDL document
- * @param o {WsdlOptions} the imported documents and the document cap
- * @return {Wsdl} the SOAP ports and bindings of all the documents
- * @throws {SoapError} kind `"soap"` as `parseWsdl`
- * @throws {Error} kind `"limit"` as `parseWsdl`
- * @deprecated use `soap.parseWsdl`; removed in 0.32.0
- */
-export func parseWsdlWith(text as string, o as WsdlOptions) as Wsdl {
-    return parseWsdl($text, $o);
-}
-
-/**
  * The first SOAP port that offers an operation, with the operation.
  *
  * @param w {Wsdl} the description

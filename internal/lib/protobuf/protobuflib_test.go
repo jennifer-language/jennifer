@@ -326,7 +326,7 @@ func TestOwnedResults(t *testing.T) {
 	msg := runtime.BytesVal(unhexMust("0a0361626308960112020102"))
 	ownedtest.Check(t, "decode", ownedtest.Func(t, decodeFn, msg), msg)
 	opts := runtime.NamespacedStructVal(LibraryName, "DecodeOptions", []runtime.StructField{{Name: "maxFields", Value: runtime.IntVal(0)}})
-	ownedtest.Check(t, "decodeWith", ownedtest.Func(t, decodeWithFn, msg, opts), msg)
+	ownedtest.Check(t, "decode with options", ownedtest.Func(t, decodeFn, msg, opts), msg)
 	fields := ownedtest.Call(t, decodeFn, msg)
 	ownedtest.Check(t, "encode", ownedtest.Func(t, encodeFn, fields), fields)
 	packed := fields.List()[2]
@@ -345,17 +345,15 @@ func TestOwnedResults(t *testing.T) {
 	ownedtest.Check(t, "delimited", ownedtest.Func(t, delimitedFn, b), b)
 }
 
-// TestDecodeWith: decode's optional protobuf.DecodeOptions: maxFields lowers
+// TestDecodeMaxFields: decode's optional protobuf.DecodeOptions: maxFields lowers
 // the field budget for one call ("limit" when reached); 0 keeps the default;
-// a negative value or one above the default is misuse ("runtime"). The
-// deprecated alias decodeWith does the same under its own name.
-func TestDecodeWith(t *testing.T) {
+// a negative value or one above the default is misuse ("runtime").
+func TestDecodeMaxFields(t *testing.T) {
 	out := runProg(t, prelude+`
 def msg as bytes init unhex("080108020803");
 io.printf("%d\n", len(protobuf.decode($msg, protobuf.DecodeOptions{maxFields: 3})));
 io.printf("%d\n", len(protobuf.decode($msg, protobuf.DecodeOptions{maxFields: 0})));
 io.printf("%d\n", len(protobuf.decode($msg, protobuf.DecodeOptions{})));
-io.printf("%d\n", len(protobuf.decodeWith($msg, protobuf.DecodeOptions{maxFields: 3})));
 try {
     protobuf.decode($msg, protobuf.DecodeOptions{maxFields: 2});
 } catch (e) {
@@ -372,7 +370,7 @@ for (def n in [-1, 2000000000]) {
 }
 `)
 	max := strconv.Itoa(maxFields)
-	want := "3\n3\n3\n3\n" +
+	want := "3\n3\n3\n" +
 		"limit protobuf.decode: more than 2 fields (offset 4)\n" +
 		"runtime protobuf.decode: maxFields must be 0 (the default) to " + max + ", got -1\n" +
 		"runtime protobuf.decode: maxFields must be 0 (the default) to " + max + ", got 2000000000\n"

@@ -16,11 +16,10 @@ import (
 	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-// TestOpenWith (M29.49): spi.open with a spi.Options applies mode, speed and
+// TestOpenOptions (M29.49): spi.open with a spi.Options applies mode, speed and
 // word size at open (zero fields take the defaults, as no options do; M32.13),
-// and transfer sends the word size. spi.openWith is the deprecated alias. A
-// regular file stands in for the device and a recorder for the ioctls.
-func TestOpenWith(t *testing.T) {
+// and transfer sends the word size. A regular file stands in for the device and a recorder for the ioctls.
+func TestOpenOptions(t *testing.T) {
 	ResetForTest()
 	var modes, bitss []uint8
 	var speeds []uint32
@@ -62,7 +61,7 @@ func TestOpenWith(t *testing.T) {
 	}
 	for _, open := range []func() (Value, error){
 		func() (Value, error) { return openFn(ctx, []Value{runtime.StringVal(path)}) },
-		func() (Value, error) { return openWithFn(ctx, []Value{runtime.StringVal(path), opts()}) },
+		func() (Value, error) { return openFn(ctx, []Value{runtime.StringVal(path), opts()}) },
 	} {
 		if _, err := open(); err != nil {
 			t.Fatal(err)

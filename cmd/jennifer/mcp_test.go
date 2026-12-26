@@ -38,20 +38,20 @@ use convert;
 use encoding;
 import %q as mcp;
 
-func echoTool(args as json.Value) {
-    return json.asString($args, "/text");
+func echoTool(a as json.Value) {
+    return json.asString($a, "/text");
 }
 
-func serve(hsrv as httpd.Server, srv as mcp.Server) {
+func serve(http as httpd.Server, tools as mcp.Server) {
     while (true) {
         def req as httpd.Request;
         try {
-            $req = httpd.accept($hsrv);
+            $req = httpd.accept($http);
         } catch (e) {
             return;
         }
         def body as string init encoding.decode("utf-8", httpd.body($req));
-        def reply as string init mcp.handle($srv, $body);
+        def reply as string init mcp.handle($tools, $body);
         httpd.respond($req, 200, $reply);
     }
 }
@@ -69,8 +69,8 @@ def info as json.Value init mcp.initialize($c);
 testing.assertEqual(json.asString($info, "/protocolVersion"), "2025-06-18");
 testing.assertEqual(json.asString($info, "/serverInfo/name"), "demo");
 
-def tools as json.Value init mcp.listTools($c);
-testing.assertEqual(json.asString($tools, "/0/name"), "echo");
+def listed as json.Value init mcp.listTools($c);
+testing.assertEqual(json.asString($listed, "/0/name"), "echo");
 
 def args as json.Value init json.set(json.map(), "/text", "hello");
 def result as json.Value init mcp.callTool($c, "echo", $args);

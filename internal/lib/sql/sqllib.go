@@ -73,7 +73,6 @@ func Install(in runtime.Registry) {
 
 	// Connection lifecycle.
 	in.RegisterNamespaced(LibraryName, "open", openFn)
-	in.RegisterNamespaced(LibraryName, "openWith", openWithFn)
 	in.RegisterNamespaced(LibraryName, "close", closeFn)
 	// Query / exec (first arg: a Connection or a Tx).
 	in.RegisterNamespaced(LibraryName, "query", queryFn)

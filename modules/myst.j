@@ -1168,18 +1168,6 @@ export func parse(src as string, opts? as Options) as doctree.Node {
 }
 
 /**
- * Parse MyST with explicit options.
- * @param src {string} the MyST source
- * @param opts {Options} the parse options
- * @return {doctree.Node} the document root node
- * @throws {Error} kind `"myst"` on the first problem when `opts.strict` is set
- * @deprecated use `myst.parse`; removed in 0.32.0
- */
-export func parseWith(src as string, opts as Options) as doctree.Node {
-    return parse($src, $opts);
-}
-
-/**
  * The problems in a document, in source order: unknown directives, roles,
  * options and reference targets, and directives that could not be built. An
  * empty list means the document is clean.
@@ -1211,18 +1199,6 @@ export func toHtml(src as string, opts? as Options) as string {
  */
 export func toXhtml(src as string) as string {
     return doctree.render("xhtml", parse($src));
-}
-
-/**
- * Render MyST to HTML with explicit options.
- * @param src {string} the MyST source
- * @param opts {Options} the parse and render options
- * @return {string} the rendered HTML
- * @throws {Error} kind `"myst"` on the first problem when `opts.strict` is set
- * @deprecated use `myst.toHtml`; removed in 0.32.0
- */
-export func toHtmlWith(src as string, opts as Options) as string {
-    return toHtml($src, $opts);
 }
 
 /**

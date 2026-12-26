@@ -84,9 +84,9 @@ func inner(n as int) as int {
     return $doubled + 1;
 }
 
-func outer(p as Point) as int {
-    def a as int init inner($p.x);
-    def b as int init inner($p.y);
+func outer(q as Point) as int {
+    def a as int init inner($q.x);
+    def b as int init inner($q.y);
     return $a + $b;
 }
 
@@ -121,7 +121,7 @@ stack
 locals
 next
 frame 1
-print $p
+print $q
 list
 frame 7
 finish
@@ -160,8 +160,8 @@ continue
 		"(debug) locals\n$n as int = 3\n",
 		"(debug) next\n[task 1] inner at main.j:12:5",
 		"#1  outer at main.j:16:5",
-		"(debug) print $p\nPoint{x: 3, y: 4}",
-		">  16 |     def a as int init inner($p.x);",
+		"(debug) print $q\nPoint{x: 3, y: 4}",
+		">  16 |     def a as int init inner($q.x);",
 		"frame: give a frame number from 0 to 2",
 		"(debug) finish\n[task 1] outer at main.j:17:5",
 		"(debug) next\n[task 1] breakpoint 2: inner at main.j:11:5",

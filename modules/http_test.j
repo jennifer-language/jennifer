@@ -2894,7 +2894,7 @@ func testDigestChallengeCap() {
     def c as AuthChallenge init pickDigest("Digest nonce=\"a\\\"b\\\\c\", realm=\"r\"");
     testing.assertEqual($c.params["nonce"], "a\"b\\c");
     testing.assertEqual($c.params["realm"], "r");
-    # sendDigest reports it instead of returning the 401
+    # sendDigestAuth reports it instead of returning the 401
     def srv as httpd.Server init httpd.listen("127.0.0.1:0");
     def t as task of list of string init spawn {
         return digestServer(

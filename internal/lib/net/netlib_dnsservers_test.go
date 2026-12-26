@@ -27,7 +27,7 @@ func pickUDPAddr(t *testing.T) string {
 }
 
 // jenniferDNSFake is a loopback DNS server written in Jennifer: a spawned task
-// answers two queries (lookupWith asks A, then AAAA) on a UDP socket,
+// answers two queries (lookup asks A, then AAAA) on a UDP socket,
 // example.test A 192.0.2.7 and an empty AAAA answer.
 const jenniferDNSFake = `
 use io;
@@ -80,23 +80,23 @@ net.close($sock);
 io.printf("%%v\n", $got);
 `
 
-// net.lookupWith with dnsServers asks the named servers only: here a DNS
+// net.lookup with dnsServers asks the named servers only: here a DNS
 // fake written in Jennifer on loopback UDP.
-func TestLookupWithDNSServersJenniferFake(t *testing.T) {
+func TestLookupOptionsDNSServersJenniferFake(t *testing.T) {
 	addr := pickUDPAddr(t)
 	out, err := runProg(t, fmt.Sprintf(jenniferDNSFake, addr, addr))
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
 	if strings.TrimSpace(out) != `["192.0.2.7"]` {
-		t.Errorf("lookupWith -> %q", out)
+		t.Errorf("lookup -> %q", out)
 	}
 }
 
 // A silent server ends in kind "timeout"; a host name among dnsServers, more
 // than 16 of them, or a bad timeoutMs is "runtime" misuse. An IP literal
-// answers itself; lookup's result for it equals lookupWith's.
-func TestLookupWithDNSServersErrors(t *testing.T) {
+// answers itself; lookup's result for it equals dnsServers'.
+func TestLookupOptionsDNSServersErrors(t *testing.T) {
 	silent, err := stdnet.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

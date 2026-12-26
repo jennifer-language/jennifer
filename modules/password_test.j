@@ -200,13 +200,11 @@ func testInvalidSchemaRejected() {
     testing.assertEqual(len(generate(withMinimums(withLength(base(), 1, 1), 0, 0, 0, 0))), 1);
 }
 
-# The fields declare the default policy, which the deprecated schema() still
-# returns, so a zero Schema generates 16 characters of every class.
+# The fields declare the default policy, so a zero Schema generates 16 characters of every class.
 func testSchemaFieldDefaults() {
     def s as Schema;
     testing.assertEqual($s.minLength, 16);
     testing.assertEqual($s.maxLength, 16);
-    testing.assertTrue($s == schema());
     def p as string init generate($s);
     testing.assertEqual(len($p), 16);
     testing.assertTrue(validate($s, $p).valid);

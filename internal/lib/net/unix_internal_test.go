@@ -166,7 +166,9 @@ func TestUnixBadAddresses(t *testing.T) {
 		{listenFn, "unixgram:/tmp/x", "datagram socket"},
 		{listenUDPFn, "unix:/tmp/x", "stream socket"},
 		{listenUDPFn, "unixgram:" + long, "at most 107"},
-		{connectTLSFn, "unix:/tmp/x", "TLS runs over TCP only"},
+	}
+	if _, err := dialTLS(sv("unix:/tmp/x"), tlsOpts(false, nil)); err == nil || !strings.Contains(err.Error(), "TLS runs over TCP only") {
+		t.Errorf("TLS over unix: %v", err)
 	}
 	for _, c := range cases {
 		_, err := c.fn(noCtx, []Value{sv(c.addr)})

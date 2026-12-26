@@ -115,7 +115,6 @@ export def struct App {
  * @field allowMethods {string} the `Access-Control-Allow-Methods` value ("" omits it)
  * @field allowHeaders {string} the `Access-Control-Allow-Headers` value ("" omits it)
  * @field allowCredentials {bool} add `Access-Control-Allow-Credentials: true`
- * @field maxAge {int} deprecated, removed in 0.32.0: use `maxAgeSec`
  * @field maxAgeSec {int} the `Access-Control-Max-Age` (0 omits it; a negative throws kind "web" from
  *   `web.cors` and `web.serveOn`)
  */
@@ -124,8 +123,7 @@ export def struct CorsOptions {
     allowMethods as string,
     allowHeaders as string,
     allowCredentials as bool,
-    maxAge as int init 0,
-    maxAgeSec as int init 0
+    maxAgeSec as int
 };
 
 /**
@@ -926,7 +924,6 @@ export func sendGzip(ctx as Context, status as int, body as string) as null {
  * (no attributes); set the fields you need.
  * @field path {string} the Path attribute ("" omits it)
  * @field domain {string} the Domain attribute ("" omits it)
- * @field maxAge {int} deprecated, removed in 0.32.0: use `maxAgeSec`
  * @field httpOnly {bool} add HttpOnly (hide the cookie from JavaScript)
  * @field secure {bool} add Secure (send only over HTTPS)
  * @field sameSite {string} the SameSite attribute: "Lax", "Strict", "None", or "" to omit
@@ -936,11 +933,10 @@ export func sendGzip(ctx as Context, status as int, body as string) as null {
 export def struct CookieOptions {
     path as string,
     domain as string,
-    maxAge as int init 0,
     httpOnly as bool,
     secure as bool,
     sameSite as string,
-    maxAgeSec as int init 0
+    maxAgeSec as int
 };
 
 # parseCookie finds `name` in a raw `Cookie` header ("k1=v1; k2=v2"), returning
@@ -1001,7 +997,7 @@ func formatSetCookie(name as string, value as string, opts as CookieOptions) {
         rejectCookieInjection($opts.domain, "domain");
         $out = $out + "; Domain=" + $opts.domain;
     }
-    def age as int init maxAgeOf($opts.maxAgeSec, $opts.maxAge);
+    def age as int init $opts.maxAgeSec;
     if ($age != 0) {
         $out = $out + "; Max-Age={$age}";
     }
@@ -1709,27 +1705,11 @@ export func cors(app as App, opts as CorsOptions) as App {
     return $out;
 }
 
-# maxAgeOf is the lifetime an options struct sets, by `maxAgeSec` or by its
-# deprecated name `maxAge`; two different values are refused.
-func maxAgeOf(maxAgeSec as int, maxAge as int) as int {
-    if ($maxAgeSec == 0) {
-        return $maxAge;
-    }
-    if ($maxAge != 0 and $maxAge != $maxAgeSec) {
-        throw WebError{
-            kind: "web",
-            message: "web: maxAgeSec ({$maxAgeSec}) and maxAge ({$maxAge}) differ; set maxAgeSec",
-            status: 500
-        };
-    }
-    return $maxAgeSec;
-}
-
 # checkCors refuses a negative Access-Control-Max-Age (the header is
 # delta-seconds, and 0 already omits it) and a value no header can carry, which
 # would fail every request.
 func checkCors(opts as CorsOptions) {
-    def age as int init maxAgeOf($opts.maxAgeSec, $opts.maxAge);
+    def age as int init $opts.maxAgeSec;
     if ($age < 0) {
         throw WebError{
             kind: "web",
@@ -1786,7 +1766,7 @@ func applyCors(ctx as Context, opts as CorsOptions) {
     if ($opts.allowCredentials) {
         httpd.setHeader($ctx.req, "Access-Control-Allow-Credentials", "true");
     }
-    def age as int init maxAgeOf($opts.maxAgeSec, $opts.maxAge);
+    def age as int init $opts.maxAgeSec;
     if ($age > 0) {
         httpd.setHeader($ctx.req, "Access-Control-Max-Age", convert.toString($age));
     }

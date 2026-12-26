@@ -171,19 +171,6 @@ def struct Canvas {
     reserved as list of list of bool
 };
 
-/**
- * Sensible default rendering options (scale 8, quiet 4, EC level M, black on
- * white): `Options{}`. Scale 8 (8 px per module / narrow bar) keeps a code comfortably
- * scannable off a screen by a phone camera, where a smaller render invites focus
- * and moire trouble; drop `opts.scale` for a more compact image.
- * @return {Options} the defaults
- * @deprecated use `barcode.Options{}`; removed in 0.32.0
- */
-export func defaults() as Options {
-    def o as Options;
-    return $o;
-}
-
 # --- QR: tables (private) ---------------------------------------------------
 
 # ecLevelBits maps a QR EC level to its 2-bit format value.

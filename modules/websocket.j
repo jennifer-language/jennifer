@@ -582,18 +582,6 @@ export func connect(url as string, options? as Options) as Conn {
     return Conn{socket: $socket, timeoutMs: $timeoutMs, protocol: $chosen};
 }
 
-/**
- * Open a WebSocket connection with `Options`.
- * @param url {string} the ws:// or wss:// URL
- * @param options {Options} how to connect
- * @return {Conn} the open connection
- * @throws {Error} kind "websocket" as `connect`
- * @deprecated use `websocket.connect`; removed in 0.32.0
- */
-export func connectWith(url as string, options as Options) as Conn {
-    return connect($url, $options);
-}
-
 # netTimeout turns a Conn's timeoutMs into net's deadline: 0 is the default,
 # math.MAX_INT none (net's 0), a negative value throws.
 func netTimeout(ms as int) as int {

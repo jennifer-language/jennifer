@@ -226,16 +226,6 @@ export func cab(setup? as CabSetup) as Device {
 }
 
 /**
- * Build a cab JScript render target carrying explicit cab print-setup.
- * @param setup {CabSetup} the cab-only print-setup (job name, heat, orientation, sensor, geometry)
- * @return {Device} a cab device
- * @deprecated use `label.cab`; removed in 0.32.0
- */
-export func cabWith(setup as CabSetup) as Device {
-    return cab($setup);
-}
-
-/**
  * Optional refinements for a barcode. A zero-value struct
  * (`def o as label.BarcodeOptions;`) means no options: default size, no added
  * check digit, default error correction, human-readable line shown.
@@ -336,27 +326,6 @@ export func textAt(
     def out as Label init $label;
     $out.fields[] = $f;
     return $out;
-}
-
-/**
- * `textAt` with the content last.
- * @param label {Label} the label to extend
- * @param x {float} the x origin in millimetres
- * @param y {float} the y origin in millimetres
- * @param opts {TextOptions} the text options (font height)
- * @param content {string} the text to print
- * @return {Label} a new Label with the text field added
- * @throws {Error} kind "label" for a negative origin, a rotation other than 0 / 90 /
- * 180 / 270, a negative size, or neither `points` nor `height` set
- * @deprecated use `label.textAt`; removed in 0.32.0
- */
-export func text(
-    label as Label,
-    x as float,
-    y as float,
-    opts as TextOptions,
-    content as string) as Label {
-    return textAt($label, $content, $x, $y, $opts);
 }
 
 # checkTextShape refuses a text rotation other than 0 / 90 / 180 / 270, a
@@ -579,29 +548,6 @@ export func barcodeAt(
     def out as Label init $label;
     $out.fields[] = $f;
     return $out;
-}
-
-/**
- * `barcodeAt` with the data last.
- * @param label {Label} the label to extend
- * @param type {string} the barcode symbology
- * ("code128"/"ean13"/"ean8"/"itf"/"code39"/"gs1-128"/"datamatrix"/"qr")
- * @param x {float} the x origin in millimetres
- * @param y {float} the y origin in millimetres
- * @param opts {BarcodeOptions} size / check-digit / error-level / text refinements
- * @param data {string} the barcode data
- * @return {Label} a new Label with the barcode field added
- * @throws {Error} as `barcodeAt`
- * @deprecated use `label.barcodeAt`; removed in 0.32.0
- */
-export func barcode(
-    label as Label,
-    type as string,
-    x as float,
-    y as float,
-    opts as BarcodeOptions,
-    data as string) as Label {
-    return barcodeAt($label, $type, $data, $x, $y, $opts);
 }
 
 /**

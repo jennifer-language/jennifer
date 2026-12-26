@@ -45,7 +45,7 @@ const dataKind = "images"
 // (256 MiB) on the default binary and 8 Mpx (32 MiB) on jennifer-tiny. decode
 // checks the header against it before allocating, so a small file declaring a
 // gigapixel canvas fails with Error{kind: "limit"} instead of exhausting
-// memory; decodeWith's DecodeOptions.maxPixels moves it. Every operation that allocates
+// memory; decode's DecodeOptions.maxPixels moves it. Every operation that allocates
 // a new canvas (create, fromPixels, resize, fit) enforces it too.
 const maxPixels = limits.MaxAllocBytes / 4
 
@@ -101,12 +101,10 @@ func Install(in runtime.Registry) {
 	reg("decode", decodeFn)
 	// The pixel cap of decode's options: 0 is the default, math.MAX_INT none.
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", []types.Field{intField("maxPixels")})
-	reg("decodeWith", decodeWithFn)
 	regOwned("info", infoFn)
 	regOwned("encode", encodeFn)
 	// The JPEG quality of encode's options: 0 is the default (90), 1..100 "jpeg" only.
 	in.RegisterNamespacedStruct(LibraryName, "EncodeOptions", []types.Field{intField("quality")})
-	regOwned("encodeWith", encodeWithFn)
 	reg("create", createFn)
 	reg("fromPixels", fromPixelsFn)
 	regOwned("pixels", pixelsFn)
@@ -137,8 +135,6 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "ResizeOptions", []types.Field{
 		{Name: "filter", Type: types.PrimitiveType(types.TypeString), Default: `"catmullrom"`},
 	})
-	reg("resizeWith", resizeWithFn)
-	reg("fitWith", fitWithFn)
 	reg("rotate", rotateFn)
 	reg("flip", flipFn)
 	reg("grayscale", grayscaleFn)
@@ -259,12 +255,6 @@ func decodeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 		return runtime.Null(), fmt.Errorf("%s: data must be bytes, got %s", fn, describe(args[0]))
 	}
 	return decodeImage(ctx, fn, args[0].Bytes(), int64(maxPixels))
-}
-
-// decodeWithFn implements `images.decodeWith`, the deprecated alias of
-// images.decode with options (removed in 0.32.0).
-func decodeWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	return decodeOptsFn(ctx, "images.decodeWith", args)
 }
 
 // decodeOptsFn decodes under an images.DecodeOptions, errors naming fn:
@@ -402,12 +392,6 @@ func encodeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		return runtime.Null(), err
 	}
 	return encodeImage(fn, format, m, 0)
-}
-
-// encodeWithFn implements `images.encodeWith`, the deprecated alias of
-// images.encode with options (removed in 0.32.0).
-func encodeWithFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
-	return encodeOptsFn("images.encodeWith", args)
 }
 
 // encodeOptsFn encodes under an images.EncodeOptions, errors naming fn:
@@ -773,12 +757,6 @@ func resizeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	return resizeImage(ctx, fn, args, catmullRom)
 }
 
-// resizeWithFn implements `images.resizeWith`, the deprecated alias of
-// images.resize with options (removed in 0.32.0).
-func resizeWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	return resizeOptsFn(ctx, "images.resizeWith", args)
-}
-
 // resizeOptsFn is resize with an images.ResizeOptions, errors naming fn.
 func resizeOptsFn(ctx runtime.BuiltinCtx, fn string, args []Value) (Value, error) {
 	if len(args) != 4 {
@@ -846,12 +824,6 @@ func fitFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 		return runtime.Null(), fmt.Errorf("%s expects 3 or 4 arguments (image, maxWidth, maxHeight[, images.ResizeOptions]), got %d", fn, len(args))
 	}
 	return fitImage(ctx, fn, args, catmullRom)
-}
-
-// fitWithFn implements `images.fitWith`, the deprecated alias of images.fit
-// with options (removed in 0.32.0).
-func fitWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	return fitOptsFn(ctx, "images.fitWith", args)
 }
 
 // fitOptsFn is fit with an images.ResizeOptions, errors naming fn.

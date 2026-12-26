@@ -1083,19 +1083,6 @@ func testEmptyOptionsAreOmitted() {
     testing.assertEqual(toPdf($src, $pdfo), toPdf($src));
 }
 
-# The deprecated xWith names still call the merged functions.
-func testDeprecatedWithNames() {
-    def src as string init "$x$ and <b>raw</b>\n";
-    def po as ParseOptions init ParseOptions{math: true, frontMatter: false};
-    testing.assertEqual(parseWith($src, $po), parse($src, $po));
-    def ho as HtmlOptions init HtmlOptions{allowRawHtml: true};
-    testing.assertEqual(toHtmlWith($src, $ho), toHtml($src, $ho));
-    testing.assertContains(toHtml($src, $ho), "<b>raw</b>");
-    def pdfo as doctree.PdfOptions;
-    $pdfo.pageWidth = 595;
-    testing.assertEqual(toPdfWith($src, $pdfo), toPdf($src, $pdfo));
-}
-
 # A long document overflows onto more pages, so it renders more bytes than a short
 # one (a proxy for pagination without decoding the PDF).
 func testLongDocumentPaginates() {

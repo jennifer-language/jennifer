@@ -1105,7 +1105,7 @@ func testTlsOptionsReachTheTokenEndpoint() {
         });
     defer httpd.shutdown($srv);
     def server as task of null init spawn {
-        return serveTls($srv, 4);
+        return serveTls($srv, 3);
     };
     def c as Config init Config{
         tokenUrl: "https://" + httpd.address($srv) + "/token",
@@ -1138,14 +1138,6 @@ func testTlsOptionsReachTheTokenEndpoint() {
         $c.tlsOptions);
     testing.assertEqual(len($found.tlsOptions.caCert), len(TEST_CA));
     testing.assertEqual(clientCredentials($found).accessToken, "tok");
-    # the deprecated name still fetches with the options
-    def old as Config init discoverTls(
-        "https://" + httpd.address($srv),
-        "id",
-        "s",
-        "openid",
-        $c.tlsOptions);
-    testing.assertEqual($old, $found);
     task.wait($server);
 }
 

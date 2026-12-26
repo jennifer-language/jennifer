@@ -217,14 +217,18 @@ func testSelectProjection() {
 
 func testCountAndAggregate() {
     testing.assertEqual(
-        toSql(count(from(usersSchema(Dialect.Mysql)), "n")).sql,
+        toSql(aggregate(from(usersSchema(Dialect.Mysql)), "COUNT", "*", "n")).sql,
         "SELECT COUNT(*) AS `n` FROM `users`");
     testing.assertEqual(
         toSql(aggregate(from(usersSchema(Dialect.Mysql)), "SUM", "age", "total")).sql,
         "SELECT SUM(`age`) AS `total` FROM `users`");
     # a plain projection column plus an aggregate render in order.
     testing.assertEqual(
-        toSql(count(select(from(usersSchema(Dialect.Postgres)), ["age"]), "n")).sql,
+        toSql(aggregate(
+            select(from(usersSchema(Dialect.Postgres)), ["age"]),
+            "COUNT",
+            "*",
+            "n")).sql,
         "SELECT \"age\", COUNT(*) AS \"n\" FROM \"users\"");
 }
 
@@ -268,7 +272,9 @@ func testInThenAndNumbersPlaceholders() {
 
 func testGroupByHaving() {
     def r as Rendered init toSql(having(
-        groupBy(count(select(from(usersSchema(Dialect.Postgres)), ["age"]), "n"), ["age"]),
+        groupBy(
+            aggregate(select(from(usersSchema(Dialect.Postgres)), ["age"]), "COUNT", "*", "n"),
+            ["age"]),
         "COUNT",
         "*",
         ">",
@@ -445,14 +451,33 @@ func testSessionConstructors() {
     testing.assertEqual($s2.inTx, true);
 }
 
+# Options with one attribute set.
+func autoIncrementing() as ColumnOptions {
+    def o as ColumnOptions;
+    $o.autoIncrement = true;
+    return $o;
+}
+func required(isUnique as bool) as ColumnOptions {
+    def o as ColumnOptions;
+    $o.notNull = true;
+    $o.unique = $isUnique;
+    return $o;
+}
+func defaultTo(text as string) as ColumnOptions {
+    def o as ColumnOptions;
+    $o.hasDefault = true;
+    $o.default = $text;
+    return $o;
+}
+
 # users(id SERIAL pk, email TEXT NOT NULL UNIQUE, active BOOLEAN DEFAULT TRUE,
 # score INTEGER DEFAULT 0) - exercises every column attribute.
 func attrSchema() {
     def s as Schema init schema("users", "id", Dialect.Postgres);
-    $s = autoIncrement(column($s, "id", ColumnKind.Int));
-    $s = notNull(unique(column($s, "email", ColumnKind.String)));
-    $s = withDefault(column($s, "active", ColumnKind.Bool), "true");
-    $s = withDefault(column($s, "score", ColumnKind.Int), "0");
+    $s = column($s, "id", ColumnKind.Int, autoIncrementing());
+    $s = column($s, "email", ColumnKind.String, required(true));
+    $s = column($s, "active", ColumnKind.Bool, defaultTo("true"));
+    $s = column($s, "score", ColumnKind.Int, defaultTo("0"));
     return $s;
 }
 
@@ -475,8 +500,8 @@ func testCreateTableWithAttributesPostgres() {
 
 func testCreateTableWithAttributesMysql() {
     def s as Schema init schema("users", "id", Dialect.Mysql);
-    $s = autoIncrement(column($s, "id", ColumnKind.Int));
-    $s = notNull(column($s, "name", ColumnKind.String));
+    $s = column($s, "id", ColumnKind.Int, autoIncrementing());
+    $s = column($s, "name", ColumnKind.String, required(false));
     testing.assertEqual(
         createTable($s),
         "CREATE TABLE `users` (`id` INTEGER AUTO_INCREMENT, `name` LONGTEXT NOT NULL, PRIMARY " +
@@ -484,32 +509,31 @@ func testCreateTableWithAttributesMysql() {
 }
 
 func testStringDefaultEscaping() {
-    def s as Schema init withDefault(
-        column(
-            column(schema("t", "id", Dialect.Postgres), "id", ColumnKind.Int),
-            "note",
-            ColumnKind.String),
-        "it's ok");
+    def s as Schema init column(
+        column(schema("t", "id", Dialect.Postgres), "id", ColumnKind.Int),
+        "note",
+        ColumnKind.String,
+        defaultTo("it's ok"));
     testing.assertContains(createTable($s), "\"note\" TEXT DEFAULT 'it''s ok'");
 }
 
 func badIntDefault() {
-    createTable(withDefault(
-        column(schema("t", "id", Dialect.Postgres), "n", ColumnKind.Int),
-        "1; DROP TABLE x"));
+    createTable(column(
+        schema("t", "id", Dialect.Postgres),
+        "n",
+        ColumnKind.Int,
+        defaultTo("1; DROP TABLE x")));
 }
 func badStringDefaultBackslash() {
-    createTable(withDefault(
-        column(schema("t", "id", Dialect.Postgres), "n", ColumnKind.String),
-        "a\\b"));
+    createTable(column(
+        schema("t", "id", Dialect.Postgres),
+        "n",
+        ColumnKind.String,
+        defaultTo("a\\b")));
 }
-func setterNoColumn() {
-    notNull(schema("t", "id", Dialect.Postgres));
-}
-func testDefaultInjectionAndSetterGuards() {
+func testDefaultInjection() {
     testing.assertThrows("badIntDefault", "orm");
     testing.assertThrows("badStringDefaultBackslash", "orm");
-    testing.assertThrows("setterNoColumn", "orm");
 }
 
 func testDdlBuilders() {
@@ -1987,57 +2011,6 @@ func testColumnOptions() {
             "\"active\" BOOLEAN DEFAULT TRUE, PRIMARY KEY (\"id\"))");
     testing.assertEqual($s.columns[1].nullable, false);
     testing.assertEqual($s.columns[1].maxLength, 200);
-    def old as Schema init schema("accounts", "id", Dialect.Postgres);
-    $old = autoIncrement(column($old, "id", ColumnKind.Int));
-    $old = notNull(unique(column($old, "email", ColumnKind.String)));
-    $old = withDefault(column($old, "active", ColumnKind.Bool), "true");
-    def neu as Schema init schema("accounts", "id", Dialect.Postgres);
-    $neu = column(
-        $neu,
-        "id",
-        ColumnKind.Int,
-        ColumnOptions{
-            notNull: false,
-            unique: false,
-            autoIncrement: true,
-            maxLength: 0,
-            hasDefault: false,
-            default: "",
-            defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
-            exact: false
-        });
-    $neu = column(
-        $neu,
-        "email",
-        ColumnKind.String,
-        ColumnOptions{
-            notNull: true,
-            unique: true,
-            autoIncrement: false,
-            maxLength: 0,
-            hasDefault: false,
-            default: "",
-            defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
-            exact: false
-        });
-    $neu = column(
-        $neu,
-        "active",
-        ColumnKind.Bool,
-        ColumnOptions{
-            notNull: false,
-            unique: false,
-            autoIncrement: false,
-            maxLength: 0,
-            hasDefault: true,
-            default: "true",
-            defaultNow: false,
-            references: ForeignKey{table: "", column: "", onDelete: "", onUpdate: ""},
-            exact: false
-        });
-    testing.assertEqual($old, $neu);
 }
 
 func autoIncrementString() {
@@ -2074,9 +2047,7 @@ func autoIncrementDefault() {
             exact: false
         });
 }
-func autoIncrementSetterFloat() {
-    autoIncrement(column(schema("t", "id", Dialect.Mysql), "id", ColumnKind.Float));
-}
+
 func maxLengthOnInt() {
     column(
         schema("t", "id", Dialect.Postgres),
@@ -2188,7 +2159,6 @@ func autoIncrementLiteral() {
 func testColumnOptionGuards() {
     testing.assertThrows("autoIncrementString", "orm");
     testing.assertThrows("autoIncrementDefault", "orm");
-    testing.assertThrows("autoIncrementSetterFloat", "orm");
     testing.assertThrows("maxLengthOnInt", "orm");
     testing.assertThrows("maxLengthNegative", "orm");
     testing.assertThrows("defaultNowOnString", "orm");
@@ -2211,7 +2181,7 @@ func longIndexName() {
     createIndex(usersSchema(Dialect.Mysql), strings.replicate("i", 64), ["age"], false);
 }
 func longAlias() {
-    count(from(usersSchema(Dialect.Mysql)), strings.replicate("a", 64));
+    aggregate(from(usersSchema(Dialect.Mysql)), "COUNT", "*", strings.replicate("a", 64));
 }
 func testNamesOver63Refused() {
     testing.assertThrows("longTable", "orm");
@@ -4048,8 +4018,4 @@ func testLoadRefusesCollationMatch() {
     keyMatch(Dialect.Mysql, true, ["ABC", "abc"], ["abc"]);
     keyMatch(Dialect.Postgres, false, ["ABC", "abc"], ["abc"]);
     keyMatch(Dialect.Mysql, false, ["abc", "gone"], ["abc"]);
-}
-
-func testDeprecatedDropIndex() {
-    testing.assertEqual(dropIndex("i", "t", Dialect.Mysql), dropIndexOn("t", "i", Dialect.Mysql));
 }

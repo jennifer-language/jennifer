@@ -67,7 +67,7 @@ func decodeToml(src string) (node, error) {
 }
 
 // decodeTomlCaps parses a full TOML document into the root table (a map), under
-// the given caps; verb (toml.decode / toml.decodeWith) opens every message.
+// the given caps; verb (toml.decode) opens every message.
 func decodeTomlCaps(verb, src string, caps doctree.DecodeCaps) (node, error) {
 	// TOML text is UTF-8; a string read as bytes or built by conversion may
 	// not be.
@@ -105,9 +105,9 @@ const maxNestingDepth = limits.MaxNestingDepth
 var maxDecodedNodes = limits.MaxDecodedNodes
 
 type decoder struct {
-	verb     string // toml.decode / toml.decodeWith, the messages' prefix
-	maxDepth int    // nesting cap: maxNestingDepth or lower (decodeWith)
-	maxNodes int    // node cap: maxDecodedNodes or lower (decodeWith)
+	verb     string // toml.decode, the messages' prefix
+	maxDepth int    // nesting cap: maxNestingDepth or lower (DecodeOptions)
+	maxNodes int    // node cap: maxDecodedNodes or lower (DecodeOptions)
 
 	src   string
 	pos   int

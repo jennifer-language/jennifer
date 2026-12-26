@@ -62,7 +62,7 @@ type Rule struct {
 
 // removedReleases are the releases whose removals this interpreter has made:
 // a rule whose Removed is one of them is Gone.
-var removedReleases = map[string]bool{v030: true}
+var removedReleases = map[string]bool{v030: true, v032: true}
 
 // Gone reports whether this interpreter no longer has the old form: lint
 // reports it as removed (L302) rather than deprecated (L301).
@@ -113,8 +113,7 @@ const (
 )
 
 // ShadowingParam renames a function parameter that shares its name with a
-// global (M32.25: the parameter exception to no-shadowing, deprecated in 0.31.0,
-// removed in 0.32.0). The rename needs no newer release, so it has no Since and
+// global (M32.25: the parameter exception to no-shadowing, removed in 0.32.0). The rename needs no newer release, so it has no Since and
 // raises no floor. Not in Rules: lint's FixSites places it.
 var ShadowingParam = &Rule{Name: "parameter", Removed: v032, Kind: KindRename,
 	To: "the parameter renamed to `<name>Arg`", plan: planRenameParam}

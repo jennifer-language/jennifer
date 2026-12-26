@@ -1160,11 +1160,11 @@ var pureBuiltins = func() map[string]map[string]bool {
 			"setInt setUint setFloat",
 		"convert":  "toInt toFloat toString toBool typeOf objectType toCodepoint fromCodepoint",
 		"crc":      "compute",
-		"decimal":  "from add sub mul div neg abs normalize round roundWith divRound divRoundWith pow sum compare sign scale isInteger toInt toFloat",
+		"decimal":  "from add sub mul div neg abs normalize round divRound pow sum compare sign scale isInteger toInt toFloat",
 		"encoding": "isAscii lenBytes lenRunes toText fromText encode decode codecs parseForm parseCookies parseMultipart",
 		"hash":     "compute hmac equal",
 		"json": "typeOf get has keys length asInt asFloat asString asBool asDecimal isNull list map " +
-			"set insert append remove move asFloats asInts asStrings encode encodePretty encodeWith mergePatch decode decodeWith",
+			"set insert append remove move asFloats asInts asStrings encode encodePretty mergePatch decode",
 		"lists": "push first last reverse sort contains indexOf mismatch concat replicate range unique runs",
 		"maps":  "keys values has get delete without merge intersect",
 		"math": "abs min max sqrt pow powInt floor ceil round sin cos tan asin acos atan atan2 sinh cosh tanh " +
@@ -1180,9 +1180,9 @@ var pureBuiltins = func() map[string]map[string]bool {
 		"strings": "upper lower fold contains startsWith endsWith indexOf lastIndexOf count trim trimLeft trimRight " +
 			"trimPrefix trimSuffix trimSet trimLeftSet trimRightSet replace replicate split chars graphemes join",
 		"toml": "typeOf get has keys length asInt asFloat asString asFloats asInts asStrings asBool asDecimal " +
-			"isDatetime asDatetime asLocal list map set insert append remove move decode decodeWith encode encodePretty",
+			"isDatetime asDatetime asLocal list map set insert append remove move decode encode encodePretty",
 		"yaml": "typeOf get has keys length asInt asFloat asString asFloats asInts asStrings asBool asDecimal " +
-			"isNull isDatetime asDatetime asBytes list map set insert append remove move decode decodeWith " +
+			"isNull isDatetime asDatetime asBytes list map set insert append remove move decode " +
 			"decodeAll encode encodePretty",
 	}
 	out := map[string]map[string]bool{}

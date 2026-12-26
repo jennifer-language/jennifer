@@ -58,7 +58,7 @@ func rewrite(t *testing.T, src string, cfg lint.Config) fix.Outcome {
 	return res
 }
 
-// A deprecated or removed function named as a value is reported like a call of
+// A removed function named as a value is reported like a call of
 // it; fix renames it where only the name changes, and lists it otherwise.
 func TestFunctionValues(t *testing.T) {
 	cfg := bundledConfig(t, "csv", "plot")
@@ -77,7 +77,7 @@ def f as func init csv.parse;
 	for _, d := range lintSrcResolved(t, src, only("L301", "L302", "L114"), cfg) {
 		got = append(got, d.ID+" "+strings.SplitN(d.Message, " ", 2)[0])
 	}
-	want := "L301 `json.decodeWith`, L301 `csv.parseDialect`, L301 `plot.defaults`, L302 `channel.len`, L302 `csv.parseWith`"
+	want := "L302 `json.decodeWith`, L302 `csv.parseDialect`, L302 `plot.defaults`, L302 `channel.len`, L302 `csv.parseWith`"
 	if s := strings.Join(got, ", "); s != want {
 		t.Errorf("got  %s\nwant %s", s, want)
 	}
@@ -119,8 +119,8 @@ match ($x) {
     when plot.defaults() { }
 }
 `
-	if diags := lintSrcResolved(t, src, only("L301"), cfg); len(diags) != 1 {
-		t.Errorf("got %v, want one L301", diags)
+	if diags := lintSrcResolved(t, src, only("L302"), cfg); len(diags) != 1 {
+		t.Errorf("got %v, want one L302", diags)
 	}
 	want := strings.Replace(src, "plot.defaults()", "(plot.Options{})", 1)
 	if res := rewrite(t, src, cfg); res.Text != want || len(res.Notes) != 0 {

@@ -24,9 +24,9 @@ def struct P {
     x as int,
     y as int
 };
-func show(rs as list of list of int) as string {
+func show(groups as list of list of int) as string {
     def out as string init "";
-    for (def r in $rs) {
+    for (def r in $groups) {
         if (not ($out == "")) {
             $out = $out + " ";
         }

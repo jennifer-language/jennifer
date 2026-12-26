@@ -193,16 +193,6 @@ def const MAX_RULE_NUMBER as int init 999999999;
 # --- constructors (exported) ------------------------------------------------
 
 /**
- * A calendar with the default Jennifer `PRODID` and no events.
- * @return {Calendar} the empty calendar
- * @deprecated use `ical.Calendar{}`; removed in 0.32.0
- */
-export func calendar() as Calendar {
-    def cal as Calendar;
-    return $cal;
-}
-
-/**
  * An event. `DTSTAMP` defaults to the start; the optional fields
  * (`DESCRIPTION` / `LOCATION` / recurrence / organizer / attendees / alarms) are
  * empty until set with the `describe` / `locate` / `recur` / ... builders.

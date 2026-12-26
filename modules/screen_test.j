@@ -614,8 +614,7 @@ func testHugeRectanglesAreClipped() {
     testing.assertEqual(strings.join($b.cells, ""), "  ");
 }
 
-func testDeprecatedNewScreen() {
-    testing.assertEqual(newScreen(2, 5), buffer(5, 2));
+func testBufferTakesColsFirst() {
     testing.assertEqual(buffer(5, 2).rows, 2);
     testing.assertEqual(buffer(5, 2).cols, 5);
 }

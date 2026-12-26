@@ -529,15 +529,6 @@ func connectFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	return connectAs(ctx, "net.connect", args)
 }
 
-// connectWithFn implements `net.connectWith(address, net.ConnectOptions) ->
-// net.Conn`, the deprecated alias of net.connect with the options.
-func connectWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) != 2 {
-		return runtime.Null(), fmt.Errorf("net.connectWith expects 2 arguments (address, net.ConnectOptions), got %d", len(args))
-	}
-	return connectAs(ctx, "net.connectWith", args)
-}
-
 // connectAs is connect named fnName: args holds the address and, optionally,
 // a net.ConnectOptions.
 func connectAs(ctx runtime.BuiltinCtx, fnName string, args []Value) (Value, error) {
@@ -727,20 +718,6 @@ func tlsOptions(fnName string, args []Value, idx int) (tlsSettings, error) {
 	return t, nil
 }
 
-// tlsArity checks the arguments of connectTLS / startTLS, which share the
-// shape `fn(head[, net.TLSOptions])`. A trailing timeoutMs (an int second
-// argument, or a third argument) is refused, naming the call that takes
-// one (want).
-func tlsArity(fnName, head, want string, args []Value) error {
-	if len(args) == 3 || (len(args) == 2 && args[1].Kind == runtime.KindInt) {
-		return fmt.Errorf("%s expects 1 or 2 arguments (%s[, net.TLSOptions]), got a timeoutMs; for a timeout, write %s", fnName, head, want)
-	}
-	if len(args) < 1 || len(args) > 2 {
-		return fmt.Errorf("%s expects 1 or 2 arguments (%s[, net.TLSOptions]), got %d", fnName, head, len(args))
-	}
-	return nil
-}
-
 // bufferedConn presents a bufio.Reader's already-buffered bytes (then the
 // raw connection) as a net.Conn, so a TLS handshake begun mid-stream
 // (startTLS) never drops plaintext the reader read ahead.
@@ -750,25 +727,6 @@ type bufferedConn struct {
 }
 
 func (b *bufferedConn) Read(p []byte) (int, error) { return b.r.Read(p) }
-
-// connectTLSFn implements `net.connectTLS(address[, net.TLSOptions]) ->
-// net.Conn`, deprecated (removed in 0.32.0) for connect with `tls: true`: dial `address` (host:port) and
-// complete a TLS handshake within the default deadline, verifying the server
-// certificate against the address's host.
-func connectTLSFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	if err := tlsArity("net.connectTLS", "address", "net.connect(address, net.ConnectOptions{timeoutMs: ..., tls: true, tlsOptions: ...})", args); err != nil {
-		return runtime.Null(), err
-	}
-	addr, err := takeStringArg("net.connectTLS", args, 0, "address")
-	if err != nil {
-		return runtime.Null(), err
-	}
-	o := dialOptions{timeout: defaultTimeout, tls: true}
-	if o.tlsSettings, err = tlsOptions("net.connectTLS", args, 1); err != nil {
-		return runtime.Null(), err
-	}
-	return dial(ctx, "net.connectTLS", addr, o)
-}
 
 // listenFailure is the error of a failed listen: a malformed address stays a
 // runtime error, anything else (the address in use, not available here, a
@@ -814,16 +772,6 @@ func readAllFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 		return runtime.Null(), fmt.Errorf("net.readAll expects 1 or 2 arguments (net.Conn, net.ReadOptions), got %d", len(args))
 	}
 	return readAllAs(ctx, "net.readAll", args)
-}
-
-// readAllWithFn implements `net.readAllWith(conn, net.ReadOptions) -> bytes`,
-// the deprecated alias of net.readAll with the options.
-func readAllWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	const fn = "net.readAllWith"
-	if len(args) != 2 {
-		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (net.Conn, net.ReadOptions), got %d", fn, len(args))
-	}
-	return readAllAs(ctx, fn, args)
 }
 
 // readAllAs is readAll named fn: args holds the connection and, optionally, a
@@ -1001,48 +949,21 @@ func readNFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 // net.Conn` (M32.26): upgrade an open plaintext connection to TLS in place
 // (for STARTTLS) within the options' timeoutMs (30 s by default) and with
 // their tlsOptions. The tls flag is ignored: the call is the request for TLS.
-// The deprecated startTLS(conn, net.TLSOptions) shape (removed in 0.32.0)
-// keeps the default deadline.
 func startTLSFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) == 2 && isConnectOptions(args[1]) {
-		return startTLSWithOptions(ctx, "net.startTLS", args)
+	const fn = "net.startTLS"
+	if len(args) != 1 && len(args) != 2 {
+		return runtime.Null(), fmt.Errorf("%s expects 1 or 2 arguments (net.Conn, net.ConnectOptions), got %d", fn, len(args))
 	}
-	if err := tlsArity("net.startTLS", "net.Conn", "net.startTLS(conn, net.ConnectOptions{timeoutMs: ..., tlsOptions: ...})", args); err != nil {
-		return runtime.Null(), err
-	}
-	id, err := extractID("net.startTLS", "Conn", args[0])
-	if err != nil {
-		return runtime.Null(), err
-	}
-	o := dialOptions{timeout: defaultTimeout, tls: true}
-	if o.tlsSettings, err = tlsOptions("net.startTLS", args, 1); err != nil {
-		return runtime.Null(), err
-	}
-	return upgradeTLS(ctx, "net.startTLS", id, o)
-}
-
-// startTLSWithFn implements `net.startTLSWith(conn, net.ConnectOptions) ->
-// net.Conn`, the deprecated alias of startTLS with options (removed in
-// 0.32.0).
-func startTLSWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) != 2 {
-		return runtime.Null(), fmt.Errorf("net.startTLSWith expects 2 arguments (net.Conn, net.ConnectOptions), got %d", len(args))
-	}
-	return startTLSWithOptions(ctx, "net.startTLSWith", args)
-}
-
-// isConnectOptions reports whether v is a net.ConnectOptions.
-func isConnectOptions(v Value) bool {
-	return v.Kind == runtime.KindStruct && v.StructNS() == LibraryName && v.StructName() == "ConnectOptions"
-}
-
-// startTLSWithOptions upgrades args[0] with the net.ConnectOptions args[1].
-func startTLSWithOptions(ctx runtime.BuiltinCtx, fn string, args []Value) (Value, error) {
 	id, err := extractID(fn, "Conn", args[0])
 	if err != nil {
 		return runtime.Null(), err
 	}
-	o, err := connectOptions(fn, args[1])
+	o := dialOptions{timeout: defaultTimeout}
+	if len(args) == 2 {
+		o, err = connectOptions(fn, args[1])
+	} else {
+		o.tlsSettings, err = tlsOptions(fn, nil, 0)
+	}
 	if err != nil {
 		return runtime.Null(), err
 	}
@@ -1994,12 +1915,6 @@ func lookupFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	return lookupAs(ctx, "net.lookup", args, false)
 }
 
-// lookupWithFn implements `net.lookupWith(host, net.LookupOptions)`, the
-// deprecated alias of net.lookup with the options.
-func lookupWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	return lookupAs(ctx, "net.lookupWith", args, true)
-}
-
 func lookupAs(ctx runtime.BuiltinCtx, fnName string, args []Value, with bool) (Value, error) {
 	host, o, err := lookupArgs(fnName, "host", args, with)
 	if err != nil {
@@ -2019,13 +1934,6 @@ func lookupAs(ctx runtime.BuiltinCtx, fnName string, args []Value, with bool) (V
 // than ignored.
 func reverseLookupFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	return reverseLookupAs(ctx, "net.reverseLookup", args, false)
-}
-
-// reverseLookupWithFn implements `net.reverseLookupWith(ip,
-// net.LookupOptions)`, the deprecated alias of net.reverseLookup with the
-// options.
-func reverseLookupWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	return reverseLookupAs(ctx, "net.reverseLookupWith", args, true)
 }
 
 func reverseLookupAs(ctx runtime.BuiltinCtx, fnName string, args []Value, with bool) (Value, error) {

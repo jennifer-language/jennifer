@@ -682,19 +682,6 @@ export func connect(kind as string, address as string, opts? as Options) as Sock
     return handshake($conn, $kind, $o, false);
 }
 
-/**
- * Connect like `connect`, with options.
- * @param kind {string} the socket type
- * @param address {string} the peer, "host:port" or "tcp://host:port"
- * @param opts {Options} the options
- * @return {Socket} the connected socket
- * @throws {ZmqError} as `connect`
- * @deprecated use `zmq.connect`; removed in 0.32.0
- */
-export func connectWith(kind as string, address as string, opts as Options) as Socket {
-    return connect($kind, $address, $opts);
-}
-
 # checkPlain refuses PLAIN on an address ("host:port") whose traffic leaves the
 # machine, since its credentials are readable on the wire. ":port" is every
 # interface.
@@ -738,19 +725,6 @@ export func listen(kind as string, address as string, opts? as Options) as Liste
     def o as Options init normalized($opts);
     checkPlain($o, stripScheme($address));
     return Listener{listener: net.listen(stripScheme($address)), kind: $kind, opts: $o};
-}
-
-/**
- * Listen like `listen`, with options.
- * @param kind {string} the socket type of every accepted socket
- * @param address {string} where to listen, "host:port" or "tcp://host:port"
- * @param opts {Options} the options every accepted socket gets
- * @return {Listener} the listener
- * @throws {ZmqError} as `listen`
- * @deprecated use `zmq.listen`; removed in 0.32.0
- */
-export func listenWith(kind as string, address as string, opts as Options) as Listener {
-    return listen($kind, $address, $opts);
 }
 
 /**

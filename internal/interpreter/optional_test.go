@@ -156,7 +156,7 @@ func TestOptionalParamLibraryStruct(t *testing.T) {
 	out, err := runAllLibs(t, `
 use io;
 use net;
-func f(o? as net.TLSOptions) as bool { return $o.skipVerify; }
+func f(opts? as net.TLSOptions) as bool { return $opts.skipVerify; }
 def o as net.TLSOptions;
 $o.skipVerify = true;
 def g as func(net.TLSOptions?) as bool init f;

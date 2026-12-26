@@ -392,8 +392,7 @@ func openPort(fn, path string, c lineConfig) (Value, error) {
 const maxPorts = 256
 
 // serial.open(path, serial.Options?) -> serial.Port (M32.26): without
-// options 9600 8N1, no flow control, exclusive. The deprecated
-// open(path, baud) shape (removed in 0.32.0) is 8N1 at that rate.
+// options 9600 8N1, no flow control, exclusive.
 func openFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) < 1 || len(args) > 2 {
 		return runtime.Null(), fmt.Errorf("serial.open expects 1 or 2 arguments (path, options?), got %d", len(args))
@@ -402,47 +401,26 @@ func openFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return runtime.Null(), err
 	}
-	var c lineConfig
-	switch {
-	case len(args) == 1:
-		c, err = optionsConfig("serial.open", runtime.Null())
-	case args[1].Kind == runtime.KindInt:
-		c, err = newLineConfig("serial.open", args[1].Int(), 8, "none", 1, "none", false)
-	default:
-		c, err = optionsConfig("serial.open", args[1])
+	opts := runtime.Null()
+	if len(args) == 2 {
+		opts = args[1]
 	}
+	c, err := optionsConfig("serial.open", opts, len(args) == 2)
 	if err != nil {
 		return runtime.Null(), err
 	}
 	return openPort("serial.open", path, c)
 }
 
-// serial.openWith(path, serial.Options) -> serial.Port, the deprecated
-// alias of open with options (removed in 0.32.0).
-func openWithFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
-	if err := devio.WantArgs("serial.openWith", args, 2); err != nil {
-		return runtime.Null(), err
-	}
-	path, err := devio.StringArg("serial.openWith", args, 0, "path")
-	if err != nil {
-		return runtime.Null(), err
-	}
-	c, err := optionsConfig("serial.openWith", args[1])
-	if err != nil {
-		return runtime.Null(), err
-	}
-	return openPort("serial.openWith", path, c)
-}
-
 // optionsConfig is the line configuration of a serial.Options, or of none
-// (a null opts). The fields declare their defaults (9600 8N1, no flow
+// (given false). The fields declare their defaults (9600 8N1, no flow
 // control, exclusive), which a literal leaving one out gets; an explicit 0
 // or "" is an invalid setting. The values here stand in for a struct built
 // without a field.
-func optionsConfig(fn string, opts Value) (lineConfig, error) {
+func optionsConfig(fn string, opts Value, given bool) (lineConfig, error) {
 	baud, dataBits, stopBits := int64(9600), int64(8), int64(1)
 	parity, flow, shared := "none", "none", false
-	if opts.Kind != runtime.KindNull {
+	if given {
 		if opts.Kind != runtime.KindStruct || opts.StructNS() != LibraryName || opts.StructName() != "Options" {
 			return lineConfig{}, fmt.Errorf("%s: second argument must be a serial.Options, got %s", fn, opts.Kind)
 		}

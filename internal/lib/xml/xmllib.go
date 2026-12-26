@@ -32,15 +32,12 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "decode", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return decodeFn(args)
 	})
-	// Options of decode (and its deprecated alias decodeWith): caps, each at most xml.decode's and 0 for that default,
+	// Options of decode: caps, each at most xml.decode's and 0 for that default,
 	// and the namespace bindings in scope at the root.
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", doctree.DecodeOptionFields(types.Field{
 		Name: "namespaces",
 		Type: types.MapType(types.PrimitiveType(types.TypeString), types.PrimitiveType(types.TypeString)),
 	}))
-	in.RegisterNamespaced(LibraryName, "decodeWith", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-		return decodeWithFn(args)
-	})
 	in.RegisterNamespaced(LibraryName, "encode", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return encodeFn(args, false)
 	})
@@ -78,7 +75,7 @@ func Install(in runtime.Registry) {
 }
 
 // decodeFn implements `xml.decode(text)`. Namespaces in scope at the root go
-// through xml.decodeWith's DecodeOptions.namespaces.
+// through xml.decode's DecodeOptions.namespaces.
 func decodeFn(args []runtime.Value) (runtime.Value, error) {
 	const fn = "xml.decode"
 	if len(args) == 2 {
@@ -91,12 +88,6 @@ func decodeFn(args []runtime.Value) (runtime.Value, error) {
 		return runtime.Null(), fmt.Errorf("%s: argument must be string, got %s", fn, args[0].Kind)
 	}
 	return decodeWithNS(fn, args[0].Str(), runtime.Null(), defaultCaps())
-}
-
-// decodeWithFn implements `xml.decodeWith`, the deprecated alias of decode
-// with options.
-func decodeWithFn(args []runtime.Value) (runtime.Value, error) {
-	return decodeOpts("xml.decodeWith", args)
 }
 
 // decodeOpts implements `xml.decode(text, xml.DecodeOptions)` (fn names the

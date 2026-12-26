@@ -13,7 +13,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-// M30.43: net.connectTLS offers the hybrid post-quantum key exchange
+// M30.43: net.connect over TLS offers the hybrid post-quantum key exchange
 // X25519MLKEM768 and a default Go server picks it (Go's default, kept because
 // clientTLSConfig sets no CurvePreferences). A change that drops it fails here.
 func TestConnectTLSNegotiatesX25519MLKEM768(t *testing.T) {
@@ -40,9 +40,9 @@ func TestConnectTLSNegotiatesX25519MLKEM768(t *testing.T) {
 		}
 		curve <- tc.ConnectionState().CurveID
 	}()
-	conn, err := connectTLSFn(ctx(), []Value{runtime.StringVal("localhost:" + strconv.Itoa(portOf(ln.Addr())))})
+	conn, err := dialTLS(runtime.StringVal("localhost:"+strconv.Itoa(portOf(ln.Addr()))), tlsOpts(false, nil))
 	if err != nil {
-		t.Fatalf("connectTLS: %v", err)
+		t.Fatalf("connect over TLS: %v", err)
 	}
 	defer closeFn(ctx(), []Value{conn})
 	if got := <-curve; got != tls.X25519MLKEM768 {

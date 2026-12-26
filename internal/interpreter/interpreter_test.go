@@ -438,22 +438,16 @@ f();
 	}
 }
 
-// A parameter may shadow a global (M29.9): inside the function the name is
-// the parameter, and writing it leaves the global alone. A `def` of the same
-// name in the body is still refused (TestMethodCannotShadowGlobal).
-func TestParamMayShadowGlobal(t *testing.T) {
-	out, err := run(t, `
-use io;
-def token as string init "global";
-func f(token as string) {
-    io.printf("%s ", $token);
-    $token = "changed";
-    return $token;
-}
-io.printf("%s %s", f("param"), $token);
-`)
-	if err != nil || out != "param changed global" {
-		t.Errorf("got %q, %v", out, err)
+// A parameter may not share its name with a global (M33.21), whether the
+// global stands above or below the function.
+func TestParamCannotShadowGlobal(t *testing.T) {
+	const want = `parameter "token" of function "f" shares its name with a top-level variable or constant`
+	const fn = "func f(token as string) { return $token; }\n"
+	const global = "def token as string init \"global\";\n"
+	for _, src := range []string{global + fn, fn + global} {
+		if _, err := run(t, src); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want %q", src, err, want)
+		}
 	}
 }
 

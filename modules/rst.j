@@ -2389,18 +2389,6 @@ export func parse(src as string, opts? as Options) as doctree.Node {
 }
 
 /**
- * Parse reStructuredText with explicit options.
- * @param src {string} the rST source
- * @param opts {Options} the parse options
- * @return {doctree.Node} the document root node
- * @throws {Error} kind `"rst"` on the first problem when `opts.strict` is set
- * @deprecated use `rst.parse`; removed in 0.32.0
- */
-export func parseWith(src as string, opts as Options) as doctree.Node {
-    return parse($src, $opts);
-}
-
-/**
  * Parse reStructuredText with explicit options and keep its problems: the
  * document `parse` returns and the diagnostics `check` would list for the
  * same options, from one parse.
@@ -2446,18 +2434,6 @@ export func toHtml(src as string, opts? as Options) as string {
  */
 export func toXhtml(src as string) as string {
     return doctree.render("xhtml", parse($src));
-}
-
-/**
- * Render reStructuredText to HTML with explicit options.
- * @param src {string} the rST source
- * @param opts {Options} the parse and render options
- * @return {string} the rendered HTML
- * @throws {Error} kind `"rst"` on the first problem when `opts.strict` is set
- * @deprecated use `rst.toHtml`; removed in 0.32.0
- */
-export func toHtmlWith(src as string, opts as Options) as string {
-    return toHtml($src, $opts);
 }
 
 /**

@@ -27,10 +27,7 @@ func ResetForTest() {}
 // CloseAll is a no-op where no handle registry exists (the CLI exit sweep).
 func CloseAll() {}
 
-func openFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("sql.open") }
-func openWithFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
-	return unavailable("sql.openWith")
-}
+func openFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)    { return unavailable("sql.open") }
 func closeFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)   { return unavailable("sql.close") }
 func queryFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)   { return unavailable("sql.query") }
 func execFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)    { return unavailable("sql.exec") }

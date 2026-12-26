@@ -199,19 +199,3 @@ func testUppercaseHexAccepted() {
     testing.assertFalse(
         verifyTimestamped("sha256", "base64", BODY, strings.lower($b64), SECRET, TS, TOL, NOW));
 }
-
-# The names 0.31.0 deprecates give the same answers.
-func testDeprecatedNames() {
-    def h as string init signStripe(BODY, SECRET, TS);
-    testing.assertEqual(stripeSign(SECRET, BODY, TS), $h);
-    testing.assertTrue(stripeVerify(SECRET, BODY, $h, TOL, NOW));
-    testing.assertFalse(stripeVerify(SECRET, BODY, $h, TOL, OLD));
-    def s as string init signSlack(BODY, SECRET, TS);
-    testing.assertEqual(slackSign(SECRET, BODY, TS), $s);
-    testing.assertTrue(slackVerify(SECRET, BODY, TS, $s, TOL, NOW));
-    testing.assertFalse(slackVerify(SECRET, BODY, TS, $s, TOL, OLD));
-    def t as string init signTimestamped("sha1", "hex", BODY, SECRET, TS);
-    testing.assertEqual(timestampedSign("sha1", "hex", SECRET, BODY, TS), $t);
-    testing.assertTrue(timestampedVerify("sha1", "hex", SECRET, BODY, TS, $t, TOL, NOW));
-    testing.assertFalse(timestampedVerify("sha1", "hex", SECRET, BODY, TS, $t, TOL, OLD));
-}

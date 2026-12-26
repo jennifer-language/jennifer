@@ -16,9 +16,9 @@ func TestRunRecursionKeepsDepth(t *testing.T) {
 		use io; use testing;
 		func r() { testing.run("r"); }
 		testing.run("r");
-		def n as int init 0;
-		for (def x in testing.results()) { if ($x.errorKind == "limit") { $n = $n + 1; } }
-		io.printf("limit=%d", $n);
+		def hits as int init 0;
+		for (def x in testing.results()) { if ($x.errorKind == "limit") { $hits = $hits + 1; } }
+		io.printf("limit=%d", $hits);
 	`)
 	if err != nil {
 		t.Fatalf("run: %v", err)
@@ -34,9 +34,9 @@ func TestRunWithRecursionKeepsDepth(t *testing.T) {
 		use io; use testing;
 		func r(n as int) { testing.runArgs("r", [$n + 1]); }
 		testing.runArgs("r", [0]);
-		def n as int init 0;
-		for (def x in testing.results()) { if ($x.errorKind == "limit") { $n = $n + 1; } }
-		io.printf("limit=%d", $n);
+		def hits as int init 0;
+		for (def x in testing.results()) { if ($x.errorKind == "limit") { $hits = $hits + 1; } }
+		io.printf("limit=%d", $hits);
 	`)
 	if err != nil {
 		t.Fatalf("run: %v", err)

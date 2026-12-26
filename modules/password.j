@@ -137,17 +137,6 @@ func effMin(enabled as bool, m as int) {
 # --- schema construction (exported) -----------------------------------------
 
 /**
- * A strong default policy: exactly 16 characters, all four classes, at least
- * one of each, the default symbol set, ambiguous glyphs allowed: `Schema{}`.
- * @return {Schema} the default policy
- * @deprecated use `password.Schema{}`; removed in 0.32.0
- */
-export func schema() as Schema {
-    def s as Schema;
-    return $s;
-}
-
-/**
  * Copy a schema with a new length range (set `lo == hi` for a fixed length).
  * @param s {Schema} the base schema
  * @param lo {int} minimum length

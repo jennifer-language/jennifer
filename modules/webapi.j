@@ -578,20 +578,6 @@ export func attach(app as web.App, a as Api) as web.App {
     return register($a, $app, $handler);
 }
 
-/**
- * Register every route on the `web.App` with `guard` as its `web` handler, a
- * function of the entry program that calls `webapi.guard($api, $ctx)`.
- * @param a {Api} the built API
- * @param app {web.App} the web router to register onto
- * @param guard {func} the entry program's guard function
- * @return {web.App} a new App with the routes and guard installed
- * @deprecated use `webapi.attach($app, $api)`, which needs no guard function;
- *     removed in 0.32.0
- */
-export func install(a as Api, app as web.App, guard as func) as web.App {
-    return web.before(register($a, $app, $guard), markInstalled);
-}
-
 # register adds every route of the Api to app with handler as its web
 # handler: a sub-router holding each route once, mounted under each path.
 func register(a as Api, app as web.App, handler as func) {
@@ -606,19 +592,8 @@ func register(a as Api, app as web.App, handler as func) {
     return $out;
 }
 
-# The request note that tells `guard` it runs as the handler of a route
-# `install` registered (so it dispatches the route's handler itself) rather
-# than as a middleware a program wired by hand; and the note holding the
-# identity guard computed.
-def const INSTALLED_NOTE as string init "webapi.installed";
+# The request note holding the identity guard computed.
 def const IDENTITY_NOTE as string init "webapi.identity";
-
-# markInstalled is the middleware `install` adds: it marks every request so
-# the guard, called as a route's handler, knows to run the handler itself.
-func markInstalled(ctx as web.Context) {
-    httpd.setRequestValue($ctx.req, INSTALLED_NOTE, "1");
-    return true;
-}
 
 # --- routing / matching (private) -------------------------------------------
 
@@ -1050,7 +1025,7 @@ export func evaluate(
  * @return {bool} true to proceed to the handler, false when it has answered
  */
 export func guard(a as Api, ctx as web.Context) as bool {
-    return check($a, $ctx, httpd.requestValue($ctx.req, INSTALLED_NOTE) != "");
+    return check($a, $ctx, false);
 }
 
 # check is guard: it enforces the matched route's Spec and, when dispatch is
@@ -1101,15 +1076,6 @@ func check(a as Api, ctx as web.Context, dispatch as bool) {
     return true;
 }
 
-# retryAfterOf is a limiter result's wait in seconds; a limiter of the program's
-# own may still fill the deprecated field.
-func retryAfterOf(r as ratelimit.Result) as int {
-    if ($r.retryAfterSec == 0) {
-        return $r.retryAfter;
-    }
-    return $r.retryAfterSec;
-}
-
 # admit runs the guard's checks for a matched route, answering and returning
 # false on the first failure. The identity is kept on the request for
 # `identity`.
@@ -1126,7 +1092,7 @@ func admit(a as Api, ctx as web.Context, m as Matched) {
         def lim as func init $a.limiter;
         def r as ratelimit.Result init $lim(limitKeyFor($a, $ctx, $who), $m.spec.rateLimit);
         if (not $r.allowed) {
-            def wait as int init retryAfterOf($r);
+            def wait as int init $r.retryAfterSec;
             if ($wait > 0) {
                 web.setHeader($ctx, "Retry-After", convert.toString($wait));
             }

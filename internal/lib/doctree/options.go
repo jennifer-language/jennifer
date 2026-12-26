@@ -26,7 +26,7 @@ func DecodeOptionFields(extra ...types.Field) []types.Field {
 }
 
 // ReadDecodeOptions reads a `ns.DecodeOptions` argument of fnName (a
-// `decodeWith`) over the defaults def. The options only lower a cap: 0 keeps
+// `decode`) over the defaults def. The options only lower a cap: 0 keeps
 // the default, a value above it or a negative one is an error ("runtime")
 // naming the allowed range. Fields other than maxDepth / maxNodes are left to
 // the caller.

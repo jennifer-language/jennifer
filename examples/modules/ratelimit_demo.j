@@ -30,7 +30,7 @@ for (def i in 1..6) {
 }
 
 # The Result carries everything a 429 needs: on a denied request, set
-# Retry-After: r.retryAfter and X-RateLimit-Reset: r.resetSeconds.
+# Retry-After: r.retryAfterSec and X-RateLimit-Reset: r.resetSec.
 def peek as ratelimit.Result init ratelimit.peek($lim, $key);
 io.printf(
     "peek -> allowed=%t remaining=%d reset=%d\n",

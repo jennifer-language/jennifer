@@ -36,7 +36,6 @@ append(cbor.Value, string, any) cbor.Value -- Returns a copy with the value push
 remove(cbor.Value, string) cbor.Value -- Returns a copy without the map member or list element at the path; a path that does not resolve throws.
 move(cbor.Value, string, string) cbor.Value -- Returns a copy with the subtree at the first path removed and set at the second path.
 decode(bytes, cbor.DecodeOptions?) cbor.Value -- Decodes exactly one CBOR data item into a cbor.Value under the options' lower depth and node caps; malformed input or trailing bytes throw a CborError.
-decodeWith(bytes, cbor.DecodeOptions) cbor.Value -- Deprecated alias of cbor.decode with the options (removed in 0.32.0).
 owned encode(any) bytes -- Encodes a cbor.Value or native value as CBOR in RFC 8949 core deterministic encoding.
 `)
 }

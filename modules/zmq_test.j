@@ -306,12 +306,12 @@ func testMechanismDefault() {
     testing.assertThrows("emptyMechanism", "zmq");
 }
 
-# The deprecated listenWith / connectWith still pass their options on.
+# listen and connect pass their options on.
 func testPlainAccepts() {
-    def l as Listener init listenWith("PAIR", "127.0.0.1:0", plainOpts("admin", "s3cret"));
+    def l as Listener init listen("PAIR", "127.0.0.1:0", plainOpts("admin", "s3cret"));
     def addr as string init address($l);
     def client as task of string init spawn {
-        def s as Socket init connectWith("PAIR", $addr, plainOpts("admin", "s3cret"));
+        def s as Socket init connect("PAIR", $addr, plainOpts("admin", "s3cret"));
         def m as Message init receive($s);
         close($s);
         return text($m);

@@ -35,9 +35,8 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespacedObject(LibraryName, "Value", nil)
 
 	in.RegisterNamespaced(LibraryName, "decode", decodeFn)
-	// Options of decode (and its deprecated alias decodeWith): caps, each at most asn1.decode's and 0 for that default.
+	// Options of decode: caps, each at most asn1.decode's and 0 for that default.
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", doctree.DecodeOptionFields())
-	in.RegisterNamespaced(LibraryName, "decodeWith", decodeWithFn)
 	in.RegisterNamespacedOwned(LibraryName, "encode", encodeFn)
 
 	// Read accessors (node[, pointer]).
@@ -162,12 +161,6 @@ func decodeFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 		return runtime.Null(), err
 	}
 	return wrap(elem), nil
-}
-
-// decodeWithFn is `asn1.decodeWith`, the deprecated alias of decode with
-// options.
-func decodeWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return decodeOpts(ctx, "asn1.decodeWith", args)
 }
 
 // decodeOpts is `asn1.decode(bytes, asn1.DecodeOptions)` (fn names the call):

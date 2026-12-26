@@ -248,15 +248,6 @@ func openFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	return openAs("spi.open", args)
 }
 
-// spi.openWith(path, spi.Options) -> spi.Device, the deprecated alias of
-// spi.open with the options.
-func openWithFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
-	if err := devio.WantArgs("spi.openWith", args, 2); err != nil {
-		return runtime.Null(), err
-	}
-	return openAs("spi.openWith", args)
-}
-
 // openAs is open named fn: args holds the path and, optionally, a spi.Options.
 func openAs(fn string, args []Value) (Value, error) {
 	path, err := devio.StringArg(fn, args, 0, "path")

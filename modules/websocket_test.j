@@ -206,7 +206,7 @@ func testCheckOptions() {
     testing.assertFalse(hasToken("keep-alive", "upgrade"));
 }
 
-# A minVersion net refuses shows tlsOptions reaches net.connectWith: "runtime"
+# A minVersion net refuses shows tlsOptions reaches net.connect: "runtime"
 # before the dial, not a refused connection.
 func tlsBadMinVersion() {
     def o as Options;
@@ -564,8 +564,7 @@ func testManySmallFragments() {
     def server as task of null init spawn {
         fakeServer($listener, UPGRADE, binary.join($parts));
     };
-    # the deprecated connectWith still connects
-    def c as Conn init connectWith("ws://" + net.address($listener) + "/", defaultOptions());
+    def c as Conn init connect("ws://" + net.address($listener) + "/", defaultOptions());
     def m as Message init receive($c);
     net.close($c.socket);
     task.wait($server);

@@ -881,16 +881,16 @@ func portOf(sock as net.UDPSocket) {
     return convert.toInt($parts[len($parts) - 1]);
 }
 
-# client and the deprecated clientWith take the same host; Options.port sets
+# client takes a host without a port; Options.port sets
 # the port (default 161), and an IPv6 literal is bracketed before it. Options
 # made without fields is the omitted argument.
-func testClientWithTakesAHostAndOptionsPort() {
+func testClientTakesAHostAndOptionsPort() {
     def o as Options;
     testing.assertEqual(client("192.0.2.10", "public", $o), client("192.0.2.10", "public"));
     testing.assertEqual(client("192.0.2.10", "public").address, "192.0.2.10:161");
     testing.assertEqual(client("::1", "public").address, "[::1]:161");
-    testing.assertEqual(clientWith("[::1]", "public", $o).address, "[::1]:161");
-    testing.assertEqual(clientWith("agent.example", "public", $o).address, "agent.example:161");
+    testing.assertEqual(client("[::1]", "public", $o).address, "[::1]:161");
+    testing.assertEqual(client("agent.example", "public", $o).address, "agent.example:161");
     $o.port = 1161;
     testing.assertEqual(client("192.0.2.10", "public", $o).address, "192.0.2.10:1161");
     testing.assertEqual(client("fe80::1", "public", $o).address, "[fe80::1]:1161");

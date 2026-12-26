@@ -275,9 +275,9 @@ func inner(n as int) as int {
     return $doubled + 1;
 }
 
-func outer(p as Point) as int {
-    def a as int init inner($p.x);
-    def b as int init inner($p.y);
+func outer(q as Point) as int {
+    def a as int init inner($q.x);
+    def b as int init inner($q.y);
     return $a + $b;
 }
 
@@ -341,16 +341,16 @@ func TestDAPSession(t *testing.T) {
 	}
 	sc := c.scopes(raw[0]["id"])
 	locals := c.vars(sc["Locals"])
-	p := locals["$p"]
-	if p["value"] != "Point{x: 3, y: 4}" || p["type"] != "Point" || p["variablesReference"] == float64(0) {
-		t.Fatalf("$p %v", p)
+	q := locals["$q"]
+	if q["value"] != "Point{x: 3, y: 4}" || q["type"] != "Point" || q["variablesReference"] == float64(0) {
+		t.Fatalf("$q %v", q)
 	}
-	if again := c.vars(sc["Locals"])["$p"]; again["variablesReference"] != p["variablesReference"] {
-		t.Errorf("$p's reference changed within the stop: %v then %v", p["variablesReference"], again["variablesReference"])
+	if again := c.vars(sc["Locals"])["$q"]; again["variablesReference"] != q["variablesReference"] {
+		t.Errorf("$q's reference changed within the stop: %v then %v", q["variablesReference"], again["variablesReference"])
 	}
-	fields := c.vars(p["variablesReference"])
-	if fields["x"]["value"] != "3" || fields["y"]["evaluateName"] != "$p.y" {
-		t.Errorf("$p's fields %v", fields)
+	fields := c.vars(q["variablesReference"])
+	if fields["x"]["value"] != "3" || fields["y"]["evaluateName"] != "$q.y" {
+		t.Errorf("$q's fields %v", fields)
 	}
 	globals := c.vars(sc["Globals"])
 	items := globals["$items"]
@@ -366,7 +366,7 @@ func TestDAPSession(t *testing.T) {
 	if g := c.scopes(raw[1]["id"]); g["Locals"] != nil || g["Globals"] == nil {
 		t.Errorf("top-level scopes %v", g)
 	}
-	ev := c.do("evaluate", map[string]any{"expression": "$p.x + $p.y", "frameId": raw[0]["id"], "context": "watch"})
+	ev := c.do("evaluate", map[string]any{"expression": "$q.x + $q.y", "frameId": raw[0]["id"], "context": "watch"})
 	if ev["result"] != "7" || ev["type"] != "int" {
 		t.Errorf("evaluate %v", ev)
 	}
@@ -386,7 +386,7 @@ func TestDAPSession(t *testing.T) {
 	if fr, _ := c.frames(1); strings.Join(fr, ",") != "inner 9,outer 14,<top level> 22" {
 		t.Errorf("after stepIn %v", fr)
 	}
-	if msg := c.fails("variables", map[string]any{"variablesReference": p["variablesReference"]}); !strings.Contains(msg, "no variables reference") {
+	if msg := c.fails("variables", map[string]any{"variablesReference": q["variablesReference"]}); !strings.Contains(msg, "no variables reference") {
 		t.Errorf("a reference of an earlier stop: %q", msg)
 	}
 	c.do("next", map[string]any{"threadId": 1})

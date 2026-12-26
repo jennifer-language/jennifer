@@ -99,11 +99,8 @@ func Install(in runtime.Registry) {
 		return lib.Wrap(tree), nil
 	})
 
-	// Options of decode (and its deprecated alias decodeWith): caps, each at most yaml.decode's and 0 for that default.
+	// Options of decode: caps, each at most yaml.decode's and 0 for that default.
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", doctree.DecodeOptionFields())
-	in.RegisterNamespaced(LibraryName, "decodeWith", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-		return decodeWithFn(args)
-	})
 	in.RegisterNamespacedOwned(LibraryName, "asBytes", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return asBytesFn(args)
 	})
@@ -162,12 +159,6 @@ func asBytesFn(args []runtime.Value) (runtime.Value, error) {
 		return runtime.Null(), fmt.Errorf("%s: node is a %s, not bytes (a !!binary node)", fn, lib.NodeType(n))
 	}
 	return runtime.BytesVal([]byte(n.Str())), nil
-}
-
-// decodeWithFn implements `yaml.decodeWith`, the deprecated alias of
-// decode with options.
-func decodeWithFn(args []runtime.Value) (runtime.Value, error) {
-	return decodeOpts("yaml.decodeWith", args)
 }
 
 // decodeOpts implements `yaml.decode(text, yaml.DecodeOptions)` (fn names

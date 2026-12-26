@@ -5,7 +5,7 @@
 // type, as a value. `heap.new(keyFn)` returns an empty `heap.Heap`;
 // `$h = heap.push($h, x)` adds an element, `heap.peek($h)` reads the one with
 // the smallest key and `$h = heap.pop($h)` removes it, push and pop
-// O(log n). `heap.newWith(keyFn, heap.Options{order: "max"})` makes the
+// O(log n). `heap.new(keyFn, heap.Options{order: "max"})` makes the
 // largest key leave first. Elements with equal keys leave in the order they
 // were pushed, in either order.
 //
@@ -46,7 +46,6 @@ func Install(in runtime.Registry) {
 		{Name: "order", Type: types.PrimitiveType(types.TypeString), Default: `"min"`},
 	})
 	in.RegisterNamespaced(LibraryName, "new", newFn)
-	in.RegisterNamespaced(LibraryName, "newWith", newWithFn)
 	in.RegisterNamespacedOwned(LibraryName, "push", pushFn)
 	in.RegisterNamespacedOwned(LibraryName, "peek", peekFn)
 	in.RegisterNamespacedOwned(LibraryName, "pop", popFn)
@@ -278,12 +277,6 @@ func newFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return runtime.Null(), fmt.Errorf("heap.new: argument 1 must be a func, got %s", args[0].Kind)
 	}
 	return value(&heapBox{keyFn: args[0], alloc: boxBytes}), nil
-}
-
-// newWithFn: heap.newWith, the deprecated alias of heap.new with options
-// (removed in 0.32.0).
-func newWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return newOpts("newWith", args)
 }
 
 // newOpts is heap.new with a heap.Options, errors naming heap.<fn>.

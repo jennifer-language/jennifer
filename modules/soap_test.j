@@ -1272,17 +1272,10 @@ func wsdlFailure(text as string, imports as map of string to string) {
     return "ok";
 }
 
-# WsdlOptions made without fields is the omitted argument; the deprecated
-# parseWsdlWith still reads imports.
+# WsdlOptions made without fields is the omitted argument.
 func testParseWsdlOptionsOptional() {
     def none as WsdlOptions;
     testing.assertEqual(parseWsdl(CALC_WSDL, $none), parseWsdl(CALC_WSDL));
-    def imports as map of string to string init {
-        "vboxweb.wsdl": IMPORTED_WSDL,
-        "vboxwebService.wsdl": IMPORTING_WSDL
-    };
-    def o as WsdlOptions init WsdlOptions{imports: $imports, maxDocuments: 0};
-    testing.assertEqual(parseWsdlWith(IMPORTING_WSDL, $o), parseWsdl(IMPORTING_WSDL, $o));
 }
 
 func testParseWsdlDocumentLiteral() {

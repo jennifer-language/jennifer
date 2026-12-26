@@ -471,19 +471,6 @@ func openSpawnStdin(fn, path string) (*stdos.File, error) {
 	return f, nil
 }
 
-// spawnWithFn implements `os.spawnWith(argv, os.SpawnOptions) -> os.Process`,
-// the deprecated alias of os.spawn with the options.
-func spawnWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	const fn = "os.spawnWith"
-	if !execSupported() {
-		return runtime.Null(), execUnsupportedErr(fn)
-	}
-	if len(args) != 2 {
-		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (argv list, os.SpawnOptions), got %d", fn, len(args))
-	}
-	return spawnAs(fn, args)
-}
-
 // spawnAs is spawn named fn: args holds the argv list and, optionally, an
 // os.SpawnOptions: each stream's mode, the working directory, the environment
 // and the process group. os.SpawnOptions{} captures both streams and inherits

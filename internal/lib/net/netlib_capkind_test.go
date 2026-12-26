@@ -99,12 +99,12 @@ func TestAcceptCapIsKindLimit(t *testing.T) {
 	wantCapError(t, "net.accept", err)
 }
 
-// TestConnectTLSCapIsKindLimit: connectTLS shares the connection cap.
+// TestConnectTLSCapIsKindLimit: a TLS connect shares the connection cap.
 func TestConnectTLSCapIsKindLimit(t *testing.T) {
 	cert, pool, _ := genCert(t)
 	port := tlsEchoServer(t, cert)
 	trust(t, pool)
 	fillRegistries(t)
-	_, err := connectTLSFn(ctx(), []Value{runtime.StringVal("localhost:" + strconv.Itoa(port))})
-	wantCapError(t, "net.connectTLS", err)
+	_, err := dialTLS(runtime.StringVal("localhost:"+strconv.Itoa(port)), tlsOpts(false, nil))
+	wantCapError(t, "net.connect", err)
 }

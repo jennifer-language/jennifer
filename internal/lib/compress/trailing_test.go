@@ -91,14 +91,14 @@ func unpackOpts(maxBytes int64) runtime.Value {
 	})
 }
 
-// M29.44: unpackWith's maxBytes is 0 for the default, a negative value throws
+// M29.44: UnpackOptions.maxBytes is 0 for the default, a negative value throws
 // "runtime", math.MAX_INT reads without a cap, and a reached cap is "limit".
-func TestUnpackWith(t *testing.T) {
+func TestUnpackMaxBytesValues(t *testing.T) {
 	data := strings.Repeat("a", 1000)
 	for _, algo := range []string{"gzip", "zlib", "deflate"} {
 		comp := pack(t, str(algo), b(data))
 		call := func(o runtime.Value) (runtime.Value, error) {
-			return unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str(algo), comp, o})
+			return unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str(algo), comp, o})
 		}
 		for _, m := range []int64{0, 1000, math.MaxInt64} {
 			got, err := call(unpackOpts(m))
@@ -110,7 +110,7 @@ func TestUnpackWith(t *testing.T) {
 		sig, ok := err.(*runtime.ErrorSignal)
 		if !ok || errorField(sig.Value, "kind") != "limit" {
 			t.Errorf("%s maxBytes 999: %T %v, want kind limit", algo, err, err)
-		} else if m := errorField(sig.Value, "message"); !strings.HasPrefix(m, "compress.unpackWith: ") {
+		} else if m := errorField(sig.Value, "message"); !strings.HasPrefix(m, "compress.unpack: ") {
 			t.Errorf("%s: message %q", algo, m)
 		}
 		_, err = call(unpackOpts(-1))
@@ -121,21 +121,21 @@ func TestUnpackWith(t *testing.T) {
 			t.Errorf("%s: an int for options should be refused", algo)
 		}
 	}
-	// Trailing bytes are refused through unpackWith too.
+	// Trailing bytes are refused with options too.
 	comp := pack(t, str("zlib"), b(data)).Bytes()
-	_, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("zlib"), runtime.BytesVal(cat(comp, comp)), unpackOpts(0)})
+	_, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str("zlib"), runtime.BytesVal(cat(comp, comp)), unpackOpts(0)})
 	if dataerr.KindOf(err) != "compress" {
-		t.Errorf("unpackWith two zlib streams: %v", err)
+		t.Errorf("unpack of two zlib streams: %v", err)
 	}
 }
 
 // Zero options are compress.unpack exactly.
-func TestUnpackWithDefaultIsUnpack(t *testing.T) {
+func TestZeroUnpackOptions(t *testing.T) {
 	data := strings.Repeat("ab", 5000)
 	comp := pack(t, str("gzip"), b(data))
 	a := unpack(t, str("gzip"), comp)
-	w, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("gzip"), comp, unpackOpts(0)})
+	w, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str("gzip"), comp, unpackOpts(0)})
 	if err != nil || string(w.Bytes()) != string(a.Bytes()) {
-		t.Errorf("unpackWith{} = %v, want unpack's output", err)
+		t.Errorf("unpack with zero options = %v, want unpack's output", err)
 	}
 }

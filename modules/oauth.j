@@ -1175,47 +1175,6 @@ export func discover(
 }
 
 /**
- * `discover` with TLS options.
- * @param issuer {string} the issuer URL
- * @param clientId {string} the OAuth2 client identifier
- * @param clientSecret {string} the client secret ("" for a public client)
- * @param scope {string} the space-separated requested scopes
- * @param tls {net.TLSOptions} how the certificates are checked
- * @return {Config} the client settings, `tlsOptions` included
- * @throws {OAuthError} kind "oauth" as `discover`
- * @deprecated use `oauth.discover`; removed in 0.32.0
- */
-export func discoverTls(
-    issuer as string,
-    clientId as string,
-    clientSecret as string,
-    scope as string,
-    tls as net.TLSOptions) as Config {
-    return discover($issuer, $clientId, $clientSecret, $scope, $tls);
-}
-
-/**
- * `discoverMetadata` with TLS options.
- * @param issuer {string} the issuer URL
- * @param clientId {string} the OAuth2 client identifier
- * @param clientSecret {string} the client secret ("" for a public client)
- * @param scope {string} the space-separated requested scopes
- * @param tls {net.TLSOptions} how the certificates are checked
- * @return {Discovery} the client settings (`tlsOptions` included), the UserInfo URL and the
- *   document
- * @throws {OAuthError} kind "oauth" as `discover`
- * @deprecated use `oauth.discoverMetadata`; removed in 0.32.0
- */
-export func discoverMetadataTls(
-    issuer as string,
-    clientId as string,
-    clientSecret as string,
-    scope as string,
-    tls as net.TLSOptions) as Discovery {
-    return discoverMetadata($issuer, $clientId, $clientSecret, $scope, $tls);
-}
-
-/**
  * `discover`, also returning the OpenID Connect UserInfo endpoint (checked like
  * the others) and the whole metadata document, for a program that reads more
  * of it - who signed in, the signing keys. Keep the result to skip the fetch

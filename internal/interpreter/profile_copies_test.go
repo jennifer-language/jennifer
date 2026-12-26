@@ -69,7 +69,7 @@ func TestAllocsReportsEveryCopySite(t *testing.T) {
 	}{
 		{"struct literal field", `
 def struct Cur { names as list of string, at as int };
-func step(c as Cur) { return Cur{names: $c.names, at: $c.at + 1}; }
+func step(cur as Cur) { return Cur{names: $cur.names, at: $cur.at + 1}; }
 def names as list of string;
 for (def k in 0..2000) { $names[] = "n"; }
 def c as Cur init Cur{names: $names, at: 0};
@@ -155,7 +155,7 @@ def c as bytes init $b[1..3];
 func TestAllocsLiteralCopyCountsAndBytes(t *testing.T) {
 	out := copiesTable(t, `
 def struct Cur { names as list of string, at as int };
-func step(c as Cur) { return Cur{names: $c.names, at: $c.at + 1}; }
+func step(cur as Cur) { return Cur{names: $cur.names, at: $cur.at + 1}; }
 def names as list of string;
 for (def k in 0..2000) { $names[] = "n"; }
 def c as Cur init Cur{names: $names, at: 0};

@@ -2785,9 +2785,8 @@ func twCollect(n as doctree.Node, into as map of string to bool) as map of strin
     return $into;
 }
 
-# Options made without fields is the omitted argument; the deprecated xWith
-# names still call the merged functions.
-func testOptionsOptionalAndDeprecatedNames() {
+# Options made without fields is the omitted argument.
+func testOptionsOptional() {
     def src as string init "Title\n=====\n\n.. raw:: html\n\n   <b>raw</b>\n";
     def none as Options;
     testing.assertEqual(parse($src, $none), parse($src));
@@ -2795,8 +2794,6 @@ func testOptionsOptionalAndDeprecatedNames() {
     def o as Options;
     $o.allowRawHtml = true;
     $o.noTitlePromotion = true;
-    testing.assertEqual(parseWith($src, $o), parse($src, $o));
-    testing.assertEqual(toHtmlWith($src, $o), toHtml($src, $o));
     testing.assertContains(toHtml($src, $o), "<b>raw</b>");
     testing.assertFalse(strings.contains(toHtml($src), "<b>raw</b>"));
 }

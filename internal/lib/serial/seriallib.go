@@ -28,7 +28,7 @@ const LibraryName = "serial"
 // Value keeps builtin signatures short.
 type Value = runtime.Value
 
-// Install registers the serial surface. The port-driving verbs (open / openWith
+// Install registers the serial surface. The port-driving verbs (open
 // / read / write / flush / close / setReadDeadline / setWriteDeadline) are
 // provided by the build-tag-selected file.
 func Install(in runtime.Registry) {
@@ -47,7 +47,6 @@ func Install(in runtime.Registry) {
 		{Name: "shared", Type: types.PrimitiveType(types.TypeBool)},
 	})
 	in.RegisterNamespaced(LibraryName, "open", openFn)
-	in.RegisterNamespaced(LibraryName, "openWith", openWithFn)
 	in.RegisterNamespaced(LibraryName, "read", readFn)
 	in.RegisterNamespaced(LibraryName, "write", writeFn)
 	in.RegisterNamespaced(LibraryName, "flush", flushFn)

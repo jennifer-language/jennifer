@@ -19,7 +19,7 @@ import (
 
 func decodeFn(args []runtime.Value) (node, error) {
 	if len(args) == 2 {
-		return decodeWithFn("json.decode", args)
+		return decodeOptsFn("json.decode", args)
 	}
 	if len(args) != 1 {
 		return node{}, fmt.Errorf("json.decode expects 1 or 2 arguments (string, json.DecodeOptions?), got %d", len(args))
@@ -30,11 +30,11 @@ func decodeFn(args []runtime.Value) (node, error) {
 	return decodeText("json.decode", args[0].Str(), maxNestingDepth, maxDecodedNodes)
 }
 
-// decodeWithFn implements `json.decode(text, json.DecodeOptions)` and its
-// deprecated alias `json.decodeWith` (fn names the call): decode under lower
+// decodeOptsFn implements `json.decode(text, json.DecodeOptions)`:
+// decode under lower
 // caps than json.decode's. A zero field keeps the default; a value
 // above the default, or negative, is an error: the options only lower a cap.
-func decodeWithFn(fn string, args []runtime.Value) (node, error) {
+func decodeOptsFn(fn string, args []runtime.Value) (node, error) {
 	if len(args) != 2 {
 		return node{}, fmt.Errorf("%s expects 2 arguments (string, json.DecodeOptions), got %d", fn, len(args))
 	}
@@ -91,7 +91,7 @@ type decoder struct {
 	pos   int
 	depth int // current container nesting, gated in parseValue
 	nodes int // value nodes materialised so far, gated in parseValue
-	// the caps: maxNestingDepth / maxDecodedNodes, or lower (json.decodeWith)
+	// the caps: maxNestingDepth / maxDecodedNodes, or lower (json.DecodeOptions)
 	maxDepth int
 	maxNodes int
 	// Memoized line/column for errf: lineOff is how far into s the (line, col)

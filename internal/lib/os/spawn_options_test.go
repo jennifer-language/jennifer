@@ -50,8 +50,7 @@ func TestSpawnModeTypoErrors(t *testing.T) {
 
 // TestSpawnRefusesOptions: the options map removed in 0.29.0 (or any other
 // non-SpawnOptions second argument) is refused as the wrong options type, and
-// starts no process; os.SpawnOptions{} and the alias os.spawnWith run the
-// child as os.spawn without options does (M32.13).
+// starts no process; os.SpawnOptions{} runs the child as os.spawn without options does (M32.13).
 func TestSpawnRefusesOptions(t *testing.T) {
 	skipIfNotLinux(t)
 	dir := t.TempDir()
@@ -84,14 +83,6 @@ func TestSpawnRefusesOptions(t *testing.T) {
 		if out, _ := resultStdout(r); err != nil || out != "hi\n" {
 			t.Errorf("%d arguments: stdout %q, %v", len(args), out, err)
 		}
-	}
-	p, err := spawnWithFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("echo", "hi"), spawnOpts("", "")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r, err := waitFn(runtime.BuiltinCtx{}, []runtime.Value{p})
-	if out, _ := resultStdout(r); err != nil || out != "hi\n" {
-		t.Errorf("spawnWith: stdout %q, %v", out, err)
 	}
 }
 

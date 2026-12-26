@@ -17,7 +17,6 @@ listEnv(string?) list of string -- Returns the names of the set environment vari
 owned run(list of string, string|bytes?) os.Result -- Runs the command to completion with the optional stdin, blocking, and returns its UTF-8 output and exit code.
 owned runBytes(list of string, string|bytes?) os.BytesResult -- Runs the command like os.run, returning stdout and stderr as unchecked bytes.
 spawn(list of string, os.SpawnOptions?) os.Process -- Starts the command without blocking; the options set stdin or input, route the output (captured by default) and set directory, environment and group.
-spawnWith(list of string, os.SpawnOptions) os.Process -- Deprecated alias of os.spawn with the options (removed in 0.32.0).
 owned wait(os.Process) os.Result -- Blocks until the process exits and returns its captured UTF-8 output and exit code.
 owned waitBytes(os.Process) os.BytesResult -- Blocks until the process exits and returns its captured output as bytes and its exit code.
 owned waitTimeout(os.Process, int) os.Result -- Waits like os.wait for at most the milliseconds, throwing kind "timeout" and leaving the process running.

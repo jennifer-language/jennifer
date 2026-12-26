@@ -39,7 +39,7 @@ func TestSerialRegistryConcurrent(t *testing.T) {
 			}
 			ctx := runtime.BuiltinCtx{}
 			pathv := runtime.StringVal(fmt.Sprintf("/dev/pts/%d", n))
-			port, oerr := openFn(ctx, []runtime.Value{pathv, runtime.IntVal(9600)})
+			port, oerr := openFn(ctx, []runtime.Value{pathv, baud(9600)})
 			if oerr != nil {
 				return
 			}

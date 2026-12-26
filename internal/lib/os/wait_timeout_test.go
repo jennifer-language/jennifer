@@ -195,9 +195,9 @@ func TestWaitTimeoutNoLeak(t *testing.T) {
 	}
 }
 
-// TestSpawnWith: the zero SpawnOptions captures both streams; the modes are
+// TestSpawnStreamOptions: the zero SpawnOptions captures both streams; the modes are
 // os.spawn's; a bad mode or field type is refused.
-func TestSpawnWith(t *testing.T) {
+func TestSpawnStreamOptions(t *testing.T) {
 	skipIfNotLinux(t)
 	ctx := runtime.BuiltinCtx{}
 	p, err := spawnFn(ctx, []runtime.Value{
@@ -239,9 +239,6 @@ func TestSpawnWith(t *testing.T) {
 		if err == nil || !strings.HasPrefix(err.Error(), c.want) {
 			t.Errorf("err %v, want prefix %q", err, c.want)
 		}
-	}
-	if _, err := spawnWithFn(ctx, []runtime.Value{stringList("true")}); err == nil || !strings.Contains(err.Error(), "os.spawnWith expects 2 arguments") {
-		t.Errorf("spawnWith with one argument: %v", err)
 	}
 	if _, err := spawnFn(ctx, []runtime.Value{stringList("true"), spawnOpts("", ""), spawnOpts("", "")}); err == nil ||
 		!strings.Contains(err.Error(), "os.spawn expects 1 or 2 arguments (argv list, os.SpawnOptions), got 3") {

@@ -664,25 +664,6 @@ export func getBytes(
 }
 
 /**
- * GET an object as raw `bytes`, with `GetOptions`.
- * @param client {Client} the client
- * @param bucketName {string} the bucket
- * @param key {string} the object key
- * @param o {GetOptions} the size cap
- * @return {http.BytesResponse} the response (body = raw object bytes on 200)
- * @throws {S3Error} kind "s3" for a negative `maxBytes`
- * @throws {Error} kind "limit" for a body larger than `maxBytes`
- * @deprecated use `s3.getBytes`; removed in 0.32.0
- */
-export func getBytesWith(
-    client as Client,
-    bucketName as string,
-    key as string,
-    o as GetOptions) as http.BytesResponse {
-    return getBytes($client, $bucketName, $key, $o);
-}
-
-/**
  * PUT (upload / overwrite) an object from a raw `bytes` body, written
  * byte-for-byte so a binary payload round-trips intact - the binary
  * counterpart to `put`, with the same optional content type and user metadata.
@@ -707,47 +688,6 @@ export func putBytes(
         "",
         $data,
         metadataHeaders($o));
-}
-
-/**
- * PUT an object (string body) with an explicit content type and user metadata.
- * @param client {Client} the client
- * @param bucketName {string} the bucket
- * @param key {string} the object key
- * @param body {string} the object contents
- * @param o {PutOptions} the content type and user metadata
- * @return {http.Response} the response (200 on success)
- * @throws {S3Error} kind "s3" as `put`
- * @deprecated use `s3.put`; removed in 0.32.0
- */
-export func putWith(
-    client as Client,
-    bucketName as string,
-    key as string,
-    body as string,
-    o as PutOptions) as http.Response {
-    return put($client, $bucketName, $key, $body, $o);
-}
-
-/**
- * PUT an object (raw `bytes` body) with an explicit content type and user
- * metadata.
- * @param client {Client} the client
- * @param bucketName {string} the bucket
- * @param key {string} the object key
- * @param data {bytes} the object contents
- * @param o {PutOptions} the content type and user metadata
- * @return {http.Response} the response (200 on success)
- * @throws {S3Error} kind "s3" as `putBytes`
- * @deprecated use `s3.putBytes`; removed in 0.32.0
- */
-export func putBytesWith(
-    client as Client,
-    bucketName as string,
-    key as string,
-    data as bytes,
-    o as PutOptions) as http.Response {
-    return putBytes($client, $bucketName, $key, $data, $o);
 }
 
 /**
@@ -839,21 +779,6 @@ export func listObjects(
         canonicalizeQuery($params),
         "",
         MAX_REPLY_BYTES);
-}
-
-/**
- * List one page of a bucket (S3 ListObjectsV2) with `ListOptions`.
- * @param client {Client} the client
- * @param bucketName {string} the bucket
- * @param o {ListOptions} prefix, delimiter and page
- * @return {http.Response} the response (body = ListBucketResult XML on 200)
- * @deprecated use `s3.listObjects`; removed in 0.32.0
- */
-export func listObjectsWith(
-    client as Client,
-    bucketName as string,
-    o as ListOptions) as http.Response {
-    return listObjects($client, $bucketName, $o);
 }
 
 # tokenEncode percent-encodes a continuation token for the query string (S3

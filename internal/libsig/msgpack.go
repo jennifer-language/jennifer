@@ -36,7 +36,6 @@ append(msgpack.Value, string, any) msgpack.Value -- Returns a copy with the valu
 remove(msgpack.Value, string) msgpack.Value -- Returns a copy without the map member or list element at the path; a path that does not resolve throws.
 move(msgpack.Value, string, string) msgpack.Value -- Returns a copy with the subtree at the first path removed and set at the second path.
 decode(bytes, msgpack.DecodeOptions?) msgpack.Value -- Decodes exactly one MessagePack object under the options' lower depth and node caps; malformed input or trailing bytes throw a MsgpackError.
-decodeWith(bytes, msgpack.DecodeOptions) msgpack.Value -- Deprecated alias of msgpack.decode with the options (removed in 0.32.0).
 owned encode(any) bytes -- Encodes a msgpack.Value or native value as MessagePack, each value in its smallest format.
 `)
 }

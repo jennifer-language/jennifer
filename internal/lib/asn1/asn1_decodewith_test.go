@@ -20,7 +20,7 @@ func asn1Opts(depth, nodes int64) runtime.Value {
 	})
 }
 
-// M29.47: decodeWith lowers the caps (a reached one is "limit"), 0 keeps the
+// M29.47: decode options lower the caps (a reached one is "limit"), 0 keeps the
 // default, a value above the default or a negative one is "runtime".
 func TestDecodeWithCaps(t *testing.T) {
 	// SEQUENCE { SEQUENCE { INTEGER 1 }, INTEGER 2 }: 4 elements, 2 levels
@@ -30,7 +30,7 @@ func TestDecodeWithCaps(t *testing.T) {
 	data := runtime.BytesVal(der(t, outer))
 	plain := decode(t, data.Bytes())
 	for _, o := range []runtime.Value{asn1Opts(0, 0), asn1Opts(2, 4)} {
-		got, err := call(decodeWithFn, data, o)
+		got, err := call(decodeFn, data, o)
 		if err != nil || !got.Equal(plain) {
 			t.Errorf("options %v: %v, want decode's value", o, err)
 		}
@@ -39,7 +39,7 @@ func TestDecodeWithCaps(t *testing.T) {
 		"depth": asn1Opts(1, 0),
 		"nodes": asn1Opts(0, 3),
 	} {
-		_, err := call(decodeWithFn, data, o)
+		_, err := call(decodeFn, data, o)
 		if k := dataerr.KindOf(err); k != "limit" {
 			t.Errorf("%s cap: kind %q, want limit (%v)", name, k, err)
 		}
@@ -50,17 +50,17 @@ func TestDecodeWithCaps(t *testing.T) {
 		"negative depth":          asn1Opts(-1, 0),
 		"negative nodes":          asn1Opts(0, -1),
 	} {
-		_, err := call(decodeWithFn, data, o)
+		_, err := call(decodeFn, data, o)
 		if err == nil || dataerr.KindOf(err) != "" {
 			t.Errorf("%s: %v, want a runtime error", name, err)
 		}
 	}
-	if _, err := call(decodeWithFn, runtime.StringVal("x"), asn1Opts(0, 0)); err == nil {
+	if _, err := call(decodeFn, runtime.StringVal("x"), asn1Opts(0, 0)); err == nil {
 		t.Error("a string for data should be refused")
 	}
 	// Malformed input stays kind "asn1", named by the call.
-	_, err := call(decodeWithFn, runtime.BytesVal(append(data.Bytes(), 0)), asn1Opts(0, 0))
-	if dataerr.KindOf(err) != "asn1" || !strings.HasPrefix(err.Error(), "asn1.decodeWith:") {
+	_, err := call(decodeFn, runtime.BytesVal(append(data.Bytes(), 0)), asn1Opts(0, 0))
+	if dataerr.KindOf(err) != "asn1" || !strings.HasPrefix(err.Error(), "asn1.decode:") {
 		t.Errorf("trailing byte: %v", err)
 	}
 }

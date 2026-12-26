@@ -150,15 +150,12 @@ func Install(in runtime.Registry) {
 		{Name: "maxBytes", Type: types.PrimitiveType(types.TypeInt)},
 		{Name: "lateChange", Type: types.PrimitiveType(types.TypeBool)},
 	})
-	in.RegisterNamespacedOwned(LibraryName, "unpackWith", unpackWithFn)
 	// The level of pack / stream options: "fast", "default" (the default) or
 	// "best"; lzw has only "default".
 	in.RegisterNamespacedStruct(LibraryName, "PackOptions", []types.Field{
 		{Name: "level", Type: types.PrimitiveType(types.TypeString), Default: `"default"`},
 	})
-	in.RegisterNamespacedOwned(LibraryName, "packWith", packWithFn)
 	in.RegisterNamespaced(LibraryName, "stream", streamFn)
-	in.RegisterNamespaced(LibraryName, "streamWith", streamWithFn)
 	in.RegisterNamespaced(LibraryName, "update", updateFn)
 	in.RegisterNamespacedOwned(LibraryName, "finalize", finalizeFn)
 	in.RegisterNamespaced(LibraryName, "discard", discardFn)
@@ -287,12 +284,6 @@ func packFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return packBytes(fn, args[0].Str(), args[1].Bytes(), flate.DefaultCompression, "default")
 }
 
-// packWithFn implements `compress.packWith`, the deprecated alias of
-// compress.pack with options (removed in 0.32.0).
-func packWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return packOptsFn("compress.packWith", args)
-}
-
 // packOptsFn is pack with a compress.PackOptions, errors naming fn.
 func packOptsFn(fn string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
@@ -401,12 +392,6 @@ func unpackFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 		return runtime.Null(), err
 	}
 	return unpackBytes(ctx, fn, args[0].Str(), args[1].Bytes(), int64(maxDecompressed), false)
-}
-
-// unpackWithFn implements `compress.unpackWith`, the deprecated alias of
-// compress.unpack with options (removed in 0.32.0).
-func unpackWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return unpackOptsFn(ctx, "compress.unpackWith", args)
 }
 
 // unpackOptsFn is unpack with a compress.UnpackOptions, errors naming fn:
@@ -548,12 +533,6 @@ func streamFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 		return runtime.Null(), fmt.Errorf("%s: algo must be string, got %s", fn, args[0].Kind)
 	}
 	return openStream(fn, args[0].Str(), flate.DefaultCompression)
-}
-
-// streamWithFn implements `compress.streamWith`, the deprecated alias of
-// compress.stream with options (removed in 0.32.0).
-func streamWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return streamOptsFn("compress.streamWith", args)
 }
 
 // streamOptsFn is stream with a compress.PackOptions, errors naming fn.

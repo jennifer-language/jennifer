@@ -114,12 +114,12 @@ func TestDatetimeFlowRoundTrip(t *testing.T) {
 	}
 }
 
-// decodeWith's messages, its caps' included, name decodeWith.
+// decode's messages with options, the caps' included, name decode.
 func TestDecodeWithMessagesNameIt(t *testing.T) {
 	s := runtime.StringVal
 	for _, doc := range []string{"a:\n  b:\n    c: 1\n", "a: [1, 2, 3, 4, 5]\n", "a: 1\na: 2\n", "x: !!int abc\n", "x: 012\n"} {
-		_, err := yamlCall(t, "decodeWith", s(doc), yamlOpts(2, 4))
-		if err == nil || !strings.HasPrefix(err.Error(), "yaml.decodeWith: ") {
+		_, err := yamlCall(t, "decode", s(doc), yamlOpts(2, 4))
+		if err == nil || !strings.HasPrefix(err.Error(), "yaml.decode: ") {
 			t.Errorf("%q: %v", doc, err)
 		}
 	}

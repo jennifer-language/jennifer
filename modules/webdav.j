@@ -1396,21 +1396,6 @@ export func get(c as Client, path as string, opts? as GetOptions) as bytes {
 }
 
 /**
- * Read a file, with `GetOptions`.
- *
- * @param c {Client} the client
- * @param path {string} e.g. `/Documents/a.txt`
- * @param opts {GetOptions} the size cap
- * @return {bytes} its content
- * @throws {WebdavError} kind `"webdav"` as `get`
- * @throws {Error} kind `"limit"` when it is larger than `maxBytes`
- * @deprecated use `webdav.get`; removed in 0.32.0
- */
-export func getWith(c as Client, path as string, opts as GetOptions) as bytes {
-    return get($c, $path, $opts);
-}
-
-/**
  * Write a file, replacing it when it exists, as `application/octet-stream`;
  * `PutOptions` sets a media type or a condition.
  *
@@ -1462,22 +1447,6 @@ export func put(c as Client, path as string, data as bytes, options? as PutOptio
         return strings.trim($r.headers["etag"]);
     }
     return "";
-}
-
-/**
- * Write a file with a media type or a condition.
- *
- * @param c {Client} the client
- * @param path {string} e.g. `/Documents/a.txt`
- * @param data {bytes} the content
- * @param options {PutOptions} the media type, and `ifMatch` / `onlyIfNew`
- * @return {string} the new entity tag when the server sends one; ""
- *   otherwise
- * @throws {WebdavError} kind `"webdav"` as `put`
- * @deprecated use `webdav.put`; removed in 0.32.0
- */
-export func putWith(c as Client, path as string, data as bytes, options as PutOptions) as string {
-    return put($c, $path, $data, $options);
 }
 
 /**

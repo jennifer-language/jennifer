@@ -482,7 +482,7 @@ func testSubscribeKeepsAnEarlierPublish() {
 }
 
 # A broker that delivers a QoS-1 PUBLISH before the PUBACK of the client's own
-# QoS-1 publish: publishQos1 acknowledges and queues it, poll returns it.
+# QoS-1 publish: publish acknowledges and queues it, poll returns it.
 # Returns the packet id the client acknowledged.
 func brokerPublishBeforePuback(listener as net.Listener) {
     def conn as net.Conn init net.accept($listener);
@@ -1139,19 +1139,7 @@ func testAMalformedPublishIsNotAcknowledged() {
     net.close($listener);
 }
 
-# `keepalive`, deprecated for `keepaliveSec`, still sets the interval; two
-# different values are refused. A `qos` other than 0 or 1 is refused as well.
-func testDeprecatedKeepalive() {
-    def o as Options;
-    testing.assertEqual(keepaliveOf($o), 0);
-    $o.keepalive = 30;
-    testing.assertEqual(keepaliveOf($o), 30);
-    $o.keepaliveSec = 30;
-    testing.assertEqual(keepaliveOf($o), 30);
-    $o.keepaliveSec = 31;
-    testing.assertThrowsArgs("keepaliveOf", [$o], "mqtt");
-}
-
+# A `qos` other than 0 or 1 is refused.
 func testPublishQosIsChecked() {
     def c as Client;
     testing.assertThrowsArgs(
