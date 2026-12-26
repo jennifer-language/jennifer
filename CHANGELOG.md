@@ -9,9 +9,245 @@ tags (bare semver, no `v`). Each `(Mxx.n)` reference points at the entry in
 once the release is tagged) that explains the change in depth.
 
 
-## 0.31.0 (unreleased)
+## 0.31.0
 
 Milestone M32.
+
+### Breaking changes
+
+- `orm` runs one schema on MySQL / MariaDB as on PostgreSQL, and its review's
+  findings are fixed (M32.28). **Breaking:**
+  - SQL and DDL: every identifier is quoted (index and constraint names
+    too); on MySQL an unbounded `String` is `LONGTEXT` and `Bytes`
+    `LONGBLOB` (existing tables keep their type: `ALTER TABLE t MODIFY c
+    LONGTEXT`); a MySQL key, unique, indexed or foreign-key column must be
+    a `String` with `maxLength` (not `Bytes`), a key at most 3,072 bytes,
+    and an unbounded `String` takes no default, all refused before any SQL;
+    names over 63 characters and `autoIncrement` on a non-`Int` column or
+    with a default are refused.
+  - Values: `Bool` is `"true"` / `"false"` both ways on both dialects (MySQL
+    no longer returns `1` / `0`) for a column of the query's schema or of a
+    join's schema, also under a `selectAs` alias and through `MIN` / `MAX`;
+    other result columns (`COUNT` / `SUM` / `AVG`, a column of a table joined
+    without a schema) are the server's text. `Bytes` values are base64 in
+    records (text kept in `Bytes` must be encoded). `Int` and `Float` values
+    must be numbers (`"1abc"` throws; MySQL read it as 1), and a `Bool`
+    default `"true"` / `"false"` (no longer `1` / `0` or other case) (M32.36).
+  - Joins: a result column takes the kind of the column it projects, so a
+    joined table's column no longer takes the kind of a base column of the
+    same name; a `where` value on a column of a table joined without
+    `JoinOptions.schema` throws `"orm"`; `countRows` of a distinct or grouped
+    query over a join without a projection throws `"orm"` (M32.36).
+  - `page` with a page size over 10,000 throws `"limit"`, not `"orm"`
+    (M32.36).
+  - Signatures, changed in place: `createIndex(schema, name, columns,
+    isUnique)`; `dropTable(table, dialect, opts?)`, `dropColumn(table, name,
+    dialect)`, `renameColumn(table, from, to, dialect)`,
+    `addForeignKey(..., dialect, opts?)`; relations take the target
+    `Schema` (`belongsTo` / `manyToMany` no longer assume a key named `id`).
+  - Behaviour: `find` returns `{}` when no row matches; `select(q, [])`,
+    `SUM(*)` and the like, duplicate result column names, `save` without a
+    key, an unchecked `upsert` conflict column or `updateWhere` key, and an
+    unknown relation in `with` throw; over 60,000 bound values is `"limit"`;
+    many-to-many related rows hold the target's columns only (the join
+    table's `id` no longer replaces the target's); `insertReturning` on MySQL
+    returns the record's own key; `offset` without `limit` works on MySQL.
+  - Deprecated, removed in 0.32.0 (`jennifer fix` folds or lists them):
+    `notNull`, `unique`, `autoIncrement`, `withDefault`, `count`.
+- `sqlmigrate` refuses an applied migration whose `up` changed and an
+  applied version missing from the list, before anything runs (kind
+  `"sqlmigrate"`); a tracking table from an older release gets its checksum
+  column on the next run (M32.28). **Breaking** for a list that no longer
+  holds every applied migration.
+- One meaning per value across the options (M32.20). **Breaking:** a
+  `timeoutMs` of 0 on a module's handle (`memcache.Session`,
+  `redis.Session`, `s3.Client`, `ldap.Conn`, `websocket.Conn`,
+  `snmp.Client`, `zmq.Socket`) is now the module's default, as in its
+  `Options`, not "no deadline"; set `math.MAX_INT` for none. A negative
+  timeout there throws the module's kind before anything is sent. Each of
+  these now throws the module's kind for a negative instead of reading it as
+  0: `redis.Options.db`, `imap` `largerThan` / `smallerThan`,
+  `mcp` `stdioTimeoutMs`, `web` `CorsOptions.maxAge` and `App.allocBudget`,
+  `webapi` `Spec.rateLimit`; `doctree.PdfOptions.imageDpi` refuses 0 and a
+  negative instead of falling back to 96. `soap`'s `maxBytes` 0 set on a
+  `Client` is soap's 16 MiB default, as from `withMaxBytes(c, 0)` (it was
+  `http`'s 64 MiB). `zmq` takes `math.MAX_INT` for `timeoutMs`,
+  `maxMessageBytes` and `poll`, and a `Socket` with `maxMessageBytes` 0
+  uses the 64 MiB default (it refused every message). `httpd`'s
+  `respondTimeoutMs`, `bodyTimeoutMs` and `writeTimeoutMs` refuse
+  `math.MAX_INT` by name: a server timeout is always bounded.
+- `dotenv` reads every `.env` file with the checks of `fs.readSecretBytes`
+  (mode 0600, owned by the caller or root; on a read-only mount only the
+  write bits count) and refuses one that fails them with kind `"dotenv"`
+  before any variable is set (M32.23). **Breaking:** a `.env` at 0644, the
+  usual mode in a checkout (git stores no other), or one owned by another
+  user is refused until `chmod 600` or
+  `dotenv.Options{allowInsecureFiles: true}`, the new optional last argument
+  of `read`, `load`, `readCascade`, `resolve`, `loadCascade` and `autoload`.
+  A checked file with invalid UTF-8 is kind `"encoding"` (was `"fs"`).
+- `redis`, `amqp` and `mqtt` refuse to send credentials over
+  `transport.Security.None` to a host that is not loopback (`localhost`,
+  `127.0.0.0/8`, `::1`) unless the new `allowInsecureAuth` option field
+  (default `false`) is set, as `smtp`, `imap`, `pop` and `ldap` do: a
+  `password` for redis AUTH, a `user` or `password` for amqp's SASL PLAIN, a
+  `username` or `password` in an MQTT CONNECT. The refusal is the module's
+  kind, thrown before connecting. **Breaking:** a plaintext connection with
+  credentials to another host needs `.Tls` or the opt-in
+  (`amqp.withAllowInsecureAuth(o)`, new).
+- `os.spawn` refuses `os.SpawnOptions{group: true}` with `stdin: "inherit"`
+  (`"runtime"`): the new group is not the terminal's foreground group, so the
+  child stopped (SIGTTIN) at its first read of a terminal and never ended.
+  **Breaking** for a spawn that combined the two.
+- `zmq` refuses the PLAIN mechanism, which sends its credentials in clear text,
+  on an address that is not loopback unless the new `Options.allowInsecureAuth`
+  is set. **Breaking** for PLAIN between hosts and for a PLAIN listener on
+  every interface (`:5555`).
+- `redis` caps one reply at 1,048,576 values and 32 nested arrays (kind
+  `"limit"`), beside the 64 MiB. **Breaking** for a larger `LRANGE` or `KEYS`:
+  read it in parts.
+- `resque.enqueue` refuses an empty `class`, `redis.scan` a negative `count`,
+  `mqtt.connect` a `password` without a `username`, and `session` an id over
+  245 characters (was 250). **Breaking** for callers that passed one.
+- `rest` refuses to send `Authorization`, `Proxy-Authorization`
+  or `Cookie` over `http://` to a non-loopback host (kind `"rest"`). Set
+  `Client.allowInsecureHttp = true` for a trusted network.
+- `http` refuses headers whose names differ only in case, which
+  it sent twice. `rest.withHeader` and `webdav.withHeader` replace the header.
+- `webdav.readDir`, `walk`, `propfind` and `parseMultistatus`
+  throw a `WebdavError` with `status` and `member` when the server reports
+  another failure than 404 for a member, or cut the listing short (507); such a
+  listing came back as complete.
+- `mime.address` and `mime.multipart` throw `"mime"` for an email
+  or a boundary they changed silently before; `mime.encode` throws for a header
+  of over 998 characters without a space.
+- `pop.quit` throws when the server answers `-ERR`: marked
+  messages may remain.
+- `ldap.passwordModify` without any password is refused over
+  plaintext to another host, since the reply carries the new one.
+- `snmp.agent` refuses a binding it cannot encode, and answers a
+  v2c SET of an unknown OID with `noCreation` (was `noSuchName`).
+- `sasl.plain` and `sasl.bearer` refuse a value holding their
+  field separator.
+- `ldap` server: a `userPassword` starting with an unknown
+  `{SCHEME}` never matches; it was compared as cleartext.
+- `s3.get` stops at 64 MiB, as `getBytes` does, and throws
+  `"limit"`; `GetOptions{maxBytes: math.MAX_INT}` lifts the cap.
+- A `heap.Heap` counts as a nesting level: `heap.push` throws
+  `"limit"` past 1000 levels (64 in `jennifer-tiny`). Comparing heaps nested
+  without bound exhausted the memory.
+- A module that exposes a private struct through an exported
+  enum's payload or a `func(...)` signature is refused at load, as for a
+  struct field or parameter.
+- `sql.columns`: a name that is not valid UTF-8 is kind `"sql"`.
+- `kv.openFile`: a symlink is followed instead of replaced; a lock stamped in
+  the future is broken as stale. **Breaking:** a store file over 256 MiB
+  (32 MiB on `jennifer-tiny`) is kind `"limit"`.
+- `fs.eof` throws a read error, `"closed"` included, instead of
+  returning `false`.
+- `os.cwd`, `homeDir`, `tempDir` (kind `"os"`) and
+  `fs.makeTempFile`, `makeTempDir` (kind `"fs"`) throw for a path that is not
+  valid UTF-8.
+- `encoding.toText("quoted-printable", ...)` writes a lone CR or
+  LF as `=0D` / `=0A`, so the bytes round-trip; only CRLF stays a line break.
+  Convert the line ends of a text body first (`mime` does).
+- `crypto.verifyPassword` answers `false` for a password over 72
+  bytes against a bcrypt hash (it compared the first 72), and refuses a
+  malformed bcrypt hash or a line break in a hash.
+- `crypto.jwkToPem` refuses line breaks in a JWK's numbers,
+  `archive.pack` a name ending in `/`, and `asn1.tagged` / `asn1.retag` a
+  universal tag that cannot hold the value.
+- `json`, `toml`, `yaml`, `cbor`, `msgpack`: an accessor that
+  cannot return a document's value (infinity, a date outside `time.Time`)
+  throws the library's kind (`"toml"`, ...), not `"runtime"`.
+- `decimal.from` refuses an exponent that adds more than 10,000
+  zeros (`"1e10001"`, `"1e-20000"`), kind `"limit"`: 8 bytes of input could
+  build a 415 KB number.
+- `time` zone names have one spelling (`"Europe//Vienna"` is
+  unknown), and `posix/...`, `right/...`, `posixrules` and `localtime` are
+  refused. Alternative spellings grew the zone cache without bound.
+- `time.parse` refuses a `%H` that contradicts `%p` or `%I`
+  (`"03:00 PM"` with `%H:%M %p` read as 03:00).
+- The `ml` classifiers and classification metrics refuse an
+  `int` label that a float cannot hold exactly (beyond 2^53); such labels were
+  merged.
+- `ml.naiveBayes` and the scalers throw when a variance or range
+  overflows, instead of predicting from it.
+- `jennifer test` and `jennifer profile` check the requirement
+  header (`# pragma-jennifer-*`), `test` also that of the module under test: a
+  file this build does not meet is refused (exit 2 / 1).
+- `jennifer fmt -w` and `fix -w` keep a file's owner, group, ACL and `user.`
+  attributes. **Breaking:** a file for which one cannot be kept is refused.
+- `pdf.render` refuses a page that draws in an embedded font or
+  an image the document does not hold, or a glyph its font lacks; the file
+  opened without that text or image.
+- `pdf.structure` refuses a link annotation claimed by an element
+  other than a `Link`. Under a PDF/UA claim `render` needs a unique id on each
+  `Note`, and under PDF/UA or PDF/A a glyph for every character.
+- `pdf.loadImage` refuses a lossless, arithmetic-coded, 12-bit or
+  truncated JPEG, and reads one with fill bytes between its segments correctly.
+- `pdf.textGlyphs` refuses a value that is no code point.
+- `label` refuses what it dropped, clamped or ignored: a ZPL size
+  or `ratio` out of range, separators in a ZPL image name, a check digit on a
+  2D code, a cab setup with a width but no height or pitch, and Code 128 data
+  outside printable ASCII.
+- `label` (cab) refuses control characters in fields (a line
+  break in text is still a space), and `[` unless the new
+  `CabSetup.allowSpecialFields` is set.
+- `plot` refuses `xLog`, `yLog` and `xDate` on `bar`, `bars` and
+  `histogram`, a line at or below 0 on a log axis, `yErr` of the wrong length
+  or negative, and an empty `background`.
+- `screen` cursor moves by 0 write nothing; a negative count or
+  position is kind `"value"`.
+- `soap.call` throws `SoapError` for a reply header block that
+  must be understood (`mustUnderstand`), such as `wsse:Security`; read such a
+  reply with `soap.send`.
+- `mcp.handle`: `prompts/get` with `arguments` that are not an
+  object, or without a required one, is answered `-32602`.
+- `http`: every error of kind `"http"` is an `http.HttpError`
+  (`status`, `statusText`, `headers`, `body`), so a parameter typed `Error` no
+  longer takes one. A response whose body is not UTF-8 throws it with its
+  status, which was lost.
+- `oauth.load`: a token file that group or others may access is
+  refused (`chmod 600`); `save` has always written `0600`.
+- `validate.url`: refuses characters outside RFC 3986 (non-ASCII
+  letters, `\`, `"`, `<`, `{`, ...), an invalid IPv6 host and a second `@`.
+- `redis`, `memcache`, `amqp`, `mqtt` and `zmq` writes time out (kind
+  `"timeout"`) when the peer stops reading, instead of blocking forever, and
+  close the connection. **Breaking** for a `zmq` sender that relied on blocking
+  for longer than `timeoutMs` (5 s by default): raise it.
+- `semver`: an empty clause (`^1 ||`) is an invalid range; it was
+  accepted and matched nothing.
+- `cron`: a step over the field's maximum (`*/60` minutes) is
+  refused; it ran as `0`.
+- `ical`: an all-day or `TZID` event writes the date and clock
+  its times show in their own offset; a non-UTC time moved by the offset.
+- `ical.parse` refuses a `VERSION` other than 2.0 and a `VTODO`
+  with neither `UID` nor `SUMMARY`; `ical.rule` an unknown frequency, an
+  interval below 1 and a negative count.
+- `ical.encode` and `vcard.encode` refuse control characters.
+- `orm.having` checks its value: a number for `COUNT` / `SUM` /
+  `AVG`, the column's kind for `MIN` / `MAX`, bound as `where` binds it.
+- `orm.load` throws when a related key matches only by the
+  database's collation (`"ABC"`, `"abc"` on MySQL); the rows were left out.
+- `args`: `command` refuses duplicate and option-like names;
+  positionals beside subcommands, after a variadic one, or required after an
+  optional one are refused; a subcommand's default wins over the parent's.
+- `feed`: an Atom entry keeps its text types (`titleType`, `summaryType`,
+  `contentType`), so HTML is not rebuilt as plain text. **Breaking:** `build`
+  refuses a negative enclosure length.
+- `dot` refuses a DOT keyword as an attribute name.
+- `rst`: content under `image`, `rubric` and `contents`, a
+  repeated option, a bad `:depth:`, `:stub-columns:` or table `:align:` and
+  `csv-table`'s `:escape:` are errors; they were ignored.
+- `html.renderXhtml` output is XML: script text is escaped,
+  characters XML forbids become U+FFFD, names XML does not allow throw
+  `"html"`.
+- `html` selectors: an empty step (`//li`) throws `"html"`; tag
+  names match in any case.
+- `tengine`: a bare word, an undefined variable, a wrong `printf`
+  argument count, a negative `truncate`, junk or `else` in a `define`, and a
+  trim marker without white space throw `"tengine"`. `%.Nf` rounds half to
+  even.
 
 ### Added
 
@@ -199,50 +435,6 @@ Milestone M32.
   97 KB, and it cannot drift: `make jennifer-md` writes it, and CI and the
   release fail on a stale copy. `jennifer doc NAME` gives the signatures the
   index leaves out.
-- `orm` runs one schema on MySQL / MariaDB as on PostgreSQL, and its review's
-  findings are fixed (M32.28). **Breaking:**
-  - SQL and DDL: every identifier is quoted (index and constraint names
-    too); on MySQL an unbounded `String` is `LONGTEXT` and `Bytes`
-    `LONGBLOB` (existing tables keep their type: `ALTER TABLE t MODIFY c
-    LONGTEXT`); a MySQL key, unique, indexed or foreign-key column must be
-    a `String` with `maxLength` (not `Bytes`), a key at most 3,072 bytes,
-    and an unbounded `String` takes no default, all refused before any SQL;
-    names over 63 characters and `autoIncrement` on a non-`Int` column or
-    with a default are refused.
-  - Values: `Bool` is `"true"` / `"false"` both ways on both dialects (MySQL
-    no longer returns `1` / `0`) for a column of the query's schema or of a
-    join's schema, also under a `selectAs` alias and through `MIN` / `MAX`;
-    other result columns (`COUNT` / `SUM` / `AVG`, a column of a table joined
-    without a schema) are the server's text. `Bytes` values are base64 in
-    records (text kept in `Bytes` must be encoded). `Int` and `Float` values
-    must be numbers (`"1abc"` throws; MySQL read it as 1), and a `Bool`
-    default `"true"` / `"false"` (no longer `1` / `0` or other case) (M32.36).
-  - Joins: a result column takes the kind of the column it projects, so a
-    joined table's column no longer takes the kind of a base column of the
-    same name; a `where` value on a column of a table joined without
-    `JoinOptions.schema` throws `"orm"`; `countRows` of a distinct or grouped
-    query over a join without a projection throws `"orm"` (M32.36).
-  - `page` with a page size over 10,000 throws `"limit"`, not `"orm"`
-    (M32.36).
-  - Signatures, changed in place: `createIndex(schema, name, columns,
-    isUnique)`; `dropTable(table, dialect, opts?)`, `dropColumn(table, name,
-    dialect)`, `renameColumn(table, from, to, dialect)`,
-    `addForeignKey(..., dialect, opts?)`; relations take the target
-    `Schema` (`belongsTo` / `manyToMany` no longer assume a key named `id`).
-  - Behaviour: `find` returns `{}` when no row matches; `select(q, [])`,
-    `SUM(*)` and the like, duplicate result column names, `save` without a
-    key, an unchecked `upsert` conflict column or `updateWhere` key, and an
-    unknown relation in `with` throw; over 60,000 bound values is `"limit"`;
-    many-to-many related rows hold the target's columns only (the join
-    table's `id` no longer replaces the target's); `insertReturning` on MySQL
-    returns the record's own key; `offset` without `limit` works on MySQL.
-  - Deprecated, removed in 0.32.0 (`jennifer fix` folds or lists them):
-    `notNull`, `unique`, `autoIncrement`, `withDefault`, `count`.
-- `sqlmigrate` refuses an applied migration whose `up` changed and an
-  applied version missing from the list, before anything runs (kind
-  `"sqlmigrate"`); a tracking table from an older release gets its checksum
-  column on the next run (M32.28). **Breaking** for a list that no longer
-  holds every applied migration.
 - `sqlmigrate` on MySQL / MariaDB runs each step with autocommit off, so
   after an implicitly committing DDL statement the rest of the step (later
   statements, `run`, the tracking row) still commits or rolls back
@@ -261,47 +453,8 @@ Milestone M32.
 - `meta.TOOLCHAIN` and `jennifer version -v` give the toolchain that built
   the binary, as `go version` / `tinygo version` print it (with TinyGo's Go
   and LLVM versions) (M32.24).
-- One meaning per value across the options (M32.20). **Breaking:** a
-  `timeoutMs` of 0 on a module's handle (`memcache.Session`,
-  `redis.Session`, `s3.Client`, `ldap.Conn`, `websocket.Conn`,
-  `snmp.Client`, `zmq.Socket`) is now the module's default, as in its
-  `Options`, not "no deadline"; set `math.MAX_INT` for none. A negative
-  timeout there throws the module's kind before anything is sent. Each of
-  these now throws the module's kind for a negative instead of reading it as
-  0: `redis.Options.db`, `imap` `largerThan` / `smallerThan`,
-  `mcp` `stdioTimeoutMs`, `web` `CorsOptions.maxAge` and `App.allocBudget`,
-  `webapi` `Spec.rateLimit`; `doctree.PdfOptions.imageDpi` refuses 0 and a
-  negative instead of falling back to 96. `soap`'s `maxBytes` 0 set on a
-  `Client` is soap's 16 MiB default, as from `withMaxBytes(c, 0)` (it was
-  `http`'s 64 MiB). `zmq` takes `math.MAX_INT` for `timeoutMs`,
-  `maxMessageBytes` and `poll`, and a `Socket` with `maxMessageBytes` 0
-  uses the 64 MiB default (it refused every message). `httpd`'s
-  `respondTimeoutMs`, `bodyTimeoutMs` and `writeTimeoutMs` refuse
-  `math.MAX_INT` by name: a server timeout is always bounded.
 - `mcp`'s `stdioTimeoutMs` of `math.MAX_INT` waits without a limit; it
   overflowed (M32.20).
-- `dotenv` reads every `.env` file with the checks of `fs.readSecretBytes`
-  (mode 0600, owned by the caller or root; on a read-only mount only the
-  write bits count) and refuses one that fails them with kind `"dotenv"`
-  before any variable is set (M32.23). **Breaking:** a `.env` at 0644, the
-  usual mode in a checkout (git stores no other), or one owned by another
-  user is refused until `chmod 600` or
-  `dotenv.Options{allowInsecureFiles: true}`, the new optional last argument
-  of `read`, `load`, `readCascade`, `resolve`, `loadCascade` and `autoload`.
-  A checked file with invalid UTF-8 is kind `"encoding"` (was `"fs"`).
-- `redis`, `amqp` and `mqtt` refuse to send credentials over
-  `transport.Security.None` to a host that is not loopback (`localhost`,
-  `127.0.0.0/8`, `::1`) unless the new `allowInsecureAuth` option field
-  (default `false`) is set, as `smtp`, `imap`, `pop` and `ldap` do: a
-  `password` for redis AUTH, a `user` or `password` for amqp's SASL PLAIN, a
-  `username` or `password` in an MQTT CONNECT. The refusal is the module's
-  kind, thrown before connecting. **Breaking:** a plaintext connection with
-  credentials to another host needs `.Tls` or the opt-in
-  (`amqp.withAllowInsecureAuth(o)`, new).
-- `os.spawn` refuses `os.SpawnOptions{group: true}` with `stdin: "inherit"`
-  (`"runtime"`): the new group is not the terminal's foreground group, so the
-  child stopped (SIGTTIN) at its first read of a terminal and never ended.
-  **Breaking** for a spawn that combined the two.
 - `s3` refuses an object key with a `.` or `..` segment (kind `"s3"`): a
   path-style URL resolves it, so `../other/k` could address another bucket,
   and percent-encoding is no way out (servers decode `%2E`; MinIO refuses
@@ -445,25 +598,6 @@ Milestone M32.
   new `httpd.formParts`: after `web.csrfCheck` has read the token, or on a
   second call, it returns the same parts, or throws the same error, without
   parsing the body again (M32.30).
-- `zmq` refuses the PLAIN mechanism, which sends its credentials in clear text,
-  on an address that is not loopback unless the new `Options.allowInsecureAuth`
-  is set. **Breaking** for PLAIN between hosts and for a PLAIN listener on
-  every interface (`:5555`).
-- `redis` caps one reply at 1,048,576 values and 32 nested arrays (kind
-  `"limit"`), beside the 64 MiB. **Breaking** for a larger `LRANGE` or `KEYS`:
-  read it in parts.
-- `resque.enqueue` refuses an empty `class`, `redis.scan` a negative `count`,
-  `mqtt.connect` a `password` without a `username`, and `session` an id over
-  245 characters (was 250). **Breaking** for callers that passed one.
-- **Breaking:** `rest` refuses to send `Authorization`, `Proxy-Authorization`
-  or `Cookie` over `http://` to a non-loopback host (kind `"rest"`). Set
-  `Client.allowInsecureHttp = true` for a trusted network.
-- **Breaking:** `http` refuses headers whose names differ only in case, which
-  it sent twice. `rest.withHeader` and `webdav.withHeader` replace the header.
-- **Breaking:** `webdav.readDir`, `walk`, `propfind` and `parseMultistatus`
-  throw a `WebdavError` with `status` and `member` when the server reports
-  another failure than 404 for a member, or cut the listing short (507); such a
-  listing came back as complete.
 - `web.path` has the matched route's form: `/admin` for a request to `/admin/`
   served by the `/admin` route, so a middleware comparing it cannot be passed
   with a trailing slash. Under a wildcard route it is the path as sent.
@@ -472,19 +606,6 @@ Milestone M32.
 - `web` and `webapi` refuse a `:` or `*` route segment without a name, and
   `web.setCookie` a name that is not a token.
 - `http.basic` and `rest.basic` refuse a `:` in the user name.
-- **Breaking:** `mime.address` and `mime.multipart` throw `"mime"` for an email
-  or a boundary they changed silently before; `mime.encode` throws for a header
-  of over 998 characters without a space.
-- **Breaking:** `pop.quit` throws when the server answers `-ERR`: marked
-  messages may remain.
-- **Breaking:** `ldap.passwordModify` without any password is refused over
-  plaintext to another host, since the reply carries the new one.
-- **Breaking:** `snmp.agent` refuses a binding it cannot encode, and answers a
-  v2c SET of an unknown OID with `noCreation` (was `noSuchName`).
-- **Breaking:** `sasl.plain` and `sasl.bearer` refuse a value holding their
-  field separator.
-- **Breaking:** `ldap` server: a `userPassword` starting with an unknown
-  `{SCHEME}` never matches; it was compared as cleartext.
 - Bundled functions whose arguments broke the common order (what the call works
   on before the key or position, the options struct last) have replacements; the
   old names still work, are deprecated (lint L301) and are removed in 0.32.0;
@@ -517,8 +638,6 @@ Milestone M32.
 - The options struct is optional in `http.connect`, `send`, `sendBytes`,
   `sendFile`, `sendParts` and `openStream`, `sse.open`, `web.setCookie` and
   `amqp.publishMandatory`; left out, it is the struct made without fields.
-- **Breaking:** `s3.get` stops at 64 MiB, as `getBytes` does, and throws
-  `"limit"`; `GetOptions{maxBytes: math.MAX_INT}` lifts the cap.
 
 ### Fixed
 
@@ -548,7 +667,6 @@ Milestone M32.
 - `lists.map`, `filter`, `reduce`, `find`, `any`, `all`, `sortBy` and
   `sortWith` work on the list as it was at the call: a callback that wrote the
   same global list in place changed the elements still to come.
-
 - An `exit` in a deferred call is final: a deferred call that throws after
   it no longer replaces it, and it no longer runs `errdefer` calls.
 - Loops in deferred calls run to their end in a cancelled task, so a cleanup
@@ -556,9 +674,6 @@ Milestone M32.
   still throw `"cancelled"`.
 - `for (def v in $ch)` in a cancelled task no longer takes a value from the
   channel and drops it.
-- **Breaking:** a `heap.Heap` counts as a nesting level: `heap.push` throws
-  `"limit"` past 1000 levels (64 in `jennifer-tiny`). Comparing heaps nested
-  without bound exhausted the memory.
 - A map literal's key keeps its value when the entry's value expression
   changes the global it came from.
 - `channel.send` counts the copy it makes toward the task's allocation budget.
@@ -566,9 +681,6 @@ Milestone M32.
   value does. It threw `"cancelled"` about every second time, in a `defer` too,
   so a one-slot channel used as a lock could stay taken for good (`imap`,
   `ldap`, `csv`, `jsonl`).
-- **Breaking:** a module that exposes a private struct through an exported
-  enum's payload or a `func(...)` signature is refused at load, as for a
-  struct field or parameter.
 - Blocks nested in the slots of an interpolated string count toward the
   nesting cap; a small program could crash `jennifer-tiny` while loading.
 - `include` of a device or a growing file stops at the source size cap.
@@ -580,12 +692,10 @@ Milestone M32.
 - A func literal may name a `def const` defined further down.
 - `match` accepts `when f(CONST)` when an enum variant shares the function's
   name.
-
 - `sql.begin`, `commit` and `rollback` end with the query timeout, kind
   `"timeout"`; they waited forever on a silent server. After a `commit` that
   timed out the outcome is unknown. Program exit waits at most 3 s for open
   transactions.
-- **Breaking:** `sql.columns`: a name that is not valid UTF-8 is kind `"sql"`.
 - `httpd`: a request whose client hung up while it waited is dropped; it kept
   its connection and its place in the queue.
 - `httpd.serveFile` / `serveDir`: a FIFO, socket or device is `404`; a FIFO
@@ -601,16 +711,8 @@ Milestone M32.
 - Two programs starting on one stale unix socket can no longer both listen.
 - `kv`: a very long ttl made the store file unreadable; it is no expiry now,
   and such files open again.
-- `kv.openFile`: a symlink is followed instead of replaced; a lock stamped in
-  the future is broken as stale. **Breaking:** a store file over 256 MiB
-  (32 MiB on `jennifer-tiny`) is kind `"limit"`.
 - `fs.walk` / `walkBytes`: correct paths below a root that is a symlink to `.`
   or `/`. `fs.watch` follows a symlinked root.
-- **Breaking:** `fs.eof` throws a read error, `"closed"` included, instead of
-  returning `false`.
-- **Breaking:** `os.cwd`, `homeDir`, `tempDir` (kind `"os"`) and
-  `fs.makeTempFile`, `makeTempDir` (kind `"fs"`) throw for a path that is not
-  valid UTF-8.
 - `os.spawn`: `"discard"` is the null device; a child that outlived the program
   died on its next write. A finished child frees its buffers.
 - `os.spawn`: `stdin: "inherit"` is refused when the program has read ahead on
@@ -619,16 +721,6 @@ Milestone M32.
   reader no longer times out another.
 - `term.readByteTimeout(0)` returns input that is already waiting.
 - Reads up to a size cap (`io`, `fs`) need about a third of the memory.
-
-- **Breaking:** `encoding.toText("quoted-printable", ...)` writes a lone CR or
-  LF as `=0D` / `=0A`, so the bytes round-trip; only CRLF stays a line break.
-  Convert the line ends of a text body first (`mime` does).
-- **Breaking:** `crypto.verifyPassword` answers `false` for a password over 72
-  bytes against a bcrypt hash (it compared the first 72), and refuses a
-  malformed bcrypt hash or a line break in a hash.
-- **Breaking:** `crypto.jwkToPem` refuses line breaks in a JWK's numbers,
-  `archive.pack` a name ending in `/`, and `asn1.tagged` / `asn1.retag` a
-  universal tag that cannot hold the value.
 - `yaml.encode`: a string that reads like a number, or holds U+2028 / U+2029,
   is quoted or escaped, so it decodes to itself, in other parsers too.
 - `yaml.decode`: `%YAML 1.2` is accepted; text with a digit its base does not
@@ -642,9 +734,6 @@ Milestone M32.
   unchanged.
 - `encoding`: quoted-printable decodes lines of any length; `parseCookies` and
   multipart headers trim spaces and tabs only.
-- **Breaking:** `json`, `toml`, `yaml`, `cbor`, `msgpack`: an accessor that
-  cannot return a document's value (infinity, a date outside `time.Time`)
-  throws the library's kind (`"toml"`, ...), not `"runtime"`.
 - `lint`: L301 / L302 also report a function named as a value and a call in a
   `when` value. L125 knows what a loop's end proves, L106 a type named by file
   stem; L108 / L114 accept `RGB.Red` of an enum named in capitals; L205 no
@@ -652,19 +741,10 @@ Milestone M32.
 - `jennifer fix`: renames a function named as a value and calls in `when`
   values; renames parameters under a pragma with an upper bound; reads every
   TOML spelling of `engines.jennifer`; large diffs need little memory.
-
-- **Breaking:** `decimal.from` refuses an exponent that adds more than 10,000
-  zeros (`"1e10001"`, `"1e-20000"`), kind `"limit"`: 8 bytes of input could
-  build a 415 KB number.
 - `regex.findAll`, `replace` and `split` stop on `task.cancel` between matches
   when the input is over 4 KB.
-- **Breaking:** `time` zone names have one spelling (`"Europe//Vienna"` is
-  unknown), and `posix/...`, `right/...`, `posixrules` and `localtime` are
-  refused. Alternative spellings grew the zone cache without bound.
 - `time.inZone` / `parseIn` round a historic offset with seconds to the
   minute; the resulting `time.Time` was refused by every accessor.
-- **Breaking:** `time.parse` refuses a `%H` that contradicts `%p` or `%I`
-  (`"03:00 PM"` with `%H:%M %p` read as 03:00).
 - `stats.binomialCdf` is right for a small `p` with a large `n`, `fCdf` and
   `fQuantile` keep the upper tail, and the quantiles resolve results below
   3e-61.
@@ -680,23 +760,12 @@ Milestone M32.
   feature the coefficient 0, and throws when it does not converge.
 - `ml` decision trees also split where no single split lowers the impurity
   (XOR).
-- **Breaking:** the `ml` classifiers and classification metrics refuse an
-  `int` label that a float cannot hold exactly (beyond 2^53); such labels were
-  merged.
-- **Breaking:** `ml.naiveBayes` and the scalers throw when a variance or range
-  overflows, instead of predicting from it.
 - `task.cancel` stops `ml.predict` and the `ml` fits.
 - `images.encode("jpeg", ...)` composites a translucent gray image over black,
   as it does a color one.
 - `task.setAllocBudget` counts the digits of decimals and the pixels of images.
 - `decimal`, `convert`, `time` and `regex` errors quote at most 64 characters
   of the input; `strings.replicate` no longer reports a negative size.
-
-- **Breaking:** `jennifer test` and `jennifer profile` check the requirement
-  header (`# pragma-jennifer-*`), `test` also that of the module under test: a
-  file this build does not meet is refused (exit 2 / 1).
-- `jennifer fmt -w` and `fix -w` keep a file's owner, group, ACL and `user.`
-  attributes. **Breaking:** a file for which one cannot be kept is refused.
 - `jennifer fmt` drops blank lines at the start of a file, keeps two separate
   dots apart, and checks its result on stdout and `-l` as for `-w`.
 - The terminal is restored when `jennifer test` or `profile` ends after a
@@ -720,7 +789,6 @@ Milestone M32.
 - `jennifer profile` words the max call depth as what it counts: nested calls,
   blocks and expressions. `--format=trace` no longer slows every call down with
   its recursion depth; each task has its own track.
-
 - `rst.write` under `onLoss: "drop"`: a loss in a tight list item, definition,
   field or classifier names that content (the pointer was one level too
   deep, so the write was refused); a heading level rst cannot write (the
@@ -749,7 +817,6 @@ Milestone M32.
   `dateFormat` `time.format` refuses throw `"plot"` (they threw `"runtime"`).
 - `barcode.svg` refuses an empty `foreground` or `background` (`"barcode"`);
   it wrote `fill=""`.
-
 - `os.kill`, and `os.signal` with `"term"`, `"int"`, `"hup"` or `"quit"`,
   follow the signal with SIGCONT to the same child or group, so a stopped
   child (SIGTSTP, SIGTTIN) ends instead of keeping the signal pending.
@@ -765,7 +832,6 @@ Milestone M32.
   `hunter2` in the message, an invalid key and an unknown escape quoted
   their text too. A directory is refused without the `allowInsecureFiles`
   hint, which reads none.
-
 - `jennifer lint` L106 counts a namespace used only in a function's return
   type, a func literal's parameter or result type, or a `func(...) as T`
   type, so such an import is no longer reported as unused.
@@ -793,48 +859,23 @@ Milestone M32.
   wire, and the next command on the session read it as its reply.
 - `rst.parse` numbers auto-numbered footnotes nested on one line apart:
   `.. [#] .. [#] x` gave both the same number and id.
-
-- **Breaking:** `pdf.render` refuses a page that draws in an embedded font or
-  an image the document does not hold, or a glyph its font lacks; the file
-  opened without that text or image.
-- **Breaking:** `pdf.structure` refuses a link annotation claimed by an element
-  other than a `Link`. Under a PDF/UA claim `render` needs a unique id on each
-  `Note`, and under PDF/UA or PDF/A a glyph for every character.
 - `pdf`: characters an embedded font lacks no longer copy as one another, each
   page lists only the images it draws, and a font without a family name is
   written under its resource name.
-- **Breaking:** `pdf.loadImage` refuses a lossless, arithmetic-coded, 12-bit or
-  truncated JPEG, and reads one with fill bytes between its segments correctly.
-- **Breaking:** `pdf.textGlyphs` refuses a value that is no code point.
 - `font`: a composite glyph, a cmap range or an FDSelect pointing outside its
   data is kind `"font"`; CFF fractions are added up before they are rounded.
 - `barcode`: code39 and code93 refuse `ı` and `ſ`, which encoded as `I` and
   `S`.
 - `label` (ZPL): `>` in Code 128 data is printed as itself, and an ITF code
   with a check digit is padded for it.
-- **Breaking:** `label` refuses what it dropped, clamped or ignored: a ZPL size
-  or `ratio` out of range, separators in a ZPL image name, a check digit on a
-  2D code, a cab setup with a width but no height or pitch, and Code 128 data
-  outside printable ASCII.
-- **Breaking:** `label` (cab) refuses control characters in fields (a line
-  break in text is still a space), and `[` unless the new
-  `CabSetup.allowSpecialFields` is set.
 - `plot`: axis labels and tooltips keep the digits of small values, a reference
   line outside the data widens the axis, date ticks fall on calendar
   boundaries, and extreme ranges draw or throw kind `"plot"`.
-- **Breaking:** `plot` refuses `xLog`, `yLog` and `xDate` on `bar`, `bars` and
-  `histogram`, a line at or below 0 on a log axis, `yErr` of the wrong length
-  or negative, and an empty `background`.
 - `screen`: F1 to F5 on the Linux console, rxvt's keys and Alt with `[`, `O` or
   a non-ASCII character decode; an incomplete or oversized sequence no longer
   blocks or ends the key reader.
-- **Breaking:** `screen` cursor moves by 0 write nothing; a negative count or
-  position is kind `"value"`.
 - `soap.parseWsdl`: a description whose operations name over 100000 message
   parts together is kind `"limit"`; a 222 KB one could exhaust memory.
-- **Breaking:** `soap.call` throws `SoapError` for a reply header block that
-  must be understood (`mustUnderstand`), such as `wsse:Security`; read such a
-  reply with `soap.send`.
 - `mcp.listTools`, `listResources`, `listPrompts`: return every page
   (`nextCursor`), not the first only; over 1000 pages or 64 Mi characters is
   kind `"limit"`.
@@ -843,17 +884,11 @@ Milestone M32.
   `Client.protocolVersion` names an older one in later HTTP requests.
 - `mcp`: cancelling a stdio call stops the server process; an event with empty
   data no longer fails the reply; `property` takes names with `/` and `~`.
-- **Breaking:** `mcp.handle`: `prompts/get` with `arguments` that are not an
-  object, or without a required one, is answered `-32602`.
 - `mcp.handle`, `jsonrpc.handle`, `soap.handle`: throw kind `"cancelled"` when
   the calling task is cancelled; it became an error reply.
 - `graphql`, `jsonrpc`, `mcp`, `soap`: a malformed endpoint URL is the module's
   own error with credentials set too; `graphql.GraphqlError` has the new reason
   `"transport"`, also for a malformed HTTP answer.
-- **Breaking:** `http`: every error of kind `"http"` is an `http.HttpError`
-  (`status`, `statusText`, `headers`, `body`), so a parameter typed `Error` no
-  longer takes one. A response whose body is not UTF-8 throws it with its
-  status, which was lost.
 - `rest`, `graphql`, `jsonrpc`, `mcp`, `soap`, `acme`, `oauth`: a reply whose body
   is not UTF-8 (a proxy's error page) is the module's own error with the HTTP
   `status`; `rest` leaves a 2xx to `http.HttpError`.
@@ -861,8 +896,6 @@ Milestone M32.
   replaced credential was sent beside the new one.
 - `oauth.deviceWait`: goes on after a failed connection or a timeout, with a
   doubled interval, until the code expires.
-- **Breaking:** `oauth.load`: a token file that group or others may access is
-  refused (`chmod 600`); `save` has always written `0600`.
 - `oauth`: an error for a malformed reply has its HTTP `status`, and the
   provider's `errorCode` when there was one; `codeFromRedirect` takes a bare
   query holding a `?`.
@@ -878,8 +911,6 @@ Milestone M32.
 - `acme`: a refused nonce request keeps status and `retryAfterSec`; a malformed
   URL or HTTP answer is an `AcmeError`; a client without an account is refused
   before a request is sent.
-- **Breaking:** `validate.url`: refuses characters outside RFC 3986 (non-ASCII
-  letters, `\`, `"`, `<`, `{`, ...), an invalid IPv6 host and a second `@`.
 - `validate`: a hand-built rule of an unknown kind throws kind `"value"`; it
   always passed.
 - `ipnet`: 6to4 addresses (`2002::/16`) are `Reserved`, not `Global`; they can
@@ -891,10 +922,6 @@ Milestone M32.
 - `amqp`, `websocket` and `zmq` close the connection after a timeout, a
   cancelled task or a cap inside a message. The next call read the rest of it
   as a new message: `amqp.get` could return another queue's message.
-- `redis`, `memcache`, `amqp`, `mqtt` and `zmq` writes time out (kind
-  `"timeout"`) when the peer stops reading, instead of blocking forever, and
-  close the connection. **Breaking** for a `zmq` sender that relied on blocking
-  for longer than `timeoutMs` (5 s by default): raise it.
 - `redis` reads nested arrays and drains queued pub/sub messages in linear
   time.
 - `amqp.cancelConsume` works while deliveries are still arriving, and returns
@@ -928,45 +955,24 @@ Milestone M32.
   `minSatisfying` no longer slow down with the square of a range's clauses;
   `subset` and `intersects` were wrong for some equal bounds, `minVersion` for
   a prerelease-only floor.
-- **Breaking:** `semver`: an empty clause (`^1 ||`) is an invalid range; it was
-  accepted and matched nothing.
-- **Breaking:** `cron`: a step over the field's maximum (`*/60` minutes) is
-  refused; it ran as `0`.
 - `jsonl.appendFile` starts a new line when the file ends without one.
 - `ical.parse`: components nest at most 64 deep (`ical.MAX_DEPTH`, kind
   `"limit"`); a `DUE` with a `TZID` was read as UTC and a `DUE` date written
   back as a time (`Todo.dueAllDay`); an alarm keeps `RELATED` (`Alarm.related`)
   and an absolute trigger.
-- **Breaking:** `ical`: an all-day or `TZID` event writes the date and clock
-  its times show in their own offset; a non-UTC time moved by the offset.
-- **Breaking:** `ical.parse` refuses a `VERSION` other than 2.0 and a `VTODO`
-  with neither `UID` nor `SUMMARY`; `ical.rule` an unknown frequency, an
-  interval below 1 and a negative count.
 - `vcard`: 2.1 text keeps its backslashes; repeated `CATEGORIES` and `NICKNAME`
   add up, and the first `NOTE`, `TITLE`, `URL`, ... is kept; `URL` is written
   unescaped; an inline photo becomes a `data:` URI; `TYPE="work","home"` reads
   as `work,home`.
-- **Breaking:** `ical.encode` and `vcard.encode` refuse control characters.
 - `orm.exists` was wrong, or refused by the server, for a `distinct` query with
   `offset` or `orderBy`, and for an `orderBy` on an alias; `exists` and `first`
   keep a limit of 0.
-- **Breaking:** `orm.having` checks its value: a number for `COUNT` / `SUM` /
-  `AVG`, the column's kind for `MIN` / `MAX`, bound as `where` binds it.
-- **Breaking:** `orm.load` throws when a related key matches only by the
-  database's collation (`"ABC"`, `"abc"` on MySQL); the rows were left out.
-- **Breaking:** `args`: `command` refuses duplicate and option-like names;
-  positionals beside subcommands, after a variadic one, or required after an
-  optional one are refused; a subcommand's default wins over the parent's.
 - `log`: json records escape DEL and C1 controls; a syslog record over 65,507
   bytes is cut, it threw at the caller.
 - `dotenv.load` / `loadCascade` set nothing when one entry is refused.
-- `feed`: an Atom entry keeps its text types (`titleType`, `summaryType`,
-  `contentType`), so HTML is not rebuilt as plain text. **Breaking:** `build`
-  refuses a negative enclosure length.
 - `docblock.parse` is linear in a file's structs; reads const types with digits
   or `func` signatures, wrapped `@deprecated` / `@since`, and an untyped
   `@param`'s text.
-- **Breaking:** `dot` refuses a DOT keyword as an attribute name.
 - `http.exchange`: a reply with thousands of cookies took quadratic time (now
   at most 3000, else kind `"limit"`); a failing call leaked its connection; a
   connection with bytes left over gave the next request a wrong answer; a 204
@@ -1016,9 +1022,6 @@ Milestone M32.
 - `rst`: `.. class::` before a section title is kept, a line that opens another
   element is no longer a title, a simple table ends at its second border, and a
   line starting with a no-break space is not a block quote.
-- **Breaking:** `rst`: content under `image`, `rubric` and `contents`, a
-  repeated option, a bad `:depth:`, `:stub-columns:` or table `:align:` and
-  `csv-table`'s `:escape:` are errors; they were ignored.
 - `rst`: parsing takes linear time for the inputs that took quadratic time, and
   what a short text expands to (contents lists, substitutions, URLs, simple
   tables) is capped: kind `"limit"`.
@@ -1055,15 +1058,6 @@ Milestone M32.
   applied. A local contents list holds every section.
 - `html.parse`: many comments parse in linear time, `<?xml ...?>` is skipped,
   the first of two equal attributes wins, a `/` closes a tag only before `>`.
-- **Breaking:** `html.renderXhtml` output is XML: script text is escaped,
-  characters XML forbids become U+FFFD, names XML does not allow throw
-  `"html"`.
-- **Breaking:** `html` selectors: an empty step (`//li`) throws `"html"`; tag
-  names match in any case.
 - `tengine`: a trim marker beside a brace no longer forms a new `{{`, integers
   compare exactly, `title` is linear, and the step cap counts operands and the
   characters read.
-- **Breaking:** `tengine`: a bare word, an undefined variable, a wrong `printf`
-  argument count, a negative `truncate`, junk or `else` in a `define`, and a
-  trim marker without white space throw `"tengine"`. `%.Nf` rounds half to
-  even.
