@@ -73,7 +73,7 @@ or map.
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
 | `tengine.newSet()` | `Set` | A fresh, empty template set. |
-| `tengine.add(set, name, src)` | `Set` | Register `src` under `name`; any `{{ define }}` blocks become their own entries. A name already in the set is replaced. Value-semantic (returns a new `Set`). |
+| `tengine.add(set, name, src)` | `Set` | Register `src` under `name`; any `{{ define }}` blocks become their own entries. A name already in the set is replaced. A source may `define` its own `name` if the rest of it is only white space and comments. Value-semantic (returns a new `Set`). |
 | `tengine.render(set, entry, data)` | `string` | Render `entry` against a `json.Value`. |
 
 `Set` is value-semantic, so build a page per request by `add`ing the base layout,
@@ -165,7 +165,7 @@ Errors are catchable:
 | nesting (control blocks, `template` / `block` includes, `range` bodies) past 256 levels, so a template that includes itself, directly or through a partner, fails cleanly | `"limit"` |
 | more than 10 MiB of output in one `render` | `"limit"` |
 | more than 64 Mi characters built in one `render` by `printf` and the string pipes, plus the string values assigned to variables | `"limit"` |
-| a bare word (`{{ titel }}`), a variable no `:=` or `range` before it defines, `{{ define }}` with an `{{ else }}` or text after the name, a `printf` whose argument count differs from its verbs, a negative `truncate` | `"tengine"` |
+| a bare word (`{{ titel }}`), a variable no `:=` or `range` before it defines, `{{ define }}` with an `{{ else }}` or text after the name, a source with a `{{ define }}` of its own name beside other text, a `printf` whose argument count differs from its verbs, a negative `truncate` | `"tengine"` |
 | more than 250,000 steps in one `render`: each evaluated action and each `range` iteration is one, plus one per 16 operands, per 4096 characters a comparison, test or pipe reads, per 512 characters of a value turned to JSON, and per 64 variables copied for a body that assigns | `"limit"` |
 | a `printf` width or precision above 10 MiB, before any padding is built | `"limit"` |
 

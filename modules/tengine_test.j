@@ -650,6 +650,49 @@ func testAddReplacesExisting() {
     testing.assertEqual(render($set, "main", json.decode('{}')), "defined");
 }
 
+# A source that defines a template of its own name keeps the define: the blank
+# text left around it replaced it before, so the template rendered as nothing.
+func testAddDefinesItsOwnName() {
+    def none as json.Value init json.map();
+    def srcs as list of string init [
+        '{{ define "main" }}A{{ end }}',
+        "\n" + '{{- define "main" -}} A {{- end -}}' + "\n\t",
+        '{{/* the page */}}' + "\n" + '{{ define "main" }}A{{ end }}',
+        '{{ define "x" }}X{{ end }}' + "\n" + '{{ define "main" }}A{{ end }}' + "\n" +
+            '{{ define "y" }}Y{{ end }}'
+    ];
+    for (def src in $srcs) {
+        def set as Set init add(newSet(), "layout", '<{{ template "main" . }}>');
+        $set = add($set, "main", $src);
+        testing.assertEqual(render($set, "layout", $none), "<A>");
+        # it replaces an earlier template like any other
+        testing.assertEqual(render(add(oneSet("old"), "main", $src), "main", $none), "A");
+    }
+}
+
+# Text beside a define of the source's own name is refused: one of the two
+# would be lost.
+func testAddOwnNameBesideTextThrows() {
+    for (def rest in ["text", '{{ .a }}', '{{ template "x" . }}']) {
+        def d as string init '{{ define "main" }}A{{ end }}';
+        for (def src in [$rest + $d, $d + $rest]) {
+            def kind as string init "";
+            def msg as string init "";
+            try {
+                add(newSet(), "main", $src);
+            } catch (e) {
+                $kind = $e.kind;
+                $msg = $e.message;
+            }
+            testing.assertEqual($kind, "tengine");
+            testing.assertContains($msg, '"main"');
+        }
+    }
+    # a define of another name leaves the text alone
+    def set as Set init add(newSet(), "main", 'text{{ define "x" }}X{{ end }}');
+    testing.assertEqual(render($set, "main", json.map()), "text");
+}
+
 # --- string literals: Go escapes in "...", none in raw '...' / backquotes ----
 
 func testStringEscapes() {

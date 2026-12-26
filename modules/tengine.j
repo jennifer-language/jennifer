@@ -300,14 +300,16 @@ func setHas(set as Set, name as string) {
  * Add a template source under `name`, returning a new Set. Any top-level
  * `{{ define "x" }}...{{ end }}` blocks are pulled out and registered as their
  * own entries `x`, so a page can define the sections its base layout pulls in.
- * A name (or a `define`d name) already in the set is replaced.
+ * A name (or a `define`d name) already in the set is replaced. A source may
+ * define a template of its own name `name`, when all it holds besides its
+ * `define`s is white space and comments.
  * @param set {Set} the set to extend
  * @param name {string} the template name
  * @param src {string} the template source text
  * @return {Set} a new Set with the template (and any `define`s) added
  * @throws {Error} kind "tengine" on an unterminated action, a trim marker
  *   without its white space, or a malformed `define` (no `end`, an `else`,
- *   anything after its name)
+ *   anything after its name), or a `define` of `name` itself beside other text
  */
 export func add(set as Set, name as string, src as string) as Set {
     def s as Set init $set;
@@ -324,6 +326,7 @@ export func add(set as Set, name as string, src as string) as Set {
     def pos as int init 0;
     def from as int init 0;
     def oc as int init 0;
+    def definesItself as bool init false;
     while (true) {
         $oc = seekOpen($ops, $oc, $pos);
         def i as int init openAt($ops, $oc);
@@ -348,6 +351,7 @@ export func add(set as Set, name as string, src as string) as Set {
             $body = $body + trimJoint(true, false);
         }
         $s = addRaw($s, $na.name, $body);
+        $definesItself = $definesItself or $na.name == $name;
         $residual[] = tSlice($cs, $from, $i);
         $residual[] = trimJoint($act.trimLeft, $ea.trimRight);
         $pos = $ea.next;
@@ -357,7 +361,33 @@ export func add(set as Set, name as string, src as string) as Set {
         return addRaw($s, $name, $src);
     }
     $residual[] = tSlice($cs, $from, $n);
-    return addRaw($s, $name, strings.join($residual, ""));
+    def rest as string init strings.join($residual, "");
+    if ($definesItself) {
+        # Two templates of one name: as in Go, blank text gives way to the
+        # define, anything else is a mistake.
+        if (not isBlank($rest)) {
+            fail('template "' + $name +
+                '" has both a define of its own name and text outside its defines');
+        }
+        return $s;
+    }
+    return addRaw($s, $name, $rest);
+}
+
+# isBlank reports whether a source is only white space and comments.
+func isBlank(src as string) as bool {
+    def l as Lexed init lex($src);
+    for (def i in 0..len($l.items)) {
+        def item as string init $l.items[$i];
+        if ($l.isText[$i]) {
+            if (strings.trim($item) != "") {
+                return false;
+            }
+        } elseif (not strings.startsWith($item, "/*")) {
+            return false;
+        }
+    }
+    return true;
 }
 
 # trimJoint is an empty comment action with the given trim markers.
