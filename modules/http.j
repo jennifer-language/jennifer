@@ -21,7 +21,8 @@
  * disk a piece at a time.
  * @module http
  * @note Only `send` and `sendBytes` follow redirects and retry; a text body must
- *   be UTF-8 (`getBytes` for binary). Transport failures are `net.NetError`.
+ *   be UTF-8 (`getBytes` for binary), else an `HttpError` with the `status` (0
+ *   without a response). Transport failures are `net.NetError`.
  * @example
  * use io;
  * import "http.j" as http;
@@ -2458,15 +2459,22 @@ func isStaleClose(ne as net.NetError) {
 }
 
 # IDLE_CHECK_MS is how long a session must have been idle before `exchange` looks
-# at its connection: a request loop does not pay the 1 ms of the look.
+# at its connection: a request loop does not pay the 2 ms of the look.
 def const IDLE_CHECK_MS as int init 10;
 
 # isQuiet reports whether an idle keep-alive connection can take a request:
 # open, with nothing to read. Bytes there belong to no request of ours (a late
 # second answer, a `408` before the close) and would be read as the answer to
 # the next one; an end of stream is a server that closed it while idle. The
-# read waits 1 ms, the shortest idle timeout there is.
+# read waits 1 ms, the shortest idle timeout there is. A process paused for that
+# long before the read starts gets a timeout whatever the socket holds, so a
+# quiet connection is looked at twice.
 func isQuiet(conn as net.Conn) as bool {
+    return timesOut($conn) and timesOut($conn);
+}
+
+# timesOut reports whether a 1 ms read brings nothing, not even an end of stream.
+func timesOut(conn as net.Conn) as bool {
     try {
         armIdle($conn, 1);
         net.readBytes($conn, 1);
@@ -2566,7 +2574,7 @@ export func connect(url as string, options? as Options) as Session {
  * closed (by a prior `Connection: close` or a to-EOF response, or by an
  * `exchange` that failed), it is transparently reopened, and so is one that
  * the server closed, or sent bytes on that no request asked for, during a pause
- * of 10 ms or more (looking takes 1 ms). When a reused socket turns out stale
+ * of 10 ms or more (looking takes 2 ms). When a reused socket turns out stale
  * only after the request was written (the server closed or reset it before any
  * byte of the answer), the request is sent once more on a new connection if that
  * is safe: an idempotent method (GET, HEAD, OPTIONS, TRACE, PUT, DELETE) or an

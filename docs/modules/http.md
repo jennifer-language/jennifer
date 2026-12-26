@@ -228,7 +228,7 @@ preserves multiple `Set-Cookie` lines and replays them as one `Cookie` header;
 more than 3000 cookies are kind `"limit"`) and reconnects transparently when a
 response said it would close the connection. Bytes that follow a framed answer
 belong to no request, so the connection is dropped rather than reused. After a
-pause of 10 ms or more, `exchange` first looks at the socket (1 ms): if the
+pause of 10 ms or more, `exchange` first looks at the socket (2 ms): if the
 server closed it or sent something unasked, the request goes to a new one. A
 server that drops the connection while the request is on its way shows as the
 reused socket closing or resetting before a single byte of the answer:
