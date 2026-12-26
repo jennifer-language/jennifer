@@ -128,8 +128,8 @@ defer sql.close($conn);
 sql.exec($conn, "DROP TABLE IF EXISTS mig_race");
 sql.exec($conn, "DROP TABLE IF EXISTS schema_migrations");
 
-func runOnce(driver as string, dsn as string) {
-    def c as sql.Connection init sql.open($driver, $dsn);
+func runOnce(drv as string, source as string) {
+    def c as sql.Connection init sql.open($drv, $source);
     defer sql.close($c);
     def m as mig.Migration init mig.Migration{
         version: "001",
@@ -190,12 +190,12 @@ func runSqlmigrateProg(t *testing.T, prog string) {
 // migrate or rollbackMigrations and returns "kind: message" of what it threw,
 // "" when it did not.
 const sqlmigrateCatch = `
-func caught(conn as sql.Connection, ms as list of mig.Migration, back as bool) as string {
+func caught(c as sql.Connection, ms as list of mig.Migration, back as bool) as string {
     try {
         if ($back) {
-            mig.rollbackMigrations($conn, $ms, 1);
+            mig.rollbackMigrations($c, $ms, 1);
         } else {
-            mig.migrate($conn, $ms);
+            mig.migrate($c, $ms);
         }
     } catch (e) {
         return $e.kind + ": " + $e.message;
@@ -203,9 +203,9 @@ func caught(conn as sql.Connection, ms as list of mig.Migration, back as bool) a
     return "";
 }
 
-func checksumOf(conn as sql.Connection, version as string) as string {
+func checksumOf(c as sql.Connection, version as string) as string {
     def rows as sql.Rows init sql.query(
-        $conn,
+        $c,
         "SELECT checksum FROM schema_migrations WHERE version = '" + $version + "'");
     defer sql.closeRows($rows);
     testing.assertTrue(sql.next($rows));
@@ -378,8 +378,8 @@ func countIds(q as sql.Tx, where as string) as int {
     return sql.asInt($rows, "n");
 }
 
-func ids(conn as sql.Connection) as string {
-    def rows as sql.Rows init sql.query($conn, "SELECT id FROM mig_run ORDER BY id");
+func ids(c as sql.Connection) as string {
+    def rows as sql.Rows init sql.query($c, "SELECT id FROM mig_run ORDER BY id");
     defer sql.closeRows($rows);
     def out as list of string init [];
     repeat {
