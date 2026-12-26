@@ -180,8 +180,7 @@ Pure HTTP-header work over `httpd`, no extra dependency:
 omits the attribute, negative expires the cookie now), `httpOnly`, `secure`,
 `sameSite` (`"Lax"` / `"Strict"` / `"None"` / `""`; any other value, including
 another spelling, throws kind `web`, and `"None"` requires `secure`). Left
-out, it is a plain session cookie. `maxAge` is the deprecated name of
-`maxAgeSec`, removed in 0.32.0. The name must be a token (letters,
+out, it is a plain session cookie. The name must be a token (letters,
 digits and ``!#$%&'*+-.^_`|~``, so no `=` and not empty), else kind `web`. Several `setCookie` calls emit
 several `Set-Cookie` headers (they are not collapsed).
 
@@ -517,8 +516,7 @@ leaves CORS off), `allowMethods`, `allowHeaders`, `allowCredentials` (bool), and
 `web.cors` or, set on the App directly, from `web.serveOn` / `web.run`, as does a
 control character in a value). A
 zero-value struct is CORS off, so
-`web.new()` starts with no policy. `maxAge` is the deprecated name of
-`maxAgeSec`, removed in 0.32.0.
+`web.new()` starts with no policy.
 
 ## Caching
 

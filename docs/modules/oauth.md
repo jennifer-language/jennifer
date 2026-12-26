@@ -52,8 +52,8 @@ Runnable: [`examples/modules/oauth_demo.j`](https://github.com/jennifer-language
 | `oauth.DevicePoll`                            | `state` (`"ok"`, `"pending"`, `"slow_down"`, `"failed"`), `token`, `errorCode`, `description`, `status`: one device-flow poll. |
 | `oauth.OAuthError`                            | `kind` (`"oauth"`), `message`, `errorCode` (the provider's `error`, `""` when none), `description`, `status` (0 when no reply was involved): what every oauth failure throws. |
 | `oauth.Discovery`                             | `config`, `userinfoUrl`, `metadata` (the whole document, a `json.Value`). |
-| `oauth.discover(issuer, clientId, clientSecret, scope, tls?)` | Read the provider's metadata (OpenID Connect Discovery, then RFC 8414) -> `Config`; with `net.TLSOptions` the fetch uses them and the `Config` carries them on. `discoverTls` is a deprecated alias, removed in 0.32.0. |
-| `oauth.discoverMetadata(issuer, clientId, clientSecret, scope, tls?)` | `discover`, also returning the UserInfo endpoint and the document -> `Discovery`. `discoverMetadataTls` is a deprecated alias, removed in 0.32.0. |
+| `oauth.discover(issuer, clientId, clientSecret, scope, tls?)` | Read the provider's metadata (OpenID Connect Discovery, then RFC 8414) -> `Config`; with `net.TLSOptions` the fetch uses them and the `Config` carries them on. |
+| `oauth.discoverMetadata(issuer, clientId, clientSecret, scope, tls?)` | `discover`, also returning the UserInfo endpoint and the document -> `Discovery`. |
 | `oauth.clientCredentials(config)`             | The Client Credentials grant (a service as itself, with its secret) -> `Token`. |
 | `oauth.clientAssertion(alg, clientId, audience, key, kid)` | A signed client assertion (RFC 7523 section 2.2, `private_key_jwt`) -> `string`. |
 | `oauth.clientCredentialsJwt(config, assertion)` | The Client Credentials grant, authenticated by the assertion instead of the secret -> `Token`. |

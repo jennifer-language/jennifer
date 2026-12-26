@@ -40,7 +40,6 @@ dots.
 | `label.new(width, height)`                        | A new empty label of that size in mm (quantity 1); both must be positive. |
 | `label.textAt(label, content, x, y, opts)`        | Place text at (x, y); `opts` is a `TextOptions`.  |
 | `label.barcodeAt(label, type, data, x, y, opts?)` | Place a barcode (symbologies + `opts` below).     |
-| `label.text`, `label.barcode`                     | Deprecated: the same with the content last; removed in 0.32.0. |
 | `label.box(label, x, y, w, h, thickness)`         | Place a rectangular outline (all mm, all positive). |
 | `label.image(label, x, y, name)`                  | Place a pre-stored image by name (native size).   |
 | `label.quantity(label, n)`                        | Set the number of copies (1 to 99,999,999).       |
@@ -101,7 +100,7 @@ raw literal:
 | Constructor | Notes |
 | ----------- | ----- |
 | `label.zpl(dpi)` | A ZPL target at the given printer resolution; `render` throws kind `"label"` for a `dpi` of 0 or less. |
-| `label.cab(setup?)` | A cab target, carrying an explicit `label.CabSetup` when given (left out: the default print-setup). `cabWith` is a deprecated alias, removed in 0.32.0. |
+| `label.cab(setup?)` | A cab target, carrying an explicit `label.CabSetup` when given (left out: the default print-setup). |
 
 The resolution converts millimetres to dots for raster dialects; millimetre-
 native dialects ignore it. An unknown dialect throws (kind `"label"`).

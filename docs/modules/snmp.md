@@ -31,7 +31,7 @@ like `client`).
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `snmp.client(host, community, o?)` | `Client` | A client; an `snmp.Options` sets port, version, timing and walk cap (left out: port 161, SNMP v2c, 2s timeout, 1 retry). `clientWith` is a deprecated alias, removed in 0.32.0. |
+| `snmp.client(host, community, o?)` | `Client` | A client; an `snmp.Options` sets port, version, timing and walk cap (left out: port 161, SNMP v2c, 2s timeout, 1 retry). |
 
 `host` is a host name or IP address without a port; an IPv6 literal (`"::1"`
 or `"[::1]"`) is bracketed before the port is added. A host that carries a

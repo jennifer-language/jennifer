@@ -56,8 +56,8 @@ a trusted LAN, set `$c.allowInsecureHttp = true;`.
 | `webdav.walk(c, path)` | `list of Resource` | everything below a collection, `Depth: 1` per level |
 | `webdav.stat(c, path)` | `Resource` | one file or collection |
 | `webdav.exists(c, path)` | `bool` | whether it exists (404 is `false`) |
-| `webdav.get(c, path, opts?)` | `bytes` | read a file of at most 64 MiB (`"limit"` past it); `webdav.GetOptions{maxBytes}`: 0 for 64 MiB, `math.MAX_INT` for no limit, a negative value throws `WebdavError`. `getWith` is a deprecated alias, removed in 0.32.0 |
-| `webdav.put(c, path, data, options?)` | `string` | write a file, with a `PutOptions` media type, `ifMatch` or `onlyIfNew`; its new ETag, or "". `putWith` is a deprecated alias, removed in 0.32.0 |
+| `webdav.get(c, path, opts?)` | `bytes` | read a file of at most 64 MiB (`"limit"` past it); `webdav.GetOptions{maxBytes}`: 0 for 64 MiB, `math.MAX_INT` for no limit, a negative value throws `WebdavError`. |
+| `webdav.put(c, path, data, options?)` | `string` | write a file, with a `PutOptions` media type, `ifMatch` or `onlyIfNew`; its new ETag, or "". |
 | `webdav.mkdir(c, path)` | | create a collection (`MKCOL`) |
 | `webdav.mkdirAll(c, path)` | | create it and any missing parents |
 | `webdav.delete(c, path)` | | delete a file, or a collection and its contents |

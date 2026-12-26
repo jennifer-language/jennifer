@@ -23,7 +23,7 @@ binaries**.
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `yaml.decode(text, opts?)` | `yaml.Value` | Parse a single-document YAML string into an opaque handle, under the lower caps of a `yaml.DecodeOptions{maxDepth, maxNodes}` when given (see [Decode caps](#decode-caps)). A multi-document stream errors (use `decodeAll`); an empty string decodes to `null`. `decodeWith(text, opts)` is a deprecated alias, removed in 0.32.0. |
+| `yaml.decode(text, opts?)` | `yaml.Value` | Parse a single-document YAML string into an opaque handle, under the lower caps of a `yaml.DecodeOptions{maxDepth, maxNodes}` when given (see [Decode caps](#decode-caps)). A multi-document stream errors (use `decodeAll`); an empty string decodes to `null`. |
 | `yaml.decodeAll(text)` | `list of yaml.Value` | Parse every document of a `---`-separated stream. |
 | `yaml.encode(v)` | `string` | Render to **compact flow style** (`{a: 1, b: [x, y]}`). |
 | `yaml.encodePretty(v)` | `string` | Render to **readable block style** (indented, one entry per line). |

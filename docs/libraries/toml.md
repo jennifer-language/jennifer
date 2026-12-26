@@ -17,7 +17,7 @@ compare two handles by value), so use the accessors below.
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `toml.decode(text, opts?)` | `toml.Value` | Parse a TOML document into an opaque handle, under the lower caps of a `toml.DecodeOptions{maxDepth, maxNodes}` when given (see [Decode caps](#decode-caps)). `decodeWith(text, opts)` is a deprecated alias, removed in 0.32.0. |
+| `toml.decode(text, opts?)` | `toml.Value` | Parse a TOML document into an opaque handle, under the lower caps of a `toml.DecodeOptions{maxDepth, maxNodes}` when given (see [Decode caps](#decode-caps)). |
 | `toml.encode(v)` | `string` | Render a `toml.Value` (or a native `map` / `list` / scalar) to TOML text. |
 | `toml.encodePretty(v)` | `string` | Same, with a blank line separating `[table]` / `[[array]]` sections. |
 | `toml.typeOf(v[, ptr])` | `string` | Node type: `null` / `bool` / `int` / `float` / `string` / `list` / `map` / `datetime` (an offset date-time) / `local-datetime` / `local-date` / `local-time`, or `missing` when `ptr` does not resolve (where `has` is false). |

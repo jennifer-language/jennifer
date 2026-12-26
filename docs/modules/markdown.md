@@ -35,8 +35,6 @@ Reading and rendering (Markdown text in):
 | `markdown.write(tree, opts?)` | `string` | Write any `doctree` tree as Markdown that `parse` reads back as the tree (see [Writing a tree](#writing-a-tree)). |
 
 `opts?` is optional; left out it is the options struct made without fields.
-`parseWith`, `toHtmlWith` and `toPdfWith` are deprecated aliases, removed in
-0.32.0.
 
 The `to*` calls are shortcuts: `toHtml(md)` is `doctree.render("html",
 markdown.parse(md))`, `toPdf(md, opts)` is `doctree.renderPdf(markdown.parse(md), opts)`.

@@ -742,7 +742,7 @@ without fields, its declared defaults else zero values, the same value as
 | A struct only | Left out, it has one meaning (the struct made without fields); an optional `int` or `string` would need a sentinel and turn tuning back into positional arguments, which conventions.md moves into the options struct. |
 | Last, and one | The call's argument count then says which form it is; two optional slots, or one before a required parameter, would make a call ambiguous. |
 | Not named parameters | One more call syntax ([rejected](rejected.md#named-parameters-fa-maxdepth-10)); a struct literal already names each setting at the call site, and a struct can be kept and passed on. |
-| Replaces `xWith` | One name per operation: `x(a)` and `x(a, T{})` are one function, and the old `xWith` names are deprecated aliases. |
+| Replaces `xWith` | One name per operation: `x(a)` and `x(a, T{})` are one function, and the old `xWith` names are gone (M33.21). |
 
 ## A builtin may end in one optional data argument (M32.27)
 
@@ -792,9 +792,8 @@ everything. The rule is in [conventions.md](conventions.md#arguments-and-values)
 ## No shadowing, without exception (M32.25)
 
 Stance 6 had one exception: a named function's parameter could share a
-global's name. It is deprecated in 0.31.0 (lint L301, `jennifer fix` renames
-the parameter to `<name>Arg`) and removed in 0.32.0, where it is the load
-error every other shadowing gets.
+global's name. Since 0.32.0 it is the load error every other shadowing gets
+(lint L302; `jennifer fix` renames the parameter to `<name>Arg`).
 
 | Why | |
 | --- | --- |

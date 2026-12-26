@@ -42,8 +42,8 @@ infinities.
 | `decimal.add(a, b)` / `decimal.sub(a, b)` | `Decimal` | Exact. The result's scale is the larger of the two. |
 | `decimal.mul(a, b)` | `Decimal` | Exact. The scales add: `10.00 * 1.2` is `12.000`. |
 | `decimal.div(a, b)` | `Decimal` | The exact quotient; see [Division](#division). |
-| `decimal.divRound(a, b, scale, opts?)` | `Decimal` | The quotient at exactly `scale` places, rounded `"half-even"` or by the `mode` of a `decimal.RoundOptions`. `divRoundWith(a, b, scale, opts)` is a deprecated alias, removed in 0.32.0. |
-| `decimal.round(d, scale, opts?)` | `Decimal` | Exactly `scale` places: rounded `"half-even"` (or by the `mode` of a `decimal.RoundOptions`) when that drops digits, padded with zeros when it adds them (`round("1.5", 2)` is `1.50`). `roundWith(d, scale, opts)` is a deprecated alias, removed in 0.32.0. |
+| `decimal.divRound(a, b, scale, opts?)` | `Decimal` | The quotient at exactly `scale` places, rounded `"half-even"` or by the `mode` of a `decimal.RoundOptions`. |
+| `decimal.round(d, scale, opts?)` | `Decimal` | Exactly `scale` places: rounded `"half-even"` (or by the `mode` of a `decimal.RoundOptions`) when that drops digits, padded with zeros when it adds them (`round("1.5", 2)` is `1.50`). |
 | `decimal.neg(d)` / `decimal.abs(d)` | `Decimal` | Negation / absolute value. |
 | `decimal.normalize(d)` | `Decimal` | Drop trailing zeros after the point: `12.3400` -> `12.34`. |
 | `decimal.pow(d, n)` | `Decimal` | `d` to the power of an `int` `n >= 0`, exactly. |

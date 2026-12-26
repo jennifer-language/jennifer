@@ -60,7 +60,7 @@ def struct ical.IcalError { kind as string, message as string, line as int };
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `ical.Calendar{}` | `Calendar` | an empty calendar with the default `PRODID` `-//Jennifer//ical//EN` (`ical.calendar()` returns it; deprecated, removed in 0.32.0) |
+| `ical.Calendar{}` | `Calendar` | an empty calendar with the default `PRODID` `-//Jennifer//ical//EN` |
 | `ical.Calendar{prodid: "-//Acme//Cal//EN"}` | `Calendar` | an empty calendar with your own `PRODID` (the lists left out start empty) |
 | `ical.event(uid, start, end, summary)` | `Event` | an event; `DTSTAMP` defaults to `start` |
 | `ical.describe(ev, description)` / `locate(ev, location)` | `Event` | set the description / location |

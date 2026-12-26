@@ -59,8 +59,8 @@ a `ZmqError` on both sides.
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
 | `zmq.defaultOptions()` | `Options` | NULL mechanism, no identity, 5 s timeout, 64 MiB message cap; `Options{}` means the same. |
-| `zmq.connect(kind, address, opts?)` | `Socket` | Dial `"host:port"` (a `tcp://` prefix is accepted) and run the handshake, with options when given. `connectWith` is a deprecated alias, removed in 0.32.0. |
-| `zmq.listen(kind, address, opts?)` | `Listener` | Listen; `":0"` / `"127.0.0.1:0"` picks a free port. `listenWith` is a deprecated alias, removed in 0.32.0. |
+| `zmq.connect(kind, address, opts?)` | `Socket` | Dial `"host:port"` (a `tcp://` prefix is accepted) and run the handshake, with options when given. |
+| `zmq.listen(kind, address, opts?)` | `Listener` | Listen; `":0"` / `"127.0.0.1:0"` picks a free port. |
 | `zmq.accept(listener)` | `Socket` | Wait for the next peer and run the handshake. A failed handshake closes that connection and throws; call `accept` again. |
 | `zmq.address(listener)` | `string` | The bound `"host:port"`. |
 | `zmq.send(sock, frames)` | `null` | Send a message, one frame per `list of bytes` element. |

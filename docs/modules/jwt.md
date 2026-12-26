@@ -40,17 +40,14 @@ Runnable: [`examples/modules/jwt_demo.j`](https://github.com/jennifer-language/j
 | `jwt.sign(alg, claims, key)`  | `string`     | Sign `claims` (a `json.Value`) into a compact JWT.                     |
 | `jwt.signWithKid(alg, claims, key, kid)` | `string` | Like `sign`, with a `kid` (key id) in the header so the verifier can select the key; an empty `kid` is the same as `sign`. |
 | `jwt.verify(alg, token, key, policy?)` | `json.Value` | Verify the signature, the header algorithm, and `exp` / `nbf`; return the claims. A `jwt.Policy` adds the claim checks (issuer / audience / required `exp`) and its `leewaySec`. Throws on any failure. |
-| `jwt.verifyLeeway(alg, token, key, leeway)` | `json.Value` | Deprecated for `verify` with `Policy{leewaySec}`, removed in 0.32.0. |
-| `jwt.Policy`                  | struct       | `{iss, aud, requireExp, leewaySec}`: the expected issuer and audience (`""` skips a check), whether `exp` is required, and the clock-skew leeway in seconds (0 to 86400). The field `leeway` is its deprecated name, removed in 0.32.0. |
+| `jwt.Policy`                  | struct       | `{iss, aud, requireExp, leewaySec}`: the expected issuer and audience (`""` skips a check), whether `exp` is required, and the clock-skew leeway in seconds (0 to 86400). |
 | `jwt.verifyWithKeys(alg, token, keysByKid, policy?)` | `json.Value` | Select the verification key by the header's `kid` from a `map of string to string` (secret, PEM text, or a JWK), then `verify` with the policy. |
 | `jwt.verifyJwks(alg, token, jwksJson, policy?)` | `json.Value` | Verify against a **JWKS** (`{"keys":[...]}`): select the JWK by the header's `kid`, check it is meant for this `alg`, convert it with `crypto.jwkToPem`, then `verify` with the policy - with one, the form to use for an OIDC issuer's tokens. RS\* / PS\* / ES\* only; needs the default binary. |
 | `jwt.jwksKeys(alg, jwksJson)` | `map of string to string` | Convert a JWKS once into `kid -> PEM` for the keys usable with `alg`, for `verifyWithKeys` - no per-token parse. RS\* / PS\* / ES\* only; needs the default binary. |
-
-`policy?` is optional; left out it is `jwt.Policy{}`, which checks no claim.
-`verifyWith`, `verifyWithKeysWith` and `verifyJwksWith` are deprecated
-aliases, removed in 0.32.0.
 | `jwt.decode(token)`           | `json.Value` | The payload claims **without verifying** - for inspection only.        |
 | `jwt.header(token)`           | `json.Value` | The token header (its `alg` / `kid`), also without verifying.          |
+
+`policy?` is optional; left out it is `jwt.Policy{}`, which checks no claim.
 
 ## Verifying safely
 

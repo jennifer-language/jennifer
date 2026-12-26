@@ -187,11 +187,6 @@ $accounts = orm.column($accounts, "active", orm.ColumnKind.Bool,
 #   "active" BOOLEAN DEFAULT TRUE, PRIMARY KEY ("id"))
 ```
 
-The setters `orm.notNull(schema)`, `orm.unique(schema)`,
-`orm.autoIncrement(schema)` and `orm.withDefault(schema, value)`, which decorate
-the most-recently-added column, are deprecated (lint L301) and removed in
-0.32.0.
-
 ### DDL builders
 
 Standalone DDL emitters, each returning one statement string. Feed them to the
@@ -207,7 +202,7 @@ dialect.
 | `orm.dropColumn(table, name, dialect)` | `ALTER TABLE ... DROP COLUMN name` |
 | `orm.renameColumn(table, fromName, toName, dialect)` | `ALTER TABLE ... RENAME COLUMN fromName TO toName` |
 | `orm.createIndex(schema, name, columns, isUnique)` | `CREATE [UNIQUE] INDEX name ON table (...)`; each column must be the schema's, and on MySQL they form one key (the rules above) |
-| `orm.dropIndexOn(table, name, dialect)` | `DROP INDEX name [ON table]` (dialect-spelled). `orm.dropIndex(name, table, dialect)` is deprecated, removed in 0.32.0 |
+| `orm.dropIndexOn(table, name, dialect)` | `DROP INDEX name [ON table]` (dialect-spelled). |
 | `orm.addForeignKey(table, name, column, refTable, refColumn, dialect, opts?)` | `ALTER TABLE ... ADD CONSTRAINT name FOREIGN KEY ... REFERENCES ...`; `opts` is `orm.ForeignKeyOptions{onDelete, onUpdate}` |
 | `orm.dropForeignKey(table, name, dialect)` | `ALTER TABLE ... DROP CONSTRAINT/FOREIGN KEY name` |
 
@@ -238,8 +233,8 @@ dialect.
 | `updateWhere` bound an unknown assignment key | throws `"orm"` |
 | a query's values were not counted | over 60,000 throws `"limit"` |
 | `exists` fetched whole rows | `SELECT 1 ... LIMIT 1` |
-| `count(q, alias)` | deprecated: `aggregate(q, "COUNT", "*", alias)` or `countRows(session, q)` |
-| `notNull` / `unique` / `autoIncrement` / `withDefault` setters | deprecated: `orm.ColumnOptions`; `jennifer fix` folds a setter into the `orm.column` call it wraps and lists the rest |
+| `count(q, alias)` | removed: `aggregate(q, "COUNT", "*", alias)` or `countRows(session, q)` |
+| `notNull` / `unique` / `autoIncrement` / `withDefault` setters | removed: `orm.ColumnOptions`; `jennifer fix` folds a setter into the `orm.column` call it wraps and lists the rest |
 
 ## The query builder (functional, pure)
 
@@ -253,7 +248,6 @@ Like the [`json`](../libraries/json.md) write surface, each step returns a fresh
 | `orm.selectAs(query, col, alias)` | `Query` | Project `col AS alias`, so two tables' `id` columns stay apart. |
 | `orm.selectLength(query, col, alias)` | `Query` | Project `OCTET_LENGTH(col) AS alias`: the value's length in bytes, without the value. |
 | `orm.aggregate(query, fn, col, alias)` | `Query` | Add `fn(col) AS alias`; `fn` is `COUNT` / `SUM` / `AVG` / `MIN` / `MAX`; `col` `"*"` with `COUNT` only. |
-| `orm.count(query, alias)` | `Query` | Deprecated (L301, removed in 0.32.0): `aggregate(query, "COUNT", "*", alias)`, or `countRows` for a number. |
 | `orm.where(query, col, op, value)` | `Query` | A `col op value` condition, AND-joined; `value` binds as a parameter. |
 | `orm.orWhere(query, col, op, value)` | `Query` | Like `where`, but OR-joined to the previous condition. |
 | `orm.whereIn(query, col, values)` / `orm.orWhereIn` / `orm.whereNotIn` | `Query` | `col IN (...)` / `NOT IN`, one placeholder bound per value (non-empty). |

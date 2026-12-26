@@ -20,7 +20,38 @@ Milestone M33.
   reads them, and `Job` has `id` and `raw` (the envelope as popped). `enqueue`
   still writes Ruby-resque's positional form.
 
+- `jennifer fix DIR` also takes the scripts whose `#!` line runs `jennifer`
+  or `jennifer-tiny`, whatever their name; it skipped a `bin/serve` without
+  the `.j` extension.
+
+### Removed
+
+- What 0.31.0 deprecated (M33.21). Lint names each replacement (L302), and
+  `jennifer fix -w` rewrites the calls.
+
+  | Gone | Instead |
+  |---|---|
+  | every `xWith` that only added options, in the libraries and bundled modules (`json.decodeWith`, `os.spawnWith`, `net.connectWith`, `jwt.verifyWith`, ...), `csv.*Dialect`, `oauth.discoverTls` / `discoverMetadataTls` | `x`, with the options as its optional last argument |
+  | `net.connectTLS`; `net.startTLS(conn, net.TLSOptions)`; `serial.open(path, baud)` | `net.connect` with `tls: true`; the TLS options in a `net.ConnectOptions`; `serial.Options{baud: ...}` |
+  | `barcode.defaults`, `plot.defaults`, `ical.calendar`, `password.schema` | the struct's literal without fields |
+  | `webapi.install` | `webapi.attach` |
+  | `orm.notNull`, `unique`, `autoIncrement`, `withDefault`; `orm.count`; `orm.dropIndex` | `orm.ColumnOptions`; `aggregate` or `countRows`; `dropIndexOn` |
+  | `webhook.stripeSign` / `stripeVerify` / `slackSign` / `slackVerify` / `timestampedSign` / `timestampedVerify` | `signStripe`, `verifyStripe`, `signSlack`, `verifySlack`, `signTimestamped`, `verifyTimestamped` |
+  | `http.sendDigest`, `label.text` / `barcode`, `mime.multipart`, `plot.save`, `screen.newScreen`, `totp.uri`, `bloom.merge` | `sendDigestAuth`, `textAt` / `barcodeAt`, `multipartOf`, `writeFile`, `buffer`, `keyUri`, `union` |
+  | `acme.pollAuthorization` / `finalize`, `jwt.verifyLeeway`, `mqtt.publishRetain` / `publishBytesRetain` / `publishQos1` | `waitAuthorization` / `finalizeOrder`, `verify` with `Policy{leewaySec}`, `publish` / `publishBytes` with `PublishOptions` |
+  | the fields `acme.AcmeError.retryAfter`, `jwt.Policy.leeway`, `mqtt.Options.keepalive`, `ratelimit.Limiter.window`, `ratelimit.Result.retryAfter` / `resetSeconds`, `web.CookieOptions.maxAge`, `web.CorsOptions.maxAge` | `retryAfterSec`, `leewaySec`, `keepaliveSec`, `windowSec`, `retryAfterSec` / `resetSec`, `maxAgeSec` |
+
+- **Breaking:** a function parameter may not share its name with a top-level
+  variable or constant: the program is refused at load, like every other
+  shadowing. A test overlay shares its module's scope, so a top-level `def` in
+  a `_test.j` clashes with a parameter of the module too (M33.21).
+
 ### Fixed
+
+- `tengine.add` keeps a `{{ define }}` that has the source's own name. Since
+  0.27.0 the blank text around it replaced it, so
+  `add(set, "main", '{{ define "main" }}...{{ end }}')` rendered as nothing.
+  Such a define beside other text throws `"tengine"`, as in Go.
 
 - `resque.fail` records a reserved job's payload unchanged. Its arguments had
   become strings and php-resque's `id` was lost, so a retry from the failed

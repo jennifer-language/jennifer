@@ -126,7 +126,7 @@ their queue). Any other method in their place is still a protocol error.
 | ---- | ------- | - |
 | `amqp.declareQueue(c, name, durable)` | `QueueInfo` | declare a classic queue (`""` name = server-generated); `durable` survives a restart |
 | `amqp.declareQuorumQueue(c, name)` | `QueueInfo` | declare a quorum queue (`x-queue-type=quorum`); always durable, name required |
-| `amqp.publish(c, exchange, routingKey, body, props?)` | | publish a `bytes` body, with message properties when given; `publishWith` is a deprecated alias, removed in 0.32.0 |
+| `amqp.publish(c, exchange, routingKey, body, props?)` | | publish a `bytes` body, with message properties when given |
 | `amqp.publishText(c, exchange, routingKey, text)` | | publish a UTF-8 string |
 | `amqp.publishMandatory(c, exchange, routingKey, body, props?)` | | publish with the mandatory flag: an unroutable message comes back (use in confirm mode) |
 

@@ -4,8 +4,9 @@
 into their replacements, so code moves across a release that removes them
 (M31.12). The rules live in `internal/fix`; lint reads the same table, and
 `internal/lint/fixsites.go` finds the sites with lint's name resolution. A
-path is a file or a directory (its `.j` and `.md` files, outside `vendor/`
-and hidden directories). `-h` / `--help` prints the usage with the rule table.
+path is a file or a directory: its `.j` and `.md` files and the scripts whose
+`#!` line runs `jennifer` or `jennifer-tiny`, outside `vendor/` and hidden
+directories. `-h` / `--help` prints the usage with the rule table.
 
 ```text
 jennifer fix [--diff | -w] [--sysmoddir DIR] [-I DIR]... [--vendor DIR] <file|dir>...
@@ -45,7 +46,7 @@ the removal, so code written for an older release still moves:
 | snippet | the call replaced by code built from its arguments | `csv.parseWith(x, d)` (and `formatWith`, `formatSafeWith`, `readerWith`, `writerWith`) -> `csv.parseDialect(x, csv.dialect(d))`; `ical.calendarWith(p)` -> `ical.Calendar{prodid: p}`; `imap.appendWith(s, f, flags, msg)` -> `appendFlagged(s, f, msg, flags)`; `jsonrpc.clientWith(e, {...})` / `mcp.connectWith` -> `withHeader(client(e), name, value)` per header; `mqtt.connectWith(o, w, clean)` -> `connect(o)` with `will: w, resumeSession: not clean` added to the literal `o` |
 | field | a field of a bundled module's struct, in literals and accesses | `http.Options.allowCrossOriginRedirect` -> `allowInsecureCrossOriginRedirect`; `websocket.Options.caCert` / `skipVerify` -> `tlsOptions: net.TLSOptions{...}` in a literal, `.tlsOptions.caCert` in an access |
 
-| Kind | Rewrite | Rules (0.31.0, removed in 0.32.0) |
+| Kind | Rewrite | Rules (deprecated in 0.31.0, removed in 0.32.0) |
 |---|---|---|
 | rename | `lib.xWith(` -> `lib.x(`: the options struct becomes the optional last argument of `x` (M32.13) | `archive.unpackWith`; `asn1`, `cbor`, `json`, `msgpack`, `protobuf`, `toml`, `xml`, `yaml` `.decodeWith`; `json.encodeWith`; `xml.readerWith`; `compress.packWith` / `unpackWith` / `streamWith`; `decimal.roundWith` / `divRoundWith`; `fs.watchWith`; `heap.newWith`; `httpd.listenWith`; `images.decodeWith` / `encodeWith` / `resizeWith` / `fitWith`; `ml.logisticRegressionWith` / `kMeansWith` / `decisionTreeWith` / `decisionTreeRegressorWith` / `randomForestWith` / `randomForestRegressorWith`; `net.connectWith` / `readAllWith` / `startTLSWith` / `lookupWith` / `reverseLookupWith`; `os.spawnWith`; `serial.openWith`; `spi.openWith`; `sql.openWith` |
 | rename | `mod.xWith(` -> `mod.x(` in the bundled modules, the same change | `acme.connectWith`; `amqp.publishWith`; `flatdb.openWith` / `saveWith` / `saveAsWith` / `lockWith` / `updateWith`; `jwt.verifyWith` / `verifyWithKeysWith` / `verifyJwksWith`; `label.cabWith`; `ldap.connectWith` / `startTlsWith`; `markdown.parseWith` / `toHtmlWith` / `toPdfWith`; `myst` and `rst` `.parseWith` / `toHtmlWith`; `ntp.queryWith`; `s3.getBytesWith` / `putWith` / `putBytesWith` / `listObjectsWith`; `snmp.clientWith`; `soap.parseWsdlWith`; `webdav.getWith` / `putWith`; `websocket.connectWith`; `zmq.connectWith` / `listenWith`; `csv.parseDialect` (and `formatDialect`, `formatSafeDialect`, `readerDialect`, `writerDialect`) -> `parse`; `oauth.discoverTls` / `discoverMetadataTls` -> `discover` / `discoverMetadata` |
@@ -73,7 +74,7 @@ can tell them apart, and lists it otherwise:
 | the call is a top-level statement outside any loop | inside a function, a literal or a loop |
 | nothing assigns the variable (or a field or element of it) once the call ran | a later top-level statement, or any function, func literal or spawn body, assigns it |
 
-A 0.29.0 rule whose target 0.31.0 deprecates is followed through: `csv.parseWith(x, d)` ends at `csv.parse(x, csv.dialect(d))`, `websocket.connectOptions` at `connect`.
+A 0.29.0 rule whose target 0.32.0 removed is followed through: `csv.parseWith(x, d)` ends at `csv.parse(x, csv.dialect(d))`, `websocket.connectOptions` at `connect`.
 
 A shape rule whose count the options form shares (`images.resize(img, w, h,
 x)`) matches only when the last argument's static type is certainly not the

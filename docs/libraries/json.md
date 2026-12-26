@@ -8,9 +8,9 @@ both binaries.
 
 | Call                     | Returns      | Notes                                                          |
 | ------------------------ | ------------ | -------------------------------------------------------------- |
-| `json.encode(v, opts?)`  | `string`     | Compact JSON for any encodable value (including a `json.Value`), or shaped by a `json.EncodeOptions` (see [Encode options](#encode-options)). `encodeWith(v, opts)` is a deprecated alias, removed in 0.32.0. |
+| `json.encode(v, opts?)`  | `string`     | Compact JSON for any encodable value (including a `json.Value`), or shaped by a `json.EncodeOptions` (see [Encode options](#encode-options)). |
 | `json.encodePretty(v)`   | `string`     | Same, 2-space indented; empty lists / maps stay `[]`/`{}`.     |
-| `json.decode(s, opts?)`  | `json.Value` | Parse JSON text into an opaque handle (see below), under the lower caps of a `json.DecodeOptions{maxDepth, maxNodes}` when given (see [Decode caps](#decode-caps)). `decodeWith(s, opts)` is a deprecated alias, removed in 0.32.0. |
+| `json.decode(s, opts?)`  | `json.Value` | Parse JSON text into an opaque handle (see below), under the lower caps of a `json.DecodeOptions{maxDepth, maxNodes}` when given (see [Decode caps](#decode-caps)). |
 
 `json.decode` rejects an object that repeats a key (`{"a": 1, "a": 2}`) with a
 catchable decode error positioned at the second copy, at any depth, the same as

@@ -22,7 +22,7 @@ def files as list of archive.Entry init archive.unpack("tar.gz", $tgz,
 | Call                            | Returns                 | Notes                                          |
 | ------------------------------- | ----------------------- | ---------------------------------------------- |
 | `archive.pack(format, entries)` | `bytes`                 | Bundle a `list of archive.Entry`.              |
-| `archive.unpack(format, b, opts?)` | `list of archive.Entry` | Read a bundle back, under the default caps or those of an `archive.UnpackOptions`. `unpackWith(format, b, opts)` is a deprecated alias, removed in 0.32.0. |
+| `archive.unpack(format, b, opts?)` | `list of archive.Entry` | Read a bundle back, under the default caps or those of an `archive.UnpackOptions`. |
 
 `format` is `"tar"`, `"zip"`, or the gzip combo `"tar.gz"`. Errors are
 listed [below](#errors).

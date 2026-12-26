@@ -77,8 +77,7 @@ variable-length value from the next AI; a predefined-length one needs none.
 
 The fields declare these defaults: `barcode.Options{}` holds them, a call
 that leaves `opts` out uses them, and a literal names only what differs
-(`barcode.Options{scale: 4}`). `barcode.defaults()` returns `barcode.Options{}`;
-it is deprecated and removed in 0.32.0. Scale 8 keeps a code scannable by
+(`barcode.Options{scale: 4}`). Scale 8 keeps a code scannable by
 a phone camera off a screen; a smaller render can defeat autofocus or pick up
 screen moire. Lower `opts.scale` for a more compact image.
 

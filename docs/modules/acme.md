@@ -65,7 +65,7 @@ then tell the CA it is ready with `accept`.
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `acme.connect(directoryUrl, accountKey, options?)` | `Client` | Fetch the CA directory; build a client around the account key (PEM `bytes`). `Options{allowInsecureHttp}` allows plain `http://` to a test CA. `connectWith` is a deprecated alias, removed in 0.32.0. |
+| `acme.connect(directoryUrl, accountKey, options?)` | `Client` | Fetch the CA directory; build a client around the account key (PEM `bytes`). `Options{allowInsecureHttp}` allows plain `http://` to a test CA. |
 | `acme.register(client, email)` | `Client` | Register the account (agrees to the ToS); returns a client with its `kid`. |
 | `acme.order(client, domains)` | `Order` | Create an order for a `list of string` of domains. |
 | `acme.authorization(client, authzUrl)` | `Authorization` | Fetch an authorization and its challenges. |
@@ -79,9 +79,7 @@ then tell the CA it is ready with `accept`.
 | `acme.fetchOrder(client, orderUrl)` | `Order` | Re-fetch an order's state. |
 
 `opts` is a `PollOptions`: the pause between two polls and the most polls, every
-2 s for a minute without it. `pollAuthorization` and `finalize`, which take the
-two as arguments, are deprecated and removed in 0.32.0, as is `AcmeError.retryAfter`, the former
-name of `retryAfterSec`.
+2 s for a minute without it.
 
 The structs (`Client`, `Order`, `Authorization`, `Challenge`) are value-semantic.
 `Client` holds the account key and the CA endpoints. Every signed request draws a fresh anti-replay

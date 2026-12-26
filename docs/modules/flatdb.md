@@ -68,9 +68,7 @@ only side effect.
 `o?` and `opts?` are optional: left out, they are `Options{}` and
 `SaveOptions{}` (the same as `saveDefaults()`). `Options` is shared by `open`,
 `lock` and `update`. A negative field, or a non-zero one the call does not
-read ("Read by" below), throws `"flatdb"`: refused, not ignored. `openWith`,
-`saveWith`, `saveAsWith`, `lockWith` and `updateWith` are deprecated aliases,
-removed in 0.32.0.
+read ("Read by" below), throws `"flatdb"`: refused, not ignored.
 
 | `Options` field | Default | Read by | |
 | --------------- | ------- | ------- | - |

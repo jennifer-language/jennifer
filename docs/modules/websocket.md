@@ -28,7 +28,7 @@ defaults to 80 / 443 and may be overridden in the URL (`ws://host:9001/path`).
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `websocket.connect(url, options?)` | `Conn` | handshake; a `websocket.Options` adds extra headers, subprotocols, TLS trust and a timeout (left out: a 30 s receive timeout). `connectWith` is a deprecated alias, removed in 0.32.0 |
+| `websocket.connect(url, options?)` | `Conn` | handshake; a `websocket.Options` adds extra headers, subprotocols, TLS trust and a timeout (left out: a 30 s receive timeout). |
 | `websocket.defaultOptions()` | `Options` | the zero `Options`, which is what `connect` uses |
 
 A `Conn` has `socket` (the plain or TLS `net.Conn`), `timeoutMs` (the

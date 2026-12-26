@@ -58,10 +58,6 @@ keeps the functions testable and deterministic.
 | `webhook.signTimestamped(algo, encoding, body, secret, timestamp)` | `string` | Generic: sign `<ts>.<body>` with `algo` (any `hash.hmac` name: `"sha1"`, `"sha256"`, `"sha512"`, ...) and `encoding` (`"hex"`/`"base64"`). |
 | `webhook.verifyTimestamped(algo, encoding, body, signature, secret, timestamp, toleranceSec, now)` | `bool` | Constant-time compare + freshness check for the generic scheme. |
 
-The 0.30.0 names (`stripeSign`, `stripeVerify`, `slackSign`, `slackVerify`,
-`timestampedSign`, `timestampedVerify`), which take the secret before the body,
-are deprecated and removed in 0.32.0; `jennifer fix` rewrites them.
-
 ```jennifer
 import "webhook.j" as webhook;
 use time;

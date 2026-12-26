@@ -62,7 +62,7 @@ JSON Pointer the `json` family uses over map keys.)
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `asn1.decode(bytes, opts?)`  | `asn1.Value` | Parse one BER element; trailing bytes are an error. `opts` is an `asn1.DecodeOptions{maxDepth, maxNodes}` with lower caps (see [Strictness and limits](#strictness-and-limits)). `decodeWith(bytes, opts)` is a deprecated alias, removed in 0.32.0. |
+| `asn1.decode(bytes, opts?)`  | `asn1.Value` | Parse one BER element; trailing bytes are an error. `opts` is an `asn1.DecodeOptions{maxDepth, maxNodes}` with lower caps (see [Strictness and limits](#strictness-and-limits)). |
 | `asn1.typeOf(v[, ptr])`      | `string`     | A friendly type: the universal type name (`integer`, `octetString`, `sequence`, ...) or the class (`context` / `application` / `private`) for a non-universal tag. |
 | `asn1.tagClass(v[, ptr])`    | `string`     | `universal` / `application` / `context` / `private`. |
 | `asn1.tagNumber(v[, ptr])`   | `int`        | The numeric tag. |

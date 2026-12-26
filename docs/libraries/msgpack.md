@@ -17,7 +17,7 @@ The shared read and write builtins are listed, with their details, in
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `msgpack.decode(b, opts?)` | `msgpack.Value` | Decode exactly one object; trailing bytes are an error. `opts` is a `msgpack.DecodeOptions{maxDepth, maxNodes}` with lower caps. `decodeWith(b, opts)` is a deprecated alias, removed in 0.32.0. |
+| `msgpack.decode(b, opts?)` | `msgpack.Value` | Decode exactly one object; trailing bytes are an error. `opts` is a `msgpack.DecodeOptions{maxDepth, maxNodes}` with lower caps. |
 | `msgpack.encode(v)` | `bytes` | A `msgpack.Value` or a native value, each value in its smallest format. |
 | `msgpack.typeOf(v[, ptr])` | `string` | `null` / `bool` / `int` / `float` / `string` / `bytes` / `datetime` / `list` / `map`, or `missing`. |
 | `msgpack.get` / `has` / `keys` / `length` | | As in `json`; `keys` lists an integer key in decimal. |

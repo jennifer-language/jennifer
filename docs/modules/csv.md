@@ -54,9 +54,7 @@ Runnable: [`examples/modules/csv_demo.j`](https://github.com/jennifer-language/j
 ## Parsing (RFC 4180)
 
 `d?` is an optional `csv.Dialect`; left out, it is `csv.Dialect{}`, standard
-comma-delimited CSV. The `*Dialect` names (`parseDialect`, `formatDialect`,
-`formatSafeDialect`, `readerDialect`, `writerDialect`) are deprecated aliases,
-removed in 0.32.0; `jennifer fix` rewrites them.
+comma-delimited CSV.
 
 `parse` implements the [RFC 4180](https://www.rfc-editor.org/rfc/rfc4180)
 rules:

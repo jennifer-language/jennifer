@@ -31,10 +31,6 @@ if (not $r.allowed) {
 | `ratelimit.Limiter` | | `store` (`kvstore.Store`), `limit` (int), `windowSec` (int), `algorithm`: `"fixed"` (default) or `"sliding"` |
 | `ratelimit.Result` | | `allowed` (bool), `remaining` (int), `retryAfterSec` (seconds until one more hit fits if no other comes first, `0` when allowed), `resetSec` (seconds to the window roll) |
 
-The fields `Limiter.window`, `Result.retryAfter` and `Result.resetSeconds` are
-deprecated names of `windowSec`, `retryAfterSec` and `resetSec`, removed in
-0.32.0: each still holds the same value.
-
 A `limit` or `windowSec` below 1, or a `windowSec` over 2147483647 seconds, throws
 `Error{kind: "ratelimit"}`, from the two constructors and, for a `Limiter` built
 by hand, from `check` / `peek`; so does any other `algorithm` (`""` included).

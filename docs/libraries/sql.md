@@ -31,7 +31,7 @@ while (sql.next($rows)) {
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `sql.open(driver, dsn, opts?)` | `sql.Connection` | `driver`: `"mysql"` (MySQL, MariaDB, Galera Cluster) or `"postgres"`. Applies the TLS rules below, then pings, so a bad DSN or an unreachable server fails here. The ping is bounded by the query timeout. Without options, the zero `sql.Options`. `openWith(driver, dsn, opts)` is a deprecated alias (removed in 0.32.0). |
+| `sql.open(driver, dsn, opts?)` | `sql.Connection` | `driver`: `"mysql"` (MySQL, MariaDB, Galera Cluster) or `"postgres"`. Applies the TLS rules below, then pings, so a bad DSN or an unreachable server fails here. The ping is bounded by the query timeout. Without options, the zero `sql.Options`. |
 | `sql.close(conn)` | `null` | Closes the connection pool and the statements prepared on it. A second `close` does nothing. |
 
 | `sql.Options` field | Type | Default (zero value) |

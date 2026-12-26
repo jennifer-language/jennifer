@@ -47,7 +47,7 @@ supplied, so an app's grouped, unpadded secret (`JBSW Y3DP EHPK 3PXP`) decodes.
 | `totp.verifyAt(secret, code, unixSeconds, opts?)` | `bool` | True if `code` is valid for an explicit Unix time (+/-1-step skew). Deterministic. |
 | `totp.verifyWindow(secret, code, window, opts?)` | `bool` | Like `verify`, but accepts a `window`-step skew on each side of now. |
 | `totp.verifyWindowAt(secret, code, unixSeconds, window, opts?)` | `bool` | Like `verifyAt`, with an explicit `window`. Deterministic. |
-| `totp.keyUri(secret, issuer, account, opts?)` | `string` | The `otpauth://totp/...` provisioning URI (what a QR code encodes). `totp.uri`, with the secret last, is deprecated and removed in 0.32.0. |
+| `totp.keyUri(secret, issuer, account, opts?)` | `string` | The `otpauth://totp/...` provisioning URI (what a QR code encodes). |
 
 `verify` / `verifyAt` accept a **+/-1-step skew window**: a code from the
 immediately previous or next time step still passes, so a small clock drift

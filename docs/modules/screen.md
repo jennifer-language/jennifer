@@ -35,7 +35,7 @@ colour). It is value-semantic like any struct, so every drawing call returns a
 
 | Call                                   | Returns          | Notes                                                                     |
 | -------------------------------------- | ---------------- | ------------------------------------------------------------------------- |
-| `screen.buffer(cols, rows)`            | `screen.Buffer`  | A blank buffer, every cell a space. Non-positive dimensions throw kind `"value"`; either over 65535 or more than 16777216 cells throw kind `"limit"`. `screen.newScreen(rows, cols)` is deprecated, removed in 0.32.0. |
+| `screen.buffer(cols, rows)`            | `screen.Buffer`  | A blank buffer, every cell a space. Non-positive dimensions throw kind `"value"`; either over 65535 or more than 16777216 cells throw kind `"limit"`. |
 | `screen.set(buf, x, y, cell)`          | `screen.Buffer`  | Set one cell (one column). Out-of-range is a no-op (clipped).             |
 | `screen.get(buf, x, y)`                | `string`         | The cell contents, or `""` out of range.                                  |
 | `screen.text(buf, x, y, s)`            | `screen.Buffer`  | Write `s` one rune per cell from `(x, y)`, clipped at the row's edge.     |

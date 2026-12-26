@@ -32,6 +32,7 @@ that would behave other than in a file (`checkReplFuncLits`):
 |---|---|---|
 | a literal in a function body, a block (`if`, `while`, `for`-each, `try`, `match` body), a `for` statement, a `spawn` or another literal | refused at the literal: `a func literal at the prompt must be written at the top level of an input (outside any function or block), or in a file: ...` | captures the enclosing locals |
 | a literal at the top level of an input whose parameter, `def`, `for`-each iterator or catch binding reuses the name of a global (of the session, or defined by the same input) | refused with the file's message: `name "p" is already defined in an enclosing scope` (`for-each iterator ...` / `catch binding ... shadows an enclosing binding`) | refused (`L002`) |
+| a function whose parameter has the name of a global defined before it (in the session or the same input) | refused with the file's message: `parameter "p" of function "f" shares its name with a top-level variable or constant` | refused (`L002`; lint names it as `L302`) |
 | a literal at the top level of an input reading its parameters, its locals and globals | works; globals are read live, when called | works |
 
 The check runs on REPL input only, never on a file. Lifting it takes a

@@ -19,7 +19,7 @@ The shared read and write builtins are listed, with their details, in
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `cbor.decode(b, opts?)` | `cbor.Value` | Decode exactly one data item; trailing bytes are an error. `opts` is a `cbor.DecodeOptions{maxDepth, maxNodes}` with lower caps. `decodeWith(b, opts)` is a deprecated alias, removed in 0.32.0. |
+| `cbor.decode(b, opts?)` | `cbor.Value` | Decode exactly one data item; trailing bytes are an error. `opts` is a `cbor.DecodeOptions{maxDepth, maxNodes}` with lower caps. |
 | `cbor.encode(v)` | `bytes` | A `cbor.Value` or a native value, in deterministic encoding (below). |
 | `cbor.typeOf(v[, ptr])` | `string` | `null` / `bool` / `int` / `float` / `string` / `bytes` / `datetime` / `list` / `map`, or `missing`. |
 | `cbor.get` / `has` / `keys` / `length` | | As in `json`; `keys` lists an integer key in decimal (`"-1"`). |

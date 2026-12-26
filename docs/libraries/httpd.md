@@ -54,7 +54,7 @@ for (def i in 0..4) {
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `httpd.listen(addr, opts?)` | `httpd.Server` | Start listening. `"127.0.0.1:8080"` (TCP), `":0"` (ephemeral TCP port), or `"unix:/run/app.sock"` (a Unix domain socket). An `httpd.Options` (see [Tuning the body / concurrency limits](#tuning-the-body--concurrency-limits)) sets per-server limits, `certPem` / `keyPem` for HTTPS (PEM `bytes`, both or neither; HTTP/2 negotiated automatically, `unix:` addresses included), `minVersion` / `keyExchange` for its TLS, `etag` for the static-file verbs. `listenWith(addr, opts)` is a deprecated alias (removed in 0.32.0). |
+| `httpd.listen(addr, opts?)` | `httpd.Server` | Start listening. `"127.0.0.1:8080"` (TCP), `":0"` (ephemeral TCP port), or `"unix:/run/app.sock"` (a Unix domain socket). An `httpd.Options` (see [Tuning the body / concurrency limits](#tuning-the-body--concurrency-limits)) sets per-server limits, `certPem` / `keyPem` for HTTPS (PEM `bytes`, both or neither; HTTP/2 negotiated automatically, `unix:` addresses included), `minVersion` / `keyExchange` for its TLS, `etag` for the static-file verbs. |
 | `httpd.setMaxBufferBudget(bytes)` | `null` | Move the process-wide memory-guard ceiling (default 4 GiB) that every `listen` enforces; raise it for a big-RAM host, lower it for a small one (below 10 MiB or above 4 PiB is an error). |
 | `httpd.setMaxBufferBudgetFromRAM(fraction)` | `int` | Opt-in, cgroup-aware: set the budget to `fraction` (`0 < f <= 1`) of the detected machine limit (min of host RAM and any cgroup limit); returns the bytes it set. Errors on a host where the limit can't be determined. |
 | `httpd.address(srv)` | `string` | The actual bound address (resolve `":0"` to the chosen port). |

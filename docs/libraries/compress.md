@@ -13,9 +13,9 @@ both binaries.
 
 | Call                              | Returns           | Notes                                                          |
 | --------------------------------- | ----------------- | -------------------------------------------------------------- |
-| `compress.pack(algo, b, opts?)`   | `bytes`           | Compress; `algo` is `"gzip"` / `"zlib"` / `"deflate"` / `"lzw"`. `opts` is a `compress.PackOptions{level}` (`"lzw"` takes only `"default"`). `packWith(algo, b, opts)` is a deprecated alias, removed in 0.32.0. |
-| `compress.unpack(algo, b, opts?)` | `bytes`           | Decompress; same `algo`. Output is capped at 256 MiB (32 MiB on `jennifer-tiny`); `opts` is a `compress.UnpackOptions{maxBytes, lateChange}` (see below). `unpackWith(algo, b, opts)` is a deprecated alias, removed in 0.32.0. |
-| `compress.stream(algo, opts?)`    | `compress.Stream` | Start a streaming compressor (not `"lzw"`); `opts` is a `compress.PackOptions{level}`. `streamWith(algo, opts)` is a deprecated alias, removed in 0.32.0. |
+| `compress.pack(algo, b, opts?)`   | `bytes`           | Compress; `algo` is `"gzip"` / `"zlib"` / `"deflate"` / `"lzw"`. `opts` is a `compress.PackOptions{level}` (`"lzw"` takes only `"default"`). |
+| `compress.unpack(algo, b, opts?)` | `bytes`           | Decompress; same `algo`. Output is capped at 256 MiB (32 MiB on `jennifer-tiny`); `opts` is a `compress.UnpackOptions{maxBytes, lateChange}` (see below). |
+| `compress.stream(algo, opts?)`    | `compress.Stream` | Start a streaming compressor (not `"lzw"`); `opts` is a `compress.PackOptions{level}`. |
 | `compress.update(stream, b)`      | `null`            | Feed one chunk of input.                                       |
 | `compress.finalize(stream)`       | `bytes`           | Close and return the full compressed output.                   |
 | `compress.discard(stream)`        | `null`            | Drop a stream without flushing/returning output, releasing its state. On a finalized or discarded stream it does nothing, so `defer compress.discard($s);` is safe. |

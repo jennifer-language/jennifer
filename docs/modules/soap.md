@@ -113,7 +113,7 @@ io.printf("%s\n", soap.values($result)["valid"]);
 
 | Function | Returns | Does |
 |---|---|---|
-| `soap.parseWsdl(text, o?)` | `Wsdl` | `o` a `WsdlOptions{imports, maxDocuments}`; left out, a description that imports no other WSDL. `imports`: `location` -> document text; an import of an import is looked up in the same map, each location and each document text read once (an import back to the importing document is no error). `maxDocuments`: 0 is `MAX_WSDL_DOCUMENTS` (32), a value may only lower it; past it is `"limit"`. `parseWsdlWith` is a deprecated alias, removed in 0.32.0 |
+| `soap.parseWsdl(text, o?)` | `Wsdl` | `o` a `WsdlOptions{imports, maxDocuments}`; left out, a description that imports no other WSDL. `imports`: `location` -> document text; an import of an import is looked up in the same map, each location and each document text read once (an import back to the importing document is no error). `maxDocuments`: 0 is `MAX_WSDL_DOCUMENTS` (32), a value may only lower it; past it is `"limit"`. |
 | `soap.wsdlCall(w, name)` | `WsdlCall` | the operation at the first SOAP port that offers it |
 | `soap.wsdlCallAt(w, port, name)` | `WsdlCall` | the operation at the named port |
 | `soap.wsdlCallTo(w, address, name)` | `WsdlCall` | the operation from the first SOAP binding that has it, sent to `address`: for a description with no `service` (ONVIF's device WSDLs) or whose ports name another host |

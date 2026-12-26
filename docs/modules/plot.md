@@ -45,7 +45,7 @@ Runnable: [`examples/modules/plot_demo.j`](https://github.com/jennifer-language/
 | `plot.hline(value, label)`        | `RefLine`       | A horizontal reference line (append to `opts.refLines`).                 |
 | `plot.vline(value, label)`        | `RefLine`       | A vertical reference line.                                               |
 | `plot.floats(xs)`                 | `list of float` | Lift a `list of int` to `list of float`.                                 |
-| `plot.writeFile(path, svg)`       | `string`        | Write an SVG string to a file with `fs`; returns the path. `plot.save(svg, path)` is deprecated, removed in 0.32.0. |
+| `plot.writeFile(path, svg)`       | `string`        | Write an SVG string to a file with `fs`; returns the path. |
 
 Chart data is `list of float` (use `plot.floats` or float literals). Each render
 returns a complete SVG document. These throw a catchable `Error{kind: "plot"}`:
@@ -94,8 +94,7 @@ Build with `plot.series` (line), `plot.points` or a literal, then set the fields
 
 `plot.Options{}` holds the defaults below, and a chart call that leaves `opts`
 out uses them; a literal names the fields that differ
-(`plot.Options{title: "t", grid: false}`). `plot.defaults()` returns
-`plot.Options{}`; it is deprecated and removed in 0.32.0.
+(`plot.Options{title: "t", grid: false}`).
 
 | Field | Default | |
 | ----- | ------- | - |

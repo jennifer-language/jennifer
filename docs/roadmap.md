@@ -28,7 +28,7 @@ What a built-in can do and a user function cannot: take a type parameter
 (`lists.sort` over any element type) and a variable number of arguments
 (`path.join`). Both change the function signature M32.3, M32.4 and M32.13
 reshape in 0.31.0, so they follow it closely, before the 1.0.0 freeze. The
-release also removes what 0.31.0 deprecates (M33.21). A SQL backend for `kvstore` (M33.3) builds on
+release also removes what 0.31.0 deprecated (M33.21, done). A SQL backend for `kvstore` (M33.3) builds on
 M32.4's closures; in-memory `web` requests for tests (M33.4) are a smaller
 library addition. From user feedback: streaming responses and a WebSocket
 server in `web` (M33.6, M33.7) on an `httpd` that can stream and upgrade a
@@ -864,7 +864,7 @@ mikrotik, mactelnet, ...) declare it at their next release.
 
 #### M33.21 - remove what 0.31.0 deprecated
 
-**Planned.** **Breaking.** Every form 0.31.0 marks deprecated goes, as M31.27
+**Done.** **Breaking.** Every form 0.31.0 marked deprecated is gone, as M31.27
 did for 0.29.0. The list is the `jennifer fix` rule table for 0.31.0
 ([cli_fix.md](technical/cli_fix.md)); by origin:
 

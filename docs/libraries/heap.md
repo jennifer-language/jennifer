@@ -34,7 +34,7 @@ while (heap.size($q) > 0) {
 
 | Call | Returns | Notes |
 | --- | --- | --- |
-| `heap.new(keyFn, opts?)` | `heap.Heap` | An empty heap. `keyFn(x)` returns the key of element `x`: an `int`, `float`, `string` or `bool`. `opts` is a `heap.Options{order}`: `"min"` (the smallest key first, the default) or `"max"` (the largest first); `""` is refused. `newWith(keyFn, opts)` is a deprecated alias, removed in 0.32.0. |
+| `heap.new(keyFn, opts?)` | `heap.Heap` | An empty heap. `keyFn(x)` returns the key of element `x`: an `int`, `float`, `string` or `bool`. `opts` is a `heap.Options{order}`: `"min"` (the smallest key first, the default) or `"max"` (the largest first); `""` is refused. |
 | `heap.push(h, x)` | `heap.Heap` | `h` with a copy of `x` added. Calls `keyFn` once. |
 | `heap.peek(h)` | the element | A copy of the element with the smallest key (the largest with `"max"`). |
 | `heap.pop(h)` | `heap.Heap` | `h` without the element `peek` returns. |

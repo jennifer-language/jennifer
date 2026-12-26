@@ -295,13 +295,10 @@ def evens as list of int init lists.filter([1, 2, 3, 4, 5], isEven);   # [2, 4]
 - A binding is visible from its `def` to the end of the enclosing block, and
   is inherited by inner blocks.
 - Inner scopes can **read** outer bindings but **cannot redefine** a name
-  already in scope (no shadowing). Shadowing is rejected when the
+  already in scope (no shadowing), and a function **parameter** may not share
+  a global's name (`jennifer fix` renames one from `token` to `tokenArg`).
+  Shadowing is rejected when the
   program is parsed, before anything runs.
-- A function **parameter** sharing a global's name (`func f(token as
-  string)` next to a global `token`) still loads, but is deprecated: lint
-  reports it (L301), `jennifer fix` renames it to `tokenArg`, and 0.32.0
-  refuses it like any other shadowing. Every other binder in the body
-  (`def`, a `for` variable, a `catch` or `match` binding) is refused already.
 - A `for` loop opens a private scope wrapping `init`/`cond`/`step`/body, so
   the loop variable does not leak out.
 - Constants follow the same scoping rules and reject any later assignment.

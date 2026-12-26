@@ -26,7 +26,7 @@ io.printf("%s\n", xml.text(xml.get($root, "book/title"))); # Go
 
 | Call                    | Returns     | Notes                                          |
 | ----------------------- | ----------- | ---------------------------------------------- |
-| `xml.decode(s, opts?)`  | `xml.Value` | Parse a document into the root element. Errors (with line / column) on malformed XML, including a raw character XML 1.0 does not allow (see [Building](#building)), anywhere in the document. `opts` is an `xml.DecodeOptions{maxDepth, maxNodes, namespaces}`: lower caps (see [Notes and limits](#notes-and-limits)), and `namespaces` (a `map of string to string`, prefix to namespace URI) puts bindings in scope at the root, for a fragment cut out of a larger document (see [Namespaces](#namespaces)). `decodeWith(s, opts)` is a deprecated alias, removed in 0.32.0. |
+| `xml.decode(s, opts?)`  | `xml.Value` | Parse a document into the root element. Errors (with line / column) on malformed XML, including a raw character XML 1.0 does not allow (see [Building](#building)), anywhere in the document. `opts` is an `xml.DecodeOptions{maxDepth, maxNodes, namespaces}`: lower caps (see [Notes and limits](#notes-and-limits)), and `namespaces` (a `map of string to string`, prefix to namespace URI) puts bindings in scope at the root, for a fragment cut out of a larger document (see [Namespaces](#namespaces)). |
 | `xml.encode(v)`         | `string`    | Serialize compactly.                           |
 | `xml.encodePretty(v)`   | `string`    | Serialize with 2-space indentation.            |
 
@@ -140,7 +140,7 @@ pulls it one event at a time, holding only the input and the open elements
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `xml.reader(src, opts?)` | `xml.Reader` | A reader over a `string` or `bytes` document (bytes are copied once). Checks UTF-8 and the characters XML allows up front. `opts` is an `xml.DecodeOptions{maxDepth, maxNodes, namespaces}` as `decode` takes it: lower caps for the stream, and `namespaces` in scope at the root. `readerWith(src, opts)` is a deprecated alias, removed in 0.32.0. |
+| `xml.reader(src, opts?)` | `xml.Reader` | A reader over a `string` or `bytes` document (bytes are copied once). Checks UTF-8 and the characters XML allows up front. `opts` is an `xml.DecodeOptions{maxDepth, maxNodes, namespaces}` as `decode` takes it: lower caps for the stream, and `namespaces` in scope at the root. |
 | `xml.next(r)` | `xml.Event` | The next event: `"start"`, `"text"`, `"end"`, then `"eof"` on every later call. |
 | `xml.nextElement(r, name [, ns])` | `xml.Event` | Skips to the next element matching `name` at any depth and reads it whole: kind `"element"`, `node` the element's sub-tree; or `"eof"`. `name` is one path step: `name`, `*:local` (any namespace) or `*`; with a prefix map it matches by namespace, as in [Namespaces](#namespaces). |
 | `xml.close(r)` | `null` | Drops the reader's input early. Optional: an unclosed reader is freed by the garbage collector. A second close does nothing; any other call on a closed reader throws kind `"closed"`. |

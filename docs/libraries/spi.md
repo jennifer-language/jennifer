@@ -22,7 +22,7 @@ spi.close($dev);
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `spi.open(path, opts?)` | `spi.Device` | Opens the device with the options below; without them mode 0, 500 kHz, 8 bits per word. At most 256 devices are open at once; one more throws `Error{kind: "limit"}`. `openWith(path, opts)` is a deprecated alias (removed in 0.32.0). |
+| `spi.open(path, opts?)` | `spi.Device` | Opens the device with the options below; without them mode 0, 500 kHz, 8 bits per word. At most 256 devices are open at once; one more throws `Error{kind: "limit"}`. |
 | `spi.transfer(dev, data)` | `bytes` | Clocks out `len(data)` bytes and returns the `len(data)` bytes clocked in at the same time, with chip select held for the whole exchange. Empty in -> empty out. More than spidev's buffer (default 4096 bytes) throws `Error{kind: "limit"}`. Above 8 bits per word a word takes 2 bytes (9-16 bits) or 4 (17-32), and `data` must be whole words. |
 | `spi.close(dev)` | `null` | Closes the device. A second `close` does nothing; any other call on a closed device throws `Error{kind: "closed"}`. |
 

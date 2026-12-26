@@ -48,7 +48,7 @@ string (`""` for none).
 | `http.header(resp, name)`                   | Read a response header case-insensitively, or `""` if absent.      |
 | `http.basic(user, pass)`                    | Build a `Basic <base64>` `Authorization` value (mirrors `rest.basic`). A `:` in `user` is kind `"http"`: it would read as the start of the password. |
 | `http.isCleartextRemote(url)`               | `true` for an `http://` URL to a host other than loopback (`127.0.0.0/8`, `[::1]`, `localhost`): credentials sent there cross the network in the clear. `false` for `https://` and loopback `http://`; kind `"http"` for a URL a request would refuse. |
-| `http.sendDigestAuth(method, url, headers, body, user, password, options?)` | `send` with **HTTP Digest** auth: answers a `401` Digest challenge once (twice for a `stale` nonce). See [Digest auth](#digest-auth). `sendDigest`, with `options` before `user`, is deprecated and removed in 0.32.0. |
+| `http.sendDigestAuth(method, url, headers, body, user, password, options?)` | `send` with **HTTP Digest** auth: answers a `401` Digest challenge once (twice for a `stale` nonce). See [Digest auth](#digest-auth). |
 | `http.digestAuthorization(challenge, method, url, user, password, body)` | The `Authorization` value answering a `WWW-Authenticate` Digest challenge, for any other request call. |
 | `http.Options`                              | Request policy, see [Options](#options). Zero value = defaults, verified TLS, no redirects, no retries, only non-credential headers kept on a cross-origin redirect, and an `https://` to `http://` redirect refused. |
 | `http.defaultOptions()`                     | The zero `Options`, for inline use. |

@@ -255,8 +255,8 @@ $x = 7;                       # assignment uses the $ sigil
   its first use. A top-level read before its `def const` is a load-time error; a
   function may use a global defined lower down, but calling it before that
   definition ran throws (`variable $x is read before its definition has run`).
-- No shadowing: a function body may not `def` a name a top-level `def` uses (not
-  even as a loop variable).
+- No shadowing: a function may not reuse the name of a top-level `def`, not as
+  a parameter, a `def` in its body or a loop variable.
 
 ## Operators
 
@@ -430,9 +430,8 @@ greet("ada");
   function bound to it must declare the slot, and one with the slot also
   fits `func(string)`.
 - Functions are **top-level only** (not nested). Recursion works.
-- Bodies see globals; nothing may shadow one: a **parameter** sharing a
-  global's name is deprecated (L301, `jennifer fix` renames it; removed in
-  0.32.0), a `def` is refused. No
+- Bodies see globals; nothing may shadow one: a **parameter** or a
+  `def` with a global's name is refused. No
   function may share a name with a builtin of an imported library.
 - **No required entry point**: top-level statements run in order.
 

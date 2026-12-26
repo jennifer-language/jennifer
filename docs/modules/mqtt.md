@@ -45,7 +45,7 @@ A client is stateful: `connect`, subscribe / publish / receive, `disconnect`.
 
 | Call / type                          | Notes                                                                 |
 | ------------------------------------ | --------------------------------------------------------------------- |
-| `mqtt.Options`                       | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"mqtt"` before connecting), `clientId`, `keepaliveSec` (0 to 65535; `keepalive` is its deprecated name, removed in 0.32.0), `security`, `username`, `password`, `will`, `resumeSession`, `maxPending`, `maxPendingBytes`, `allowInsecureAuth` (default `false`). |
+| `mqtt.Options`                       | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"mqtt"` before connecting), `clientId`, `keepaliveSec` (0 to 65535), `security`, `username`, `password`, `will`, `resumeSession`, `maxPending`, `maxPendingBytes`, `allowInsecureAuth` (default `false`). |
 | `mqtt.Will`                          | A Last-Will: `topic` (`""` disables it), `payload` (bytes), `qos`, `retain`. |
 | `mqtt.Subscription`                  | A tracked subscription: `topic`, `qos` (the granted QoS).             |
 | `mqtt.Client`                        | A live connection (from `connect`), carrying the settings and tracked subscriptions `reconnect` needs, and the queue of messages that arrived during an ack wait. |
@@ -57,7 +57,6 @@ A client is stateful: `connect`, subscribe / publish / receive, `disconnect`.
 | `mqtt.publish(client, topic, message, opts?)` | Publish a UTF-8 text message, at QoS 0 (fire and forget) unless `opts` says otherwise. |
 | `mqtt.publishBytes(client, topic, payload, opts?)` | Publish a raw `bytes` payload. |
 | `mqtt.PublishOptions` | `qos` 0 (default) or 1 (block for the matching PUBACK; another value is an `MqttError`), `retain` (default false). |
-| `mqtt.publishRetain`, `mqtt.publishBytesRetain`, `mqtt.publishQos1` | Deprecated for `publish` / `publishBytes` with `PublishOptions`, removed in 0.32.0. |
 | `mqtt.receive(client)`               | Return the oldest queued message, else block until the next one arrives; returns a `Message` (PUBACKs a QoS-1 PUBLISH first). |
 | `mqtt.poll(client, timeoutMs)`       | Return the oldest queued message, else poll up to `timeoutMs` ms (0: only a packet already there; negative is an `MqttError`); returns a `list of Message` of length 0 or 1 (PUBACKs a QoS-1 PUBLISH first). |
 | `mqtt.ping(client)`                  | Send a PINGREQ keepalive (fire and forget).                            |

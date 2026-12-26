@@ -51,7 +51,7 @@ call. A field that occurs more than once where the schema has one value
 
 | Call | Returns | Notes |
 | --- | --- | --- |
-| `protobuf.decode(b, opts?)` | `list of protobuf.Field` | One message level, in wire order; `opts` is a `protobuf.DecodeOptions{maxFields}` with a lower field budget (below). `decodeWith(b, opts)` is a deprecated alias, removed in 0.32.0. |
+| `protobuf.decode(b, opts?)` | `list of protobuf.Field` | One message level, in wire order; `opts` is a `protobuf.DecodeOptions{maxFields}` with a lower field budget (below). |
 | `protobuf.encode(fields)` | `bytes` | Writes the fields in order (minimal varints). |
 | `protobuf.find(fields, n)` | `list of protobuf.Field` | Every occurrence of field `n`, in order; `[]` if none. |
 | `protobuf.first(fields, n)` | `protobuf.Field` | The first occurrence; `"runtime"` error if none (`find` + `len` for an optional field). |

@@ -39,9 +39,9 @@ down.
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `images.decode(data, opts?)` | `images.Image` | Decode PNG, JPEG or GIF `bytes`; the format is detected. A GIF yields its first frame, placed on a transparent canvas of the logical screen size (what `info` reports). Images over the pixel cap (64 Mpx, 8 Mpx on `jennifer-tiny`, or `opts`' `images.DecodeOptions{maxPixels}`) are refused, see below, as is a header that declares a width or height of 0 (`"images"`). `decodeWith(data, opts)` is a deprecated alias, removed in 0.32.0. |
+| `images.decode(data, opts?)` | `images.Image` | Decode PNG, JPEG or GIF `bytes`; the format is detected. A GIF yields its first frame, placed on a transparent canvas of the logical screen size (what `info` reports). Images over the pixel cap (64 Mpx, 8 Mpx on `jennifer-tiny`, or `opts`' `images.DecodeOptions{maxPixels}`) are refused, see below, as is a header that declares a width or height of 0 (`"images"`). |
 | `images.info(data)` | `images.Info` | Format (`"png"`, `"jpeg"`, `"gif"`) and size from the header alone, without decoding the pixels. A width or height of 0 is refused (`"images"`). |
-| `images.encode(format, img, opts?)` | `bytes` | `format` is `"png"`, `"jpeg"` (quality `90`, or `opts`' `images.EncodeOptions{quality}`) or `"gif"`. `encodeWith(format, img, opts)` is a deprecated alias, removed in 0.32.0. |
+| `images.encode(format, img, opts?)` | `bytes` | `format` is `"png"`, `"jpeg"` (quality `90`, or `opts`' `images.EncodeOptions{quality}`) or `"gif"`. |
 | `images.create(width, height[, color])` | `images.Image` | A new image filled with `color` (default transparent). |
 | `images.fromPixels(width, height, data)` | `images.Image` | Build from raw RGBA `bytes`: `width * height * 4`, row by row. |
 | `images.pixels(img)` | `bytes` | The raw RGBA bytes, row by row from the top left (a copy). |
@@ -52,8 +52,8 @@ down.
 | `images.rgb(r, g, b)` | `images.Color` | An opaque color. |
 | `images.hex(s)` | `images.Color` | Parse `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"` (no alpha = opaque). |
 | `images.crop(img, x, y, width, height)` | `images.Image` | A rectangle, which must lie inside the image. |
-| `images.resize(img, width, height, opts?)` | `images.Image` | Scale to exactly `width` x `height`. Pass `0` for one of them to keep the aspect ratio. `opts` is an `images.ResizeOptions{filter}`. `resizeWith(img, width, height, opts)` is a deprecated alias, removed in 0.32.0. |
-| `images.fit(img, maxWidth, maxHeight, opts?)` | `images.Image` | Scale down to the largest size inside the box, keeping the aspect ratio. An image that already fits is returned unchanged (never enlarged). `opts` is an `images.ResizeOptions{filter}`. `fitWith(img, maxWidth, maxHeight, opts)` is a deprecated alias, removed in 0.32.0. |
+| `images.resize(img, width, height, opts?)` | `images.Image` | Scale to exactly `width` x `height`. Pass `0` for one of them to keep the aspect ratio. `opts` is an `images.ResizeOptions{filter}`. |
+| `images.fit(img, maxWidth, maxHeight, opts?)` | `images.Image` | Scale down to the largest size inside the box, keeping the aspect ratio. An image that already fits is returned unchanged (never enlarged). `opts` is an `images.ResizeOptions{filter}`. |
 | `images.rotate(img, degrees)` | `images.Image` | Turn clockwise by a multiple of 90 (negative turns counter-clockwise). |
 | `images.flip(img, direction)` | `images.Image` | Mirror: `"horizontal"` (left-right) or `"vertical"` (top-bottom). |
 | `images.grayscale(img)` | `images.Image` | Luminance (Rec. 601 weights); alpha kept. |

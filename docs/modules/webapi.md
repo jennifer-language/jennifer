@@ -70,7 +70,6 @@ builders keep up to date; read them if you need to, never build them.
 | `webapi.get/post/put/patch/delete(a, pattern, handler, spec)` | register a route (`handler` a `func` value) with a `Spec`; a `:` or `*` segment without a name throws kind `webapi` |
 | `webapi.feature(a, name)` | label the last route for the discovery document |
 | `webapi.attach(app, a)` | register every route (once per mount) with the guard as its handler, holding the `Api` as it is now |
-| `webapi.install(a, app, guard)` | deprecated (removed in 0.32.0): `attach` with an entry-program guard function; `jennifer fix` rewrites it |
 
 `webapi.public()` returns a zero `Spec` - an unauthenticated JSON route with no
 scopes, rules, or rate limit.

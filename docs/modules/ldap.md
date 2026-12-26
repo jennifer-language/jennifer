@@ -84,8 +84,7 @@ a [`net.TLSOptions`](../libraries/net.md) as the optional last argument of
 `caCert` is a PEM certificate to trust in place of the system roots (the
 server is still authenticated), `skipVerify` accepts any certificate
 (insecure: no server authentication, for testing only). Left out, or zero, it
-verifies against the system roots. `connectWith` and `startTlsWith` are
-deprecated aliases, removed in 0.32.0.
+verifies against the system roots.
 
 ```jennifer
 use fs;

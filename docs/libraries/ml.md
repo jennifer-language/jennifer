@@ -67,10 +67,7 @@ left out, it is the struct with every field at its default (`T{}`). A third
 argument of another type throws. `learningRate` declares its default, and an
 explicit `0` throws (`"runtime"`); the counts are cost caps (`epochs`,
 `nTrees`, `maxDepth`, `maxIter`) and read `0` as their default. A negative field throws
-(`"runtime"`), and a count past its ceiling throws `"limit"`. Each `xWith(..., opts)` form
-(`logisticRegressionWith`, `kMeansWith`, `decisionTreeWith`,
-`decisionTreeRegressorWith`, `randomForestWith`, `randomForestRegressorWith`)
-is a deprecated alias of `x(..., opts)`, removed in 0.32.0.
+(`"runtime"`), and a count past its ceiling throws `"limit"`.
 
 | Function | `opts` |
 | --- | --- |

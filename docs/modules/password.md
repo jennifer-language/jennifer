@@ -39,8 +39,7 @@ Runnable: [`examples/modules/password_demo.j`](https://github.com/jennifer-langu
 
 `password.Schema{}` is the strong default: 16 chars, all four classes, min 1
 of each; a literal names only what differs
-(`password.Schema{minLength: 12, maxLength: 20}`). `password.schema()` returns
-`password.Schema{}`; it is deprecated and removed in 0.32.0.
+(`password.Schema{minLength: 12, maxLength: 20}`).
 
 Or start from `password.Schema{}` and apply the copy-on-write modifiers (each
 returns a fresh `Schema`, so they chain):

@@ -35,7 +35,6 @@ bloom.Filter { bits as bytes, size as int, hashes as int }
 | `bloom.serialize(f)` | `bytes` | encode a filter to bytes (4-byte `size`, 4-byte `hashes`, then the bit array) |
 | `bloom.deserialize(b)` | `Filter` | reconstruct a filter from `serialize` output (identical filter, membership preserved) |
 | `bloom.union(a, b)` | `Filter` | `a` with the members of `b` added (same `size` and `hashes` required) |
-| `bloom.merge(a, b)` | `Filter` | deprecated alias of `bloom.union`, removed in 0.32.0 |
 
 The `hashes` bit positions per item come from **double-hashing one SHA-256
 digest**: `pos_i = (h1 + i*h2) mod size`, where `h1` / `h2` are the first two

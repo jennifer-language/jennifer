@@ -57,7 +57,7 @@ encoding and `parse` removes it, so you always read plain content.
 | `mime.text(contentType, body)`          | `Part`   | Leaf text part; 7bit if ASCII with no line over 998 characters, else quoted-printable. Adds `charset=utf-8`. |
 | `mime.attachment(filename, contentType, body)` | `Part` | Base64 leaf with a `Content-Disposition` filename (text `body`); a non-ASCII name is written RFC 2231 `filename*=`. |
 | `mime.attachmentBytes(filename, contentType, data)` | `Part` | Base64 attachment from raw `bytes` (images, PDFs, any binary); non-ASCII name as `filename*=`. |
-| `mime.multipartOf(subtype, parts, boundary)` | `Part` | Container (`multipart/subtype`) over one boundary: 1 to 70 printable ASCII characters without `"` or `\`, not ending in a space; else kind `"mime"`. `mime.multipart(subtype, boundary, parts)` is deprecated, removed in 0.32.0. |
+| `mime.multipartOf(subtype, parts, boundary)` | `Part` | Container (`multipart/subtype`) over one boundary: 1 to 70 printable ASCII characters without `"` or `\`, not ending in a space; else kind `"mime"`. |
 | `mime.withHeader(part, name, value)`    | `Part`   | Copy with a header set (case-insensitive replace, else append).    |
 | `mime.encode(part)`                     | `string` | Serialize to a CRLF MIME message with transfer encodings applied.  |
 | `mime.parse(text)`                      | `Part`   | Parse a message: unfold headers, split multipart, transfer-decode. |
