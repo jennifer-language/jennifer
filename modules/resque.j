@@ -7,14 +7,16 @@
  * named queue now (`enqueue`), reserve and run it from a worker later
  * (`reserve`). The Redis layout is the de-facto Resque standard - queues are
  * lists at `resque:queue:NAME`, the queue registry is a set at `resque:queues`,
- * and a job is the JSON envelope `{"class":"WorkerName","args":[...]}` - so a
- * job Jennifer enqueues can be processed by a Ruby-resque / php-resque worker
- * and vice versa. `args` is a `list of string` mapping to Ruby-resque's
- * positional arguments; the class string is resolved on the worker's side.
+ * and a job is the JSON envelope `{"class":"WorkerName","args":[...]}`. The two
+ * ecosystems fill `args` differently: Ruby-resque with positional arguments
+ * (`enqueue`, `Job.args`), php-resque with one map of named ones
+ * (`enqueueNamed`, `namedArgs`). `reserve` takes both, also from one queue. The
+ * class string is resolved on the worker's side.
  * Built on the `redis` module, so it needs the default `jennifer` binary.
  * @module resque
  * @note `reserve` returns an empty `class` once drained; a malformed job is a
- *   `"resque"` error, already popped, with the payload's start.
+ *   `"resque"` error, already popped, with the payload's start. `enqueue` writes
+ *   Ruby's positional `args`, `enqueueNamed` php-resque's one map.
  * @example
  * import "resque.j" as resque;
  * import "redis.j" as redis;
@@ -28,6 +30,7 @@
 use math;
 use strings;
 use convert;
+use crypto;
 use json;
 use encoding;
 use time;
@@ -40,12 +43,18 @@ def const NAMESPACE as string init "resque";
  * A reserved job. A drained `reserve` returns an empty `Job` (`class` is "").
  * @field queue {string} the origin queue the job came from
  * @field class {string} the worker class to run
- * @field args {list of string} the job's positional string arguments
+ * @field args {list of string} the job's positional arguments as strings; the
+ *   one element of a php-resque job is its named arguments as JSON (`namedArgs`)
+ * @field id {string} the job id php-resque sets; "" for a job without one
+ * @field raw {string} the envelope as it came off the queue, which `fail`
+ *   records unchanged; "" for a `Job` built by hand
  */
 export def struct Job {
     queue as string,
     class as string,
-    args as list of string
+    args as list of string,
+    id as string,
+    raw as string
 };
 
 # The on-the-wire job envelope, encoded to `{"class":...,"args":[...]}`.
@@ -89,6 +98,19 @@ func encodePayload(class as string, args as list of string) {
     return json.encode(Payload{class: $class, args: $args});
 }
 
+# namedPayload renders php-resque's envelope: the arguments as the one element
+# of `args`, an id, the prefix of its status keys and the time of queueing.
+func namedPayload(class as string, args as json.Value, id as string, queueTime as float) {
+    def node as json.Value init json.map();
+    $node = json.set($node, "/class", $class);
+    $node = json.set($node, "/args", json.list());
+    $node = json.append($node, "/args", $args);
+    $node = json.set($node, "/id", $id);
+    $node = json.set($node, "/prefix", "");
+    $node = json.set($node, "/queue_time", $queueTime);
+    return json.encode($node);
+}
+
 # argAt reads one `args` element as a string, whatever JSON type it holds (so a
 # job enqueued elsewhere with an int / bool arg still reserves cleanly). An
 # integer keeps its digits, also one past the int range.
@@ -125,11 +147,10 @@ func decodeRaw(queue as string, raw as bytes) {
     return decodeJob($queue, $text);
 }
 
-# decodeJob parses a reserved envelope into a Job tagged with its origin queue.
-func decodeJob(queue as string, raw as string) {
-    # A malformed envelope (another producer's, or a poison message) is popped
-    # already; report it as a resque error carrying the start of the payload,
-    # so a worker can log it and move on, instead of a bare json error.
+# parseEnvelope decodes a job envelope and checks its class and args. A
+# malformed one (another producer's, or a poison message) is popped already, so
+# the resque error carries its start: a worker can log it and move on.
+func parseEnvelope(queue as string, raw as string) as json.Value {
     def node as json.Value;
     try {
         $node = json.decode($raw);
@@ -144,6 +165,12 @@ func decodeJob(queue as string, raw as string) {
         }
         throw malformedJob($queue, $raw);
     }
+    return $node;
+}
+
+# decodeJob parses a reserved envelope into a Job tagged with its origin queue.
+func decodeJob(queue as string, raw as string) {
+    def node as json.Value init parseEnvelope($queue, $raw);
     def args as list of string init [];
     def n as int init json.length($node, "/args");
     def i as int init 0;
@@ -151,7 +178,45 @@ func decodeJob(queue as string, raw as string) {
         $args[] = argAt($node, $i);
         $i = $i + 1;
     }
-    return Job{queue: $queue, class: json.asString($node, "/class"), args: $args};
+    def id as string init "";
+    if (json.typeOf($node, "/id") == "string") {
+        $id = json.asString($node, "/id");
+    }
+    return Job{
+        queue: $queue,
+        class: json.asString($node, "/class"),
+        args: $args,
+        id: $id,
+        raw: $raw
+    };
+}
+
+# noJob is the empty Job of a drained queue.
+func noJob() {
+    return Job{queue: "", class: "", args: [], id: "", raw: ""};
+}
+
+# failureRecord renders the Resque failure record of `job`. The payload is the
+# envelope as it was popped, so a retry from the failed list runs the same job;
+# a Job built by hand has none, and its class and args are recorded.
+func failureRecord(job as Job, message as string) {
+    # Built with the json write API because the keys carry underscores, which
+    # struct fields cannot.
+    def payload as json.Value;
+    if ($job.raw == "") {
+        $payload = json.decode(encodePayload($job.class, $job.args));
+    } else {
+        $payload = parseEnvelope($job.queue, $job.raw);
+    }
+    def rec as json.Value init json.map();
+    $rec = json.set($rec, "/failed_at", time.iso(time.utc()));
+    $rec = json.set($rec, "/payload", $payload);
+    $rec = json.set($rec, "/exception", $job.class);
+    $rec = json.set($rec, "/error", $message);
+    $rec = json.set($rec, "/backtrace", json.list());
+    $rec = json.set($rec, "/worker", WORKER);
+    $rec = json.set($rec, "/queue", $job.queue);
+    return json.encode($rec);
 }
 
 # checkReplies restores the fail-loud contract for a pipelined write batch:
@@ -168,10 +233,24 @@ func checkReplies(replies as list of redis.Reply) {
     }
 }
 
+# push registers the queue and pushes the envelope in one round trip.
+# Ruby-resque pipelines the same SADD + RPUSH, and order is preserved on the
+# single connection (SADD executes before RPUSH). checkReplies keeps the
+# fail-loud behaviour of `command`, which `pipeline` drops.
+func push(session as redis.Session, queue as string, envelope as string) {
+    def commands as list of list of string init [
+        ["SADD", queuesKey(), $queue],
+        ["RPUSH", queueKey($queue), $envelope]
+    ];
+    checkReplies(redis.pipeline($session, $commands));
+}
+
 # --- producer (exported) -------------------------------------------
 
 /**
- * Schedule a job: register the queue, then push the envelope onto it.
+ * Schedule a job with positional arguments, the form of Ruby-resque: register
+ * the queue, then push the envelope onto it. A php-resque worker needs
+ * `enqueueNamed`.
  * @param session {redis.Session} the open Redis session
  * @param queue {string} the queue name to push onto
  * @param class {string} the worker class the job names, not empty
@@ -187,15 +266,43 @@ export func enqueue(
     if ($class == "") {
         throw Error{kind: "resque", message: "resque.enqueue: class must not be empty"};
     }
-    # Register the queue and push the envelope in one round trip - Ruby-resque
-    # pipelines the same SADD + RPUSH, and order is preserved on the single
-    # connection (SADD executes before RPUSH). checkReplies keeps the fail-loud
-    # behaviour `command` gave, which `pipeline` drops.
-    def commands as list of list of string init [
-        ["SADD", queuesKey(), $queue],
-        ["RPUSH", queueKey($queue), encodePayload($class, $args)]
-    ];
-    checkReplies(redis.pipeline($session, $commands));
+    push($session, $queue, encodePayload($class, $args));
+}
+
+/**
+ * Schedule a job with named arguments, the form of php-resque: `args` is the
+ * one element of the envelope's `args`, next to a fresh `id` and the
+ * `queue_time`. A Ruby-resque worker gets one hash (`perform(args)`).
+ * @param session {redis.Session} the open Redis session
+ * @param queue {string} the queue name to push onto
+ * @param class {string} the worker class the job names, not empty
+ * @param args {json.Value} the arguments, a JSON map of name to value
+ * @return {string} the job's id, 32 hex digits
+ * @throws {redis.RedisError} kind "redis" on a server error reply; kind "resque" (an `Error`) for
+ *   an empty `class` or `args` that is no map
+ * @example
+ * resque.enqueueNamed($db, "email", "SendWelcome",
+ *     json.map({"email": "user@example.com", "lang": "en"}));
+ */
+export func enqueueNamed(
+    session as redis.Session,
+    queue as string,
+    class as string,
+    args as json.Value) as string {
+    if ($class == "") {
+        throw Error{kind: "resque", message: "resque.enqueueNamed: class must not be empty"};
+    }
+    def got as string init json.typeOf($args, "");
+    if ($got != "map") {
+        throw Error{
+            kind: "resque",
+            message: "resque.enqueueNamed: args must be a JSON map, got {$got}"
+        };
+    }
+    def id as string init encoding.toText("hex", crypto.randBytes(16));
+    def now as float init convert.toFloat(time.unixMilliseconds(time.utc())) / 1000.0;
+    push($session, $queue, namedPayload($class, $args, $id, $now));
+    return $id;
 }
 
 # --- consumer (exported) -------------------------------------------
@@ -216,7 +323,7 @@ export func reserve(session as redis.Session, queues as list of string) as Job {
             return decodeRaw($queue, $r[0]);
         }
     }
-    return Job{queue: "", class: "", args: []};
+    return noJob();
 }
 
 /**
@@ -238,7 +345,7 @@ export func reserveBlocking(
     # No queues -> nothing to reserve (parity with reserve, and BLPOP with no key
     # is a server error).
     if (len($queues) == 0) {
-        return Job{queue: "", class: "", args: []};
+        return noJob();
     }
     def args as list of string init ["BLPOP"];
     for (def queue in $queues) {
@@ -260,36 +367,51 @@ export func reserveBlocking(
     if (len($r) >= 2) {
         return decodeRaw(queueFromKey(encoding.decode("utf-8", $r[0])), $r[1]);
     }
-    return Job{queue: "", class: "", args: []};
+    return noJob();
+}
+
+/**
+ * Return the named arguments of a php-resque job, a JSON map. Which form a class
+ * takes is the worker's knowledge: a Ruby job with one hash looks the same.
+ * @param job {Job} a reserved job
+ * @return {json.Value} the arguments by name; an empty map for a job queued without any
+ * @throws {Error} kind "resque" when the job's `args` are not one map (a job
+ *   with positional arguments, or a `Job` built by hand)
+ * @example
+ * def args as json.Value init resque.namedArgs($job);
+ * io.printf("%s\n", json.asString($args, "/email"));
+ */
+export func namedArgs(job as Job) as json.Value {
+    if ($job.raw != "") {
+        def node as json.Value init parseEnvelope($job.queue, $job.raw);
+        if (json.length($node, "/args") == 1) {
+            def t as string init json.typeOf($node, "/args/0");
+            if ($t == "map") {
+                return json.get($node, "/args/0");
+            }
+            # PHP writes an empty array as [], and older versions no arguments as null
+            if ($t == "null" or ($t == "list" and json.length($node, "/args/0") == 0)) {
+                return json.map();
+            }
+        }
+    }
+    throw Error{
+        kind: "resque",
+        message: "resque.namedArgs: job {$job.class} on queue {$job.queue} has no named arguments"
+    };
 }
 
 /**
  * Record a failed job on the failed list as a standard Resque failure record
  * (`failed_at`, `payload`, `exception`, `error`, `backtrace`, `worker`, `queue`),
- * which Ruby / PHP Resque failure UIs read.
+ * which Ruby / PHP Resque failure UIs read. The `payload` of a reserved job is
+ * its envelope as popped, so a retry from there runs the same job.
  * @param session {redis.Session} the open Redis session
  * @param job {Job} the job that failed
  * @param message {string} the failure message
  */
 export func fail(session as redis.Session, job as Job, message as string) as null {
-    # Emit the standard Resque failure record (nested `payload`, plus
-    # `failed_at` / `exception` / `error` / `backtrace` / `worker` / `queue`)
-    # so a Ruby / PHP Resque failure UI can parse it. Built with the json write
-    # API because the keys carry underscores, which struct fields cannot.
-    def rec as json.Value init json.map();
-    $rec = json.set($rec, "/failed_at", time.iso(time.utc()));
-    $rec = json.set($rec, "/payload", json.map());
-    $rec = json.set($rec, "/payload/class", $job.class);
-    $rec = json.set($rec, "/payload/args", json.list());
-    for (def a in $job.args) {
-        $rec = json.append($rec, "/payload/args", $a);
-    }
-    $rec = json.set($rec, "/exception", $job.class);
-    $rec = json.set($rec, "/error", $message);
-    $rec = json.set($rec, "/backtrace", json.list());
-    $rec = json.set($rec, "/worker", WORKER);
-    $rec = json.set($rec, "/queue", $job.queue);
-    redis.command($session, ["RPUSH", failedKey(), json.encode($rec)]);
+    redis.command($session, ["RPUSH", failedKey(), failureRecord($job, $message)]);
 }
 
 # --- introspection (exported) --------------------------------------

@@ -129,6 +129,72 @@ func testABigIntegerArgKeepsItsDigits() {
     testing.assertEqual($job.args, ["12345678901234567890", "-7"]);
 }
 
+def const PHP_JOB as string init '{"class":"SendWelcome","args":[{"email":"a@example.org",' +
+    '"tries":3}],"id":"0123456789abcdef0123456789abcdef","prefix":"","queue_time":1766759999.1234}';
+
+# php-resque's envelope: one map of named arguments, an id, the queueing time.
+func testNamedPayload() {
+    def args as json.Value init json.map();
+    $args = json.set($args, "/email", "a@example.org");
+    $args = json.set($args, "/tries", 3);
+    testing.assertEqual(
+        namedPayload("SendWelcome", $args, "0123456789abcdef0123456789abcdef", 1766759999.1234),
+        PHP_JOB);
+}
+
+func testReserveKeepsIdAndRaw() {
+    def php as Job init decodeJob("mail", PHP_JOB);
+    testing.assertEqual($php.id, "0123456789abcdef0123456789abcdef");
+    testing.assertEqual($php.raw, PHP_JOB);
+    def ruby as Job init decodeJob("mail", '{"class":"C","args":["x"]}');
+    testing.assertEqual($ruby.id, "");
+    # an id that is no string is another producer's field, not php-resque's
+    testing.assertEqual(decodeJob("mail", '{"class":"C","args":[],"id":7}').id, "");
+}
+
+func testNamedArgs() {
+    def args as json.Value init namedArgs(decodeJob("mail", PHP_JOB));
+    testing.assertEqual(json.asString($args, "/email"), "a@example.org");
+    testing.assertEqual(json.asInt($args, "/tries"), 3);
+    # no arguments: an empty PHP array is [], an older version's null
+    for (def none in ["[]", "null", '{}']) {
+        def job as Job init decodeJob("mail", '{"class":"C","args":[' + $none + ']}');
+        testing.assertEqual(json.encode(namedArgs($job)), '{}');
+    }
+}
+
+func testPositionalArgsAreNotNamed() {
+    for (def args in ['[]', '["x"]', '[["x"]]', '[{"a":1},{"b":2}]']) {
+        def job as Job init decodeJob("mail", '{"class":"C","args":' + $args + '}');
+        testing.assertThrowsArgs("namedArgs", [$job], "resque");
+    }
+    def byHand as Job init Job{queue: "mail", class: "C", args: ["x"], id: "", raw: ""};
+    testing.assertThrowsArgs("namedArgs", [$byHand], "resque");
+}
+
+# A retry from the failed list runs the recorded payload, so it is the envelope
+# as popped: argument types, id and queue_time included.
+func testAFailureKeepsThePayload() {
+    for (def raw in [PHP_JOB, '{"class":"C","args":[42,true,1.50,null,{"a":[1]}]}']) {
+        def rec as json.Value init json.decode(failureRecord(decodeJob("mail", $raw), "boom"));
+        testing.assertEqual(json.encode(json.get($rec, "/payload")), $raw);
+        testing.assertEqual(json.asString($rec, "/error"), "boom");
+        testing.assertEqual(json.asString($rec, "/queue"), "mail");
+    }
+    def byHand as Job init Job{queue: "mail", class: "C", args: ["x"], id: "", raw: ""};
+    def rec as json.Value init json.decode(failureRecord($byHand, "boom"));
+    testing.assertEqual(json.encode(json.get($rec, "/payload")), '{"class":"C","args":["x"]}');
+}
+
+func enqueueNamedWith(s as redis.Session, class as string, args as json.Value) {
+    enqueueNamed($s, "q", $class, $args);
+}
+func testEnqueueNamedRefusesWhatIsNoJob() {
+    def none as redis.Session;
+    testing.assertThrowsArgs("enqueueNamedWith", [$none, "", json.map()], "resque");
+    testing.assertThrowsArgs("enqueueNamedWith", [$none, "C", json.list()], "resque");
+}
+
 # servePops answers each command it reads with the next of `replies`.
 func servePops(listener as net.Listener, replies as list of bytes) {
     def srv as net.Conn init net.accept($listener);

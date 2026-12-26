@@ -139,6 +139,7 @@ func TestResqueJobs(t *testing.T) {
 	}
 	dir := t.TempDir()
 	prog := fmt.Sprintf(`use testing;
+use json;
 import %q as resque;
 import %q as redis;
 import %q as transport;
@@ -170,6 +171,16 @@ testing.assertEqual($got.args[0], "x");
 def miss as resque.Job init resque.reserveBlocking($db, ["blk"], 1);
 testing.assertEqual(len($miss.class), 0);
 testing.assertEqual(len(resque.reserveBlocking($db, [], 1).class), 0);
+def id as string init resque.enqueueNamed($db, "php", "Named", json.map({"to": "a@example.org", "n": 3}));
+testing.assertEqual(len($id), 32);
+def named as resque.Job init resque.reserve($db, ["php"]);
+testing.assertEqual($named.id, $id);
+testing.assertEqual(json.asInt(resque.namedArgs($named), "/n"), 3);
+testing.assertTrue(json.asFloat(json.decode($named.raw), "/queue_time") > 1700000000.0);
+resque.fail($db, $named, "boom");
+redis.command($db, ["LPOP", "resque:failed"]);
+def failed as json.Value init json.decode(redis.command($db, ["LPOP", "resque:failed"]).str);
+testing.assertEqual(json.encode(json.get($failed, "/payload")), $named.raw);
 redis.quit($db);`, resqueMod, redisMod, filepath.Join(filepath.Dir(redisMod), "transport.j"), port)
 	progPath := filepath.Join(dir, "jobs.j")
 	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {

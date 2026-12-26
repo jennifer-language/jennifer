@@ -1044,10 +1044,11 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   subscribe unsubscribe; structs: Message Options RedisError Reply ScanResult
   Session; constants: MAX_PENDING MAX_PENDING_BYTES. `subscribe` returns once
   confirmed; messages meanwhile stay queued.
-- **`resque`** `[full]` - enqueue fail queueLength queues reserve
-  reserveBlocking size; structs: Job. `reserve` returns an empty `class` once
-  drained; a malformed job is a `"resque"` error, already popped, with the
-  payload's start.
+- **`resque`** `[full]` - enqueue enqueueNamed fail namedArgs queueLength queues
+  reserve reserveBlocking size; structs: Job. `reserve` returns an empty `class`
+  once drained; a malformed job is a `"resque"` error, already popped, with the
+  payload's start. `enqueue` writes Ruby's positional `args`, `enqueueNamed`
+  php-resque's one map.
 - **`rest`** `[full]` - basic bearer client delete get getJson paginate
   paginateCursor patch patchJson post postJson put putJson withBackoff withCA
   withHeader withRedirects withRetries withSkipVerify withTimeout; structs:
