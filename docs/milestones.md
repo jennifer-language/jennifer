@@ -1269,4 +1269,58 @@ M32.10.
 
 ---
 
-Next: the [roadmap](roadmap.md): M32 (0.31.0) to 1.0.0.
+## M32 - 0.31.0
+
+**Done.** The 0.31.0 release: performance groundwork and the function model
+(map keys that allocate nothing, types and function values without the AST,
+func literals), one name per operation with an optional trailing options
+struct and declared field defaults, `orm` on MySQL as on PostgreSQL, faster
+document writers, and a generated JENNIFER.md. M32.4 was DRAFT#28, M32.5
+DRAFT#25, M32.12 DRAFT#34 and M32.13 DRAFT#36. M32.2 moved to 0.29.0 as
+M30.48, M32.6 and M32.7 to 0.32.0 as M33.22 and M33.23. What the release
+deprecates is removed in 0.32.0 (M33.21).
+
+| M# | Topic | Summary |
+| ----- | ----- | ------- |
+| M32.1 | allocation-free map keys | `MapIndex` (`runtime/mapindex.go`) keeps one Go map per key kind instead of encoding each key as a string; a deep copy clones the index. Lookups 70 to 48 ns (string) and 75 to 38 ns (int), no allocation; copying 1,000 entries 107 to 38 µs. |
+| M32.3 | types and function values without the AST | The type descriptors are in `internal/types`, below the parser and the runtime; a func value holds an opaque `runtime.Func`. `internal/runtime` imports no other project package. Groundwork for a second engine (DRAFT#17). |
+| M32.4 | anonymous functions with value capture | `func(params) [as T] { body }` as an expression. Enclosing locals it reads are deep-copied when the literal is evaluated and read-only in its body; globals are read live. No reference capture. |
+| M32.5 | the HTTP serve loop in Go | Retired after measuring: the accept loop is 22% of a hello world's statement time and 3% of `apps/registry`'s. Routing cost more (M32.16). |
+| M32.8 | PDF text measurement | Constant set of the standard fonts, one width-table pick per font, each text measured once per paragraph: the manual's layout phase 27.4 to 24.7 s, the PDF byte-identical. |
+| M32.9 | `markdown.write` speed | Escaping by regex passes, a tree the target writes whole is not refitted, no list copied per inline call. On the book 265 to 174 µs per node (`parse`: 77; the read-back check is a whole parse); a 64 KiB paragraph 48 to 2.7 s. `rst.write` and `myst.write` gain too. |
+| M32.10 | `doctree.transformKinds` | `transformKinds(tree, fn, kinds)` calls `fn` only on the named kinds and rebuilds only the paths to them: demoting the book's headings 1.5 to 1.8 s, against 4.5 to 5.7 s with `transform`. |
+| M32.11 | rst: misreads and what the writer could not write | Reader rows checked against docutils 0.23.1 (blocks opened on a list item's first line, nested titles, empty quotes); the writer writes option lists, targets and classes before any block, and reads its output back under `"drop"` too. The seeded fuzz (12,000 inputs) has no refusal left, from 5,293. |
+| M32.12 | struct field defaults | `field as T init CONST` on user, module and library structs and enum variants; a literal may leave a defaulted field out, and `def x as T;` fills it. Caps keep `0` = the default. An exported field with a default no longer breaks consumers' literals. |
+| M32.13 | one name per operation: the options struct | `func f(x as T, opts? as Options)`: one optional parameter, last, a struct. 37 builtins and 38 module functions merged with their `xWith`, which stay as deprecated aliases (L301, `jennifer fix`). |
+| M32.14 | JENNIFER.md's generated API index; `jennifer doc NAME` | A hand-written template plus an index from `symbols.json`, with notes kept beside the code (`-- note:` in libsig, `@note` in modules): 97 to about 70 KB. CI fails on a stale file. `jennifer doc NAME` prints a symbol, library or module. |
+| M32.15 | L203 in included files | Long lines in `include`d files are reported at their own path and line, once per run; a `# lint-disable` there applies. |
+| M32.16 | `web` routing without the repeated work | Patterns and paths are split once: statement time of a hello world -24%, of `apps/registry`'s `/deck` -18%, answers unchanged. |
+| M32.17 | `webapi.attach` | `attach(app, api)` registers the routes with a func literal that holds the `Api`; `install` with its guard shim is deprecated, and `jennifer fix` rewrites it where both behave alike. |
+| M32.18 | `web`: handlers as func literals | Routes, middleware, `notFound` and `onError` take literals; a captured value is copied once, at registration. No signature changed. |
+| M32.19 | `args.dispatch`: handlers as func literals | Handler maps may hold literals that capture settings computed before dispatch. |
+| M32.20 | options: one meaning per value | **Breaking.** `0` is the default and `math.MAX_INT` none in handle timeouts too; negative values, and an empty `onLoss`, are refused; `httpd`'s server timeouts stay bounded. |
+| M32.21 | `strings.normalize`, `isNormalized` | NFC, NFD, NFKC and NFKD (Unicode 17.0.0) in both binaries, checked against `NormalizationTest.txt`; `jennifer-tiny` grows by 285 KB. |
+| M32.22 | `kv.update` | Reads and writes several keys in one step under the store's lock, with one flush on `openFile`; a call on the store from inside the callback throws, and a throw writes nothing. |
+| M32.23 | `dotenv`: secrets files | **Breaking.** A file that group or others can read is refused (`Options{allowInsecureFiles}` opts out); `resolveFiles` for the `*_FILE` convention. Lint `L124` reports any `allowInsecure...` or `skipVerify` set to `true`. |
+| M32.24 | the benchmark in `bench/`, suite v5 | Calibrated workloads (about 200 ms per run, median of 5, text or JSON output); v1 to v4 stay frozen; copy guards moved to allocation tests; `meta.TOOLCHAIN`. |
+| M32.25 | no shadowing: the parameter exception | A named function's parameter that shares a global's name is deprecated (L301; `jennifer fix` renames it) and a load error from 0.32.0. |
+| M32.26 | `serial` and `net`: one name per operation | `serial.open(path, Options?)`, `net.startTLS(conn, ConnectOptions?)`, `net.connect` with `tls`; the positional `baud`, `openWith`, `startTLSWith` and `connectTLS` are deprecated. |
+| M32.27 | `os.listEnv` | `listEnv(prefix?)`: the sorted names of the set environment variables. |
+| M32.28 | `orm` on MySQL as on PostgreSQL; the API reshaped | **Breaking.** One schema for both dialects: bounded strings, quoted identifiers, `Bool`, `Time` and base64 `Bytes`; `ColumnOptions`, foreign keys, upsert options, NULL writes, `countRows`, join pairs; 19 review findings settled. `sqlmigrate` records checksums and runs a data step. Tested on MySQL, MariaDB and PostgreSQL in CI. |
+| M32.29 | `args`: nested subcommands | `Result.commands` holds every subcommand word; `dispatch` takes handlers keyed by the path (`"user add"`), the longest first. |
+| M32.30 | `web.csrfCheck` on multipart forms | The `csrf` field of an upload form is read; `httpd.formParts` parses the body once per request. |
+| M32.31 | `orm`: exact text columns | `ColumnOptions.exact`: a `String` compared and sorted by code point on every server (`COLLATE "C"`, `utf8mb4_0900_bin`), trailing spaces included. |
+| M32.32 | `orm.alterColumn` | Changes a column's kind, length, nullability or default in one statement per dialect; dropping auto-increment by omission is refused. |
+| M32.33 | `plot.gantt` | Tasks as bars on a date axis: sections, progress, milestones, dependency arrows, reference lines; cycles and bad dates are refused. |
+| M32.34 | `os.spawn`: standard input | `SpawnOptions.stdin` (`"null"`, `"inherit"`, a path) and `input` (bytes); both combine with `waitTimeout` and `kill`. |
+| M32.35 | `init null` for func fields | A func-typed field, variable or argument may be null; a call through one throws, naming it, before its arguments are evaluated. Lint `L125` reports an unguarded call. |
+| M32.36 | `orm` and `sqlmigrate`: the validation's findings | A failing `run` on MySQL rolls back its writes; a joined column takes its own schema's kind; Int and Float values are checked. |
+| M32.37 | `for` over a channel | `for (def v in $ch)` receives until the channel is closed and drained; a `"closed"` from the body propagates; the receive is a cancellation point. |
+| M32.38 | a top-level `$v = f($v)` moves | No copy when nothing the call runs can reach the global `$v`: 20,000 appends 10.8 to 0.02 s. L205 follows the same analysis. |
+| M32.39 | `maps.get` | `get(m, key, fallback)`; the fallback must have the map's value type (L110). |
+| M32.40 | `lists.runs` | A list cut into maximal runs of equal neighbours, in one pass. |
+| M32.41 | `math.powInt` | Exact integer powers; overflow throws. |
+
+---
+
+Next: the [roadmap](roadmap.md): M33 (0.32.0) to 1.0.0.
