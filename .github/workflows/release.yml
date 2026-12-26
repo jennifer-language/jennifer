@@ -702,20 +702,21 @@ jobs:
         # From 0.9.0 Grimoire takes its themes from the @jennifer/themes deck,
         # which git does not carry: its scripts/vendor.sh puts it in vendor/ at
         # the commit its camcorder.lock pins, running jvc (cloned at a release)
-        # with the ./jennifer built above and this repo's modules.
+        # with this repo's modules and the ./jennifer built here, the first step
+        # of this job that runs one. Grimoire needs a >=0.25.0 interpreter; a
+        # plain `go build` (Version "dev") satisfies any floor.
         run: |
           set -eu
+          go build -o jennifer ./cmd/jennifer
           JENNIFER="$PWD/jennifer" JENNIFER_SYSMODDIR="$PWD/modules" .grimoire/scripts/vendor.sh
 
       - name: Build documentation PDF (Grimoire)
         # Render the manual PDF with Grimoire (the same jennifer-manual.pdf the
         # docs site links) and drop it into the release directory as an asset.
-        # Grimoire needs a >=0.25.0 interpreter; a plain `go build` (Version "dev")
-        # satisfies that floor, so it runs against this repo's modules regardless
-        # of the release version. Excludes the API reference (see docs.yml).
+        # Runs the ./jennifer built above against this repo's modules. Excludes
+        # the API reference (see docs.yml).
         run: |
           set -eu
-          go build -o jennifer ./cmd/jennifer
           ./jennifer run --sysmoddir=modules .grimoire/bin/grimoire pdf --out "$RUNNER_TEMP/pdfout"
           cp "$RUNNER_TEMP/pdfout/jennifer-manual.pdf" release/jennifer-manual.pdf
           ls -la release/jennifer-manual.pdf
