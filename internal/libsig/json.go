@@ -5,7 +5,7 @@ package libsig
 
 func init() {
 	addDataKind("json", "json")
-	add("json", "-- note: Build with `list` / `map`, not a `set` per item. An int past int64 reads only via `asDecimal`.")
+	add("json", "-- note: Build with `list` / `map`, not a `set` per item. An int past int64 reads only via `asDecimal`. A decoded `5.40` encodes and `asDecimal`s as `5.40`.")
 	add("json", `
 # shared document surface (internal/lib/doctree)
 typeOf(json.Value, string?) string -- Returns the type name of the node at the optional JSON Pointer path ("int", "map", ...), or "missing" when a well-formed path does not resolve.

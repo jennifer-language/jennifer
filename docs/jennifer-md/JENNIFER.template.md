@@ -650,7 +650,7 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   a `try` each call copies the whole value, so prefer bulk forms (`addAll`,
   `setMany`, ...).
 - **Errors** are `Error{kind: "<module>"}`, except protocol clients `acme amqp
-  graphql imap jsonrpc ldap mcp memcache mqtt ntp oauth pop redis rest s3
+  graphql http imap jsonrpc ldap mcp memcache mqtt ntp oauth pop redis rest s3
   s3presign smtp snmp soap webdav zmq`: each throws one struct of its own for every error of
   its kind (`rest.HttpError`, `smtp.SmtpError`, ...; `kind` + `message` + the
   server's status/codes as fields). Read fields only after matching `kind`; a

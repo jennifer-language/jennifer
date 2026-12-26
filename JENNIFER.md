@@ -919,11 +919,11 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
 - **`http`** `[full]` - basic close closeStream connect defaultOptions delete
   digestAuthorization exchange get getBytes head header isCleartextRemote
   openStream options patch post put readStream request send sendBytes
-  sendDigestAuth sendFile sendParts; structs: BytesResponse Exchange HttpError Options
-  Response Session Stream StreamRead. Only `send` and `sendBytes` follow
-  redirects and retry; a text body must be UTF-8 (`getBytes` for binary), else an
-  `HttpError` with the `status` (0 without a response).
-  Transport failures are `net.NetError`.
+  sendDigestAuth sendFile sendParts; structs: BytesResponse Exchange HttpError
+  Options Response Session Stream StreamRead. Only `send` and `sendBytes` follow
+  redirects and retry; a text body must be UTF-8 (`getBytes` for binary), else
+  an `HttpError` with the `status` (0 without a response). Transport failures
+  are `net.NetError`.
 - **`ical`** - add addAlarm addAttendee addExdate addRdate addTodo alarm
   attendee describe describeTodo encode event instantOf locate occurrences parse
   recur rule todo withAllDay withDue withOrganizer withStatus withZone; structs:
