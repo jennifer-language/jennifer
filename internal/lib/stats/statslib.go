@@ -21,7 +21,6 @@ package statslib
 import (
 	"fmt"
 	"math"
-	"slices"
 	"sort"
 
 	mathlib "jennifer-lang.dev/jennifer/internal/lib/math"
@@ -788,7 +787,13 @@ func harmonicMeanFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, 
 	if math.IsInf(sumRecip, 0) {
 		// Subnormal elements: their reciprocals overflow, not the mean.
 		// Taken relative to the smallest element, none does.
-		low := slices.Min(fs)
+		// Not slices.Min: TinyGo's compiler cannot build that for 32-bit ARM.
+		low := fs[0]
+		for _, f := range fs {
+			if f < low {
+				low = f
+			}
+		}
 		sumRecip = 0
 		for _, f := range fs {
 			sumRecip += low / f

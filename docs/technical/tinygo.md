@@ -42,6 +42,9 @@ that breaks TinyGo compatibility fails there. Constraints:
   is `4.0` there and `4.000000000000001` on `jennifer`). Golden
   examples therefore print such results at a fixed precision
   (`%f|prec=N`) rather than the shortest round-trip `%v` form.
+- **No `min` / `max` / `slices.Min` / `slices.Max` on floats.** On 32-bit
+  ARM, TinyGo 0.45.0 (LLVM 22) stops with `LLVM ERROR: Cannot select`.
+  Compare with `<` instead; integers are unaffected.
 - **No `text/template`.** Not needed yet; would drag in fragile
   runtime paths under TinyGo.
 - **No `encoding/json` for in-binary serialization.** The

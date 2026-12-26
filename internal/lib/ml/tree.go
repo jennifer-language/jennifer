@@ -137,7 +137,11 @@ func buildTree(x [][]float64, y []float64, depth, maxDepth, mtry int,
 	parentN := float64(len(y))
 	// Impurity decrease (weighted by samples), for feature importance.
 	// Rounding can put that of a split without gain just below 0.
-	node.decrease = max(0, parentN*parentImp-float64(len(ly))*impurity(ly)-float64(len(ry))*impurity(ry))
+	// Not max(0, ...): TinyGo's compiler cannot build that for 32-bit ARM.
+	node.decrease = parentN*parentImp - float64(len(ly))*impurity(ly) - float64(len(ry))*impurity(ry)
+	if node.decrease < 0 {
+		node.decrease = 0
+	}
 	node.left = buildTree(lx, ly, depth+1, maxDepth, mtry, impurity, leaf, regress, ts)
 	node.right = buildTree(rx, ry, depth+1, maxDepth, mtry, impurity, leaf, regress, ts)
 	return node
