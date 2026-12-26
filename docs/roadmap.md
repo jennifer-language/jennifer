@@ -15,7 +15,7 @@ release is tagged and the section moves to [milestones](milestones.md).
 
 | Milestone | Release | What |
 |---|---|---|
-| [M33](#m33---0320) | 0.32.0 | generic functions and typed variadics, a SQL `kvstore` backend, in-memory `web` requests for tests, streaming and WebSocket in `web`, a `diff` module, `orm` locks / expressions / composite keys, auto-escaping `tengine`, `sql` pool options, single-file executables |
+| [M33](#m33---0320) | 0.32.0 | generic functions and typed variadics, a SQL `kvstore` backend, in-memory `web` requests for tests, streaming and WebSocket in `web`, a `diff` module, `orm` locks / expressions / composite keys, auto-escaping `tengine`, `sql` pool options, more formats in `compress` (CCITT Group 4, PackBits, bzip2, zstd, brotli, lz4, snappy), an RSA key exchange opt-in for old TLS devices, single-file executables |
 | [1.0.0](#requirements-for-100-stable) | 1.0.0 | the requirements for a stable release, the licence terms included |
 | [M34](#m34---project-governance-licensing-and-contribution-policy-was-m33) | after 1.0.0, or before the first outside contribution | governance, CLA vs. DCO, contribution policy |
 | [M35](#m35---multiplatform-promote-macos--windows-to-supported-was-m34) | after 1.0.0 | macOS and Windows promoted to supported platforms |
@@ -43,7 +43,12 @@ its socket or behind `ssh`: a child process's standard streams as a
 connection in `os.spawn` (M33.16), and `http` over a Unix socket or a
 connection the caller opened (M33.17). Moved from 0.31.0: single-file
 executables on a runtime-only build, `jennifer-rt` (M33.22), optionally
-compressed with UPX (M33.23).
+compressed with UPX (M33.23). From user feedback: reading CCITT Group 4, the
+1-bit images of scanners, fax and TIFF, and PackBits in `compress` (M33.24);
+beside them bzip2 (M33.25), zstd (M33.26), brotli (M33.27), and lz4 and snappy
+(M33.28), all for reading and none with a new dependency. For devices with old
+TLS: RSA key exchange as an opt-in in `net.TLSOptions` (M33.29). `resque` reads
+and writes php-resque's jobs beside Ruby's (M33.30).
 
 #### M33.1 - generic functions (was DRAFT#33)
 
@@ -966,6 +971,242 @@ runs its payload, `os.ARGS` arrive unchanged, and the sizes and start-up times
 above are re-measured per release (a regression note, not a gate).
 
 **Requires:** M33.22.
+
+#### M33.24 - `compress.unpack`: CCITT Group 4 and PackBits
+
+**Planned.** Black and white pages in scanner PDFs, fax archives and TIFF
+files are mostly CCITT Group 4 (ITU-T T.6), which nothing in core reads. It
+belongs beside `"lzw"`, there for the same two formats. `@deckyard/escl`
+decodes it in `.j` to repair the Epson ES-C380W's scans: one A4 text page
+takes 0.3 to 0.5 s at 200 dpi and 1.2 to 1.4 s at 600 (2026-12-26), so a
+100-page job at 600 dpi spends over two minutes decoding.
+
+- **`compress.unpack("ccittg4", data, opts)`** returns the packed rows, 8
+  pixels to a byte, the first in the highest bit, each row starting on a byte.
+  New `UnpackOptions` fields, refused for another `algo` as `lateChange` is:
+
+  | Field | Meaning |
+  |---|---|
+  | `columns as int` | pixels per row, required: the data does not carry it |
+  | `rows as int` | rows to read; `0` reads to the end-of-block code |
+  | `blackIs1 as bool` | black pixels are 1 bits (PDF's `/BlackIs1`); by default they are 0 |
+  | `byteAlign as bool` | every row starts on a byte (PDF's `/EncodedByteAlign`) |
+
+- **Strict:** an unknown code, a change left of the last one, a run past the
+  row, and data that ends before `rows` are `"compress"`; part of a page is
+  never returned. Bytes after the last row or the end-of-block code follow the
+  rule for `"lzw"`. The output cap counts packed rows, checked before a row is
+  added: a blank row is one bit of input.
+- **`"packbits"` and `"runlength"`**: byte runs, TIFF's compression 32773 and
+  PDF's `RunLengthDecode`. The two differ in the length byte 128 only, so each
+  gets its name: it does nothing in `"packbits"` and ends the data in
+  `"runlength"`, where it is required and nothing may follow it. A run or a
+  literal past the end of the input is `"compress"`.
+- **`binary.reverseBits(data as bytes) as bytes`**: every byte's bits
+  mirrored, for TIFF's `FillOrder` 2 and that scanner.
+- **Unpacking only.** `pack` refuses all three; writing Group 4 would need
+  `pdf` to embed such an image, and waits for a request. Group 3 (fax's own
+  form) too.
+- **Our own decoder**, some 200 lines, instead of a dependency on
+  `golang.org/x/image/ccitt`; `@deckyard/escl`'s is the model.
+- **Open:** whether `images` takes packed 1-bit rows, as `fromPixels` wants 4
+  bytes a pixel.
+- **Both binaries.**
+- **Docs:** `docs/libraries/compress.md`, `docs/libraries/binary.md`, libsig,
+  `JENNIFER.md`, CHANGELOG.
+- **Tests:** images coded by libtiff (each mode, runs past 2560, widths that
+  are not a multiple of 8, both polarities) compared pixel for pixel; every
+  truncation of one refused; Apple's PackBits example, a TIFF strip written by
+  libtiff, and length byte 128 under both names; a fuzz target per format;
+  `jennifer-tiny` giving the same bytes.
+
+**Requires:** none. `@deckyard/escl` drops its `ccitt.j` once its floor
+reaches the release.
+
+#### M33.25 - `compress.unpack("bzip2")`
+
+**Planned.** `.bz2` and `.tar.bz2` are common in older source and data
+archives, and nothing in core reads them. Go's `compress/bzip2` does, in both
+binaries (checked with TinyGo 0.45.0, 2026-12-26); it has no writer.
+
+- **`compress.unpack("bzip2", data, opts?)`**: several streams in a row, as
+  `cat a.bz2 b.bz2` or `pbzip2` make them, give their output joined, as
+  `"gzip"` members do. A wrong block checksum, a stream that ends early and any
+  byte after the last stream are `"compress"`; Go's reader reports all three.
+- **The output cap matters more here** than for the other formats: 100 MB of
+  zeros are 113 bytes of bzip2. The cap is applied while reading, as for `"gzip"`.
+- **`archive.unpack("tar.bz2", ...)`**, read-only, under the caps of
+  `"tar.gz"`.
+- **Unpacking only:** `pack` and `stream` refuse `"bzip2"` with a message that
+  says so, in `compress` and in `archive`.
+- **Docs:** `docs/libraries/compress.md`, `docs/libraries/archive.md`, libsig,
+  `JENNIFER.md`, CHANGELOG.
+- **Tests:** files written by `bzip2` at levels 1 and 9, an empty one, two
+  joined streams; each kind of damage refused; the cap reached on the file of
+  zeros without allocating its size; a `.tar.bz2`; `jennifer-tiny` giving the
+  same bytes.
+
+**Requires:** none.
+
+#### M33.26 - `compress.unpack("zstd")`
+
+**Planned.** Zstandard (RFC 8878) is what Linux packages, backups
+(`vzdump`), container layers and HTTP's `Content-Encoding: zstd` use today.
+Go's standard library has a reader, but in `internal/zstd`, which only Go
+itself can import. A copy of it goes into `internal/`: no dependency is added.
+
+Measured with a copy of Go 1.27's reader (2277 lines, 2026-12-26):
+
+| | Go | TinyGo 0.45.0 |
+|---|---|---|
+| Growth of a small stripped program | 155 KB | 78 KB |
+| Unpacking a 23 MB tar from `zstd -3` | 0.13 s | 0.17 s |
+
+- **`compress.unpack("zstd", data, opts?)`**: several frames in a row give
+  their output joined, as `"gzip"` members do; skippable frames are skipped. A
+  wrong checksum, a stream that ends early and any byte after the last frame
+  are `"compress"`; the copied reader reports all three.
+- **The window is a limit of its own.** Go's reader keeps at most 8 MiB of
+  history and fails on a frame that reaches further back ("offset past window",
+  seen with `zstd --ultra -22 --long=27`). Ours keeps the window the frame
+  declares, up to 128 MiB (`zstd -d`'s own default) and 8 MiB on
+  `jennifer-tiny`; a frame that declares more is `"limit"`, refused before it
+  allocates.
+- **The output cap** is checked against the declared content size first, then
+  while reading: 100 MB of zeros are 3 KB of zstd.
+- **Dictionaries are refused** with a message that says so.
+- **`archive.unpack("tar.zst", ...)`**, read-only, under the caps of
+  `"tar.gz"`.
+- **Unpacking only:** `pack` and `stream` refuse `"zstd"`, in `compress` and in
+  `archive`. A writer waits for a request.
+- **Upkeep:** the copy names the Go version it comes from and lists our changes
+  at its top; a script compares it with the installed Go's, run when the Go
+  version moves, so a fix there is not missed. Go's BSD licence ships with it.
+- **Not automatic in `http`**, as for `"brotli"`.
+- **Docs:** `docs/libraries/compress.md`, `docs/libraries/archive.md`, libsig,
+  `JENNIFER.md`, CHANGELOG, the licence notice.
+- **Tests:** files written by `zstd` at levels 1, 3, 19 and 22, with and
+  without a checksum and a content size, an empty one, joined and skippable
+  frames, a window over 8 MiB; every kind of damage refused; both caps; a
+  `.tar.zst`; Go's own test data and a fuzz target; `jennifer-tiny` giving the
+  same bytes.
+
+**Requires:** none. With M33.25 for the read-only formats of `archive`.
+
+#### M33.27 - `compress.unpack("brotli")`
+
+**Planned.** Brotli (RFC 7932) is HTTP's `Content-Encoding: br` and the
+compression inside WOFF2 fonts. Go's standard library has no brotli, so the
+decoder is our own: no dependency is added.
+
+- **`compress.unpack("brotli", data, opts?)`**: one stream, any window the RFC
+  allows (up to 16 MiB); the "large window" extension is refused. An invalid
+  prefix code, a distance past the window and the dictionary, a stream that
+  ends early, a non-zero padding bit and any byte after the stream are
+  `"compress"`. The format carries no checksum: damage that still decodes
+  cannot be seen, which the page says.
+- **The static dictionary** of the RFC's appendix A is 122784 bytes, embedded
+  compressed and expanded on first use. Its source and licence are recorded
+  with the file.
+- **Size is a condition:** the growth of both binaries is measured and noted
+  here. If it is too much for `jennifer-tiny`, that binary refuses `"brotli"`
+  with a message naming the default one.
+- **Not automatic in `http`:** a client that wants `br` asks for it and unpacks
+  the body, as for gzip.
+- **Unpacking only.** A good brotli writer is far larger than the reader.
+- **Docs:** `docs/libraries/compress.md`, libsig, `JENNIFER.md`, CHANGELOG, the
+  licence notice of the dictionary.
+- **Tests:** files written by `brotli` at qualities 0, 5 and 11 and at the
+  smallest and largest window, text that uses the dictionary and its transforms,
+  an empty stream; every truncation of one refused; the output cap; a fuzz target.
+
+**Requires:** none.
+
+#### M33.28 - `compress.unpack`: lz4 and snappy
+
+**Planned.** The fast formats of databases and message queues: Parquet pages,
+Kafka batches, LevelDB blocks, `.lz4` and `.sz` files. Both are a few hundred
+lines of our own, with no dependency. Each has a bare block form, which leaves
+sizes and checksums to the file around it, and a framed form:
+
+| `algo` | Format | Checked |
+|---|---|---|
+| `"lz4"` | the LZ4 frame (`lz4(1)`, Kafka), linked and independent blocks | header, block and content checksums (xxHash32) where present; the content size where given |
+| `"lz4-block"` | a bare LZ4 block (Parquet's `LZ4_RAW`) | the format only |
+| `"snappy"` | a bare Snappy block (Parquet, LevelDB) | the length it starts with |
+| `"snappy-framed"` | the Snappy framing format (`.sz`) | each chunk's masked CRC-32C |
+
+- **Strict:** an offset of 0 or before the start of the output, a literal or
+  match past the end, a wrong checksum or length, an unknown required chunk and
+  bytes after the data are `"compress"`. Several LZ4 frames in a row give their
+  output joined, as `lz4 -d` does; skippable frames and chunks are skipped. A
+  frame that names a dictionary is refused.
+- **The output cap is checked against the declared size first**, so a block that
+  claims 4 GiB allocates nothing.
+- **Unpacking only** for now; writers are small too, and wait for a request.
+- **Both binaries.**
+- **Docs:** `docs/libraries/compress.md` (the format table, with which name
+  Parquet and Kafka need), libsig, `JENNIFER.md`, CHANGELOG.
+- **Tests:** the reference tools' and libraries' output for each form, `lz4`
+  with and without each checksum and with linked blocks, overlapping matches,
+  empty input; each kind of damage refused; a fuzz target per format;
+  `jennifer-tiny` giving the same bytes.
+
+**Requires:** none.
+
+#### M33.29 - `net.TLSOptions`: RSA key exchange for old devices
+
+**Planned.** Some embedded devices speak only TLS 1.2 with RSA key exchange (no
+ECDHE, no TLS 1.3): printers, scanners, network gear. Go does not offer
+those cipher suites by default, and Go 1.27 removed the `tlsrsakex` setting that
+brought them back, so the connection ends in `tls: handshake failure` while
+`curl` connects. Go still negotiates the suites when they are listed by name
+(checked with Go 1.27 against `openssl s_server`, 2026-12-26).
+
+- **`net.TLSOptions.allowInsecureRsaKeyExchange as bool`** (default false) adds
+  the RSA suites with AES-GCM after Go's own list, so a server that can do
+  better still does. The name says what is given up: without forward secrecy, a
+  key that leaks later opens every recorded connection. CBC, RC4 and 3DES
+  suites stay out.
+- **The certificate is still verified.** The option changes no other field; a
+  self-signed device is pinned with `caCert` as before.
+- **It needs TLS 1.2:** with `minVersion` `"1.3"` or `keyExchange` `"hybrid"`,
+  which imply TLS 1.3, it is refused before the dial.
+- **Where it works:** `net.connect`, `net.startTLS`, and every module that takes
+  a `net.TLSOptions` (`http`'s `tlsOptions` among them) without a change of its
+  own. No option for servers: `httpd` keeps its suites.
+- **Docs:** `docs/libraries/net.md` (the option, and `tls: handshake failure`
+  against an old device as the reason to need it), libsig, `JENNIFER.md`,
+  CHANGELOG.
+- **Tests:** a TLS 1.2 server that offers only `TLS_RSA_WITH_AES_256_GCM_SHA384`:
+  refused by default, reached with the option, still refused with an untrusted
+  certificate; a server with ECDHE too negotiates ECDHE; the two refused
+  combinations; the same through `http`.
+
+**Requires:** none.
+
+#### M33.30 - `resque`: php-resque's job format
+
+**Done.** Ruby-resque and php-resque share keys and envelope but not `args`:
+Ruby has positional arguments, PHP one map of named ones plus `id`, `queue_time`
+and `prefix`. The module wrote only Ruby's form, and php-resque fails on it with
+a `TypeError`.
+
+- **`resque.enqueueNamed(session, queue, class, args)`** writes PHP's form from a
+  `json.Value` map and returns the id. A function rather than a mode on the
+  session: one queue may hold both forms.
+- **`resque.namedArgs(job)`** gives the map back, and throws `"resque"` for
+  positional arguments. `Job.args` is unchanged for both forms.
+- **`Job.id` and `Job.raw`**, the envelope as popped.
+- **`resque.fail` records that envelope.** It rebuilt the payload from
+  `Job.args`, so a retry ran with every argument a string (`42` became `"42"`)
+  and without PHP's `id`.
+- **Not included:** php-resque's status tracking and a configurable namespace.
+- **Checked** against php-resque's development branch and Ruby Resque 3.3.1
+  (2026-12-26): each side runs the other's jobs, and a job failed in Jennifer
+  and requeued from the failed list runs with its original arguments.
+
+**Requires:** none.
 
 ---
 
