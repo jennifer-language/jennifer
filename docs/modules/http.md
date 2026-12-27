@@ -146,7 +146,7 @@ def r as http.Response init http.send("GET", "https://example.com/", {}, "", $o)
 | `maxRetries` | 0 (none) | Retries of a 429 / 5xx. |
 | `backoffMs` | 250 | First retry backoff, doubled per attempt, capped at 30 s. |
 | `tlsOptions` | verify against the system roots | A [`net.TLSOptions`](../libraries/net.md#nettlsoptions), see [TLS](#tls-self-signed--private-ca). |
-| `allowInsecureCrossOriginRedirect` | false | Keep every header and the cookies across a cross-origin redirect. |
+| `allowInsecureCrossOriginRedirect` | false | Keep every header, the cookies and the client certificate across a cross-origin redirect. |
 | `allowInsecureRedirect` | false | Follow an `https://` to `http://` redirect. |
 
 A negative number in any field throws
@@ -474,6 +474,10 @@ def r as http.Response init http.send("GET", "https://192.168.1.10/", {}, "", $o
 - **`skipVerify` (`true`)** accepts *any* certificate. It disables authentication
   and exposes the connection to a man-in-the-middle - use only for a trusted LAN
   endpoint you cannot give a proper CA.
+- **`certPem` / `keyPem`** (`bytes`, PEM) are a client certificate and its key,
+  for a server that asks for one
+  ([mutual TLS](../libraries/net.md#client-certificates)). A redirect to another
+  origin drops them, unless `allowInsecureCrossOriginRedirect` is set.
 
 ## Errors
 

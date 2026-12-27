@@ -70,13 +70,16 @@ func Install(in runtime.Registry) {
 	// `minVersion` ("auto" / "1.2" / "1.3") and `keyExchange` ("default" /
 	// "hybrid" / "classical") are validated by internal/tlsconf.
 	// `allowInsecureRsaKeyExchange: true` also offers RSA key exchange, for
-	// devices without ECDHE.
+	// devices without ECDHE. `certPem` / `keyPem` (PEM) are the certificate the
+	// client presents to a server that asks for one (mutual TLS).
 	in.RegisterNamespacedStruct(LibraryName, "TLSOptions", []types.Field{
 		{Name: "skipVerify", Type: types.PrimitiveType(types.TypeBool)},
 		{Name: "caCert", Type: types.PrimitiveType(types.TypeBytes)},
 		{Name: "minVersion", Type: types.PrimitiveType(types.TypeString), Default: `"auto"`},
 		{Name: "keyExchange", Type: types.PrimitiveType(types.TypeString), Default: `"default"`},
 		{Name: "allowInsecureRsaKeyExchange", Type: types.PrimitiveType(types.TypeBool)},
+		{Name: "certPem", Type: types.PrimitiveType(types.TypeBytes)},
+		{Name: "keyPem", Type: types.PrimitiveType(types.TypeBytes)},
 	})
 	// Options of connect / startTLS; the zero value is a plaintext connect within the default deadline.
 	// timeoutMs: 0 = DefaultTimeoutMs, the largest int = none, negative throws.

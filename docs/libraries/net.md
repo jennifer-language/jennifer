@@ -311,7 +311,7 @@ and that enforces the extension (OpenSSL does) refuses the handshake with a
 
 `net.TLSOptions { skipVerify as bool, caCert as bytes, minVersion as string
 init "auto", keyExchange as string init "default",
-allowInsecureRsaKeyExchange as bool }`. Certificate verification
+allowInsecureRsaKeyExchange as bool, certPem as bytes, keyPem as bytes }`. Certificate verification
 is **on by default**: `net.TLSOptions{}` verifies against the system roots,
 with Go's version floor, key exchanges and cipher suites, the same as leaving
 the argument out.
@@ -323,6 +323,7 @@ the argument out.
 | `minVersion` | TLS floor: `"auto"` (the default: `"1.2"`, or `"1.3"` with `keyExchange` `"hybrid"`), `"1.2"` or `"1.3"`. |
 | `keyExchange` | `"default"` (the default: Go's list, `X25519MLKEM768` first), `"hybrid"` (the ML-KEM hybrids only, `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`: a server without it is refused; implies `minVersion` `"1.3"`, an explicit `"1.2"` is an error) or `"classical"` (X25519, P-256, P-384; no ML-KEM). |
 | `allowInsecureRsaKeyExchange: true` | Also offer TLS 1.2 with RSA key exchange (AES-GCM only), for devices that have nothing better; see [below](#old-devices-tls-handshake-failure). |
+| `certPem`, `keyPem` | The certificate the client presents to a server that asks for one, and its private key; see [Client certificates](#client-certificates). |
 
 Any other `minVersion` / `keyExchange` value, `""` included, throws
 `"runtime"` before the dial. The cipher suites are otherwise Go's defaults.
@@ -345,6 +346,35 @@ def x as net.TLSOptions;
 $x.skipVerify = true;
 def d as net.Conn init net.connect("localhost:8443", net.ConnectOptions{tls: true, tlsOptions: $x});
 ```
+
+### Client certificates
+
+A server can require its clients to present a certificate too (mutual TLS):
+service meshes, MQTT brokers, banking and government APIs.
+
+```jennifer
+use net;
+use fs;
+
+def o as net.TLSOptions init net.TLSOptions{
+    certPem: fs.readBytes("client.pem"),   # the certificate, then its intermediates
+    keyPem: fs.readBytes("client.key")
+};
+def c as net.Conn init net.connect("api.example.com:443", net.ConnectOptions{tls: true, tlsOptions: $o});
+```
+
+- The certificate is sent only when the server asks for one. The server is
+  verified as without it (`caCert` for a private CA).
+- One field without the other, a key that does not belong to the certificate
+  and an encrypted key throw `"runtime"` before the dial. Decrypt a key with
+  `openssl pkey -in key.pem -out plain.pem`.
+- **A refusal can arrive late.** In TLS 1.3 the client's handshake is over
+  before the server has checked the certificate, so the error comes from the
+  first read (or write), not from `connect`. It is a `"net"` error with reason
+  `"tls"`: `tls: certificate required` when none was sent, `tls: unknown
+  certificate authority` or `tls: bad certificate` when it is not accepted.
+- Every module that takes a `net.TLSOptions` has it, `http` among them. `sql`
+  has [fields of its own](sql.md#a-private-ca-and-a-client-certificate).
 
 ### Old devices: `tls: handshake failure`
 

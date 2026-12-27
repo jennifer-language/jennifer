@@ -919,9 +919,9 @@ def const MAX_BACKOFF_MS as int init 30000;
  *   verification against the system roots)
  * @field allowInsecureRedirect {bool} follow a redirect from `https://` to plain `http://` (default
  *   false = throw an `HttpError` instead of sending the next request in the clear)
- * @field allowInsecureCrossOriginRedirect {bool} keep every header and the cookies across a
- *   redirect to a different origin (default false = keep only content-negotiation, caching and
- *   range headers, and drop the cookies)
+ * @field allowInsecureCrossOriginRedirect {bool} keep every header, the cookies and the client
+ *   certificate across a redirect to a different origin (default false = keep only
+ *   content-negotiation, caching and range headers)
  */
 export def struct Options {
     timeoutMs as int,
@@ -1746,12 +1746,16 @@ func sendPolicy(
             throw httpError("http: refused redirect from https:// to http://");
         }
         # A redirect to a different origin drops every header that may carry a
-        # credential and the cookie jar (whose entries are unscoped), unless the
-        # caller explicitly opted into cross-origin credential forwarding.
+        # credential, the cookie jar (whose entries are unscoped) and the client
+        # certificate, unless the caller explicitly opted into cross-origin
+        # credential forwarding.
         def crossOrigin as bool init originOf($nextUrl) != originOf($curUrl);
         if ($crossOrigin and not $options.allowInsecureCrossOriginRedirect) {
             $curHeaders = stripCredentialHeaders($curHeaders);
             $jar = {};
+            def none as bytes;
+            $lim.tls.certPem = $none;
+            $lim.tls.keyPem = $none;
         }
         $curUrl = $nextUrl;
         # A HEAD stays one (RFC 9110 15.4.4): as a GET it would bring a body.
