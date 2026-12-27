@@ -1278,7 +1278,8 @@ struct and declared field defaults, `orm` on MySQL as on PostgreSQL, faster
 document writers, and a generated JENNIFER.md. M32.4 was DRAFT#28, M32.5
 DRAFT#25, M32.12 DRAFT#34 and M32.13 DRAFT#36. M32.2 moved to 0.29.0 as
 M30.48, M32.6 and M32.7 to 0.32.0 as M33.22 and M33.23. What the release
-deprecates is removed in 0.32.0 (M33.21).
+deprecates is removed in 0.32.0 (M33.21). 0.31.1 repairs `fs.walk`, `fs.walkBytes`
+and `fs.watch` below a root such as `.` or `./src`.
 
 | M# | Topic | Summary |
 | ----- | ----- | ------- |
