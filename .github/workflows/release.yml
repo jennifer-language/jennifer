@@ -695,7 +695,7 @@ jobs:
         # three together.
         with:
           repository: jennifer-language/grimoire
-          ref: 0.12.0
+          ref: 0.12.1
           path: .grimoire
 
       - name: Vendor Grimoire's decks
@@ -703,7 +703,7 @@ jobs:
         # which git does not carry: its scripts/vendor.sh puts it in vendor/ at
         # the commit its camcorder.lock pins, running jvc (cloned at a release)
         # with this repo's modules and the ./jennifer built here, the first step
-        # of this job that runs one. Grimoire needs a >=0.31.0 interpreter; a
+        # of this job that runs one. Grimoire needs a >=0.31.1 interpreter; a
         # plain `go build` (Version "dev") satisfies any floor.
         run: |
           set -eu
