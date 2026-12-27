@@ -852,8 +852,13 @@ func listBytesFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 // walkReported maps a path under the resolved walk root back under the
 // caller's original path.
 func walkReported(path, walkRoot, p string) string {
-	if walkRoot == path || p == walkRoot {
-		return path + p[len(walkRoot):]
+	if p == walkRoot {
+		return path
+	}
+	// filepath.Walk cleans the path of every entry, so below an unclean root
+	// ("./src", ".") p does not start with it.
+	if walkRoot == path {
+		return p
 	}
 	// Not by cutting walkRoot off p: below a root of "." or "/", p does not
 	// start with the root and a separator.

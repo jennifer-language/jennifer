@@ -74,6 +74,11 @@ Milestone M33.
 
 ### Fixed
 
+- `fs.walk`, `fs.walkBytes` and `fs.watch` report the right paths below a root
+  that is not in its shortest form (`.`, `./src`, `a//b`). In 0.31.0 the names
+  lost characters (`./src.j` for `src/a.j`), and a root such as `./././src`
+  crashed the interpreter.
+
 - `tengine.add` keeps a `{{ define }}` that has the source's own name. Since
   0.27.0 the blank text around it replaced it, so
   `add(set, "main", '{{ define "main" }}...{{ end }}')` rendered as nothing.
