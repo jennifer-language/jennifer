@@ -15,6 +15,10 @@ Milestone M33.
 
 ### Added
 
+- `net.TLSOptions.allowInsecureRsaKeyExchange` reaches devices that speak only
+  TLS 1.2 with RSA key exchange, which Go stopped offering (`tls: handshake
+  failure`); it works in every module that takes a `net.TLSOptions` (M33.29).
+
 - `compress.unpack` reads CCITT Group 4 (`"ccittg4"`, with
   `UnpackOptions.columns`, `rows`, `blackIs1` and `byteAlign`) and byte runs
   (`"packbits"` as in TIFF, `"runlength"` as in PDF), and

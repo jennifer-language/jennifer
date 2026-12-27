@@ -407,6 +407,7 @@ type tlsSettings struct {
 	skipVerify bool
 	caCert     []byte
 	policy     tlsconf.Policy // minVersion / keyExchange
+	rsaKex     bool           // allowInsecureRsaKeyExchange
 }
 
 // maxDNSServers bounds LookupOptions.dnsServers: each is tried in turn, so a
@@ -653,10 +654,14 @@ var testRootCAs *x509.CertPool
 // certificate-hostname checks). Verification is on unless the caller's
 // net.TLSOptions set skipVerify; a non-empty caCert (PEM) is trusted in
 // place of the system roots. minVersion / keyExchange set the floor and
-// the offered key exchanges; the cipher suites stay Go's.
+// the offered key exchanges; the cipher suites stay Go's, with the RSA
+// key exchange ones added for allowInsecureRsaKeyExchange.
 func clientTLSConfig(fnName, host string, t tlsSettings) (*tls.Config, error) {
 	cfg := &tls.Config{ServerName: host, InsecureSkipVerify: t.skipVerify}
 	t.policy.Apply(cfg)
+	if t.rsaKex {
+		cfg.CipherSuites = tlsconf.ClientSuitesWithRSA()
+	}
 	switch {
 	case len(t.caCert) > 0:
 		pool := x509.NewCertPool()
@@ -672,7 +677,8 @@ func clientTLSConfig(fnName, host string, t tlsSettings) (*tls.Config, error) {
 
 // tlsOptions reads the optional net.TLSOptions argument at args[idx]:
 // skipVerify (opt out of verification), caCert (a PEM certificate to
-// trust), minVersion and keyExchange (validated here, before any dial).
+// trust), minVersion and keyExchange (validated here, before any dial), and
+// allowInsecureRsaKeyExchange, refused where the other two leave only TLS 1.3.
 // Absent -> verify against the system roots, the declared defaults of
 // minVersion and keyExchange; so is a field the struct lacks.
 func tlsOptions(fnName string, args []Value, idx int) (tlsSettings, error) {
@@ -699,6 +705,11 @@ func tlsOptions(fnName string, args []Value, idx int) (tlsSettings, error) {
 				return t, fmt.Errorf("%s: net.TLSOptions.caCert must be bytes, got %s", fnName, f.Value.Kind)
 			}
 			t.caCert = f.Value.Bytes()
+		case "allowInsecureRsaKeyExchange":
+			if f.Value.Kind != runtime.KindBool {
+				return t, fmt.Errorf("%s: net.TLSOptions.allowInsecureRsaKeyExchange must be bool, got %s", fnName, f.Value.Kind)
+			}
+			t.rsaKex = f.Value.Bool()
 		case "minVersion", "keyExchange":
 			if f.Value.Kind != runtime.KindString {
 				return t, fmt.Errorf("%s: net.TLSOptions.%s must be string, got %s", fnName, f.Name, f.Value.Kind)
@@ -713,6 +724,9 @@ func tlsOptions(fnName string, args []Value, idx int) (tlsSettings, error) {
 	pol, err := tlsconf.Parse(minVersion, keyExchange)
 	if err != nil {
 		return t, fmt.Errorf("%s: net.TLSOptions.%v", fnName, err)
+	}
+	if t.rsaKex && pol.MinVersion > tls.VersionTLS12 {
+		return t, fmt.Errorf("%s: net.TLSOptions.allowInsecureRsaKeyExchange needs TLS 1.2, which minVersion \"1.3\" and keyExchange \"hybrid\" rule out", fnName)
 	}
 	t.policy = pol
 	return t, nil

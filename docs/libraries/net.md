@@ -310,7 +310,8 @@ and that enforces the extension (OpenSSL does) refuses the handshake with a
 ### `net.TLSOptions`
 
 `net.TLSOptions { skipVerify as bool, caCert as bytes, minVersion as string
-init "auto", keyExchange as string init "default" }`. Certificate verification
+init "auto", keyExchange as string init "default",
+allowInsecureRsaKeyExchange as bool }`. Certificate verification
 is **on by default**: `net.TLSOptions{}` verifies against the system roots,
 with Go's version floor, key exchanges and cipher suites, the same as leaving
 the argument out.
@@ -321,9 +322,10 @@ the argument out.
 | `skipVerify: true` | Accept *any* certificate (self-signed, expired, wrong host). Development and testing only; an explicit, greppable opt-out. |
 | `minVersion` | TLS floor: `"auto"` (the default: `"1.2"`, or `"1.3"` with `keyExchange` `"hybrid"`), `"1.2"` or `"1.3"`. |
 | `keyExchange` | `"default"` (the default: Go's list, `X25519MLKEM768` first), `"hybrid"` (the ML-KEM hybrids only, `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`: a server without it is refused; implies `minVersion` `"1.3"`, an explicit `"1.2"` is an error) or `"classical"` (X25519, P-256, P-384; no ML-KEM). |
+| `allowInsecureRsaKeyExchange: true` | Also offer TLS 1.2 with RSA key exchange (AES-GCM only), for devices that have nothing better; see [below](#old-devices-tls-handshake-failure). |
 
 Any other `minVersion` / `keyExchange` value, `""` included, throws
-`"runtime"` before the dial. The cipher suites stay Go's defaults.
+`"runtime"` before the dial. The cipher suites are otherwise Go's defaults.
 
 A struct literal may leave fields out (each takes its declared default, else
 its zero value), or default-construct and assign only the field needed (the
@@ -343,6 +345,32 @@ def x as net.TLSOptions;
 $x.skipVerify = true;
 def d as net.Conn init net.connect("localhost:8443", net.ConnectOptions{tls: true, tlsOptions: $x});
 ```
+
+### Old devices: `tls: handshake failure`
+
+Some printers, scanners and network gear speak only TLS 1.2 with RSA key
+exchange, which Go no longer offers by itself: the connection throws
+`remote error: tls: handshake failure` while `curl` connects.
+`allowInsecureRsaKeyExchange` offers it too:
+
+```jennifer
+def o as net.TLSOptions init net.TLSOptions{
+    caCert: fs.readBytes("printer.pem"),
+    allowInsecureRsaKeyExchange: true   # lint-disable: L124
+};
+def dial as net.ConnectOptions init net.ConnectOptions{tls: true, tlsOptions: $o};
+def c as net.Conn init net.connect("printer.lan:443", $dial);
+```
+
+- There is no forward secrecy: whoever records the connection and later gets
+  the device's key can read it.
+- The certificate is still checked; pin a self-signed one with `caCert`.
+- A server that has ECDHE still gets it, so the option costs nothing there.
+- It needs TLS 1.2: with `minVersion` `"1.3"` or `keyExchange` `"hybrid"` it
+  throws `"runtime"` before the dial.
+- A device that has only CBC, RC4 or 3DES suites stays out of reach.
+- Every module that takes a `net.TLSOptions` has it, `http`'s
+  `Options.tlsOptions` among them. `httpd` does not offer it.
 
 ### STARTTLS example
 

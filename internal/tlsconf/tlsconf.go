@@ -2,8 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
 // Package tlsconf reads the TLS options httpd.Options and net.TLSOptions
-// share (minVersion, keyExchange) and holds the httpd server's TLS 1.2 cipher
-// suites. It is imported only from the default binary's files.
+// share (minVersion, keyExchange) and holds the cipher suites the two set. It is imported only from the default binary's files.
 package tlsconf
 
 import (
@@ -68,6 +67,18 @@ func (p Policy) Apply(cfg *tls.Config) {
 	if p.Curves != nil {
 		cfg.CurvePreferences = append([]tls.CurveID(nil), p.Curves...)
 	}
+}
+
+// ClientSuitesWithRSA are the suites a net client offers with
+// allowInsecureRsaKeyExchange (M33.29): Go's own, then RSA key exchange with
+// AES-GCM. Go offers those two only when they are listed, and always after the
+// ECDHE suites, whatever the order here. The CBC, RC4 and 3DES forms stay out.
+func ClientSuitesWithRSA() []uint16 {
+	var ids []uint16
+	for _, s := range tls.CipherSuites() {
+		ids = append(ids, s.ID)
+	}
+	return append(ids, tls.TLS_RSA_WITH_AES_128_GCM_SHA256, tls.TLS_RSA_WITH_AES_256_GCM_SHA384)
 }
 
 // ServerCipherSuites are the TLS 1.2 suites an httpd server accepts: ECDHE

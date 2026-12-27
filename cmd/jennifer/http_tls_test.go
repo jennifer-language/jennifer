@@ -7,10 +7,13 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
+	"io"
+	"log"
 	"math/big"
 	stdnet "net"
 	"net/http"
@@ -119,6 +122,39 @@ testing.assertEqual($pinned.body, "ok");`,
 	}
 	if _, code := loadForTest(progPath); code != testExitPass {
 		t.Fatalf("http/rest TLS client program failed with code %d", code)
+	}
+}
+
+// TestHttpRSAKeyExchange: http reaches a device with RSA key exchange only
+// through its tlsOptions, with nothing of its own (M33.29).
+func TestHttpRSAKeyExchange(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0) // the refused handshake
+	srv.TLS = &tls.Config{MaxVersion: tls.VersionTLS12, CipherSuites: []uint16{tls.TLS_RSA_WITH_AES_256_GCM_SHA384}}
+	srv.StartTLS()
+	defer srv.Close()
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	httpMod, _ := filepath.Abs(filepath.Join("..", "..", "modules", "http.j"))
+	prog := fmt.Sprintf(`use testing;
+use encoding;
+import %q as http;
+def url as string init %q;
+def o as http.Options;
+$o.tlsOptions.caCert = encoding.encode("utf-8", %q);
+def threw as bool init false;
+try { http.send("GET", $url, {}, "", $o); } catch (e) { $threw = true; }
+testing.assertTrue($threw);
+$o.tlsOptions.allowInsecureRsaKeyExchange = true;
+testing.assertEqual(http.send("GET", $url, {}, "", $o).body, "ok");
+`, httpMod, srv.URL, certPEM)
+	progPath := filepath.Join(t.TempDir(), "rsakex.j")
+	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, code := loadForTest(progPath); code != testExitPass {
+		t.Fatalf("rsa key exchange program failed with code %d", code)
 	}
 }
 

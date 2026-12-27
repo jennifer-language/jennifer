@@ -48,7 +48,9 @@ compressed with UPX (M33.23). From user feedback: reading CCITT Group 4, the
 beside them bzip2 (M33.25), zstd (M33.26), brotli (M33.27), and lz4 and snappy
 (M33.28), all for reading and none with a new dependency. For devices with old
 TLS: RSA key exchange as an opt-in in `net.TLSOptions` (M33.29). `resque` reads
-and writes php-resque's jobs beside Ruby's (M33.30).
+and writes php-resque's jobs beside Ruby's (M33.30). Mutual TLS: a client
+certificate in `net.TLSOptions` and `sql` (M33.31), and an `httpd` server that
+asks for one (M33.32).
 
 #### M33.1 - generic functions (was DRAFT#33)
 
@@ -1152,7 +1154,7 @@ sizes and checksums to the file around it, and a framed form:
 
 #### M33.29 - `net.TLSOptions`: RSA key exchange for old devices
 
-**Planned.** Some embedded devices speak only TLS 1.2 with RSA key exchange (no
+**Done.** Some embedded devices speak only TLS 1.2 with RSA key exchange (no
 ECDHE, no TLS 1.3): printers, scanners, network gear. Go does not offer
 those cipher suites by default, and Go 1.27 removed the `tlsrsakex` setting that
 brought them back, so the connection ends in `tls: handshake failure` while
@@ -1203,6 +1205,92 @@ a `TypeError`.
   and requeued from the failed list runs with its original arguments.
 
 **Requires:** none.
+
+#### M33.31 - mutual TLS: a client certificate in `net` and `sql`
+
+**Planned.** A server can require its clients to present a certificate
+(mutual TLS): service meshes and Kubernetes, MQTT brokers, banking and
+government APIs. `net.TLSOptions` has no field for one, so Jennifer cannot
+connect to such a server without a proxy like `stunnel`.
+
+- **`net.TLSOptions.certPem as bytes` and `keyPem as bytes`**, named as in
+  `httpd.Options`: the client's certificate, followed by its intermediates, and
+  its private key. One without the other, a key that does not belong to the
+  certificate and an encrypted key are `"runtime"` before the dial.
+- **Sent only when the server asks,** as TLS does it. Verification of the
+  server is unchanged.
+- **Where it works:** `net.connect`, `net.startTLS` and every module that takes
+  a `net.TLSOptions`. `http` drops the certificate on a redirect to another
+  origin, as it does credentials, so a redirect cannot make a client identify
+  itself elsewhere.
+- **A refusal arrives late in TLS 1.3:** the client's handshake is over before
+  the server has checked the certificate, so the error comes from the first
+  read, not from `connect`. It stays a `"net"` error with reason `"tls"`, and
+  the docs say where to expect it.
+- **PostgreSQL works today** through the DSN's `sslcert` and `sslkey` (checked
+  against PostgreSQL 17 with `cert` authentication, 2026-12-27): document it and
+  add a test.
+- **MySQL needs fields in `sql.Options`:** its DSN names no files, and a private
+  CA cannot be given either. The certificate, its key and the CA go there.
+- **Not here:** keys in a hardware token or an agent, and OAuth's
+  certificate-bound tokens (RFC 8705), which build on this.
+
+Settle in the entry: whether `sql.Options` takes a `net.TLSOptions` or fields of
+its own, and whether they apply to PostgreSQL too or are refused beside the
+DSN's.
+
+- **Docs:** `docs/libraries/net.md` ("Client certificates"),
+  `docs/libraries/sql.md`, `docs/modules/http.md`, libsig, `JENNIFER.md`,
+  CHANGELOG.
+- **Tests:** a server that requires a certificate: refused without one, reached
+  with it, refused with one from another CA, in TLS 1.2 and 1.3; an intermediate
+  sent along; `startTLS`; each bad pair refused before the dial; `http` keeping
+  the certificate on a same-origin redirect and dropping it on another; both
+  databases in CI with an account that needs a certificate.
+
+**Requires:** none. Touches `sql.Options` as M33.14 does.
+
+#### M33.32 - mutual TLS: `httpd` asks for a client certificate
+
+**Planned.** An `httpd` server cannot ask its clients for a certificate, so an
+internal API that identifies its callers that way needs a proxy in front, which
+passes the name on in a header the app has to trust.
+
+- **`httpd.Options.clientCaPem as bytes`**: the CAs whose certificates the server
+  accepts, one or more. Setting it turns the check on; it needs `certPem` and
+  `keyPem`. The system roots are never used for it: any public certificate would
+  pass.
+- **`httpd.Options.clientCert as string init "required"`**: `"required"` refuses
+  a client without one in the handshake, before any request reaches the program;
+  `"optional"` lets it through, for a health check or a login page on the same
+  port. A certificate that is presented must be valid in both. A value other than
+  the default without `clientCaPem` is refused.
+- **`httpd.clientCert(req) -> httpd.ClientCert`**: the verified certificate:
+  subject and common name, DNS names, URIs (SPIFFE ids), e-mail addresses,
+  serial number, expiry, SHA-256 fingerprint and the DER bytes. A `web` handler
+  calls it with `$ctx.req`; `web` gets no function of its own.
+- **A valid certificate is not permission.** It says who the caller is; which
+  callers may do what is the app's decision, and the docs show an allowlist by
+  DNS name or URI in a `before` middleware. The common name alone is not used
+  for that.
+- **Not here:** revocation lists and OCSP (short-lived certificates are the
+  answer the docs give), changing the CAs of a running server, and a different
+  CA per route.
+
+Settle in the entry: what `clientCert` gives for a client without a certificate
+(`null`, or a field that says so); how a request built in memory (M33.4) carries
+one.
+
+- **Docs:** `docs/libraries/httpd.md` ("Client certificates"),
+  `docs/modules/web.md`, libsig, `JENNIFER.md`, CHANGELOG.
+- **Tests:** both modes with no certificate, a valid one, an expired one, one
+  from another CA and a server-only one, over TLS 1.2, 1.3 and HTTP/2; every
+  field of `ClientCert`; a bad `clientCaPem` and the option without TLS refused;
+  a `web` middleware refusing a caller that is not on its list; a Jennifer client
+  from M33.31 against a Jennifer server.
+
+**Requires:** none. The Jennifer client in the tests needs M33.31. Touches
+`httpd` as M33.5 does.
 
 ---
 
