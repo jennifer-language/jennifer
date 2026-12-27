@@ -169,7 +169,7 @@ interpreter.
 | `stats/statslib.go`, `stats/distributions.go`, `stats/inference.go` | `stats`: descriptive statistics over `list of int` / `list of float`, distributions, inference. |
 | `linalg/linalglib.go` | `linalg`: vectors (`list of float`) and matrices (`list of list of float`). |
 | `ml/mllib.go` (+ `classify.go`, `cluster.go`, `decomp.go`, `introspect.go`, `metrics.go`, `preprocess.go`, `regression.go`, `tree.go`) | `ml`: machine-learning primitives. |
-| `binary/binarylib.go`, `binary/numbers.go` | `binary`: bulk `bytes` operations (`make` / `concat` / `indexOf` / `split` / `join` / ...) and `bitAnd` / `bitOr` / `bitXor` / `bitNot`; fixed-width integer and IEEE 754 float readers at an offset in either byte order (`readInt` / `readUint` / `readFloat`, strided `readInts` / `readFloats`). |
+| `binary/binarylib.go`, `binary/numbers.go` | `binary`: bulk `bytes` operations (`make` / `concat` / `indexOf` / `split` / `join` / ...) and `bitAnd` / `bitOr` / `bitXor` / `bitNot` / `reverseBits`; fixed-width integer and IEEE 754 float readers at an offset in either byte order (`readInt` / `readUint` / `readFloat`, strided `readInts` / `readFloats`). |
 | `path/pathlib.go` | `path`: OS-aware path manipulation over `path/filepath` (no disk I/O). |
 | `strings/stringslib.go` | `strings`: case and folding, predicates, search, trimming, `replace` / `replicate`, `split` / `chars` / `join`. |
 | `lists/listslib.go` | `lists`: `push` / `first` / `last` / `reverse` / `sort` / `sortWith` / `contains` / `indexOf` / `mismatch` / `concat` / `replicate` / `shuffle` / `range`, plus the higher-order `map` / `filter` / `reduce` / `find` / `any` / `all` / `sortBy`. |
@@ -182,6 +182,7 @@ interpreter.
 | `crc/crclib.go` | `crc`: CRC-32 / CRC-64 (big-endian) one-shot + streaming. |
 | `decimal/decimallib.go`, `decimal/arith.go` | `decimal`: exact base-10 arithmetic over an opaque `decimal.Decimal` (a `math/big` coefficient and a scale) - parse / display, exact add / sub / mul / pow, exact-or-scaled division, seven rounding modes, a 1,000,000-digit result cap (100,000 on tiny, `decimal/maxdigits_*.go`). |
 | `compress/compresslib.go` | `compress`: `pack` / `unpack` (gzip / zlib / deflate) + streaming (`compress.Stream`); optional level. |
+| `compress/lzw.go`, `compress/ccitt.go`, `compress/runs.go` | The formats of PDF and TIFF: LZW both ways; CCITT Group 4 and byte runs (PackBits, RunLengthDecode) for `unpack` only. |
 | `images/imageslib.go`, `images/convert.go`, `images/resample.go` | `images`: an opaque `images.Image` over a Go `*image.NRGBA` - PNG / JPEG / GIF codecs (header-checked pixel cap), crop / resize (separable premultiplied resampler, nearest / bilinear / Catmull-Rom) / fit / rotate / flip, grayscale / threshold / Floyd-Steinberg dither, alpha compositing. |
 | `asn1/asn1lib.go`, `asn1/asn1codec.go` | `asn1`: BER decode / DER encode over an opaque `asn1.Value`, typed constructors + accessors. |
 | `cbor/cborlib.go`, `cbor/codec.go` | `cbor`: CBOR (RFC 8949) decode into a `doctree` tree (integer map keys, tags 0 / 1 as datetimes) and core deterministic encode. |

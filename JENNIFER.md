@@ -642,8 +642,8 @@ result, errors and examples (a unique prefix is enough).
   typeOf utf8String; structs: DecodeOptions; types: Value.
 - **`binary`** - bitAnd bitNot bitOr bitXor concat contains endsWith fromFloat
   fromFloats fromInt fromInts fromUint indexOf join make readFloat readFloats
-  readInt readInts readUint setFloat setInt setUint split startsWith. A value
-  outside the size's range throws, never truncates.
+  readInt readInts readUint reverseBits setFloat setInt setUint split
+  startsWith. A value outside the size's range throws, never truncates.
 - **`cbor`** - append asBool asBytes asDatetime asDecimal asFloat asFloats asInt
   asInts asString asStrings decode encode get has insert isDatetime isNull
   keyKinds keys length list map move remove scalar set setIntKey typeOf;

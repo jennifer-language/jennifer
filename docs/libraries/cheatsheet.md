@@ -32,6 +32,7 @@ authoritative.
 | [`binary`](binary.md)`.readInts(order, b, offset, count, size[, stride])` / `.readFloats` | `count` numbers `stride` bytes apart (default `size`), as a list; reads one column of a record block.   |
 | [`binary`](binary.md)`.fromInt(order, n, size)` / `.fromUint` / `.fromFloat` | Encode one number as `size` bytes (int / uint 1, 2, 4, 8; float 4, 8); `order` `"le"` / `"be"`. |
 | [`binary`](binary.md)`.fromInts(order, xs, size)` / `.fromFloats` | Encode every element of a list, back to back. |
+| [`binary`](binary.md)`.reverseBits(data)`            | The bits of every byte mirrored, the bytes in the same order.                                                                      |
 | [`binary`](binary.md)`.setInt(order, b, offset, n, size)` / `.setUint` / `.setFloat` | `b` with the number written at `offset`. |
 | [`binary`](binary.md)`.split(b, sep)`                | Split `bytes` on a non-empty `sep` -> `list of bytes` (e.g. a MIME body on its boundary, one Go pass).                             |
 | [`binary`](binary.md)`.startsWith(b, prefix)`        | True iff `bytes` `b` begins with `prefix`.                                                                                         |
@@ -55,7 +56,7 @@ authoritative.
 | [`compress`](compress.md)`.finalize(stream)`         | Close a streaming compressor; returns all compressed `bytes`.                                                                      |
 | [`compress`](compress.md)`.pack(algo, b[, o])`  | Compress `bytes`; `algo` `"gzip"`/`"zlib"`/`"deflate"`/`"lzw"`; `PackOptions{level}` `"fast"`/`"default"`/`"best"` (also `stream`). |
 | [`compress`](compress.md)`.stream(algo[, o])` | Start a streaming compressor -> `compress.Stream`; `PackOptions{level}` as for `pack`.                                  |
-| [`compress`](compress.md)`.unpack(algo, b[, o])` | Decompress `bytes`; output past 256 MiB, or `compress.UnpackOptions{maxBytes}` (`0` = default, `math.MAX_INT` = none), raises `Error{kind:"limit"}`. zlib / deflate refuse trailing bytes; gzip reads every member. |
+| [`compress`](compress.md)`.unpack(algo, b[, o])` | Decompress `bytes`, also `"ccittg4"` (`UnpackOptions{columns, rows, blackIs1, byteAlign}`), `"packbits"` and `"runlength"`; output past 256 MiB, or `compress.UnpackOptions{maxBytes}` (`0` = default, `math.MAX_INT` = none), raises `Error{kind:"limit"}`. zlib / deflate refuse trailing bytes; gzip reads every member. |
 | [`compress`](compress.md)`.update(stream, b)`        | Feed one chunk into a streaming compressor.                                                                                        |
 | [`convert`](convert.md)`.fromCodepoint(n)`            | One-rune string for Unicode code point `n` (whole range, 1-4 UTF-8 bytes); errors on out-of-range / surrogate.                      |
 | [`convert`](convert.md)`.toBool(v)`                   | Canonical conversion to `bool` (`0`/`1`, `0.0`/`1.0`, `"true"`/`"false"`).                                                          |

@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
 // Package compresslib is the `compress` library: byte-stream compression
-// (gzip / zlib / raw DEFLATE), `bytes` in / `bytes` out, plus streaming
+// (gzip / zlib / raw DEFLATE / LZW; CCITT Group 4 and byte runs are only
+// read), `bytes` in / `bytes` out, plus streaming
 // compression via the integer-handle pattern `hash` uses (`compress.Stream
 // {id}`). The algorithm is a string first argument, matching
 // `hash.compute("sha256", b)` / `crc.compute("crc32", b)`; the `pack` /
@@ -107,6 +108,8 @@ const LibraryName = "compress"
 const (
 	levelList = `"fast", "default", "best"`
 	algoList  = `"gzip", "zlib", "deflate", "lzw"`
+	// unpackList adds the algorithms unpack alone reads.
+	unpackList = algoList + `, "ccittg4", "packbits", "runlength"`
 )
 
 // compStream is one live streaming compressor: the algorithm's writer feeding
@@ -116,6 +119,11 @@ type compStream struct {
 	mu  sync.Mutex // guards w/buf: spawned tasks sharing one handle must not race
 	w   io.WriteCloser
 	buf *bytes.Buffer
+}
+
+// unpackOnly reports an algorithm that pack and stream do not write.
+func unpackOnly(algo string) bool {
+	return algo == "ccittg4" || algo == "packbits" || algo == "runlength"
 }
 
 // streams holds live streaming state keyed by integer handle; finalize removes
@@ -145,10 +153,15 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespacedOwned(LibraryName, "pack", packFn)
 	in.RegisterNamespacedOwned(LibraryName, "unpack", unpackFn)
 	// The output cap of unpack's options: 0 is the default, math.MAX_INT none.
-	// lateChange reads LZW without early change (PDF's /EarlyChange 0).
+	// lateChange reads LZW without early change (PDF's /EarlyChange 0); the
+	// fields after it are ccittg4's.
 	in.RegisterNamespacedStruct(LibraryName, "UnpackOptions", []types.Field{
 		{Name: "maxBytes", Type: types.PrimitiveType(types.TypeInt)},
 		{Name: "lateChange", Type: types.PrimitiveType(types.TypeBool)},
+		{Name: "columns", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "rows", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "blackIs1", Type: types.PrimitiveType(types.TypeBool)},
+		{Name: "byteAlign", Type: types.PrimitiveType(types.TypeBool)},
 	})
 	// The level of pack / stream options: "fast", "default" (the default) or
 	// "best"; lzw has only "default".
@@ -183,7 +196,7 @@ var readerPools = map[string]*sync.Pool{"gzip": {}, "zlib": {}, "deflate": {}}
 func acquireReader(algo string, r io.Reader) (io.ReadCloser, error) {
 	p := readerPools[algo]
 	if p == nil {
-		return nil, fmt.Errorf("unknown algorithm %q; known: %s", algo, algoList)
+		return nil, fmt.Errorf("unknown algorithm %q; known: %s", algo, unpackList)
 	}
 	if pooled := p.Get(); pooled != nil {
 		var err error
@@ -302,6 +315,9 @@ func packOptsFn(fn string, args []runtime.Value) (runtime.Value, error) {
 // packBytes compresses data at level; name is the level's name, of which lzw
 // has only "default".
 func packBytes(fn, algo string, data []byte, level int, name string) (runtime.Value, error) {
+	if unpackOnly(algo) {
+		return runtime.Null(), fmt.Errorf("%s: %q is only read, by compress.unpack", fn, algo)
+	}
 	var buf bytes.Buffer
 	if algo == "lzw" {
 		if name != "default" {
@@ -391,12 +407,18 @@ func unpackFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 	if err := unpackArgs(fn, args); err != nil {
 		return runtime.Null(), err
 	}
-	return unpackBytes(ctx, fn, args[0].Str(), args[1].Bytes(), int64(maxDecompressed), false)
+	return unpackBytes(ctx, fn, args[0].Str(), args[1].Bytes(), unpackOptions{limit: maxDecompressed})
 }
 
-// unpackOptsFn is unpack with a compress.UnpackOptions, errors naming fn:
-// maxBytes 0 is the default cap, a negative value throws, math.MAX_INT reads
-// without a cap.
+// unpackOptions is a compress.UnpackOptions: the output cap (math.MaxInt64
+// reads without one), lzw's late change and how a ccittg4 page is coded.
+type unpackOptions struct {
+	limit int64
+	late  bool
+	ccitt ccittOptions
+}
+
+// unpackOptsFn is unpack with a compress.UnpackOptions, errors naming fn.
 func unpackOptsFn(ctx runtime.BuiltinCtx, fn string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
 		return runtime.Null(), fmt.Errorf("%s expects 3 arguments (algo, bytes, compress.UnpackOptions), got %d", fn, len(args))
@@ -404,37 +426,73 @@ func unpackOptsFn(ctx runtime.BuiltinCtx, fn string, args []runtime.Value) (runt
 	if err := unpackArgs(fn, args); err != nil {
 		return runtime.Null(), err
 	}
-	o := args[2]
-	if o.Kind != runtime.KindStruct || o.StructNS() != LibraryName || o.StructName() != "UnpackOptions" {
-		return runtime.Null(), fmt.Errorf("%s: options must be a compress.UnpackOptions, got %s", fn, o.Kind)
+	o, err := readUnpackOptions(fn, args[0].Str(), args[2])
+	if err != nil {
+		return runtime.Null(), err
 	}
-	limit := int64(maxDecompressed)
-	late := false
-	for _, f := range o.Fields() {
-		if f.Name == "lateChange" {
-			if f.Value.Kind != runtime.KindBool {
-				return runtime.Null(), fmt.Errorf("%s: lateChange must be bool, got %s", fn, f.Value.Kind)
+	return unpackBytes(ctx, fn, args[0].Str(), args[1].Bytes(), o)
+}
+
+// readUnpackOptions reads a compress.UnpackOptions for algo: maxBytes 0 is the
+// default cap, a negative one an error, and so is a field set that another
+// algorithm owns.
+func readUnpackOptions(fn, algo string, v runtime.Value) (unpackOptions, error) {
+	out := unpackOptions{limit: maxDecompressed}
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "UnpackOptions" {
+		return out, fmt.Errorf("%s: options must be a compress.UnpackOptions, got %s", fn, v.Kind)
+	}
+	for _, f := range v.Fields() {
+		want, owner, set := runtime.KindInt, "", false
+		switch f.Name {
+		case "maxBytes":
+		case "lateChange":
+			want, owner = runtime.KindBool, "lzw"
+		case "columns", "rows":
+			owner = "ccittg4"
+		case "blackIs1", "byteAlign":
+			want, owner = runtime.KindBool, "ccittg4"
+		default:
+			continue
+		}
+		if f.Value.Kind != want {
+			return out, fmt.Errorf("%s: %s must be %s, got %s", fn, f.Name, want, f.Value.Kind)
+		}
+		if want == runtime.KindBool {
+			set = f.Value.Bool()
+		} else {
+			set = f.Value.Int() != 0
+		}
+		if !set {
+			continue
+		}
+		if owner != "" && owner != algo {
+			return out, fmt.Errorf("%s: %s is an option of %q, not of %q", fn, f.Name, owner, algo)
+		}
+		switch f.Name {
+		case "maxBytes":
+			if f.Value.Int() < 0 {
+				return out, fmt.Errorf("%s: maxBytes must be 0 (the default), positive, or math.MAX_INT (no cap), got %d", fn, f.Value.Int())
 			}
-			late = f.Value.Bool()
-			continue
-		}
-		if f.Name != "maxBytes" {
-			continue
-		}
-		if f.Value.Kind != runtime.KindInt {
-			return runtime.Null(), fmt.Errorf("%s: maxBytes must be int, got %s", fn, f.Value.Kind)
-		}
-		if f.Value.Int() < 0 {
-			return runtime.Null(), fmt.Errorf("%s: maxBytes must be 0 (the default), positive, or math.MAX_INT (no cap), got %d", fn, f.Value.Int())
-		}
-		if f.Value.Int() > 0 {
-			limit = f.Value.Int()
+			out.limit = f.Value.Int()
+		case "lateChange":
+			out.late = true
+		case "columns":
+			if f.Value.Int() < 0 || f.Value.Int() > ccittMaxColumns {
+				return out, fmt.Errorf("%s: columns must be 1 to %d, got %d", fn, ccittMaxColumns, f.Value.Int())
+			}
+			out.ccitt.columns = int(f.Value.Int())
+		case "rows":
+			if f.Value.Int() < 0 {
+				return out, fmt.Errorf("%s: rows must be 0 (read to the end-of-block code) or positive, got %d", fn, f.Value.Int())
+			}
+			out.ccitt.rows = f.Value.Int()
+		case "blackIs1":
+			out.ccitt.blackIs1 = true
+		case "byteAlign":
+			out.ccitt.byteAlign = true
 		}
 	}
-	if late && args[0].Str() != "lzw" {
-		return runtime.Null(), fmt.Errorf("%s: lateChange is an lzw option, not one of %q", fn, args[0].Str())
-	}
-	return unpackBytes(ctx, fn, args[0].Str(), args[1].Bytes(), limit, late)
+	return out, nil
 }
 
 // unpackArgs checks the (algo, bytes, ...) arguments of pack and unpack.
@@ -448,17 +506,28 @@ func unpackArgs(fn string, args []runtime.Value) error {
 	return nil
 }
 
-// unpackBytes decompresses data under the output cap limit (math.MaxInt64 reads
-// to the end). zlib and deflate data is one stream, so any byte after it is a
+// unpackBytes decompresses data as o says. zlib and deflate data is one stream, so any byte after it is a
 // data error; gzip reads every member (RFC 1952 allows concatenated members)
 // and refuses trailing bytes that are not one.
-func unpackBytes(ctx runtime.BuiltinCtx, fn, algo string, data []byte, limit int64, late bool) (runtime.Value, error) {
-	if algo == "lzw" {
-		early := 1
-		if late {
-			early = 0
+func unpackBytes(ctx runtime.BuiltinCtx, fn, algo string, data []byte, o unpackOptions) (runtime.Value, error) {
+	if algo == "lzw" || unpackOnly(algo) {
+		var out []byte
+		var err error
+		switch algo {
+		case "lzw":
+			early := 1
+			if o.late {
+				early = 0
+			}
+			out, err = lzwDecode(data, early, o.limit)
+		case "ccittg4":
+			if o.ccitt.columns == 0 {
+				return runtime.Null(), fmt.Errorf("%s: ccittg4 needs compress.UnpackOptions.columns, the pixels per row", fn)
+			}
+			out, err = ccittDecode(data, o.ccitt, o.limit)
+		default:
+			out, err = runsDecode(algo, data, o.limit)
 		}
-		out, err := lzwDecode(data, early, limit)
 		if err != nil {
 			var ce *capError
 			if errors.As(err, &ce) {
@@ -477,7 +546,7 @@ func unpackBytes(ctx runtime.BuiltinCtx, fn, algo string, data []byte, limit int
 	if algo == "gzip" {
 		hint = gzipSizeHint(data)
 	}
-	out, err := readCapped(r, limit, hint)
+	out, err := readCapped(r, o.limit, hint)
 	releaseReader(algo, r)
 	if err != nil {
 		var ce *capError
@@ -554,6 +623,9 @@ func streamOptsFn(fn string, args []runtime.Value) (runtime.Value, error) {
 func openStream(fn, algo string, level int) (runtime.Value, error) {
 	if algo == "lzw" {
 		return runtime.Null(), lzwOptionsError(fn, "streaming form; use compress.pack")
+	}
+	if unpackOnly(algo) {
+		return runtime.Null(), fmt.Errorf("%s: %q is only read, by compress.unpack", fn, algo)
 	}
 	var buf bytes.Buffer
 	w, err := writerFor(algo, &buf, level)

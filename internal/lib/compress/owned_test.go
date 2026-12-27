@@ -48,4 +48,11 @@ func TestOwnedResults(t *testing.T) {
 			}, a, raw)
 		}
 	}
+	columns := unpackWith(intField("columns", 5203))
+	page := runtime.BytesVal(unhexed(t, libtiffG4))
+	ownedtest.Check(t, "unpack ccittg4", ownedtest.Func(t, unpackFn, str("ccittg4"), page, columns), page, columns)
+	literal := runtime.BytesVal([]byte{1, 'a', 'b', 128})
+	for _, algo := range []string{"packbits", "runlength"} {
+		ownedtest.Check(t, "unpack "+algo, ownedtest.Func(t, unpackFn, str(algo), literal), literal)
+	}
 }

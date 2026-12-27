@@ -1,20 +1,20 @@
 # `compress` - byte-stream compression
 
 Enable with `use compress;`. gzip, zlib, raw DEFLATE and the LZW of PDF and
-TIFF (`bytes` in, `bytes` out), plus a streaming compressor for large data. The
+TIFF (`bytes` in, `bytes` out), plus a streaming compressor for large data; and,
+for reading only, two more formats of PDF and TIFF: CCITT Group 4 and byte runs. The
 algorithm string comes first, as in [`hash`](hash.md)`.compute("sha256", b)` and
 [`crc`](crc.md)`.compute("crc32", b)`; `pack` / `unpack` mirror
 [`archive`](archive.md)'s (byte streams here, file bundles there).
 [`encoding`](encoding.md) changes the representation (hex / base64) without
-reducing size; `compress` reduces it. Backed by Go's `compress/*`; available in
-both binaries.
+reducing size; `compress` reduces it. Available in both binaries.
 
 ## Surface
 
 | Call                              | Returns           | Notes                                                          |
 | --------------------------------- | ----------------- | -------------------------------------------------------------- |
 | `compress.pack(algo, b, opts?)`   | `bytes`           | Compress; `algo` is `"gzip"` / `"zlib"` / `"deflate"` / `"lzw"`. `opts` is a `compress.PackOptions{level}` (`"lzw"` takes only `"default"`). |
-| `compress.unpack(algo, b, opts?)` | `bytes`           | Decompress; same `algo`. Output is capped at 256 MiB (32 MiB on `jennifer-tiny`); `opts` is a `compress.UnpackOptions{maxBytes, lateChange}` (see below). |
+| `compress.unpack(algo, b, opts?)` | `bytes`           | Decompress; `algo` as for `pack`, or `"ccittg4"` / `"packbits"` / `"runlength"`. Output is capped at 256 MiB (32 MiB on `jennifer-tiny`); `opts` is a `compress.UnpackOptions{maxBytes, lateChange, columns, rows, blackIs1, byteAlign}` (see below). |
 | `compress.stream(algo, opts?)`    | `compress.Stream` | Start a streaming compressor (not `"lzw"`); `opts` is a `compress.PackOptions{level}`. |
 | `compress.update(stream, b)`      | `null`            | Feed one chunk of input.                                       |
 | `compress.finalize(stream)`       | `bytes`           | Close and return the full compressed output.                   |
@@ -62,15 +62,18 @@ included) are kind `"compress"`.
 | `"zlib"` | RFC 1950: a compact DEFLATE + Adler-32 wrapper | What HTTP `Content-Encoding: deflate` officially means (and the wrapper inside PNG, zip entries, etc.), but that coding is inconsistently implemented in the wild, so prefer `"gzip"` for HTTP. |
 | `"deflate"` | RFC 1951: raw DEFLATE, no framing | Smallest, when you supply your own framing. **Not** the HTTP `deflate` content-coding despite the name (that one is `"zlib"`). |
 | `"lzw"` | LZW as PDF's `LZWDecode` and TIFF use it: MSB-first codes of 9 to 12 bits, clear code 256, end code 257, "early change" | Reading and writing those formats. `pack` writes the early-change form (a clear code first and when the table reaches 4094 entries); `UnpackOptions.lateChange` reads the late-change variant (PDF's `/EarlyChange 0`). |
+| `"ccittg4"` | CCITT Group 4 (ITU-T T.6): PDF's `CCITTFaxDecode` with a negative `/K`, TIFF's compression 4 | Black and white scans and faxes. `unpack` only; see [below](#ccitt-group-4). |
+| `"packbits"` | Byte runs: TIFF's compression 32773. The length byte 128 does nothing | Older TIFF files. `unpack` only. |
+| `"runlength"` | The same byte runs as PDF's `RunLengthDecode`. The length byte 128 ends the data | PDF streams. `unpack` only. |
 
 ### Errors
 
 | Kind | Raised for |
 |---|---|
-| `"compress"` | input `unpack` cannot decompress: a bad header, corrupt data, a CRC-32 / Adler-32 mismatch, a stream that ends early, any byte after a zlib or deflate stream, bytes after a gzip member that are not another member; for `"lzw"` a code past the table, a missing end code, or bytes after it |
+| `"compress"` | input `unpack` cannot decompress: a bad header, corrupt data, a CRC-32 / Adler-32 mismatch, a stream that ends early, any byte after a zlib or deflate stream, bytes after a gzip member that are not another member; for `"lzw"` a code past the table, a missing end code, or bytes after it; for `"ccittg4"` see [below](#ccitt-group-4); for `"packbits"` and `"runlength"` a run past the end of the data, for `"runlength"` also a missing end byte, or bytes after it |
 | `"limit"` | output past the cap, more than the open-stream cap |
 | `"closed"` | `update` / `finalize` on a finalized or discarded stream (`compress.update: stream 3 has already been finalized or discarded, or never existed`) |
-| `"runtime"` | misuse: a wrong argument, an unknown `algo` or `level`, a negative `maxBytes`, a `level` other than `"default"` or a stream for `"lzw"`, `lateChange` for another `algo` |
+| `"runtime"` | misuse: a wrong argument, an unknown `algo` or `level`, a negative `maxBytes`, a `level` other than `"default"` or a stream for `"lzw"`, `lateChange` for another `algo` than `"lzw"`, `columns` / `rows` / `blackIs1` / `byteAlign` for another than `"ccittg4"`, `"ccittg4"` without `columns`, `pack` or `stream` for an `algo` that is only read |
 
 ## One-shot
 
@@ -84,6 +87,41 @@ def packed as bytes init compress.pack("gzip", $raw, compress.PackOptions{level:
 def back as bytes init compress.unpack("gzip", $packed);
 io.printf("%t\n", encoding.decode("utf-8", $back) == "hello hello hello world");
 ```
+
+## CCITT Group 4
+
+The data does not say how wide a row is, so `columns` is required. The result
+is the page's rows, 8 pixels to a byte, the first pixel in the highest bit. Each
+row starts on a byte; the bits after its last pixel are 0.
+
+| `UnpackOptions` field | Meaning | PDF `/DecodeParms` |
+|---|---|---|
+| `columns` | pixels per row, 1 to 16777216 | `/Columns` |
+| `rows` | rows to read; `0` (the default) reads to the end-of-block code | `/Rows` |
+| `blackIs1` | black pixels are 1 bits; by default they are 0 | `/BlackIs1` |
+| `byteAlign` | every coded row starts on a byte | `/EncodedByteAlign` |
+
+```jennifer
+def page as bytes init compress.unpack("ccittg4", $strip, compress.UnpackOptions{
+    columns: 1728,
+    rows: 2200,
+    blackIs1: true
+});
+def rowBytes as int init (1728 + 7) // 8;
+def third as bytes init $page[2 * $rowBytes..3 * $rowBytes];
+```
+
+- A damaged page is kind `"compress"`, never part of one: an unknown code, a
+  change left of the one before it, a run past the row, fill bits other than 0
+  under `byteAlign`, data that ends before `rows`, or, without `rows`, without
+  the end-of-block code.
+- With `rows`, the end-of-block code after the last row may be missing. Any byte
+  after the end is kind `"compress"`.
+- The output cap counts the packed rows: a blank row is a single bit of input.
+- Data coded lowest bit first (TIFF's `FillOrder` 2) goes through
+  [`binary.reverseBits`](binary.md) first.
+- A TIFF file codes each strip on its own; unpack them one by one.
+- Group 3 (`/K` 0 or above, TIFF's compression 2 and 3) is not read.
 
 ## Streaming
 

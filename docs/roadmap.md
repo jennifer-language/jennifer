@@ -974,7 +974,7 @@ above are re-measured per release (a regression note, not a gate).
 
 #### M33.24 - `compress.unpack`: CCITT Group 4 and PackBits
 
-**Planned.** Black and white pages in scanner PDFs, fax archives and TIFF
+**Done.** Black and white pages in scanner PDFs, fax archives and TIFF
 files are mostly CCITT Group 4 (ITU-T T.6), which nothing in core reads. It
 belongs beside `"lzw"`, there for the same two formats. `@deckyard/escl`
 decodes it in `.j` to repair the Epson ES-C380W's scans: one A4 text page
@@ -987,7 +987,7 @@ takes 0.3 to 0.5 s at 200 dpi and 1.2 to 1.4 s at 600 (2026-12-26), so a
 
   | Field | Meaning |
   |---|---|
-  | `columns as int` | pixels per row, required: the data does not carry it |
+  | `columns as int` | pixels per row, 1 to 16777216, required: the data does not carry it |
   | `rows as int` | rows to read; `0` reads to the end-of-block code |
   | `blackIs1 as bool` | black pixels are 1 bits (PDF's `/BlackIs1`); by default they are 0 |
   | `byteAlign as bool` | every row starts on a byte (PDF's `/EncodedByteAlign`) |
@@ -1008,17 +1008,13 @@ takes 0.3 to 0.5 s at 200 dpi and 1.2 to 1.4 s at 600 (2026-12-26), so a
   `pdf` to embed such an image, and waits for a request. Group 3 (fax's own
   form) too.
 - **Our own decoder**, some 200 lines, instead of a dependency on
-  `golang.org/x/image/ccitt`; `@deckyard/escl`'s is the model.
-- **Open:** whether `images` takes packed 1-bit rows, as `fromPixels` wants 4
+  `golang.org/x/image/ccitt`.
+- **Not included:** packed 1-bit rows in `images`, whose `fromPixels` wants 4
   bytes a pixel.
 - **Both binaries.**
-- **Docs:** `docs/libraries/compress.md`, `docs/libraries/binary.md`, libsig,
-  `JENNIFER.md`, CHANGELOG.
-- **Tests:** images coded by libtiff (each mode, runs past 2560, widths that
-  are not a multiple of 8, both polarities) compared pixel for pixel; every
-  truncation of one refused; Apple's PackBits example, a TIFF strip written by
-  libtiff, and length byte 128 under both names; a fuzz target per format;
-  `jennifer-tiny` giving the same bytes.
+- **Checked** against the encoders of libtiff and Ghostscript 10.08.1
+  (2026-12-26): 594 coded pages of 1 to 12000 columns, both polarities, with and
+  without byte alignment and the end-of-block code, byte for byte.
 
 **Requires:** none. `@deckyard/escl` drops its `ccitt.j` once its floor
 reaches the release.

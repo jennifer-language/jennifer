@@ -15,6 +15,11 @@ Milestone M33.
 
 ### Added
 
+- `compress.unpack` reads CCITT Group 4 (`"ccittg4"`, with
+  `UnpackOptions.columns`, `rows`, `blackIs1` and `byteAlign`) and byte runs
+  (`"packbits"` as in TIFF, `"runlength"` as in PDF), and
+  `binary.reverseBits` mirrors the bits of every byte (M33.24).
+
 - `resque` reads and writes php-resque's jobs (M33.30): `resque.enqueueNamed`
   queues a job with named arguments and returns its id, `resque.namedArgs`
   reads them, and `Job` has `id` and `raw` (the envelope as popped). `enqueue`
