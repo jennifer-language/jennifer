@@ -400,6 +400,27 @@ func TestBitNot(t *testing.T) {
 	}
 }
 
+// TestReverseBits mirrors the bits of each byte, the bytes keeping their order,
+// and twice is the identity.
+func TestReverseBits(t *testing.T) {
+	out, err := runProg(t, `
+		use io; use binary;
+		def b as bytes;
+		$b[] = 1; $b[] = 0x35; $b[] = 0xF0;
+		def r as bytes init binary.reverseBits($b);
+		io.printf("%d,%d,%d/%v/%d/%d", $r[0], $r[1], $r[2], binary.reverseBits($r) == $b, $b[0], len(binary.reverseBits(binary.make(0))));
+	`)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if out != "128,172,15/true/1/0" {
+		t.Fatalf("got %q", out)
+	}
+	if _, e := runProg(t, `use binary; binary.reverseBits("a");`); e == nil || !strings.Contains(e.Error(), "data must be bytes, got string") {
+		t.Errorf("reverseBits of a string: got %v", e)
+	}
+}
+
 // TestEdgeCases covers empty and boundary inputs across the library.
 func TestEdgeCases(t *testing.T) {
 	out, err := runProg(t, `

@@ -80,6 +80,8 @@ func TestResultsDoNotAlias(t *testing.T) {
 	}
 	scribble(call(t, bitNotFn, bv(src)).Bytes())
 	check("bitNot")
+	scribble(call(t, reverseBitsFn, bv(src)).Bytes())
+	check("reverseBits")
 	for _, fn := range []runtime.Builtin{readIntsFn, readFloatsFn} {
 		call(t, fn, sv("le"), bv(make([]byte, 8)), iv(0), iv(1), iv(8))
 	}

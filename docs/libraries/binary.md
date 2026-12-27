@@ -53,6 +53,7 @@ io.printf("%t\n", binary.startsWith($c, $a));                    # true
 | `binary.bitAnd(data, key)`       | bytes          | `data` AND `key`, with the same key rules as `bitXor` (clear bits with a mask). |
 | `binary.bitOr(data, key)`        | bytes          | `data` OR `key`, with the same key rules as `bitXor` (set bits with a mask). |
 | `binary.bitNot(data)`            | bytes          | Every bit of `data` inverted. |
+| `binary.reverseBits(data)`       | bytes          | The bits of every byte mirrored, the bytes in the same order: 1-bit images and codes sent lowest bit first (TIFF's `FillOrder` 2). |
 | `binary.readInt(order, b, offset, size)` | int    | The signed integer of `size` bytes (1, 2, 4 or 8) at `offset`; `order` is `"le"` or `"be"`. |
 | `binary.readUint(order, b, offset, size)` | int   | As `readInt`, unsigned. An 8-byte value above the int range is an error. |
 | `binary.readFloat(order, b, offset, size)` | float | The IEEE 754 float of `size` bytes (4 or 8) at `offset`. A NaN or infinity is an error. |

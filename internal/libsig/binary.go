@@ -18,6 +18,7 @@ owned bitXor(bytes, bytes) bytes -- Returns the data XOR the non-empty key, the 
 owned bitAnd(bytes, bytes) bytes -- Returns the data AND the non-empty key, the key repeated over the data; the result has the data's length.
 owned bitOr(bytes, bytes) bytes -- Returns the data OR the non-empty key, the key repeated over the data; the result has the data's length.
 owned bitNot(bytes) bytes -- Returns the data with every bit inverted.
+owned reverseBits(bytes) bytes -- Returns the data with the bits of every byte mirrored, the bytes keeping their order.
 readInt(string, bytes, int, int) int -- Reads a signed integer of 1, 2, 4 or 8 bytes at the offset in "le" or "be" byte order.
 readUint(string, bytes, int, int) int -- Reads an unsigned integer of 1, 2, 4 or 8 bytes at the offset; an 8-byte value above the int range throws.
 readFloat(string, bytes, int, int) float -- Reads an IEEE 754 float of 4 or 8 bytes at the offset; a NaN or infinity throws.

@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"crypto/subtle"
 	"fmt"
+	"math/bits"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/runtime"
@@ -47,6 +48,7 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespacedOwned(LibraryName, "bitAnd", bitAndFn)
 	in.RegisterNamespacedOwned(LibraryName, "bitOr", bitOrFn)
 	in.RegisterNamespacedOwned(LibraryName, "bitNot", bitNotFn)
+	in.RegisterNamespacedOwned(LibraryName, "reverseBits", reverseBitsFn)
 	in.RegisterNamespaced(LibraryName, "readInt", readIntFn)
 	in.RegisterNamespaced(LibraryName, "readUint", readUintFn)
 	in.RegisterNamespaced(LibraryName, "readFloat", readFloatFn)
@@ -404,6 +406,23 @@ func bitNotFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	out := make([]byte, len(data))
 	for i, b := range data {
 		out[i] = ^b
+	}
+	return runtime.BytesVal(out), nil
+}
+
+// reverseBitsFn mirrors the bits of every byte of data, the bytes staying
+// where they are: binary.reverseBits(data).
+func reverseBitsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
+	if len(args) != 1 {
+		return runtime.Null(), fmt.Errorf("binary.reverseBits expects 1 argument (data), got %d", len(args))
+	}
+	data, err := takeBytes("binary.reverseBits", args, 0, "data")
+	if err != nil {
+		return runtime.Null(), err
+	}
+	out := make([]byte, len(data))
+	for i, b := range data {
+		out[i] = bits.Reverse8(b)
 	}
 	return runtime.BytesVal(out), nil
 }
