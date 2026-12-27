@@ -29,6 +29,7 @@ func CloseAll() {}
 
 func openFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)    { return unavailable("sql.open") }
 func closeFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)   { return unavailable("sql.close") }
+func statsFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)   { return unavailable("sql.stats") }
 func queryFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)   { return unavailable("sql.query") }
 func execFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)    { return unavailable("sql.exec") }
 func nextFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)    { return unavailable("sql.next") }

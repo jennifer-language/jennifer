@@ -88,7 +88,7 @@ func serve(t *testing.T, handle func(net.Conn)) string {
 // selectErr opens dsn and reads every row of a query.
 func selectErr(t *testing.T, driver, dsn string) error {
 	t.Helper()
-	db, err := openDB("sql.open", driver, dsn, false)
+	db, err := openDB("sql.open", driver, dsn, false, tlsMaterial{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestDriverPanicIsAnError(t *testing.T) {
 	// One column announced, then a column description that stops short.
 	reply := append(myPacket(1, "\x01"), myPacket(2, "\x03def\x00\x00\x00\x01a")...)
 	addr := fakeMySQL(t, myGreeting, reply)
-	db, err := openDB("sql.open", "mysql", "u:p@tcp("+addr+")/d?maxAllowedPacket=1000000", false)
+	db, err := openDB("sql.open", "mysql", "u:p@tcp("+addr+")/d?maxAllowedPacket=1000000", false, tlsMaterial{})
 	if err != nil {
 		t.Fatal(err)
 	}

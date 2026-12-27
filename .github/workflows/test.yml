@@ -470,8 +470,12 @@ jobs:
           go-version: '1.27'
           cache: true
 
-      - name: Go integration tests (orm, sqlmigrate)
-        run: go test -count=1 -v -run 'TestOrm|TestSqlmigrate' ./cmd/jennifer
+      - name: Go integration tests (orm, sql, sqlmigrate)
+        run: go test -count=1 -v -run 'TestOrm|TestSql' ./cmd/jennifer
+        env:
+          # TestSqlClientCertLive starts a second server of this image, with
+          # TLS and an account that needs a client certificate.
+          SQL_TLS_IMAGE: ${{ matrix.image }}
 
       - name: Live checks of the module suites
         run: |

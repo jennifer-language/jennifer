@@ -89,7 +89,7 @@ func stalledConn(t *testing.T, driver, stall string) (Value, *connState) {
 	} else {
 		dsn = "postgres://u:p@" + stallingPostgres(t, strings.ToLower(stall)) + "/d?sslmode=disable&default_query_exec_mode=simple_protocol"
 	}
-	db, err := openDB("sql.open", driver, dsn, false)
+	db, err := openDB("sql.open", driver, dsn, false, tlsMaterial{})
 	if err != nil {
 		t.Fatal(err)
 	}

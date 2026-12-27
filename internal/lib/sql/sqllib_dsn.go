@@ -310,6 +310,15 @@ func securePostgresDSN(fn, dsn string, allowInsecure bool) (string, error) {
 		}
 		return dsn, nil
 	}
+	if strings.TrimSpace(dsn) == "" {
+		return "sslmode=verify-full", nil
+	}
+	out := withVerifyFull(dsn)
+	return out, checkPostgresTLS(fn, out)
+}
+
+// withVerifyFull adds `sslmode=verify-full` to a Postgres DSN that names none.
+func withVerifyFull(dsn string) string {
 	if isPostgresURL(dsn) {
 		base, frag, hasFrag := strings.Cut(dsn, "#")
 		sep := "?"
@@ -323,15 +332,11 @@ func securePostgresDSN(fn, dsn string, allowInsecure bool) (string, error) {
 		if hasFrag {
 			out += "#" + frag
 		}
-		return out, checkPostgresTLS(fn, out)
-	}
-	if strings.TrimSpace(dsn) == "" {
-		return "sslmode=verify-full", nil
+		return out
 	}
 	// In front: after a trailing empty value (`password=`) pgx would read an
 	// appended setting as that value, and connect with sslmode "prefer".
-	out := "sslmode=verify-full " + dsn
-	return out, checkPostgresTLS(fn, out)
+	return "sslmode=verify-full " + dsn
 }
 
 // checkPostgresTLS refuses a DSN the policy completed whose parsed form would

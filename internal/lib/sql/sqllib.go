@@ -56,10 +56,27 @@ func Install(in runtime.Registry) {
 
 	// sql.open's options: allowInsecure accepts a DSN that weakens TLS;
 	// queryTimeoutMs is the connection's client query deadline (0 = the
-	// default, 30 s; the largest int = none).
+	// default, 30 s; the largest int = none). The rest are the pool's limits,
+	// by the same rule (poolLimits), then the CA the server's certificate must
+	// chain to and the certificate the client presents, all PEM (tlsMaterial).
 	in.RegisterNamespacedStruct(LibraryName, "Options", []types.Field{
 		{Name: "allowInsecure", Type: types.PrimitiveType(types.TypeBool)},
 		{Name: "queryTimeoutMs", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "maxOpen", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "maxIdle", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "maxLifetimeMs", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "maxIdleTimeMs", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "caCert", Type: types.PrimitiveType(types.TypeBytes)},
+		{Name: "certPem", Type: types.PrimitiveType(types.TypeBytes)},
+		{Name: "keyPem", Type: types.PrimitiveType(types.TypeBytes)},
+	})
+	// The pool of a connection as sql.stats reads it.
+	in.RegisterNamespacedStruct(LibraryName, "PoolStats", []types.Field{
+		{Name: "open", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "inUse", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "idle", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "waitCount", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "waitMs", Type: types.PrimitiveType(types.TypeInt)},
 	})
 	// A server error, or bad data read from a column: kind "sql". code is the
 	// MySQL error number (0 on Postgres and for bad data), sqlState the
@@ -74,6 +91,7 @@ func Install(in runtime.Registry) {
 	// Connection lifecycle.
 	in.RegisterNamespaced(LibraryName, "open", openFn)
 	in.RegisterNamespaced(LibraryName, "close", closeFn)
+	in.RegisterNamespaced(LibraryName, "stats", statsFn)
 	// Query / exec (first arg: a Connection or a Tx).
 	in.RegisterNamespaced(LibraryName, "query", queryFn)
 	in.RegisterNamespaced(LibraryName, "exec", execFn)

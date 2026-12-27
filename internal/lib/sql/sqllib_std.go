@@ -410,6 +410,8 @@ func resolveConn(fn string, v Value) (*connState, error) {
 type openOptions struct {
 	allowInsecure  bool
 	queryTimeoutMs int64
+	pool           poolLimits
+	tls            tlsMaterial
 }
 
 // readOptions reads a sql.Options argument.
@@ -425,11 +427,26 @@ func readOptions(fn string, v Value) (openOptions, error) {
 				return o, fmt.Errorf("%s: sql.Options.allowInsecure must be bool, got %s", fn, f.Value.Kind)
 			}
 			o.allowInsecure = f.Value.Bool()
-		case "queryTimeoutMs":
+		case "queryTimeoutMs", "maxOpen", "maxIdle", "maxLifetimeMs", "maxIdleTimeMs":
 			if f.Value.Kind != runtime.KindInt {
-				return o, fmt.Errorf("%s: sql.Options.queryTimeoutMs must be int, got %s", fn, f.Value.Kind)
+				return o, fmt.Errorf("%s: sql.Options.%s must be int, got %s", fn, f.Name, f.Value.Kind)
 			}
-			o.queryTimeoutMs = f.Value.Int()
+			*map[string]*int64{
+				"queryTimeoutMs": &o.queryTimeoutMs,
+				"maxOpen":        &o.pool.maxOpen,
+				"maxIdle":        &o.pool.maxIdle,
+				"maxLifetimeMs":  &o.pool.maxLifetimeMs,
+				"maxIdleTimeMs":  &o.pool.maxIdleTimeMs,
+			}[f.Name] = f.Value.Int()
+		case "caCert", "certPem", "keyPem":
+			if f.Value.Kind != runtime.KindBytes {
+				return o, fmt.Errorf("%s: sql.Options.%s must be bytes, got %s", fn, f.Name, f.Value.Kind)
+			}
+			*map[string]*[]byte{
+				"caCert":  &o.tls.caCert,
+				"certPem": &o.tls.certPem,
+				"keyPem":  &o.tls.keyPem,
+			}[f.Name] = f.Value.Bytes()
 		}
 	}
 	return o, nil
@@ -460,7 +477,7 @@ func openAs(ctx runtime.BuiltinCtx, fn string, args []Value) (Value, error) {
 // openDB applies the TLS policy and builds the pool (no connection yet).
 // driver is "mysql" or "postgres"; the former aliases "mariadb" and
 // "postgresql" are refused, naming the driver to use.
-func openDB(fn, driver, dsn string, allowInsecure bool) (*sql.DB, error) {
+func openDB(fn, driver, dsn string, allowInsecure bool, m tlsMaterial) (*sql.DB, error) {
 	switch driver {
 	case "mariadb":
 		return nil, fmt.Errorf(`%s: unknown driver "mariadb"; use "mysql" (it serves MariaDB too)`, fn)
@@ -471,6 +488,9 @@ func openDB(fn, driver, dsn string, allowInsecure bool) (*sql.DB, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := m.mysql(fn, cfg); err != nil {
+			return nil, err
+		}
 		wireDial(cfg)
 		connector, err := mysql.NewConnector(cfg)
 		if err != nil {
@@ -478,6 +498,10 @@ func openDB(fn, driver, dsn string, allowInsecure bool) (*sql.DB, error) {
 		}
 		return sql.OpenDB(guardConnector{connector}), nil
 	case "postgres":
+		dsn, err := m.postgresDSN(fn, dsn)
+		if err != nil {
+			return nil, err
+		}
 		final, err := securePostgresDSN(fn, dsn, allowInsecure)
 		if err != nil {
 			return nil, err
@@ -485,6 +509,9 @@ func openDB(fn, driver, dsn string, allowInsecure bool) (*sql.DB, error) {
 		cfg, err := postgresConnConfig(final)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %s", fn, redactDSN(err.Error()))
+		}
+		if err := m.postgres(fn, cfg); err != nil {
+			return nil, err
 		}
 		return sql.OpenDB(guardConnector{stdlib.GetConnector(*cfg)}), nil
 	}
@@ -523,10 +550,15 @@ func openConn(ctx runtime.BuiltinCtx, fn string, args []Value, o openOptions) (V
 	if err != nil {
 		return runtime.Null(), err
 	}
-	db, err := openDB(fn, driver, dsn, o.allowInsecure)
+	pool, err := o.pool.resolve(fn)
 	if err != nil {
 		return runtime.Null(), err
 	}
+	db, err := openDB(fn, driver, dsn, o.allowInsecure, o.tls)
+	if err != nil {
+		return runtime.Null(), err
+	}
+	pool.apply(db)
 	c := &connState{db: db, timeoutNs: ns}
 	pctx, pcancel := c.queryContext()
 	perr := db.PingContext(pctx)
@@ -591,7 +623,7 @@ func runQuery(ctx runtime.BuiltinCtx, fn string, q querier, owner *connState, ar
 	rs, qerr := q.QueryContext(qctx, sqlText, params...)
 	if qerr != nil {
 		cancel()
-		return runtime.Null(), dbFailure(ctx, fn, "read", qerr, owner.limit())
+		return runtime.Null(), queryFailure(ctx, fn, q, qerr, owner)
 	}
 	return registerCursor(ctx, fn, rs, cancel, owner)
 }
@@ -624,7 +656,7 @@ func runExec(ctx runtime.BuiltinCtx, fn string, q querier, owner *connState, arg
 	defer cancel()
 	res, eerr := q.ExecContext(qctx, sqlText, params...)
 	if eerr != nil {
-		return runtime.Null(), dbFailure(ctx, fn, "read", eerr, owner.limit())
+		return runtime.Null(), queryFailure(ctx, fn, q, eerr, owner)
 	}
 	return resultValue(res), nil
 }
@@ -1085,7 +1117,7 @@ func beginFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	conn, cerr := c.db.Conn(actx)
 	acancel()
 	if cerr != nil {
-		return runtime.Null(), dbFailure(ctx, "sql.begin", "connect", cerr, c.limit())
+		return runtime.Null(), c.poolFailure(ctx, "sql.begin", "connect", cerr)
 	}
 	var abort func()
 	_ = conn.Raw(func(dc any) error {
@@ -1177,7 +1209,7 @@ func prepareFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	st, perr := c.db.PrepareContext(pctx, sqlText)
 	pcancel()
 	if perr != nil {
-		return runtime.Null(), dbFailure(ctx, "sql.prepare", "read", perr, c.limit())
+		return runtime.Null(), c.poolFailure(ctx, "sql.prepare", "read", perr)
 	}
 	mu.Lock()
 	if len(stmts) >= maxHandles {
@@ -1226,7 +1258,7 @@ func queryStmtFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	rs, qerr := st.st.QueryContext(qctx, params...)
 	if qerr != nil {
 		cancel()
-		return runtime.Null(), dbFailure(ctx, "sql.queryStmt", "read", qerr, st.owner.limit())
+		return runtime.Null(), st.owner.poolFailure(ctx, "sql.queryStmt", "read", qerr)
 	}
 	return registerCursor(ctx, "sql.queryStmt", rs, cancel, st.owner)
 }
@@ -1248,7 +1280,7 @@ func execStmtFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	defer cancel()
 	res, eerr := st.st.ExecContext(qctx, params...)
 	if eerr != nil {
-		return runtime.Null(), dbFailure(ctx, "sql.execStmt", "read", eerr, st.owner.limit())
+		return runtime.Null(), st.owner.poolFailure(ctx, "sql.execStmt", "read", eerr)
 	}
 	return resultValue(res), nil
 }

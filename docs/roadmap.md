@@ -554,7 +554,7 @@ no such path.
 
 #### M33.14 - `sql`: the connection pool's limits as options
 
-**Planned.** `sql.open` returns a pool (Go's `database/sql`): connections
+**Done.** `sql.open` returns a pool (Go's `database/sql`): connections
 are reused for the life of the `sql.Connection`, so a long-running program
 (an `httpd` or `web` server that opens it once at startup) already has what
 PHP's persistent connections give. But the pool runs on Go's defaults, and
@@ -571,7 +571,7 @@ dropped stays in the pool until a query fails on it.
 | Field | Default (0) | Effect |
 |---|---|---|
 | `maxOpen` | 20 | Open connections at most, in use or idle. A query that finds all of them busy waits, within `queryTimeoutMs` (kind `"timeout"`, as today). |
-| `maxIdle` | 2 | Idle connections kept for reuse; more are closed when returned. Above `maxOpen` throws `"runtime"` (Go would lower it silently). |
+| `maxIdle` | as `maxOpen` | Idle connections kept for reuse; more are closed when returned. Above `maxOpen` throws `"runtime"` (Go would lower it silently). |
 | `maxLifetimeMs` | 1,800,000 (30 min) | A connection is closed when returned after this long, so failover, DNS changes and server-side timeouts are picked up. |
 | `maxIdleTimeMs` | 300,000 (5 min) | An idle connection is closed after this long, so a quiet program does not hold connections the server could use. |
 
@@ -586,11 +586,22 @@ dropped stays in the pool until a query fails on it.
   read replicas and routing, a hook run on each new connection (session
   variables: the DSN's parameters do that).
 
-Settle in the entry: the default `maxOpen` (20 lets several processes share
-PostgreSQL's 100; measure a `web` app under load); whether `stats` belongs
-here or in a later metrics entry; whether `maxIdle` 0 should mean "none
-kept" instead of the default (it cannot, under the zero rule, without a
-separate flag).
+- **Measured** (2026-12-27): a `web` app on 8 cores, a query of 5 ms, 50 clients,
+  requests per second against local servers:
+
+  | `maxOpen` | `maxIdle` | PostgreSQL 17 | MySQL 8.4 |
+  |---|---|---|---|
+  | none | 2 (the defaults before) | 1,232 | |
+  | 20 | 2 | 3,354 | 3,273 |
+  | 20 | 20 | 3,388 | 3,066 |
+  | 50 | 2 | 1,235 | 4,986 |
+  | 50 | 50 | 6,825 | 6,691 |
+
+  Two idle connections make a pool that is not full reconnect all the time, so
+  `maxIdle` follows `maxOpen`, and `maxIdleTimeMs` gives back what a quiet
+  program does not use. 20 leaves room for several processes on PostgreSQL's 100.
+- **A timeout while the pool is exhausted names it**, instead of advising a
+  longer `queryTimeoutMs`.
 
 - **Docs:** `docs/libraries/sql.md` (the options table and a "Pool" section:
   what is reused, what waits, what PHP's `pconnect` maps to), libsig,
@@ -1208,10 +1219,9 @@ a `TypeError`.
 
 #### M33.31 - mutual TLS: a client certificate in `net` and `sql`
 
-**Planned.** A server can require its clients to present a certificate
+**Done.** A server can require its clients to present a certificate
 (mutual TLS): service meshes and Kubernetes, MQTT brokers, banking and
-government APIs. `net.TLSOptions` has no field for one, so Jennifer cannot
-connect to such a server without a proxy like `stunnel`.
+government APIs.
 
 - **`net.TLSOptions.certPem as bytes` and `keyPem as bytes`**, named as in
   `httpd.Options`: the client's certificate, followed by its intermediates, and
@@ -1227,17 +1237,17 @@ connect to such a server without a proxy like `stunnel`.
   the server has checked the certificate, so the error comes from the first
   read, not from `connect`. It stays a `"net"` error with reason `"tls"`, and
   the docs say where to expect it.
-- **PostgreSQL works today** through the DSN's `sslcert` and `sslkey` (checked
-  against PostgreSQL 17 with `cert` authentication, 2026-12-27): document it and
-  add a test.
-- **MySQL needs fields in `sql.Options`:** its DSN names no files, and a private
-  CA cannot be given either. The certificate, its key and the CA go there.
+- **`sql.Options` has `caCert`, `certPem` and `keyPem`,** for both databases: a
+  MySQL DSN can name neither a CA nor a certificate. Fields of its own, not a
+  `net.TLSOptions`: `skipVerify` and the version floor would be a second way to
+  say what the DSN's `tls` / `sslmode` and `allowInsecure` say. They ask for
+  verified TLS, so a DSN that rules it out is refused, and so is a PostgreSQL
+  DSN that names the same thing (`sslrootcert`, `sslcert`, `sslkey`).
+- **The certificate is sent even when the server's list of CAs does not name
+  its issuer** (Go leaves it out then), so the server's alert says what is
+  wrong instead of that none was sent.
 - **Not here:** keys in a hardware token or an agent, and OAuth's
   certificate-bound tokens (RFC 8705), which build on this.
-
-Settle in the entry: whether `sql.Options` takes a `net.TLSOptions` or fields of
-its own, and whether they apply to PostgreSQL too or are refused beside the
-DSN's.
 
 - **Docs:** `docs/libraries/net.md` ("Client certificates"),
   `docs/libraries/sql.md`, `docs/modules/http.md`, libsig, `JENNIFER.md`,

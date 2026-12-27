@@ -369,7 +369,7 @@ authoritative.
 | [`serial`](serial.md)`.setReadDeadline($port, ms)` / `.setWriteDeadline($port, ms)` | Arm (or with 0 clear) a read / write deadline; past it the call throws kind `"timeout"`. |
 | [`spi`](spi.md)`.open(path[, spi.Options{mode, speedHz, bitsPerWord}])` | Open an SPI device -> `spi.Device` (defaults mode 0, 500 kHz, 8 bits). Linux only. |
 | [`spi`](spi.md)`.transfer($dev, data)` / `.close($dev)` | Full-duplex exchange (out and in together) / close the device. |
-| [`sql`](sql.md)`.open(driver, dsn[, sql.Options{allowInsecure, queryTimeoutMs}])` / `.close($c)` | Open a MySQL / Postgres connection -> sql.Connection / close it. Verified TLS to another host; a weaker DSN mode needs `allowInsecure`. Default binary only. |
+| [`sql`](sql.md)`.open(driver, dsn[, sql.Options{allowInsecure, queryTimeoutMs, maxOpen, maxIdle, maxLifetimeMs, maxIdleTimeMs, caCert, certPem, keyPem}])` / `.stats($c)` / `.close($c)` | Open a MySQL / Postgres connection -> sql.Connection (a pool, 20 connections at most by default) / its `PoolStats` / close it. Verified TLS to another host; a weaker DSN mode needs `allowInsecure`. Default binary only. |
 | [`sql`](sql.md)`.query(target, sql, params...)` / `.exec(target, sql, params...)` | Query -> sql.Rows / statement -> sql.Result{affected, lastId}. target = Connection or Tx; params bind through placeholders. |
 | [`sql`](sql.md)`.next($rows)` / `.columns($rows)` / `.closeRows($rows)` | Advance the cursor (false at end) / column names / close early. |
 | [`sql`](sql.md)`.asInt` / `.asFloat` / `.asString` / `.asBool` / `.asBytes($rows, col)` / `.isNull($rows, col)` | Read the current row's column (name or index), typed; a NULL column is an error (check isNull). |

@@ -7,6 +7,8 @@ package tlsconf
 
 import (
 	"crypto/tls"
+	"encoding/pem"
+	"errors"
 	"fmt"
 )
 
@@ -66,6 +68,45 @@ func (p Policy) Apply(cfg *tls.Config) {
 	}
 	if p.Curves != nil {
 		cfg.CurvePreferences = append([]tls.CurveID(nil), p.Curves...)
+	}
+}
+
+// ClientCertificate reads the certificate a client presents (M33.31): the leaf
+// first, then its intermediates, and its private key, both PEM. Both empty is
+// none (nil).
+func ClientCertificate(certPem, keyPem []byte) (*tls.Certificate, error) {
+	if len(certPem) == 0 && len(keyPem) == 0 {
+		return nil, nil
+	}
+	if len(certPem) == 0 || len(keyPem) == 0 {
+		return nil, errors.New("set both certPem and keyPem for a client certificate, or neither")
+	}
+	for rest := keyPem; ; {
+		var block *pem.Block
+		if block, rest = pem.Decode(rest); block == nil {
+			break
+		}
+		if block.Type == "ENCRYPTED PRIVATE KEY" || block.Headers["DEK-Info"] != "" {
+			return nil, errors.New("keyPem is encrypted; decrypt it first (openssl pkey -in key.pem -out plain.pem)")
+		}
+	}
+	cert, err := tls.X509KeyPair(certPem, keyPem)
+	if err != nil {
+		return nil, fmt.Errorf("bad certPem / keyPem pair: %w", err)
+	}
+	return &cert, nil
+}
+
+// Present makes cfg answer a server's request for a certificate with cert.
+// tls.Config.Certificates would send none when the server's list of CAs does
+// not name the issuer, so the server could only say that one is missing, not
+// what is wrong with this one.
+func Present(cfg *tls.Config, cert *tls.Certificate) {
+	if cert == nil {
+		return
+	}
+	cfg.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		return cert, nil
 	}
 }
 

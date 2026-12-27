@@ -32,12 +32,15 @@ while (sql.next($rows)) {
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
 | `sql.open(driver, dsn, opts?)` | `sql.Connection` | `driver`: `"mysql"` (MySQL, MariaDB, Galera Cluster) or `"postgres"`. Applies the TLS rules below, then pings, so a bad DSN or an unreachable server fails here. The ping is bounded by the query timeout. Without options, the zero `sql.Options`. |
+| `sql.stats(conn)` | `sql.PoolStats` | The [pool](#the-pool) now: `open`, `inUse` and `idle` connections, `waitCount` (calls that had to wait for one) and `waitMs` (for how long in total). |
 | `sql.close(conn)` | `null` | Closes the connection pool and the statements prepared on it. A second `close` does nothing. |
 
 | `sql.Options` field | Type | Default (zero value) |
 | --- | --- | --- |
 | `allowInsecure` | `bool` | `false`: a DSN that weakens TLS is refused. `true` accepts it |
 | `queryTimeoutMs` | `int` | `0`: the 30 s default. The connection's client query deadline (below); `math.MAX_INT` is none, a negative value throws `"runtime"` |
+| `maxOpen`, `maxIdle`, `maxLifetimeMs`, `maxIdleTimeMs` | `int` | `0`: the defaults of the [pool](#the-pool) |
+| `caCert`, `certPem`, `keyPem` | `bytes` | empty: the system CAs, no client certificate ([below](#a-private-ca-and-a-client-certificate)) |
 
 The DSN format is the driver's:
 
@@ -45,6 +48,40 @@ The DSN format is the driver's:
 | --- | --- | --- |
 | `"mysql"` | `"user:pw@tcp(db.example.com:3306)/dbname?tls=true"` | `"user:pw@unix(/run/mysqld/mysqld.sock)/dbname"` |
 | `"postgres"` | `"postgres://user:pw@db.example.com:5432/dbname?sslmode=verify-full"` or `"host=db.example.com user=u password=pw dbname=d sslmode=verify-full"` | `"host=/run/postgresql user=u dbname=d"` |
+
+### The pool
+
+A `sql.Connection` is a pool: each call takes a connection from it, opens one
+when none is idle, and gives it back when it is done. Open it once, at program
+start, and use it in every task and request handler; that is what PHP's
+persistent connections are for.
+
+| Holds a connection | Until |
+| --- | --- |
+| `exec` | it returns |
+| `query`, `queryStmt` | the cursor ends or `closeRows` |
+| `begin` | `commit` or `rollback` |
+
+| `sql.Options` field | Default (`0`) | Effect |
+| --- | --- | --- |
+| `maxOpen` | 20 | Connections open at most. A call that finds all in use waits for one, within `queryTimeoutMs`. |
+| `maxIdle` | as `maxOpen` | Idle connections kept for reuse; one more is closed when it is given back. Above `maxOpen` throws `"runtime"`. |
+| `maxLifetimeMs` | 1,800,000 (30 min) | A connection older than this is replaced, so a failover, a DNS change or a server-side limit is picked up. |
+| `maxIdleTimeMs` | 300,000 (5 min) | A connection idle for this long is closed, so a quiet program holds none. |
+
+`math.MAX_INT` is no limit; a negative value throws `"runtime"`.
+
+- **Choosing `maxOpen`:** a server's connections are shared by every process
+  that uses it (PostgreSQL allows 100 by default, MySQL 151). A web app with
+  slow queries and a server of its own gains from more.
+- **A call inside a cursor's loop needs a second connection.** When every
+  handler holds one and waits for another, all of them wait until the query
+  timeout. Read the rows first and close the cursor, or use one transaction.
+- **A timeout with the pool exhausted says so:** `the client query timeout (30s)
+  passed with all 20 connections of the pool in use`. Look for a cursor or a
+  transaction left open before raising `maxOpen`.
+- **`waitCount` that keeps growing** in `sql.stats` means `maxOpen` is the
+  bottleneck; export it with the other metrics.
 
 ### TLS
 
@@ -76,6 +113,34 @@ sql.open: sslmode=disable sends the password and the data in plaintext (host db.
 
 No error carries the DSN's password: a driver's text that quotes the DSN is
 redacted before it is raised.
+
+### A private CA and a client certificate
+
+A database with a certificate of a private CA, or an account that has to
+present one of its own (MySQL's `REQUIRE X509`, PostgreSQL's `cert`
+authentication):
+
+```jennifer
+use sql;
+use fs;
+
+def o as sql.Options init sql.Options{
+    caCert: fs.readBytes("db-ca.pem"),      # trusted in place of the system CAs
+    certPem: fs.readBytes("app.pem"),       # the certificate, then its intermediates
+    keyPem: fs.readBytes("app.key")
+};
+def db as sql.Connection init sql.open("mysql", "app:secret@tcp(db.example.com:3306)/shop", $o);
+```
+
+- Any of the three asks for verified TLS, on a loopback host too. A DSN that
+  rules it out (`tls=skip-verify`, `sslmode=disable`, a Unix socket) is refused
+  with `"runtime"`, also with `allowInsecure`.
+- `certPem` and `keyPem` go together; a pair that does not match and an
+  encrypted key throw `"runtime"` before the dial.
+- A PostgreSQL DSN can name files instead: `sslrootcert`, `sslcert` and
+  `sslkey`. Naming one there and in the options is an error.
+- A server that wants a certificate and gets none refuses the login
+  (`"sql"`); one that does not accept it ends the handshake (`"net"`).
 
 ## Query and exec
 
@@ -168,7 +233,7 @@ Close every statement, ideally with a `defer` right after `prepare`.
 | `"net"` | the network failed (refused, reset, unreachable, DNS, a certificate that does not verify); always a [`net.NetError`](net.md#errors) |
 | `"limit"` | 4096 open connections, cursors, statements or transactions (each counted on its own); a server message over 256 MiB |
 | `"closed"` | a closed connection, statement or cursor (exhausted or `closeRows`), a statement whose connection is closed, a committed or rolled-back transaction (`sql.query: sql.Connection id 1 is closed`); `close`, `closeRows`, `closeStmt` and `rollback` on such a handle do nothing |
-| `"runtime"` | misuse: a DSN refused by the TLS rules, a DSN the driver cannot parse, an unknown driver, a negative `queryTimeoutMs`, a parameter that cannot bind, a `NULL` column read without `sql.isNull`, a column read as a type it does not hold |
+| `"runtime"` | misuse: a DSN refused by the TLS rules, a DSN the driver cannot parse, an unknown driver, a negative `queryTimeoutMs` or pool limit, `maxIdle` above `maxOpen`, a client certificate without its key, a parameter that cannot bind, a `NULL` column read without `sql.isNull`, a column read as a type it does not hold |
 
 The message cap and the check of a result's column count do not reach a MySQL
 session under TLS or `compress=true`: there a server that passed the

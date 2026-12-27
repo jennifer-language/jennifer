@@ -15,6 +15,16 @@ Milestone M33.
 
 ### Added
 
+- Mutual TLS: `net.TLSOptions.certPem` and `keyPem` are the certificate a
+  client presents to a server that asks for one, in every module that takes a
+  `net.TLSOptions`; `http` drops it on a redirect to another origin.
+  `sql.Options` has `caCert`, `certPem` and `keyPem`, so MySQL can use a private
+  CA too (M33.31).
+
+- The limits of a `sql` connection pool are options, `sql.Options.maxOpen`,
+  `maxIdle`, `maxLifetimeMs` and `maxIdleTimeMs`, and `sql.stats` reports how
+  full it is and how often calls waited (M33.14).
+
 - `net.TLSOptions.allowInsecureRsaKeyExchange` reaches devices that speak only
   TLS 1.2 with RSA key exchange, which Go stopped offering (`tls: handshake
   failure`); it works in every module that takes a `net.TLSOptions` (M33.29).
@@ -32,6 +42,13 @@ Milestone M33.
 - `jennifer fix DIR` also takes the scripts whose `#!` line runs `jennifer`
   or `jennifer-tiny`, whatever their name; it skipped a `bin/serve` without
   the `.j` extension.
+
+### Changed
+
+- A `sql.Connection` opens at most 20 connections, keeps as many idle, and
+  closes one after 30 minutes, or 5 minutes idle; it opened any number, kept 2
+  and never replaced one. A program that holds more than 20 cursors or
+  transactions at once raises `sql.Options.maxOpen` (M33.14).
 
 ### Removed
 

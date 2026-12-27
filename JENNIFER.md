@@ -770,10 +770,10 @@ result, errors and examples (a unique prefix is enough).
 - **`spi`** `[full]` - close open transfer; structs: Device Options. Linux only.
 - **`sql`** `[full]` - asBool asBytes asFloat asInt asString begin close
   closeRows closeStmt columns commit exec execStmt isNull next open prepare
-  query queryStmt rollback; structs: Connection Options Result Rows SqlError
-  Statement Tx. MySQL / MariaDB and PostgreSQL, no SQLite. A remote host gets
-  verified TLS (`allowInsecure` to weaken); values bind only through
-  placeholders.
+  query queryStmt rollback stats; structs: Connection Options PoolStats Result
+  Rows SqlError Statement Tx. MySQL / MariaDB and PostgreSQL, no SQLite. A
+  remote host gets verified TLS (`allowInsecure` to weaken); values bind only
+  through placeholders.
 - **`stats`** - anova binomialCdf binomialPmf chiSquareCdf chiSquareQuantile
   chiSquareTest confidenceInterval correlation covariance describe fCdf
   fQuantile fTest geometricMean harmonicMean histogram iqr kurtosis

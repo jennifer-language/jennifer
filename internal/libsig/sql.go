@@ -11,6 +11,7 @@ func init() {
 -- full
 open(string, string, sql.Options?) sql.Connection -- Opens a connection pool for the driver ("mysql" or "postgres") and DSN with the options, applying the TLS rules and pinging the server.
 close(sql.Connection) null -- Closes the connection pool and the statements prepared on it; a second close does nothing.
+stats(sql.Connection) sql.PoolStats -- Returns the pool's open, in-use and idle connections, and how often and how long calls waited for one.
 # params: placeholder values, or one list spread into the parameter sequence
 query(sql.Connection|sql.Tx, string, int|float|string|bool|bytes|null|list of any...) sql.Rows -- Runs the query on the connection or transaction with the placeholder parameters and returns a row cursor.
 exec(sql.Connection|sql.Tx, string, int|float|string|bool|bytes|null|list of any...) sql.Result -- Runs the statement on the connection or transaction and returns the affected row count and last id, -1 where unknown.
