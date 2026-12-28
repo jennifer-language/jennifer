@@ -83,10 +83,12 @@ func Install(in runtime.Registry) {
 	})
 	// Options of connect / startTLS; the zero value is a plaintext connect within the default deadline.
 	// timeoutMs: 0 = DefaultTimeoutMs, the largest int = none, negative throws.
+	// serverName: the name the certificate must carry; "" = the dialled host.
 	in.RegisterNamespacedStruct(LibraryName, "ConnectOptions", []types.Field{
 		{Name: "timeoutMs", Type: types.PrimitiveType(types.TypeInt)},
 		{Name: "tls", Type: types.PrimitiveType(types.TypeBool)},
 		{Name: "tlsOptions", Type: types.Type{Kind: types.TypeStruct, StructNS: LibraryName, StructName: "TLSOptions"}},
+		{Name: "serverName", Type: types.PrimitiveType(types.TypeString)},
 	})
 	// The options of lookup / reverseLookup. timeoutMs as in
 	// ConnectOptions. dnsServers ("ip" or "ip:port", port 53 by default, at

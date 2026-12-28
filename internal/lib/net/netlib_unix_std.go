@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
@@ -145,18 +146,34 @@ func dialUnix(ctx runtime.BuiltinCtx, fnName, addr, network, path string, o dial
 	if network != "unix" {
 		return runtime.Null(), fmt.Errorf("%s: %s: a unixgram: address is a datagram socket; open one with net.listenUDP", fnName, addr)
 	}
-	if o.tls {
-		return runtime.Null(), fmt.Errorf("%s: %s: TLS runs over TCP only, not over a unix: socket", fnName, addr)
+	if o.tls && o.serverName == "" {
+		return runtime.Null(), fmt.Errorf("%s: %s: a unix: socket has no host name to verify; name the server in net.ConnectOptions.serverName", fnName, addr)
 	}
 	if err := checkUnixPath(fnName, addr, path); err != nil {
 		return runtime.Null(), err
 	}
+	start := time.Now()
 	dialer := &stdnet.Dialer{Timeout: o.timeout}
 	c, err := dialer.Dial("unix", path)
 	if err != nil {
 		return runtime.Null(), failure(ctx, fnName+": "+addr, "connect", err)
 	}
-	return registerConn(fnName, c, path)
+	conn, err := registerConn(fnName, c, path)
+	if err != nil || !o.tls {
+		return conn, err
+	}
+	id, err := extractID(fnName, "Conn", conn)
+	if err != nil {
+		return runtime.Null(), err
+	}
+	if o.timeout > 0 { // one deadline for the connect and the handshake
+		o.timeout = max(o.timeout-time.Since(start), time.Millisecond)
+	}
+	if _, err := upgradeTLS(ctx, fnName, id, o); err != nil {
+		_ = closeConn(ctx, id)
+		return runtime.Null(), err
+	}
+	return conn, nil
 }
 
 // listenUnix is net.listen for a unix: address (unixsock.Listen: mode 0660,

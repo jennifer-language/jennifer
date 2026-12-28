@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.31.0
+# pragma-jennifer-version: >=0.32.0
 # pragma-jennifer-capability: net
 
 /**
  * An HTTP/1.1 client over the `net` system library. Build a request (method,
  * URL, headers, body), send it, and read the response back into a `Response`
  * (status, headers, body). `http://` connects in the clear; `https://`
- * connects with TLS (`net.connectWith`, `tls: true`). The one-shot verbs (`get` / `post` /
+ * connects with TLS. The one-shot verbs (`get` / `post` /
  * `request` / ...) use one connection per request (`Connection: close`);
  * `connect` / `exchange` reuse a persistent connection to one origin (keep-alive)
  * so a request loop pays a single handshake. `send` adds a request policy on top
@@ -22,7 +22,8 @@
  * @module http
  * @note Only `send` and `sendBytes` follow redirects and retry; a text body must
  *   be UTF-8 (`getBytes` for binary), else an `HttpError` with the `status` (0
- *   without a response). Transport failures are `net.NetError`.
+ *   without a response). Transport failures are `net.NetError`. `Options.socket`
+ *   (`unix:/path`) replaces the URL's host; `connectOver` takes an open `net.Conn`.
  * @example
  * use io;
  * import "http.j" as http;
@@ -619,19 +620,30 @@ func writeIdle(conn as net.Conn, b as bytes, timeoutMs as int) {
 
 # dial opens the connection. A positive timeoutMs bounds the connect (and the
 # TLS handshake) too, so a short timeout is not a 30 s wait on an unreachable
-# host; 0 (no idle timeout) connects within net's default deadline (30 s).
-func dial(u as Url, tls as net.TLSOptions, timeoutMs as int) {
+# host; 0 (no idle timeout) connects within net's default deadline (30 s). With
+# Options.socket it goes there; TLS still verifies the URL's host.
+func dial(u as Url, lim as Limits) {
     def addr as string init "{$u.host}:{$u.port}";
+    if ($lim.socket != "") {
+        $addr = $lim.socket;
+    }
+    return net.connect($addr, connectOptionsOf($u, $lim));
+}
+
+# connectOptionsOf is the net.ConnectOptions for the URL u: the deadline and, for
+# https, TLS that verifies u's host. The zero net.TLSOptions verifies against
+# the system roots.
+func connectOptionsOf(u as Url, lim as Limits) as net.ConnectOptions {
     def opts as net.ConnectOptions;
-    if ($timeoutMs > 0) {
-        $opts.timeoutMs = $timeoutMs;
+    if ($lim.timeoutMs > 0) {
+        $opts.timeoutMs = $lim.timeoutMs;
     }
     if ($u.scheme == "https") {
-        # The zero net.TLSOptions verifies against the system roots.
         $opts.tls = true;
-        $opts.tlsOptions = $tls;
+        $opts.tlsOptions = $lim.tls;
+        $opts.serverName = $u.host;
     }
-    return net.connect($addr, $opts);
+    return $opts;
 }
 
 # --- API (exported) ------------------------------------------------
@@ -650,7 +662,7 @@ func sendCore(
     # Build (and validate) the request before opening a socket, so an injected
     # header / path throws without dialing and nothing malformed hits the wire.
     def head as bytes init encoding.encode("utf-8", buildHead($method, $u, $headers, len($body)));
-    def conn as net.Conn init dial($u, $lim.tls, $lim.timeoutMs);
+    def conn as net.Conn init dial($u, $lim);
     # Close the socket exactly once whether the exchange succeeds or throws: a
     # read timeout or a parse error must not leak the connection (a poller
     # hitting timeouts would otherwise exhaust file descriptors).
@@ -922,6 +934,10 @@ def const MAX_BACKOFF_MS as int init 30000;
  * @field allowInsecureCrossOriginRedirect {bool} keep every header, the cookies and the client
  *   certificate across a redirect to a different origin (default false = keep only
  *   content-negotiation, caching and range headers)
+ * @field socket {string} a Unix socket, `unix:/path`, to send every request to instead of the
+ *   URL's host and port (as curl's `--unix-socket`); the URL still gives the scheme, the `Host`
+ *   header, the path and the name TLS verifies. A redirect to another origin throws an
+ *   `HttpError`. "" = none
  */
 export def struct Options {
     timeoutMs as int,
@@ -931,15 +947,17 @@ export def struct Options {
     backoffMs as int,
     tlsOptions as net.TLSOptions,
     allowInsecureRedirect as bool,
-    allowInsecureCrossOriginRedirect as bool
+    allowInsecureCrossOriginRedirect as bool,
+    socket as string
 };
 
-# Limits is an Options' timeout, body cap and TLS settings as the wire code
-# takes them: `timeoutMs` 0 is no idle timeout, `limit` -1 no body cap.
+# Limits is an Options' timeout, body cap, TLS settings and socket as the wire
+# code takes them: `timeoutMs` 0 is no idle timeout, `limit` -1 no body cap.
 def struct Limits {
     timeoutMs as int,
     limit as int,
-    tls as net.TLSOptions
+    tls as net.TLSOptions,
+    socket as string
 };
 
 # optionFail throws the error for an Options field out of range.
@@ -965,7 +983,13 @@ func limitsOf(o as Options) {
     if ($o.backoffMs < 0) {
         optionFail("backoffMs", $o.backoffMs, "0 = the 250 default");
     }
+    # Only a Unix socket: a host:port would send a URL's request to another host.
+    if ($o.socket != "" and
+        (not strings.startsWith($o.socket, "unix:") or $o.socket == "unix:")) {
+        throw httpError("http: Options.socket must be a unix: address (unix:/path)");
+    }
     def lim as Limits;
+    $lim.socket = $o.socket;
     $lim.timeoutMs = $o.timeoutMs;
     if ($o.timeoutMs == 0) {
         $lim.timeoutMs = DEFAULT_TIMEOUT_MS;
@@ -1750,6 +1774,11 @@ func sendPolicy(
         # certificate, unless the caller explicitly opted into cross-origin
         # credential forwarding.
         def crossOrigin as bool init originOf($nextUrl) != originOf($curUrl);
+        # The socket is one server; the other origin is not behind it, and a
+        # local service must not make this client dial out.
+        if ($crossOrigin and $lim.socket != "") {
+            throw httpError("http: refused redirect to another origin from Options.socket");
+        }
         if ($crossOrigin and not $options.allowInsecureCrossOriginRedirect) {
             $curHeaders = stripCredentialHeaders($curHeaders);
             $jar = {};
@@ -2477,14 +2506,34 @@ func closeQuietly(conn as net.Conn) {
     }
 }
 
+# isHeld reports whether conn is a handle still open here: an `exchange` that
+# failed closed it under a session that still says `open`.
+func isHeld(conn as net.Conn) as bool {
+    try {
+        net.address($conn);
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+# givenGone is the error of a session from `connectOver` whose connection is
+# over: there is nothing to dial again.
+func givenGone() as Error {
+    return Error{
+        kind: "closed",
+        message: "http: the connection given to connectOver is closed; make a new one"
+    };
+}
+
 # --- persistent session (exported) ---------------------------------
 
 /**
  * A persistent HTTP connection to one origin (scheme + host + port), holding the
  * reused socket, a cookie jar, and the request options. Value-semantic, but the
  * `conn` handle is shared across copies (a `net.Conn`), so the live socket
- * survives being threaded through `exchange`. Build with `connect`; retire with
- * `close`.
+ * survives being threaded through `exchange`. Build with `connect` or
+ * `connectOver`; retire with `close`.
  * @field conn {net.Conn} the underlying socket (shared across copies)
  * @field scheme {string} "http" or "https"
  * @field host {string} the origin host
@@ -2493,6 +2542,7 @@ func closeQuietly(conn as net.Conn) {
  * @field jar {map of string to string} the accumulated cookies (name -> value)
  * @field options {Options} the request options (timeout, cap, tls)
  * @field lastUsed {time.Time} when the last `exchange` ended (internal)
+ * @field given {bool} whether `conn` came from the caller (`connectOver`), so it is never reopened
  */
 export def struct Session {
     conn as net.Conn,
@@ -2502,7 +2552,8 @@ export def struct Session {
     open as bool,
     jar as map of string to string,
     options as Options,
-    lastUsed as time.Time
+    lastUsed as time.Time,
+    given as bool
 };
 
 /**
@@ -2530,7 +2581,11 @@ export def struct Exchange {
 export func connect(url as string, options? as Options) as Session {
     def u as Url init parseUrl($url);
     def lim as Limits init limitsOf($options);
-    def conn as net.Conn init dial($u, $lim.tls, $lim.timeoutMs);
+    return sessionOn(dial($u, $lim), $u, $options, false);
+}
+
+# sessionOn is the open session on conn, connected to u's origin.
+func sessionOn(conn as net.Conn, u as Url, options as Options, given as bool) as Session {
     def emptyJar as map of string to string init {};
     return Session{
         conn: $conn,
@@ -2540,8 +2595,44 @@ export func connect(url as string, options? as Options) as Session {
         open: true,
         jar: $emptyJar,
         options: $options,
-        lastUsed: time.now()
+        lastUsed: time.now(),
+        given: $given
     };
+}
+
+/**
+ * Open a session on a connection the caller made: a child process's
+ * (`os.SpawnOptions.stdio`), a tunnel's, one after a proxy's `CONNECT`. `url`
+ * gives the scheme, the `Host` header and the origin (its path is ignored); for
+ * `https://` the TLS handshake runs on `conn` first and verifies the URL's host.
+ * `exchange` and `close` work as for `connect`, except that the session cannot
+ * open its connection again: an `exchange` that finds it closed throws kind
+ * "closed", and then the request may be sent again on a new connection. The
+ * session owns `conn` from here on, `close` closes it; when `connectOver`
+ * throws, the caller still does.
+ * @param conn {net.Conn} an open connection to the server, with nothing unread
+ * @param url {string} a URL of the origin the connection reaches
+ * @param options? {Options} the request options (timeout, cap, tls; no `socket`); left out, the
+ *   defaults
+ * @return {Session} an open session
+ * @throws {Error} kind "http" for a malformed URL or an `Options.socket`, "timeout" or a
+ *   `net.NetError` (kind "net") for a failed handshake
+ * @example
+ * def p as os.Process init os.spawn(["ssh", $host, "docker", "system", "dial-stdio"],
+ *     os.SpawnOptions{stdio: "conn"});
+ * def s as http.Session init http.connectOver($p.conn, "http://localhost/");
+ * def x as http.Exchange init http.exchange($s, "GET", "/info", {}, "");
+ */
+export func connectOver(conn as net.Conn, url as string, options? as Options) as Session {
+    def u as Url init parseUrl($url);
+    def lim as Limits init limitsOf($options);
+    if ($lim.socket != "") {
+        throw httpError("http: connectOver takes no Options.socket (the connection is given)");
+    }
+    if ($u.scheme == "https") {
+        net.startTLS($conn, connectOptionsOf($u, $lim));
+    }
+    return sessionOn($conn, $u, $options, true);
 }
 
 /**
@@ -2557,7 +2648,8 @@ export func connect(url as string, options? as Options) as Session {
  * only after the request was written (the server closed or reset it before any
  * byte of the answer), the request is sent once more on a new connection if that
  * is safe: an idempotent method (GET, HEAD, OPTIONS, TRACE, PUT, DELETE) or an
- * `Idempotency-Key` header; otherwise the `net.NetError` is thrown. Redirects
+ * `Idempotency-Key` header; otherwise the `net.NetError` is thrown. A session
+ * from `connectOver` throws kind "closed" where this one would reopen. Redirects
  * are **not** followed here (that can cross origins and break the socket) - use
  * `send` for redirect-following; `exchange` returns the 3xx.
  * @param session {Session} the session (from `connect` or a prior `exchange`)
@@ -2588,13 +2680,16 @@ export func exchange(
     # reused: the socket was not dialed by this call, so the server may still
     # close it under the request (a keep-alive timeout).
     def idleMs as int init time.milliseconds(time.sub(time.now(), $s.lastUsed));
-    def reused as bool init $s.open and
+    def reused as bool init $s.open and isHeld($s.conn) and
         (($idleMs >= 0 and $idleMs < IDLE_CHECK_MS) or isQuiet($s.conn));
     if (not $reused) {
         if ($s.open) {
             closeQuietly($s.conn);
         }
-        $s.conn = dial($u, $lim.tls, $lim.timeoutMs);
+        if ($s.given) {
+            throw givenGone();
+        }
+        $s.conn = dial($u, $lim);
         $s.open = true;
     }
     def reply as Reply;
@@ -2614,10 +2709,13 @@ export func exchange(
         if (not $stale) {
             throw $e;
         }
+        if ($s.given) {
+            throw givenGone();
+        }
         # The reused socket was closed or reset before a single byte of the
         # reply: the server dropped an idle keep-alive connection, racing this
         # request. Resend once on a new connection (RFC 9112 9.3.1).
-        $s.conn = dial($u, $lim.tls, $lim.timeoutMs);
+        $s.conn = dial($u, $lim);
         try {
             $reply = roundTrip($s.conn, $head, $payload, $method, $lim);
         } catch (e2) {
@@ -2790,7 +2888,7 @@ export func openStream(
     def head as bytes init encoding.encode(
         "utf-8",
         buildHead($method, $u, $headers, len($payload)));
-    def conn as net.Conn init dial($u, $lim.tls, $lim.timeoutMs);
+    def conn as net.Conn init dial($u, $lim);
     errdefer net.close($conn);
     try {
         writeIdle($conn, binary.concat($head, $payload), $lim.timeoutMs);
@@ -3151,7 +3249,7 @@ export func sendParts(
         $total = $total + $n;
     }
     def head as bytes init encoding.encode("utf-8", buildHead($method, $u, $headers, $total));
-    def conn as net.Conn init dial($u, $lim.tls, $lim.timeoutMs);
+    def conn as net.Conn init dial($u, $lim);
     defer net.close($conn);
     try {
         writeIdle($conn, $head, $lim.timeoutMs);

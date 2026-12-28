@@ -22,6 +22,7 @@ import (
 	"math"
 	stdnet "net"
 	"net/netip"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -399,7 +400,17 @@ type dialOptions struct {
 	timeout time.Duration
 	tls     bool
 	tlsSettings
+	serverName string   // the name to verify instead of the dialled host; "" for none
 	dnsServers []string // host:port, from a LookupOptions
+}
+
+// verifiedName is the name the server's certificate must carry on a connection
+// dialled to host.
+func (o dialOptions) verifiedName(host string) string {
+	if o.serverName != "" {
+		return o.serverName
+	}
+	return host
 }
 
 // tlsSettings is a net.TLSOptions read into Go.
@@ -434,6 +445,14 @@ func connectOptions(fnName string, v Value) (dialOptions, error) {
 				return o, fmt.Errorf("%s: net.ConnectOptions.tls must be bool, got %s", fnName, f.Value.Kind)
 			}
 			o.tls = f.Value.Bool()
+		case "serverName":
+			if f.Value.Kind != runtime.KindString {
+				return o, fmt.Errorf("%s: net.ConnectOptions.serverName must be string, got %s", fnName, f.Value.Kind)
+			}
+			if err := checkServerName(fnName, f.Value.Str()); err != nil {
+				return o, err
+			}
+			o.serverName = f.Value.Str()
 		case "tlsOptions":
 			if f.Value.Kind == runtime.KindNull {
 				continue
@@ -451,6 +470,16 @@ func connectOptions(fnName string, v Value) (dialOptions, error) {
 	}
 	o.timeout = timeout
 	return o, nil
+}
+
+// checkServerName refuses a serverName no certificate can carry, above all an
+// address with its port, which would only show up as a failed verification.
+func checkServerName(fnName, name string) error {
+	bare := strings.TrimSuffix(strings.TrimPrefix(name, "["), "]")
+	if strings.ContainsAny(name, "/ \t\r\n\x00") || strings.Contains(bare, ":") && stdnet.ParseIP(bare) == nil {
+		return fmt.Errorf("%s: net.ConnectOptions.serverName must be a host name or IP address without a port, got %q", fnName, name)
+	}
+	return nil
 }
 
 // lookupOptions reads a net.LookupOptions argument.
@@ -544,6 +573,9 @@ func connectAs(ctx runtime.BuiltinCtx, fnName string, args []Value) (Value, erro
 			return runtime.Null(), err
 		}
 	}
+	if o.serverName != "" && !o.tls {
+		return runtime.Null(), fmt.Errorf("%s: net.ConnectOptions.serverName needs tls: true; for a later net.startTLS, pass it there", fnName)
+	}
 	return dial(ctx, fnName, addr, o)
 }
 
@@ -567,7 +599,7 @@ func dial(ctx runtime.BuiltinCtx, fnName, addr string, o dialOptions) (Value, er
 		if splitErr != nil {
 			return runtime.Null(), fmt.Errorf("%s: address must be host:port: %v", fnName, splitErr)
 		}
-		cfg, err := clientTLSConfig(fnName, host, o.tlsSettings)
+		cfg, err := clientTLSConfig(fnName, o.verifiedName(host), o.tlsSettings)
 		if err != nil {
 			return runtime.Null(), err
 		}
@@ -1000,20 +1032,18 @@ func startTLSFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 
 // upgradeTLS runs the client handshake on connection id within o.timeout (0 =
 // no deadline) and swaps the registry entry to the TLS connection. The
-// server certificate is verified against the hostname the connection was
-// opened with; the same handle is returned.
+// server certificate is verified against o.serverName, or the hostname the
+// connection was opened with; the same handle is returned.
 func upgradeTLS(ctx runtime.BuiltinCtx, fnName string, id int64, o dialOptions) (Value, error) {
 	s, err := resolveConn(fnName, id)
 	if err != nil {
 		return runtime.Null(), err
 	}
-	if s.unix {
-		return runtime.Null(), fmt.Errorf("%s: a unix: connection has no host name to verify; TLS runs over TCP only", fnName)
+	host := o.verifiedName(s.host)
+	if host == "" {
+		return runtime.Null(), fmt.Errorf("%s: this connection was not dialled to a host name (a unix: socket, a child process or an accepted one); name the server to verify in net.ConnectOptions.serverName", fnName)
 	}
-	if s.host == "" {
-		return runtime.Null(), fmt.Errorf("%s: this connection has no recorded hostname to verify against; startTLS upgrades a connection opened with net.connect", fnName)
-	}
-	cfg, err := clientTLSConfig(fnName, s.host, o.tlsSettings)
+	cfg, err := clientTLSConfig(fnName, host, o.tlsSettings)
 	if err != nil {
 		return runtime.Null(), err
 	}

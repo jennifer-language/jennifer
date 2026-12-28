@@ -636,43 +636,20 @@ child.
 
 #### M33.17 - `http` over a Unix socket or a given connection
 
-**Planned.** `http` dials `host:port` itself, so it reaches a server on TCP
-only, though `net.connect` has taken `unix:` addresses since 0.29.0. A
-server on a Unix socket (the Docker and Podman daemons,
-`/var/run/docker.sock`; systemd's and many local services' sockets) needs
-a TCP proxy in front, and one behind a tunnel or a child process (M33.16)
-cannot be reached at all. `@deckyard/docker` refuses `unix://` and
-`ssh://` for this reason.
+**Done.** `http.Options.socket` sends requests to a `unix:` address, the URL
+giving scheme, `Host` header and path; `http.connectOver(conn, url, options?)`
+opens a session on a connection the caller made (a child's from M33.16, a
+tunnel's).
 
-- **`Options.socket as string`:** a `unix:` address the request goes to
-  instead of the URL's host and port, as curl's `--unix-socket`; the URL
-  still gives the scheme, the `Host` header and the path
-  (`http://localhost/v1.47/info`). Every one-shot verb, `send`, `connect`
-  and `openStream` take it. Only `unix:` addresses: a `host:port` here
-  would be a way to send a URL's request to another host, and is refused
-  (`"http"`). `https://` over a socket is TLS on that socket, verified
-  against the URL's host as usual.
-- **`http.connectOver(conn as net.Conn, url as string, options?) as
-  Session`:** a session on a connection the caller opened (a child's from
-  M33.16, a tunnel, a connection after a proxy's `CONNECT`), for
-  `exchange` and `close` as any session. The URL gives the scheme, the
-  `Host` header and the origin; with `https://` the library runs
-  `net.startTLS` on it first. Such a session cannot reopen itself: where a
-  `connect` session redials a closed or stale connection, this one throws
-  `"closed"`, and the caller makes a new connection.
-- **Not here:** a pool of connections over sockets, HTTP/2, and an
-  `ssh://` scheme in `http` (the `ssh` and `docker` decks build that from
-  M33.16 and `connectOver`).
-- **Docs:** `docs/modules/http.md` ("Unix sockets and given
-  connections"), `JENNIFER.md`, CHANGELOG.
-- **Tests:** a test server on a `unix:` listener answering a
-  one-shot `get`, a `send` with a redirect on the same socket and an
-  `openStream`; a `host:port` socket refused; `connectOver` on a socket
-  pair from M33.16 with several `exchange`s, `"closed"` once the child
-  exits and no redial; `https://` over a socket against a test CA.
+| Settled | |
+|---|---|
+| Addresses | only `unix:`; a `host:port` is refused |
+| Redirect to another origin | refused with `socket`, whatever the options say |
+| TLS | verified against the URL's host, through the new `net.ConnectOptions.serverName`, which `net.startTLS` also takes (after a proxy's `CONNECT` it verified the proxy's name) |
+| A given connection that is closed | `exchange` throws `"closed"` where a `connect` session reopens: the request may be sent again on a new connection. Otherwise the `net.NetError` as for any session |
+| Not here | a pool over sockets, HTTP/2, an `ssh://` scheme (for the `ssh` and `docker` decks) |
 
-**Requires:** M33.16 for the child's connection (the socket option needs
-nothing new).
+Rules: [Unix sockets and given connections](modules/http.md#unix-sockets-and-given-connections).
 
 #### M33.18 - `crypto.keyWrap`: AES Key Wrap
 

@@ -2983,3 +2983,232 @@ func testANonUtf8BodyKeepsTheResponse() {
     task.wait($t0);
     net.close($listener);
 }
+
+# ---- Options.socket and connectOver (M33.17) ----
+
+# SOCKET_NAME is the socket's file name in a test's temporary directory.
+def const SOCKET_NAME as string init "/s.sock";
+
+# onSocket is Options sending to the socket at `path`.
+func onSocket(path as string) as Options {
+    def o as Options;
+    $o.socket = "unix:" + $path;
+    return $o;
+}
+
+# echoRequests answers `count` requests with "METHOD PATH HOST"; "/go" redirects
+# to "/done", "/away" to another origin.
+func echoRequests(srv as httpd.Server, count as int) {
+    for (def i in 0..$count) {
+        def r as httpd.Request init httpd.accept($srv);
+        def path as string init httpd.path($r);
+        if ($path == "/go") {
+            httpd.setHeader($r, "Location", "/done");
+            httpd.respond($r, 302, "");
+        } elseif ($path == "/away") {
+            httpd.setHeader($r, "Location", "http://other.invalid/x");
+            httpd.respond($r, 302, "");
+        } else {
+            httpd.respond($r, 200, httpd.method($r) + " " + $path + " " + httpd.header($r, "Host"));
+        }
+    }
+    return null;
+}
+
+func testSocketOption() {
+    def dir as string init fs.makeTempDir();
+    defer fs.removeAll($dir);
+    def path as string init $dir + SOCKET_NAME;
+    def srv as httpd.Server init httpd.listen("unix:" + $path);
+    defer httpd.shutdown($srv);
+    def server as task of null init spawn {
+        return echoRequests($srv, 7);
+    };
+    def o as Options init onSocket($path);
+    # Nothing listens on the URL's host: it only names the server.
+    def url as string init "http://daemon.invalid/v1.47/info";
+    testing.assertEqual(send("GET", $url, {}, "", $o).body, "GET /v1.47/info daemon.invalid");
+
+    def st as Stream init openStream("GET", $url, {}, "", $o);
+    testing.assertEqual($st.status, 200);
+    closeStream($st);
+
+    def s as Session init connect($url, $o);
+    testing.assertEqual(exchange($s, "PUT", "/a", {}, "x").response.body, "PUT /a daemon.invalid");
+    close($s);
+
+    $o.maxRedirects = 3;
+    testing.assertEqual(
+        send("GET", "http://daemon.invalid/go", {}, "", $o).body,
+        "GET /done daemon.invalid");
+    def msg as string init "followed";
+    try {
+        $o.allowInsecureCrossOriginRedirect = true;
+        send("GET", "http://daemon.invalid/away", {}, "", $o);
+    } catch (e) {
+        $msg = $e.kind + ": " + $e.message;
+    }
+    testing.assertEqual($msg, "http: http: refused redirect to another origin from Options.socket");
+    $o = onSocket($path);
+    testing.assertEqual(
+        sendParts("POST", $url, {}, [], $o).body,
+        "POST /v1.47/info daemon.invalid");
+    task.wait($server);
+}
+
+func testSocketOptionRefused() {
+    for (def bad in ["127.0.0.1:80", "/run/x.sock", "unix:", "unixgram:/run/x.sock"]) {
+        def o as Options;
+        $o.socket = $bad;
+        def msg as string init "accepted " + $bad;
+        try {
+            send("GET", "http://localhost/", {}, "", $o);
+        } catch (e) {
+            $msg = $e.kind + ": " + $e.message;
+        }
+        testing.assertEqual(
+            $msg,
+            "http: http: Options.socket must be a unix: address (unix:/path)");
+    }
+}
+
+# TLS over a socket, and over a given connection to it, verifies the URL's host.
+func testTlsOverSocket() {
+    def opts as httpd.Options;
+    $opts.certPem = encoding.encode("utf-8", TEST_LEAF);
+    $opts.keyPem = encoding.encode("utf-8", TEST_LEAF_KEY);
+    def dir as string init fs.makeTempDir();
+    defer fs.removeAll($dir);
+    def path as string init $dir + SOCKET_NAME;
+    def srv as httpd.Server init httpd.listen("unix:" + $path, $opts);
+    defer httpd.shutdown($srv);
+    def server as task of null init spawn {
+        return serveTlsOk($srv, 2);
+    };
+    def o as Options init onSocket($path);
+    $o.tlsOptions.caCert = encoding.encode("utf-8", TEST_CA);
+    testing.assertEqual(send("GET", "https://127.0.0.1/", {}, "", $o).body, "ok");
+    def given as Options;
+    $given.tlsOptions = $o.tlsOptions;
+    def s as Session init connectOver(net.connect("unix:" + $path), "https://127.0.0.1/", $given);
+    testing.assertEqual(exchange($s, "GET", "/", {}, "").response.body, "ok");
+    close($s);
+    task.wait($server);
+
+    def reasons as list of string init [];
+    try {
+        send("GET", "https://localhost/", {}, "", $o);
+    } catch (e) {
+        def ne as net.NetError init $e;
+        $reasons[] = $ne.reason;
+    }
+    def c as net.Conn init net.connect("unix:" + $path);
+    try {
+        connectOver($c, "https://localhost/", $given);
+    } catch (e) {
+        def ne as net.NetError init $e;
+        $reasons[] = $ne.reason;
+    }
+    net.close($c);
+    testing.assertEqual($reasons, ["tls", "tls"]);
+}
+
+# CHILD_SERVER answers requests on stdin / stdout, and ends after three.
+def const CHILD_SERVER as string init 'n=0
+while [ $n -lt 3 ] && read -r method path rest; do
+    while read -r line && [ "$line" != "$(printf "\r")" ]; do :; done
+    n=$((n + 1))
+    printf "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s" $((${#path} + 2)) "$n $path"
+done';
+
+func testConnectOverChild() {
+    def p as os.Process init os.spawn(["sh", "-c", CHILD_SERVER], os.SpawnOptions{stdio: "conn"});
+    def s as Session init connectOver($p.conn, "http://localhost/ignored");
+    def bodies as list of string init [];
+    for (def path in ["/a", "/bc", "/d"]) {
+        def x as Exchange init exchange($s, "GET", $path, {}, "");
+        $s = $x.session;
+        $bodies[] = $x.response.body;
+    }
+    testing.assertEqual($bodies, ["1 /a", "2 /bc", "3 /d"]);
+    testing.assertEqual(os.wait($p).exitCode, 0);
+    # The child is gone: "closed" at once and on every later call, no redial.
+    for (def i in 0..2) {
+        def got as string init "answered";
+        try {
+            exchange($s, "GET", "/e", {}, "");
+        } catch (e) {
+            $got = $e.kind + ": " + $e.message;
+        }
+        testing.assertEqual(
+            $got,
+            "closed: http: the connection given to connectOver is closed; make a new one");
+    }
+    close($s);
+}
+
+func testConnectOverRefusesSocket() {
+    def none as net.Conn;
+    def msg as string init "accepted";
+    try {
+        connectOver($none, "http://localhost/", onSocket("/run/x.sock"));
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertContains($msg, "connectOver takes no Options.socket");
+}
+
+# A given connection ends with the answer that says `Connection: close`.
+func testConnectOverAfterClose() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    defer net.close($listener);
+    def server as task of null init spawn {
+        def c as net.Conn init net.accept($listener);
+        readRequest($c);
+        net.writeBytes(
+            $c,
+            encoding.encode(
+                "utf-8",
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"));
+        net.close($c);
+        return null;
+    };
+    def s as Session init connectOver(net.connect(net.address($listener)), "http://localhost/");
+    $s = exchange($s, "GET", "/", {}, "").session;
+    testing.assertFalse($s.open);
+    def kind as string init "none";
+    try {
+        exchange($s, "GET", "/", {}, "");
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "closed");
+    task.wait($server);
+}
+
+# An `exchange` that failed closed the connection; the next one on the same
+# session dials again, also right away.
+func testExchangeReopensAfterFailure() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    defer net.close($listener);
+    def server as task of null init spawn {
+        for (def answer in ["garbage\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"]) {
+            def c as net.Conn init net.accept($listener);
+            readRequest($c);
+            net.writeBytes($c, encoding.encode("utf-8", $answer));
+            net.close($c);
+        }
+        return null;
+    };
+    def s as Session init connect("http://" + net.address($listener) + "/");
+    def kind as string init "none";
+    try {
+        exchange($s, "GET", "/", {}, "");
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "http");
+    $s.lastUsed = time.now(); # within IDLE_CHECK_MS, so the socket is not looked at
+    testing.assertEqual(exchange($s, "POST", "/", {}, "").response.body, "ok");
+    task.wait($server);
+}

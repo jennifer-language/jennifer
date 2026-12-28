@@ -31,6 +31,12 @@ Milestone M33.
   `docker system dial-stdio`); `net.closeWrite` ends the sending direction of
   any connection while its answer is still read (M33.16).
 
+- `http` over a Unix socket, `http.Options.socket` (`unix:/var/run/docker.sock`),
+  and over a connection the caller opened, `http.connectOver(conn, url)`: a
+  child's, a tunnel's. `net.ConnectOptions.serverName` is the name TLS verifies
+  when the connection was not dialled to it, so TLS also runs over a `unix:`
+  socket (M33.17).
+
 - Mutual TLS: `net.TLSOptions.certPem` and `keyPem` are the certificate a
   client presents to a server that asks for one, in every module that takes a
   `net.TLSOptions`; `http` drops it on a redirect to another origin.
@@ -89,6 +95,9 @@ Milestone M33.
   a `_test.j` clashes with a parameter of the module too (M33.21).
 
 ### Fixed
+
+- `http.exchange` reopens the connection right after an `exchange` that failed;
+  within 10 ms it threw `"closed"` instead.
 
 - `tengine.add` keeps a `{{ define }}` that has the source's own name. Since
   0.27.0 the blank text around it replaced it, so

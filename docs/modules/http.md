@@ -56,6 +56,7 @@ string (`""` for none).
 | `http.Session`                              | A persistent (keep-alive) connection to one origin, with a cookie jar. |
 | `http.Exchange`                             | `response` (`Response`) + `session` (`Session`) to thread onward. |
 | `http.connect(url, options?)`               | Open a persistent `Session` to the origin of `url`. |
+| `http.connectOver(conn, url, options?)`     | A `Session` on a `net.Conn` the caller opened; see [Unix sockets and given connections](#unix-sockets-and-given-connections). |
 | `http.exchange(session, method, path, headers, body)` | One request over the reused socket; returns an `Exchange`. |
 | `http.close(session)`                       | Close a `Session`'s connection. |
 | `http.openStream(method, url, headers, body, options?)` | Send a request and return a `Stream` once the head is read, the body unread. See [Streaming responses](#streaming-responses). |
@@ -148,6 +149,7 @@ def r as http.Response init http.send("GET", "https://example.com/", {}, "", $o)
 | `tlsOptions` | verify against the system roots | A [`net.TLSOptions`](../libraries/net.md#nettlsoptions), see [TLS](#tls-self-signed--private-ca). |
 | `allowInsecureCrossOriginRedirect` | false | Keep every header, the cookies and the client certificate across a cross-origin redirect. |
 | `allowInsecureRedirect` | false | Follow an `https://` to `http://` redirect. |
+| `socket` | none | A Unix socket (`unix:/path`) to send to instead of the URL's host and port; see [Unix sockets and given connections](#unix-sockets-and-given-connections). |
 
 A negative number in any field throws
 `Error{kind: "http"}` before anything is sent. `connect` / `exchange` take the
@@ -249,6 +251,48 @@ follow redirects (a redirect can cross origins and break the socket) - use
 
 The jar has no domain / path scoping and no expiry (see
 [Out of scope](#out-of-scope)).
+
+## Unix sockets and given connections
+
+`Options.socket` sends the requests to a Unix socket, as curl's
+`--unix-socket`. The URL still gives the scheme, the `Host` header and the path:
+
+```jennifer
+use io;
+import "http.j" as http;
+def o as http.Options;
+$o.socket = "unix:/var/run/docker.sock";
+def r as http.Response init http.send("GET", "http://localhost/v1.47/info", {}, "", $o);
+io.printf("%d\n", $r.status);
+```
+
+Every call that takes `Options` reads it, and so do modules that carry them
+(`rest.Client.options`).
+
+`http.connectOver(conn, url, options?)` opens a `Session` on a connection made
+elsewhere: a child process's
+([`os.SpawnOptions.stdio`](../libraries/os.md#a-child-as-a-connection)), a
+tunnel, a connection after a proxy's `CONNECT`.
+
+```jennifer
+use os;
+import "http.j" as http;
+def p as os.Process init os.spawn(["ssh", "host", "docker", "system", "dial-stdio"],
+    os.SpawnOptions{stdio: "conn"});
+def s as http.Session init http.connectOver($p.conn, "http://localhost/");
+def x as http.Exchange init http.exchange($s, "GET", "/v1.47/info", {}, "");
+http.close($x.session);
+os.wait($p);
+```
+
+| | `Options.socket` | `connectOver` |
+|---|---|---|
+| Takes | a `unix:` address; anything else, a `host:port` too, throws `"http"` | an open `net.Conn` with nothing unread |
+| `https://` | TLS on the socket, verified against the URL's host | the handshake runs first, verified against the URL's host |
+| Redirects | followed on the same socket; to another origin throws `"http"` | not followed (`exchange`) |
+| Connection closed | `connect` sessions dial the socket again | `exchange` throws `"closed"`: make a new connection and send the request again |
+| Failure after a request that is not safe to repeat | `net.NetError` | `net.NetError` |
+| Closed by | `http` | `http.close`; by the caller when `connectOver` throws |
 
 ## URLs and headers
 

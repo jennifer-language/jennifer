@@ -318,7 +318,7 @@ authoritative.
 | [`net`](net.md)`.address($h)`                         | Polymorphic. Conn -> peer address; Listener / UDPSocket -> local bound address.                                                     |
 | [`net`](net.md)`.close($h)`                           | Polymorphic. Closes a `net.Conn`, `net.Listener`, or `net.UDPSocket`.                                                               |
 | [`net`](net.md)`.connect(address)` | TCP client: dial `"host:port"` (or a `"unix:path"` socket) and return a `net.Conn`, within the default 30 s. |
-| [`net`](net.md)`.connect(address, net.ConnectOptions)` | Connect with options: `timeoutMs` (0 = 30 s, `math.MAX_INT` = none), `tls`, `tlsOptions`. |
+| [`net`](net.md)`.connect(address, net.ConnectOptions)` | Connect with options: `timeoutMs` (0 = 30 s, `math.MAX_INT` = none), `tls`, `tlsOptions`, `serverName` (the name TLS verifies; the dialled host by default). |
 | [`net`](net.md)`.startTLS($conn, net.ConnectOptions?)` | Upgrade an open plaintext `net.Conn` to TLS in place (STARTTLS) within the options' `timeoutMs` (30 s by default) and with their `tlsOptions`; host reused from connect; same handle. `net.TLSOptions` for caCert / skipVerify / minVersion / keyExchange. |
 | [`net`](net.md)`.fdOf($h)` | Duplicate the descriptor behind an `fs.File`, `net.Conn`, `net.Listener` or `net.UDPSocket` as a `net.Fd`; the handle stays open. |
 | [`net`](net.md)`.fdToFile($fd, mode)` | Adopt a `net.Fd` as an `fs.File` (`"read"`, `"write"`, `"append"`). |

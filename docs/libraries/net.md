@@ -207,7 +207,8 @@ without options (`connect`, `startTLS`, `lookup`, `reverseLookup`).
 def struct net.ConnectOptions {
     timeoutMs as int,           # bound on the connect and the TLS handshake
     tls as bool,                # connect: TLS handshake on connect
-    tlsOptions as net.TLSOptions
+    tlsOptions as net.TLSOptions,
+    serverName as string        # TLS: the name the certificate must carry
 };
 def struct net.LookupOptions {
     timeoutMs as int,           # bound on the lookup
@@ -220,6 +221,7 @@ def struct net.LookupOptions {
 | `timeoutMs` | the default, 30000 (30 s) | all four | `math.MAX_INT` is no deadline; a negative value throws `"runtime"`. A deadline past is kind `"timeout"`. |
 | `ConnectOptions.tls` | `false`: plaintext | `connect` | No effect on `startTLS`: the call is the request for TLS. |
 | `ConnectOptions.tlsOptions` | verify against the system roots | `connect` with `tls`, `startTLS` | See [`net.TLSOptions`](#nettlsoptions). |
+| `ConnectOptions.serverName` | the host `connect` dialled | `connect` with `tls`, `startTLS` | A host name or IP address without a port. Needed where the connection was not dialled to the server's name: a `unix:` socket, a child process, an accepted connection, a tunnel (after a proxy's `CONNECT` the dialled host is the proxy). `connect` without `tls` throws `"runtime"` for it. |
 | `LookupOptions.dnsServers` | `[]`: the [configured resolver](#resolver-configuration) (hosts file, then the resolv.conf nameservers, with the search list) | `lookup` | Each entry is `"ip"` or `"ip:port"` (port 53 by default); at most 16. `lookup` asks only these, each in turn (UDP, TCP when the answer is truncated, at most 5 s each, all within `timeoutMs`): no hosts file, no search list, the IPv4 addresses then the IPv6 ones. A host name instead of an address, or more than 16 entries, throws `"runtime"`. `reverseLookup` asks the configured resolver and throws `"runtime"` for a non-empty list. |
 
 The deadline bounds the connect together with its TLS handshake (one
@@ -480,7 +482,7 @@ an abstract name; an empty path, a NUL byte or a lone `@` is a runtime error.
 
 | Call | Returns | Notes |
 | --- | --- | --- |
-| `net.connect("unix:path")` | `net.Conn` | Within the default 30 s; a `net.ConnectOptions` sets a `timeoutMs`. TLS (`tls: true`, `startTLS`) is refused. |
+| `net.connect("unix:path")` | `net.Conn` | Within the default 30 s; a `net.ConnectOptions` sets a `timeoutMs`. TLS (`tls: true`, `startTLS`) needs `ConnectOptions.serverName`: the socket has no host name to verify. |
 | `net.listen("unix:path")` | `net.Listener` | The socket file is created `0660` whatever the umask, never looser even briefly. A socket file already there is removed only when a probe connect is refused (stale); a live socket, or a file of another kind, is a `NetError` of op `"listen"`. `net.close` removes the file, unless something else has replaced it. |
 | `net.listenUDP("unixgram:path")` | `net.UDPSocket` | Bound as `listen` binds (off Linux tightened right after the bind), removed on close. |
 | `net.sendTo($s, "unixgram:path", b)` | `null` | From a `unixgram:` socket only; a UDP socket and a unix peer (or the reverse) are refused. |
