@@ -313,6 +313,7 @@ authoritative.
 | [`msgpack`](msgpack.md)`.setIntKey(v, ptr, key, val)` | Upsert an integer-keyed member of the map at `ptr`; returns a new `msgpack.Value`. |
 | [`msgpack`](msgpack.md)`.map([m])` / `.list([xs])` / `.set` / `.insert` / `.append` / `.remove` / `.move` | Build and edit as in `json`; a map's `int` keys stay integers, `bytes` stay binary. |
 | [`net`](net.md)`.abort($conn)`                        | Close a TCP connection with a reset (RST) instead of an orderly close; for tests and fakes.                                         |
+| [`net`](net.md)`.closeWrite($conn)` | End the sending direction (the peer reads the end of the stream) and keep reading. |
 | [`net`](net.md)`.accept($listener)`                   | Block until a client connects to `$listener`; return the new `net.Conn`.                                                            |
 | [`net`](net.md)`.address($h)`                         | Polymorphic. Conn -> peer address; Listener / UDPSocket -> local bound address.                                                     |
 | [`net`](net.md)`.close($h)`                           | Polymorphic. Closes a `net.Conn`, `net.Listener`, or `net.UDPSocket`.                                                               |
@@ -442,7 +443,7 @@ authoritative.
 | [`os`](os.md)`.release(p)`                            | Drop a finished process handle from the registry (frees captured output); errors if `$p` still runs.                                |
 | [`os`](os.md)`.run(argv)`                             | Blocking: run `argv` to completion, return `os.Result{exitCode, stdout, stderr}`.                                                   |
 | [`os`](os.md)`.runBytes(argv)`                        | Like `run`, returns `os.BytesResult{exitCode, stdout, stderr as bytes, truncated}` for binary output.                               |
-| [`os`](os.md)`.spawn(argv[, os.SpawnOptions{stdout, stderr}])` | Non-blocking: start `argv`, return an `os.Process`; each stream `""` (capture), `"inherit"`, `"discard"` or a path. |
+| [`os`](os.md)`.spawn(argv[, os.SpawnOptions{stdout, stderr, stdio}])` | Non-blocking: start `argv`, return an `os.Process`; each stream `"capture"`, `"inherit"`, `"discard"` or a path; `stdio: "conn"` makes stdin and stdout `$p.conn`. |
 | [`os`](os.md)`.wait(p)`                               | Block until spawned process `$p` exits; return `os.Result`. Idempotent.                                                             |
 | [`os`](os.md)`.waitTimeout(p, ms)` / `.waitBytesTimeout(p, ms)` | `wait` / `waitBytes` waiting at most `ms`; else `"timeout"`, the child keeps running; `0` polls. |
 | [`os`](os.md)`.waitBytes(p)`                          | Like `wait`, returns `os.BytesResult`. Either form may read the same handle.                                                        |

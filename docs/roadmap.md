@@ -615,40 +615,24 @@ outside the pool's limits).
 
 #### M33.16 - `os.spawn`: a child's standard streams as a connection
 
-**Planned.** A spawned child's streams are captured and read back when it
-ends (`os.wait`), or fed once from a buffer (`os.run`'s `stdin`); there is
-no interleaved session, so a program cannot speak a protocol with a child
-over its stdin and stdout. Tools built for that are common:
-`docker system dial-stdio` (what Docker's client runs over `ssh` for an
-`ssh://` daemon), `ssh -W host:port`, `nc`, language servers, and any
-`ProxyCommand`.
+**Done.** `os.SpawnOptions{stdio: "conn"}` gives the child one end of a Unix
+socket pair as stdin and stdout; the other end is `os.Process.conn`, a
+`net.Conn` every `net` call and module takes. `net.closeWrite(conn)` ends the
+sending direction of any connection.
 
-- **`os.SpawnOptions.stdio as string`:** `""` keeps today's routing;
-  `"conn"` gives the child one end of a Unix socket pair as both stdin and
-  stdout, and the program the other end as `p.conn as net.Conn`. Every
-  `net` call on a `Conn` works on it (`readBytes`, `readN`, `writeBytes`,
-  the deadlines, `close`), and so does every module that takes a
-  `net.Conn`. `stderr` keeps its own routing; with `stdio: "conn"`, setting
-  `stdout` as well is refused.
-- **Half-close:** `net.closeWrite(conn)` (new, for TCP too: `shutdown`
-  with `SHUT_WR`) sends the child EOF on its stdin while its answer is
-  still read, as `os.run`'s `stdin` does by closing.
-- **Ending:** closing the connection leaves the child to see EOF and exit;
-  `os.wait` / `os.waitTimeout` reap it and return its exit code and
-  stderr, with `stdout` empty. `os.kill` and `group` work as for any child.
-- **Default binary only**, as `net`; needs the `exec` capability (the
-  child) and nothing more (no `net`: no address is dialled). On Windows,
-  which has no socket pairs, `"conn"` throws `"runtime"`.
-- **Docs:** `docs/libraries/os.md` ("A child as a connection": the
-  socket pair, half-close, reaping), `docs/libraries/net.md`
-  (`closeWrite`), libsig, `JENNIFER.md`, CHANGELOG.
-- **Tests:** a child echoing what it reads (`cat`), byte for byte across
-  writes larger than a socket buffer; `closeWrite` ending its input while
-  its output is still read; a read deadline throwing `"timeout"`; a child
-  that exits mid-read giving `"closed"`, then its exit code from `os.wait`;
-  `stdout` with `stdio: "conn"` refused; `closeWrite` on a TCP connection.
+| Settled | |
+|---|---|
+| Next to `stdin`, `stdout`, `input` | refused; `stderr` keeps its routing |
+| A child that ends with input unread | its output is read to the end, without the reset Linux reports; a write to it throws |
+| Without `stdio` | `conn` is not open: `"closed"` |
+| `closeWrite` over TLS | sends `close_notify` |
+| `closeWrite` again, or after the peer has gone | does nothing |
+| Ownership | `net.close` closes the connection, not `os.release` |
+| Availability | default binary, Unix; capability `exec` |
 
-**Requires:** none. M33.17 builds on it for `http` over a child.
+Rules: [A child as a connection](libraries/os.md#a-child-as-a-connection),
+[Half-close](libraries/net.md#half-close). M33.17 builds on it for `http` over a
+child.
 
 #### M33.17 - `http` over a Unix socket or a given connection
 

@@ -1550,6 +1550,43 @@ func abortFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	return runtime.Null(), nil
 }
 
+// closeWriteFn implements `net.closeWrite(conn)`: end the sending direction and
+// keep reading. A TCP connection sends its FIN, a unix: one shuts its writing
+// side down, a TLS one sends close_notify; the peer reads the end of the stream
+// either way. A repeated call does nothing, nor does one on a connection the
+// peer has already torn down: there is no direction left to end, and the next
+// read reports what happened.
+func closeWriteFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
+	const fn = "net.closeWrite"
+	if len(args) != 1 {
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (net.Conn), got %d", fn, len(args))
+	}
+	id, err := extractID(fn, "Conn", args[0])
+	if err != nil {
+		return runtime.Null(), err
+	}
+	s, err := resolveConn(fn, id)
+	if err != nil {
+		return runtime.Null(), err
+	}
+	s.mu.Lock()
+	c := s.c
+	s.mu.Unlock()
+	h, ok := c.(interface{ CloseWrite() error })
+	if !ok {
+		return runtime.Null(), fmt.Errorf("%s: this connection has no separate sending direction", fn)
+	}
+	if err := h.CloseWrite(); err != nil && !peerGone(err) {
+		return runtime.Null(), failure(ctx, fn, "write", err)
+	}
+	return runtime.Null(), nil
+}
+
+// peerGone reports whether err says that the peer has torn the connection down.
+func peerGone(err error) bool {
+	return errors.Is(err, syscall.ENOTCONN) || errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET)
+}
+
 // tcpOf finds the TCP connection under c: c itself, or the one a TLS
 // connection (connectTLS, or startTLS over a bufferedConn) runs on.
 func tcpOf(c stdnet.Conn) *stdnet.TCPConn {

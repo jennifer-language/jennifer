@@ -18,6 +18,7 @@ package netlib
 
 import (
 	"fmt"
+	"os"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
 )
@@ -69,6 +70,15 @@ func setWriteDeadlineFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 }
 func abortFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("net.abort")
+}
+func closeWriteFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("net.closeWrite")
+}
+
+// ChildConn is not reached: jennifer-tiny starts no processes.
+func ChildConn(fnName string) (conn Value, child *os.File, drop func(), err error) {
+	conn, err = unavailable(fnName)
+	return conn, nil, nil, err
 }
 func addressFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("net.address")

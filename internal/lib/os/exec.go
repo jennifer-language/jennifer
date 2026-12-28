@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
+	netlib "jennifer-lang.dev/jennifer/internal/lib/net"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/stdinbuf"
@@ -215,10 +216,11 @@ func captureResult(fnName string, asBytes bool, exitCode int64, out, errOut stri
 // release); `pid` is the real OS process id (for logging, `ps`, `/proc`, or an
 // out-of-band signal). They are distinct on purpose: the OS recycles a pid once
 // the child is reaped, so the registry must key on the stable handle, not the pid.
-func makeProcess(handle, pid int64) runtime.Value {
+func makeProcess(handle, pid int64, conn runtime.Value) runtime.Value {
 	return runtime.NamespacedStructVal("os", "Process", []runtime.StructField{
 		{Name: "handle", Value: runtime.IntVal(handle)},
 		{Name: "pid", Value: runtime.IntVal(pid)},
+		{Name: "conn", Value: conn},
 	})
 }
 
@@ -411,6 +413,7 @@ type spawnConfig struct {
 	env              []string // "KEY=value" pairs set on top of the base environment
 	cleanEnv         bool     // the base environment is empty instead of the parent's
 	group            bool     // the child leads a new process group (Unix)
+	conn             bool     // stdin and stdout are one socket, the other end os.Process.conn
 }
 
 // defaultSpawnConfig is os.SpawnOptions' defaults: stdout and stderr declare
@@ -502,7 +505,7 @@ func spawnConfigFrom(fn string, o runtime.Value) (spawnConfig, error) {
 	cfg := defaultSpawnConfig()
 	for _, f := range o.Fields() {
 		switch f.Name {
-		case "stdin", "stdout", "stderr", "dir":
+		case "stdin", "stdout", "stderr", "dir", "stdio":
 			if f.Value.Kind != runtime.KindString {
 				return cfg, fmt.Errorf("%s: os.SpawnOptions.%s must be string, got %s", fn, f.Name, f.Value.Kind)
 			}
@@ -513,6 +516,13 @@ func spawnConfigFrom(fn string, o runtime.Value) (spawnConfig, error) {
 				cfg.outMode = f.Value.Str()
 			case "stderr":
 				cfg.errMode = f.Value.Str()
+			case "stdio":
+				switch mode := f.Value.Str(); mode {
+				case "", "conn":
+					cfg.conn = mode == "conn"
+				default:
+					return cfg, fmt.Errorf("%s: unknown stdio mode %q; known: conn", fn, mode)
+				}
 			default:
 				cfg.dir = f.Value.Str()
 			}
@@ -537,6 +547,17 @@ func spawnConfigFrom(fn string, o runtime.Value) (spawnConfig, error) {
 				return cfg, err
 			}
 			cfg.env = env
+		}
+	}
+	if cfg.conn {
+		def := defaultSpawnConfig()
+		switch {
+		case cfg.inMode != def.inMode:
+			return cfg, fmt.Errorf("%s: os.SpawnOptions.stdin %q: stdio \"conn\" already sets the child's stdin", fn, cfg.inMode)
+		case cfg.outMode != def.outMode:
+			return cfg, fmt.Errorf("%s: os.SpawnOptions.stdout %q: stdio \"conn\" already sets the child's stdout", fn, cfg.outMode)
+		case len(cfg.input) > 0:
+			return cfg, fmt.Errorf("%s: os.SpawnOptions.input: with stdio \"conn\", write to the process's conn", fn)
 		}
 	}
 	if err := checkStdinMode(fn, cfg.inMode); err != nil {
@@ -654,10 +675,16 @@ func spawnProcess(fn string, argv []string, cfg spawnConfig) (runtime.Value, err
 
 	// Resolve each stream's destination (default: capture). On a file-open error
 	// close any file already opened for the other stream, so no fd leaks.
-	outW, outBuf, outFile, err := resolveSpawnStream(fn, "stdout", outMode, stdos.Stdout)
-	if err != nil {
-		closeSpawnFiles(inFile)
-		return runtime.Null(), err
+	var outW io.Writer
+	var outBuf *capBuffer
+	var outFile *stdos.File
+	var err error
+	if !cfg.conn {
+		outW, outBuf, outFile, err = resolveSpawnStream(fn, "stdout", outMode, stdos.Stdout)
+		if err != nil {
+			closeSpawnFiles(inFile)
+			return runtime.Null(), err
+		}
 	}
 	var errW io.Writer
 	var errBuf *capBuffer
@@ -687,11 +714,22 @@ func spawnProcess(fn string, argv []string, cfg spawnConfig) (runtime.Value, err
 		closeSpawnFiles(inFile, outFile, errFile)
 		return runtime.Null(), limits.Capf("%s: too many unreleased process handles (limit %d); os.release each handle once its result is read (os.wait keeps it)", fn, maxProcHandles)
 	}
+	conn, dropConn := netlib.NoConn(), func() {}
+	if cfg.conn {
+		conn, inFile, dropConn, err = netlib.ChildConn(fn)
+		if err != nil {
+			closeSpawnFiles(errFile)
+			return runtime.Null(), err
+		}
+		cmd.Stdin, cmd.Stdout = inFile, inFile
+	}
 	if err := cmd.Start(); err != nil {
+		dropConn()
 		closeSpawnFiles(inFile, outFile, errFile)
 		return runtime.Null(), fmt.Errorf("%s: %v", fn, err)
 	}
-	// The child holds its own copy of the stdin file's descriptor.
+	// The child holds its own copy of the descriptor. Closing ours matters for a
+	// socket: the program would not see the child close its end otherwise.
 	closeSpawnFiles(inFile)
 	// The real OS pid, captured now (cmd.Process is set once Start succeeds). It is
 	// informational only; os.wait / poll / kill / release use the registry handle.
@@ -737,7 +775,7 @@ func spawnProcess(fn string, argv []string, cfg spawnConfig) (runtime.Value, err
 		close(state.done)
 		handlesMu.Unlock()
 	}()
-	return makeProcess(id, pid), nil
+	return makeProcess(id, pid, conn), nil
 }
 
 // closeSpawnFiles closes any non-nil redirect files (ignoring errors - the child

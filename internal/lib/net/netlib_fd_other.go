@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	stdnet "net"
+	"os"
 	goruntime "runtime"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
@@ -24,6 +25,10 @@ func closeDesc(int) error { return errors.New("no descriptors on " + goruntime.G
 
 func dupCloexec(int) (int, error) {
 	return -1, errors.New("no descriptor passing on " + goruntime.GOOS)
+}
+
+func socketPair() (own, child *os.File, err error) {
+	return nil, nil, fmt.Errorf("socket pairs are not supported on %s", goruntime.GOOS)
 }
 
 func unboundGram() (stdnet.PacketConn, error) {

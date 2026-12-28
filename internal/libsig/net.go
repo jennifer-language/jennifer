@@ -19,6 +19,7 @@ writeBytes(net.Conn, bytes) null -- Writes every byte to the connection, blockin
 setReadDeadline(net.Conn|net.UDPSocket, int) null -- Arms a read deadline the given milliseconds from now (0 clears it); a later read throws kind "timeout".
 setWriteDeadline(net.Conn|net.UDPSocket, int) null -- Arms a write deadline the given milliseconds from now (0 clears it); a later write throws kind "timeout".
 setIdleTimeout(net.Conn, int) null -- Makes every read throw kind "timeout" when no byte arrives for the given milliseconds; 0 clears it.
+closeWrite(net.Conn) null -- Ends the sending direction, so the peer reads the end of the stream, while its data is still read.
 abort(net.Conn) null -- Closes the connection with a TCP reset instead of an orderly close.
 address(net.Conn|net.Listener|net.UDPSocket) string -- Returns the peer address of a connection, or the local bound address of a listener or socket.
 listenUDP(string) net.UDPSocket -- Binds a UDP socket (or a "unixgram:path" socket) at the address, usable as client and server.

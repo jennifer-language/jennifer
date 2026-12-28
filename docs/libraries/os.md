@@ -33,7 +33,7 @@ function; see [rejected.md > `os.exit(n)`](../technical/rejected.md#osexitn).
 | `os.listEnv(prefix?)` | list of string | The names of the set variables, sorted; with a `prefix`, only those starting with it (`os.listEnv("APP_")`). A variable set to `""` is listed. Names only: read each value with `getEnv` / `getEnvBytes`, so a value that is not UTF-8 throws only when read. A name that is not UTF-8 throws `"os"`. On Windows, where names are case-insensitive, the prefix matches case-insensitively and the per-drive entries (`=C:`) are left out. |
 | `os.run(argv[, stdin])` | `os.Result` | **Blocking.** Run `argv` to completion; capture stdout/stderr (must be valid UTF-8, else a catchable error; see "External programs"). An optional `stdin` (`string` or `bytes`) is fed to the child then closed. A non-zero exit is a value in `exitCode` (a child killed by a signal: 128 + the signal number, 137 for `KILL`); a program that cannot be started (not found, not executable) **throws** a catchable `Error{kind: "runtime"}`. See "External programs" below. |
 | `os.runBytes(argv[, stdin])` | `os.BytesResult` | As `os.run`, with both streams returned as unchecked `bytes`. See "Binary output" below. |
-| `os.spawn(argv, opts?)` | `os.Process` | **Non-blocking.** Start `argv`, return a handle; stdin is the null device, both output streams captured. An `os.SpawnOptions` sets stdin or feeds `input`, routes each output stream (`stdout`, `stderr`) and sets the working directory, environment and process group (`dir`, `env`, `cleanEnv`, `group`). See "Spawned child stdio" and "Directory, environment and process group" below. |
+| `os.spawn(argv, opts?)` | `os.Process` | **Non-blocking.** Start `argv`, return a handle; stdin is the null device, both output streams captured. An `os.SpawnOptions` sets stdin or feeds `input`, routes each output stream (`stdout`, `stderr`) and sets the working directory, environment and process group (`dir`, `env`, `cleanEnv`, `group`); `stdio: "conn"` makes stdin and stdout a `net.Conn`. See "Spawned child stdio" and "Directory, environment and process group" below. |
 | `os.wait(p)`       | `os.Result`  | Block until `$p` terminates; return captured streams + exit code. Idempotent. Non-UTF-8 output errors, like `os.run`. |
 | `os.waitBytes(p)`  | `os.BytesResult` | As `os.wait`, with both streams as `bytes`. |
 | `os.waitTimeout(p, ms)` | `os.Result` | As `os.wait`, waiting at most `ms` milliseconds; throws `"timeout"` and leaves `$p` running. `0` polls. |
@@ -223,8 +223,8 @@ io.printf("%s", $sorted.stdout);             # apple / banana / cherry
 It is **deadlock-free**: the whole input is buffered up front and the output is
 drained as the child runs, so neither side blocks on a full pipe. The captured
 output is still capped at 16 MiB per stream (a large input can produce a larger
-output, which truncates with the usual marker). This is a one-shot form; there
-is no persistent, interleaved stdin/stdout session on a spawned process.
+output, which truncates with the usual marker). This is a one-shot form;
+for an interleaved session see [A child as a connection](#a-child-as-a-connection).
 
 `os.spawn(argv)` is the asynchronous form and returns an `os.Process`
 handle immediately. Drain the streams with `os.wait` (blocking) or check
@@ -358,7 +358,8 @@ def struct os.SpawnOptions {
     cleanEnv as bool,                    # true: start from an empty environment
     group    as bool,                    # true: lead a new process group (Unix)
     stdin    as string init "null",
-    input    as bytes                    # non-empty: fed to stdin, then closed
+    input    as bytes,                   # non-empty: fed to stdin, then closed
+    stdio    as string                   # "conn": stdin and stdout as $p.conn
 };
 ```
 
@@ -470,6 +471,41 @@ TinyGo's runtime does not implement the underlying `os/exec` syscalls. On
 `jennifer-tiny` these raise a runtime error pointing at the default `jennifer`
 binary (`make build` produces both, `make build-go` only the default). `net`
 follows the same pattern.
+
+### A child as a connection
+
+`stdio: "conn"` gives the child one end of a Unix
+socket pair as both stdin and stdout; the other end is `$p.conn`, an open
+`net.Conn`. Every `net` call and every module that takes a `net.Conn` works on
+it, so a program can speak a protocol with a child: `ssh -W host:port`,
+`docker system dial-stdio`, a language server.
+
+```jennifer
+use encoding;
+use io;
+use net;
+use os;
+
+def p as os.Process init os.spawn(["cat"], os.SpawnOptions{stdio: "conn"});
+net.writeBytes($p.conn, encoding.encode("utf-8", "ping\n"));
+io.printf("%s", encoding.decode("utf-8", net.readBytes($p.conn, 100)));   # ping
+net.closeWrite($p.conn);      # end of the child's input
+def r as os.Result init os.wait($p);
+net.close($p.conn);
+```
+
+| | |
+| --- | --- |
+| End of input | `net.closeWrite($p.conn)`: the child reads the end of its stdin, its output is still read. `net.close` ends both directions |
+| Waiting | the child's own end decides: `os.wait` before the input is ended, or while unread output fills the socket, blocks as long as the child does. `Result.stdout` is empty, `stderr` as routed |
+| Child ended | a read returns the output that is left, then the end of the stream (`readN` throws `"closed"`), also when the child left input unread; a write throws a `net.NetError` with reason `"reset"` |
+| Bounds | `net.setReadDeadline` / `setIdleTimeout` for a silent child, `os.waitTimeout` for one that does not exit |
+| Buffering | many programs hold back output until a block is full when stdout is not a terminal; a request-by-request session needs a child that flushes each answer |
+| Closing | `os.release` does not close the connection: `net.close` does |
+| Other options | `stderr`, `dir`, `env`, `cleanEnv` and `group` apply; `stdin`, `stdout` and `input` are refused (`"runtime"`) |
+| Without `stdio` | `$p.conn` is not open: a call on it throws `"closed"` |
+| In the child | stdin and stdout are a socket: opening `/dev/stdin` or `/dev/stdout` by path fails on Linux |
+| Platforms | Unix; elsewhere (Windows) `"conn"` throws `"runtime"` |
 
 ### Errors
 

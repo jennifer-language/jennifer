@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
+	netlib "jennifer-lang.dev/jennifer/internal/lib/net"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/types"
@@ -117,7 +118,8 @@ func Install(in runtime.Registry) {
 	// directory ("" the parent's); env is set on top of the inherited
 	// environment, or of an empty one with cleanEnv; group starts the child
 	// as the leader of a new process group (Unix), which os.signal then
-	// addresses as a whole. os.SpawnOptions{} keeps os.spawn's behaviour.
+	// addresses as a whole. stdio "conn" makes stdin and stdout one socket whose
+	// other end is os.Process.conn. os.SpawnOptions{} keeps os.spawn's behaviour.
 	in.RegisterNamespacedStruct(LibraryName, "SpawnOptions", []types.Field{
 		{Name: "stdout", Type: str, Default: `"capture"`},
 		{Name: "stderr", Type: str, Default: `"capture"`},
@@ -127,10 +129,12 @@ func Install(in runtime.Registry) {
 		{Name: "group", Type: types.PrimitiveType(types.TypeBool)},
 		{Name: "stdin", Type: str, Default: `"null"`},
 		{Name: "input", Type: byt},
+		{Name: "stdio", Type: str},
 	})
 	in.RegisterNamespacedStruct(LibraryName, "Process", []types.Field{
 		{Name: "handle", Type: types.PrimitiveType(types.TypeInt)},
 		{Name: "pid", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "conn", Type: types.Type{Kind: types.TypeStruct, StructNS: netlib.LibraryName, StructName: "Conn"}},
 	})
 }
 

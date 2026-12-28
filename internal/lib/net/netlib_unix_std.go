@@ -13,8 +13,10 @@
 package netlib
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	stdnet "net"
 	"os"
 	"strings"
@@ -26,6 +28,55 @@ import (
 	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/unixsock"
 )
+
+// ChildConn makes the connection of a child process whose stdin and stdout are
+// a socket (os.SpawnOptions.stdio "conn"): conn is the program's end, an open
+// net.Conn, and child the end to start the process with. The caller closes child
+// once the process has its copy, and calls drop when it did not start.
+func ChildConn(fnName string) (conn Value, child *os.File, drop func(), err error) {
+	own, child, err := socketPair()
+	if err != nil {
+		return runtime.Null(), nil, nil, fmt.Errorf("%s: %v", fnName, err)
+	}
+	c, err := stdnet.FileConn(own) // a duplicate
+	_ = own.Close()
+	if err != nil {
+		_ = child.Close()
+		return runtime.Null(), nil, nil, fmt.Errorf("%s: %v", fnName, err)
+	}
+	conn, err = registerConn(fnName, c, "")
+	if err != nil {
+		_ = child.Close()
+		return runtime.Null(), nil, nil, err
+	}
+	id, err := extractID(fnName, "Conn", conn)
+	if err != nil {
+		_ = child.Close()
+		return runtime.Null(), nil, nil, err
+	}
+	connsMu.Lock()
+	conns[id].r = bufio.NewReader(childOutput{c})
+	connsMu.Unlock()
+	drop = func() {
+		_ = child.Close()
+		_ = closeConn(runtime.BuiltinCtx{}, id)
+	}
+	return conn, child, drop, nil
+}
+
+// childOutput reads what a child writes. Linux reports a reset, after the last
+// byte, when the child ended with input it had not read; its output is complete
+// all the same, so that is the end of the stream here, as on other systems and
+// as for os.run. A write to such a child still fails.
+type childOutput struct{ c stdnet.Conn }
+
+func (o childOutput) Read(p []byte) (int, error) {
+	n, err := o.c.Read(p)
+	if n == 0 && errors.Is(err, syscall.ECONNRESET) {
+		err = io.EOF
+	}
+	return n, err
+}
 
 // maxFdsPerMsg is the kernel's SCM_MAX_FD: the most descriptors one message
 // carries.

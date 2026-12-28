@@ -750,13 +750,13 @@ result, errors and examples (a unique prefix is enough).
   asInt asInts asString asStrings decode encode get has insert isDatetime isNull
   keyKinds keys length list map move remove scalar set setIntKey typeOf;
   structs: DecodeOptions MsgpackError; types: Value.
-- **`net`** `[full]` - abort accept address bindToDevice close connect fdOf
-  fdToConn fdToFile fdToListener inheritedFd listen listenUDP lookup peerCred
-  readAll readBytes readN readWithFds recvFrom reverseLookup sendTo setBroadcast
-  setIdleTimeout setReadDeadline setWriteDeadline startTLS writeBytes
-  writeWithFds; structs: Conn ConnectOptions Cred Datagram Fd FdRead Listener
-  LookupOptions NetError ReadOptions TLSOptions UDPSocket. `timeoutMs` bounds
-  connect and handshake only: bound reads with `setReadDeadline` /
+- **`net`** `[full]` - abort accept address bindToDevice close closeWrite
+  connect fdOf fdToConn fdToFile fdToListener inheritedFd listen listenUDP
+  lookup peerCred readAll readBytes readN readWithFds recvFrom reverseLookup
+  sendTo setBroadcast setIdleTimeout setReadDeadline setWriteDeadline startTLS
+  writeBytes writeWithFds; structs: Conn ConnectOptions Cred Datagram Fd FdRead
+  Listener LookupOptions NetError ReadOptions TLSOptions UDPSocket. `timeoutMs`
+  bounds connect and handshake only: bound reads with `setReadDeadline` /
   `setIdleTimeout`. `readBytes` is empty once the peer closed.
 - **`os`** - argsBytes catchSignal cwd getEnv getEnvBytes gotSignal hasEnv
   homeDir isTerminal kill listEnv poll release run runBytes setEnv signal spawn
@@ -764,8 +764,9 @@ result, errors and examples (a unique prefix is enough).
   BytesResult Process Result SpawnOptions; constants: ARCH ARGS DIRSEP EOL NCPU
   PATHSEP PLATFORM. `run spawn` and signals need the default binary; a spawned
   child's stdin is the null device unless `SpawnOptions.stdin` or `input`
-  (bytes) set it. `getEnv` and `ARGS` throw on non-UTF-8 (`getEnvBytes
-  argsBytes`); flags: the `args` module.
+  (bytes) set it. `stdio: "conn"` makes its stdin and stdout `Process.conn`, a
+  `net.Conn` (Unix; end its input with `net.closeWrite`). `getEnv` and `ARGS`
+  throw on non-UTF-8 (`getEnvBytes argsBytes`); flags: the `args` module.
 - **`path`** - base clean dir ext isAbs join split stem. No I/O; not a filename
   sanitizer.
 - **`plugin`** - constant exports function has load; structs: Module.

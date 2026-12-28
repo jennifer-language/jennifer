@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	netlib "jennifer-lang.dev/jennifer/internal/lib/net"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/testslow"
 )
@@ -423,7 +424,7 @@ func TestKillTerminatesProcess(t *testing.T) {
 
 func TestWaitOnUnknownHandleErrors(t *testing.T) {
 	// Construct a synthetic Process with an unknown pid.
-	p := makeProcess(9999999, 9999999)
+	p := makeProcess(9999999, 9999999, netlib.NoConn())
 	_, err := waitFn(runtime.BuiltinCtx{}, []runtime.Value{p})
 	if err == nil || !strings.Contains(err.Error(), "unknown process handle") {
 		t.Errorf("got %v", err)

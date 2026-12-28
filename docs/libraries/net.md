@@ -31,6 +31,7 @@ io.printf("%s\n", encoding.decode("utf-8", $reply));
 | `net.setReadDeadline($conn, ms)`  | `null`         | Arm a **read** deadline `ms` out; `0` clears it. A read past it fails with a catchable `Error{kind: "timeout"}` (`... read timed out`); the write side is untouched. The poll-with-timeout primitive; see [Deadlines](#deadlines-single-threaded-poll-with-timeout). Accepts a `net.Conn` or a `net.UDPSocket`. |
 | `net.setIdleTimeout($conn, ms)`  | `null`         | While set, every read (`readBytes`, `readAll`, `readN`) throws `Error{kind: "timeout"}` when no byte arrives for `ms`; re-armed per underlying read, so a slow but steady transfer is never cut. `0` or `math.MAX_INT` clears it; negative throws `"runtime"`. `net.Conn` only. See [Idle timeout](#idle-timeout). |
 | `net.setWriteDeadline($conn, ms)` | `null`         | Arm a **write** deadline `ms` out; `0` clears it. Bounds a slow / stalled send; reads are untouched. Accepts a `net.Conn` or a `net.UDPSocket`. |
+| `net.closeWrite($conn)`          | `null`          | End the sending direction: the peer reads the end of the stream, its answer is still read. See [Half-close](#half-close). |
 | `net.abort($conn)`               | `null`          | Close with a TCP reset (RST) instead of an orderly close; the peer sees a `NetError` of reason `"reset"`. For tests and fakes; see [`net.abort`](#netabort). |
 | `net.address($conn)`             | `string`        | Peer's `"host:port"` (for logs). Polymorphic; see [Address helpers](#address-helpers).  |
 
@@ -677,6 +678,28 @@ net.close($socket);       # closes a UDP socket
 A call on a closed handle of any kind throws kind `"closed"`:
 `net.readBytes: net.Conn id 3 is not open (already closed, or
 never opened)`.
+
+### Half-close
+
+`net.closeWrite(conn)` ends the sending direction only, for a peer that answers
+once its input is complete. The connection stays open for reading and still
+needs `net.close`.
+
+| Connection | What the peer gets |
+| --- | --- |
+| TCP | FIN (`shutdown` with `SHUT_WR`) |
+| TLS | `close_notify`; the TCP connection stays open both ways |
+| `unix:`, a child's ([`os.SpawnOptions.stdio`](os.md#a-child-as-a-connection)) | the end of the stream |
+
+A later write throws. A second call, or one after the peer has gone, does
+nothing.
+
+```jennifer
+net.writeBytes($c, $request);
+net.closeWrite($c);
+def answer as bytes init net.readAll($c);
+net.close($c);
+```
 
 ### `net.abort`
 

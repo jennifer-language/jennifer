@@ -26,6 +26,11 @@ Milestone M33.
   be variadic, `func(...list of int) as int`; `docblock` reads `@param ...xs {T}`
   (M33.2).
 
+- `os.SpawnOptions{stdio: "conn"}` makes a child's stdin and stdout a
+  `net.Conn`, `Process.conn`, to speak a protocol with it (`ssh -W`,
+  `docker system dial-stdio`); `net.closeWrite` ends the sending direction of
+  any connection while its answer is still read (M33.16).
+
 - Mutual TLS: `net.TLSOptions.certPem` and `keyPem` are the certificate a
   client presents to a server that asks for one, in every module that takes a
   `net.TLSOptions`; `http` drops it on a redirect to another origin.

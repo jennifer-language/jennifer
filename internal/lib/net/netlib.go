@@ -143,6 +143,7 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "setIdleTimeout", setIdleTimeoutFn)
 	in.RegisterNamespaced(LibraryName, "address", addressFn)
 	in.RegisterNamespaced(LibraryName, "abort", abortFn)
+	in.RegisterNamespaced(LibraryName, "closeWrite", closeWriteFn)
 
 	// UDP.
 	in.RegisterNamespaced(LibraryName, "listenUDP", listenUDPFn)
@@ -180,6 +181,10 @@ func makeConn(id int64) Value {
 		{Name: "id", Value: runtime.IntVal(id)},
 	})
 }
+
+// NoConn is the net.Conn no connection has (id 0): every call on it throws
+// "closed", and net.close does nothing.
+func NoConn() Value { return makeConn(0) }
 
 func makeListener(id int64) Value {
 	return runtime.NamespacedStructVal(LibraryName, "Listener", []runtime.StructField{

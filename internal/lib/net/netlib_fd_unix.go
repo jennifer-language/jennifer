@@ -17,6 +17,7 @@ import (
 	stdnet "net"
 	"os"
 	"strconv"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -34,6 +35,24 @@ func closeDesc(fd int) error { return unix.Close(fd) }
 // dupCloexec duplicates fd with close-on-exec set.
 func dupCloexec(fd int) (int, error) {
 	return unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
+}
+
+// socketPair returns the two ends of a connected stream socket pair. The fork
+// lock keeps a child started meanwhile from inheriting either end before it is
+// close-on-exec: a stray copy of the program's end would keep the child from
+// ever seeing the end of its input.
+func socketPair() (own, child *os.File, err error) {
+	syscall.ForkLock.RLock()
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err == nil {
+		unix.CloseOnExec(fds[0])
+		unix.CloseOnExec(fds[1])
+	}
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		return nil, nil, os.NewSyscallError("socketpair", err)
+	}
+	return os.NewFile(uintptr(fds[0]), "conn"), os.NewFile(uintptr(fds[1]), "stdio"), nil
 }
 
 // unboundGram opens a unixgram socket bound to no path: it sends with
