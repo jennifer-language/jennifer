@@ -242,6 +242,30 @@ func TestLSPSignatureHelp(t *testing.T) {
 	}
 }
 
+// A generic function shows its type parameters, also for a call that names its
+// type arguments.
+func TestLSPGenericFunction(t *testing.T) {
+	dir := writeTemp(t, nil)
+	c := startLSP(t, nil)
+	src := "func sorted[T ordered](xs as list of T, n as int) as list of T {\n    return $xs;\n}\n" +
+		"def a as list of int init sorted([1], 2);\ndef b as list of int init sorted[int]([], 3);\n"
+	uri, _ := c.open(filepath.Join(dir, "a.j"), src)
+	type sigHelp struct {
+		Signatures []struct {
+			Label string `json:"label"`
+		} `json:"signatures"`
+		ActiveParameter int `json:"activeParameter"`
+	}
+	const label = "sorted[T ordered](xs as list of T, n as int) as list of T"
+	for _, at := range []string{"([1], 2", "([], 3"} {
+		h := decode[sigHelp](t, c.request("textDocument/signatureHelp", map[string]any{
+			"textDocument": map[string]any{"uri": uri}, "position": lspPos(t, src, at, 0, len(at), false)}))
+		if len(h.Signatures) != 1 || h.Signatures[0].Label != label || h.ActiveParameter != 1 {
+			t.Errorf("%s: %+v", at, h)
+		}
+	}
+}
+
 type completionList struct {
 	Items []lspCompletionItem `json:"items"`
 }

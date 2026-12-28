@@ -52,10 +52,16 @@ moduleImport = "import" STRING [ "as" IDENT ] ";" ;  (* module import; the
                                                        declaration, so an
                                                        import inside a block
                                                        is a parse error *)
-functionDef = "func" IDENT "(" [ paramList ] ")" [ "as" type ] block ;
+functionDef = "func" IDENT [ typeParams ] "(" [ paramList ] ")" [ "as" type ] block ;
                                        (* the optional return type; `as null`
                                           declares a function that returns
                                           nothing *)
+typeParams  = "[" typeParam { "," typeParam } "]" ;
+typeParam   = IDENT [ "ordered" | "number" ] ;
+                                       (* a generic function; the constraint
+                                          names are not reserved words, and the
+                                          function's name must not look like a
+                                          constant's *)
 paramList   = param { "," param } ;
 param       = IDENT "as" type ;
 block       = "{" { statement } "}" ;
@@ -392,8 +398,12 @@ structBody  = "{" [ structLitField { "," structLitField } [ "," ] ] "}" ;
                                           field and an `Error` its `file` /
                                           `line` / `col`. *)
 structLitField = wordName ":" expr ;
-call        = IDENT "(" [ expr { "," expr } ] ")" ;
-qualifiedCall      = IDENT "." wordName "(" [ expr { "," expr } ] ")" ;
+call        = IDENT [ typeArgs ] "(" [ expr { "," expr } ] ")" ;
+typeArgs    = "[" type { "," type } "]" ;
+                                       (* only when the "]" is followed by "("
+                                          and the name is not a constant's:
+                                          `MAX[0]` indexes *)
+qualifiedCall      = IDENT "." wordName [ typeArgs ] "(" [ expr { "," expr } ] ")" ;
 qualifiedConstRef  = IDENT "." wordName ;
                                        (* qualifiedCall / qualifiedConstRef:
                                           IDENT "." wordName, then `(` decides

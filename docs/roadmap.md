@@ -54,73 +54,25 @@ asks for one (M33.32).
 
 #### M33.1 - generic functions (was DRAFT#33)
 
-**Planned.** Every parameter names one concrete type, so an algorithm over
-"a list of things that can be ordered" is written once per element type:
-Rosetta Code's `Sorting algorithms/Quicksort` in `jennifer-language/rosetta`
-sorts `list of int` only, and the bundled `ringbuffer` stores strings and
-tells callers to serialize anything else.
+**Done.** `func quicksort[T ordered](xs as list of T) as list of T`: a type
+parameter is one concrete type per call, so an algorithm is written once for
+every element type.
 
-```text
-func quicksort[T ordered](xs as list of T) as list of T {
-    if (len($xs) <= 1) {
-        return $xs;
-    }
-    def pivot as T init $xs[len($xs) // 2];
-    ...
-}
+| Settled | |
+|---|---|
+| Spelling | `func f[T ordered, U](...)`; type arguments `f[int, string](...)` |
+| Binding | the first argument that mentions `T` fixes it, the others must match exactly; nothing binds it: `quicksort[int]([])`, refused where an argument binds it |
+| Constraints | none, `ordered` (`int`, `float`, `string`), `number` (`int`, `float`); the body is checked against them at load |
+| `==`, `!=`, map keys | need no constraint |
+| Func values | a generic function is a `func` value whose type parameters are bound at each call; a signature it is bound to must fit |
+| Modules | `T` is the caller's type; a struct keeps its identity |
+| Lint | L126 reports what `run` refuses at load; L110 and L111 see bound types |
+| Docblock | `FuncDoc.typeParams`; tags name `T` as written |
 
-def words as list of string init quicksort(["pear", "apple", "fig"]);
-def nums as list of int init quicksort([3, 1, 2]);
-```
-
-- **Bound per call.** The first argument whose parameter type mentions `T`
-  fixes it; every other occurrence must match exactly (no int / float
-  promotion across a binding). A call where nothing binds `T` (only an
-  empty `[]`) names it: `quicksort[int]([])`; naming it where an argument
-  already binds it is refused, so a call has one spelling. A declared return
-  type (M30.21) may use `T` and is checked at each `return`.
-- **Not `any`.** The rejected top type (rejected.md, "A language `any` /
-  top type") lets one variable hold different types. A type parameter is one
-  concrete type per call: `list of T` stays homogeneous, `def x as T` holds
-  only that type.
-- **A closed set of constraints**, from the operators, since there are no
-  methods to hang interfaces on: none (store, copy, pass, return, and `len`
-  / iterate / index for `list of T`), `ordered` (`<` `<=` `>` `>=`: `int`,
-  `float`, `string`), `number` (arithmetic: `int`, `float`). The body is
-  checked against the constraint at load: `<` on an unconstrained `T` is a
-  load-time error naming the constraint it needs.
-- **The interpreter** checks parameter types at each call already; binding
-  `T` is one more step there, and `def x as T` / `list of T` in the body
-  resolve through the call frame. Across a module boundary `T` binds to the
-  caller's type, a consumer's struct keeping its `alias.Struct` identity.
-- **What it buys:** one quicksort, merge sort or binary search for every
-  ordered type, a `max` / `clamp` / `sum` over `int` and `float`, modules
-  holding any element type, and with closures (M32.4) generic higher-order
-  helpers (`compose`, `memoize`); `args.dispatch[T]` gets a return type
-  (horizon.md, "A return type for `args.dispatch`").
-- **No shadowing (stance 6):** a type parameter may not reuse the name of a
-  type in scope (a struct, an enum, a library type) or of another type
-  parameter.
-- **A design-decisions record.** Binding `T` from the arguments is
-  inference, which reads against stance 2 (explicit over implicit); the
-  entry ships with a record in design-decisions.md: one concrete type per
-  call, fixed where the call is written, checked like any argument.
-- **Generic structs and enums** (`def struct Stack[T]`, used as
-  `Stack of int`) are a follow-on entry: functions first.
-
-Settle in the entry: the spelling (`func f[T ordered](...)` against
-`func f(...) for T ordered`); whether `==` / `!=` need a constraint (every
-value kind must compare); map keys of type `T`; a generic function as a
-`func` value (instantiated where it is bound, or at each call through the
-value) and how a function type writes it, with M32.3's signatures;
-`lint`, `jennifer fmt`, `libsig` and docblocks (`@param xs {list of T}`).
-
-- **Tests:** binding per call and its mismatch errors; each constraint's
-  load-time refusal; a return type over `T`; a consumer's struct across a
-  module boundary; the explicit `f[int]([])`; a generic quicksort in
-  `rosetta`.
-
-**Requires:** M32.3. Composes with M32.4 and M33.2.
+Rules: [Generic functions](user-guide/functions.md#generic-functions). Why a call
+binds `T` from its arguments:
+[design-decisions.md](technical/design-decisions.md#a-call-binds-a-type-parameter-from-its-arguments-m331).
+Generic structs and enums (`def struct Stack[T]`) are a follow-on.
 
 #### M33.2 - variadic user functions (was DRAFT#32)
 

@@ -11,8 +11,8 @@ import (
 // eachDeclType calls fn on every type written in prog and on every type
 // inside one (a list's element, a map's key and value, a func type's
 // parameters and result), with the position of the declaration that writes
-// it: a `def`, a function's or func literal's parameter and result, and a
-// struct or enum-variant field.
+// it: a `def`, a function's or func literal's parameter and result, a struct
+// or enum-variant field, and a call's type argument.
 func eachDeclType(prog *parser.Program, fn func(ty types.Type, file string, line, col int)) {
 	var visit func(ty *types.Type, file string, line, col int)
 	visit = func(ty *types.Type, file string, line, col int) {
@@ -55,8 +55,18 @@ func eachDeclType(prog *parser.Program, fn func(ty types.Type, file string, line
 			}
 		},
 		expr: func(e parser.Expr) {
-			if fl, ok := e.(*parser.FuncLit); ok {
-				method(fl.Method)
+			line, col := e.Pos()
+			switch x := e.(type) {
+			case *parser.FuncLit:
+				method(x.Method)
+			case *parser.CallExpr:
+				for k := range x.TypeArgs {
+					visit(&x.TypeArgs[k], x.Filename(), line, col)
+				}
+			case *parser.QualifiedCallExpr:
+				for k := range x.TypeArgs {
+					visit(&x.TypeArgs[k], x.Filename(), line, col)
+				}
 			}
 		},
 	}.program(prog)

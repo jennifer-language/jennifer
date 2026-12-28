@@ -28,6 +28,10 @@ const (
 	TypeTask    // `task of T` - a pending or completed spawned computation
 	TypeFunc    // `func` - a first-class function value (an immutable handle to a top-level method)
 	TypeChannel // `channel of T` - a CSP channel carrying values of type T between goroutines
+	// TypeVar is a type parameter of a generic function (M33.1), its name in
+	// StructName. It occurs only in declared types: a call runs an instance of
+	// the function in which each one is replaced by a concrete type.
+	TypeVar
 )
 
 func (k TypeKind) String() string {
@@ -56,6 +60,8 @@ func (k TypeKind) String() string {
 		return "func"
 	case TypeChannel:
 		return "channel"
+	case TypeVar:
+		return "type parameter"
 	default:
 		return "<invalid>"
 	}
@@ -151,6 +157,8 @@ func (t Type) String() string {
 			return "channel of <?>"
 		}
 		return "channel of " + t.Element.String()
+	case TypeVar:
+		return t.StructName
 	case TypeFunc:
 		if t.Sig == nil {
 			return "func"
@@ -200,6 +208,8 @@ func (t Type) Equal(o Type) bool {
 		return t.KeyType.Equal(*o.KeyType) && t.ValType.Equal(*o.ValType)
 	case TypeStruct:
 		return t.StructName == o.StructName && t.StructNS == o.StructNS && t.ModPath == o.ModPath
+	case TypeVar:
+		return t.StructName == o.StructName
 	case TypeTask, TypeChannel:
 		if (t.Element == nil) != (o.Element == nil) {
 			return false

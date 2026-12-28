@@ -452,6 +452,9 @@ type Func interface {
 	FuncReturnsOwned() bool
 	// FuncOptional reports an optional last parameter (M32.13).
 	FuncOptional() bool
+	// FuncTypeParams is a generic function's type parameters (M33.1), nil for
+	// any other: its parameter and result types may then mention them.
+	FuncTypeParams() []types.TypeParam
 }
 
 // funcRef is the out-of-line part of a func value: the referenced top-level

@@ -143,8 +143,9 @@ func checkArgTypes(c *checkCtx) {
 		switch call := e.(type) {
 		case *parser.CallExpr:
 			if m := t.methods[call.Callee]; m != nil && m.TakesArgs(len(call.Args)) {
+				b := t.bindCall(m, t.norm, call.TypeArgs, call.Args, resolve)
 				for i, a := range call.Args {
-					if want, ok := t.norm(m.Params[i].Type); ok {
+					if want, ok := substituted(b, t.norm, m.Params[i].Type); ok {
 						t.reportArg(a, i, call.Callee, want, false, resolve)
 					}
 				}
@@ -156,8 +157,10 @@ func checkArgTypes(c *checkCtx) {
 				if m == nil || !m.TakesArgs(len(call.Args)) {
 					return
 				}
+				conv := func(ty types.Type) (types.Type, bool) { return t.fromModule(mod, call.Prefix, ty) }
+				b := t.bindCall(m, conv, call.TypeArgs, call.Args, resolve)
 				for i, a := range call.Args {
-					if want, ok := t.fromModule(mod, call.Prefix, m.Params[i].Type); ok {
+					if want, ok := substituted(b, conv, m.Params[i].Type); ok {
 						t.reportArg(a, i, name, want, false, resolve)
 					}
 				}

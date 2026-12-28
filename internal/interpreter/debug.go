@@ -83,7 +83,9 @@ func (f *dbgFunc) display() string {
 // stmtInfo is what the debugger knows about one statement, computed once
 // when its program is registered.
 type stmtInfo struct {
-	stmt      parser.Stmt
+	stmt parser.Stmt
+	// copies are the same statement in the instances of a generic function.
+	copies    []parser.Stmt
 	fn        *dbgFunc
 	file      string
 	line, col int
@@ -614,11 +616,37 @@ func (d *Debugger) rebuildBPs() {
 		for _, l := range bp.Locs {
 			if _, ok := m[l.stmt]; !ok {
 				m[l.stmt] = bp.ID
+				if si := (*d.info.Load())[l.stmt]; si != nil {
+					for _, c := range si.copies {
+						m[c] = bp.ID
+					}
+				}
 			}
 		}
 	}
 	d.bps.Store(&m)
 	d.rearm()
+}
+
+// registerCopies records the statements of a new instance of a generic function
+// (M33.1), each with the statement it was copied from, so a breakpoint and a
+// position apply to both.
+func (d *Debugger) registerCopies(copies map[parser.Stmt]parser.Stmt) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	old := *d.info.Load()
+	merged := make(map[parser.Stmt]*stmtInfo, len(old)+len(copies))
+	for k, v := range old {
+		merged[k] = v
+	}
+	for c, from := range copies {
+		if si := old[from]; si != nil {
+			merged[c] = si
+			si.copies = append(si.copies, c)
+		}
+	}
+	d.info.Store(&merged)
+	d.rebuildBPs()
 }
 
 // spawned registers a task as evalSpawn starts it.

@@ -1433,12 +1433,34 @@ func FuncFitsSig(v Value, sig *types.FuncSig) bool {
 	if !arityFits(m.FuncParamCount(), m.FuncOptional(), len(sig.Params), sig.Optional) {
 		return false
 	}
+	param, res := m.FuncParamType, m.FuncResult()
+	if tps := m.FuncTypeParams(); tps != nil {
+		// A generic function fits when the signature's parameter types bind its
+		// type parameters and it accepts them so bound.
+		b := types.NewBinding(tps)
+		for k := range sig.Params {
+			b.Infer(m.FuncParamType(k), sig.Params[k])
+		}
+		if b.Unbound() >= 0 {
+			return false
+		}
+		for k, tp := range tps {
+			if !tp.Constraint.Allows(b.Types[k]) {
+				return false
+			}
+		}
+		param = func(k int) types.Type { return b.Subst(m.FuncParamType(k)) }
+		if res != nil {
+			rt := b.Subst(*res)
+			res = &rt
+		}
+	}
 	for k := range sig.Params {
-		if !typeAccepts(m.FuncParamType(k), sig.Params[k]) {
+		if !typeAccepts(param(k), sig.Params[k]) {
 			return false
 		}
 	}
-	if res := m.FuncResult(); sig.Result != nil && res != nil {
+	if sig.Result != nil && res != nil {
 		return typeAccepts(*sig.Result, *res)
 	}
 	return true

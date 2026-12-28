@@ -429,6 +429,14 @@ greet("ada");
   last; no optional scalars. In a signature: `func(string, Options?)`; a
   function bound to it must declare the slot, and one with the slot also
   fits `func(string)`.
+- **Generic functions**: `func maxOf[T ordered](a as T, b as T) as T`. `T` is
+  one concrete type per call, bound by the first argument that mentions it; the
+  others must match exactly (no int to float). Nothing binds it (an empty `[]`):
+  name it, `quicksort[int]([])`; naming it otherwise is a load error. Constraints
+  decide what the body may do with a `T`, checked at load: none (store, pass,
+  `==`, map key), `ordered` (`<`...; int, float, string), `number` (arithmetic
+  too; int, float). No generic structs or func literals. A generic function is a
+  `func` value too.
 - Functions are **top-level only** (not nested). Recursion works.
 - Bodies see globals; nothing may shadow one: a **parameter** or a
   `def` with a global's name is refused. No

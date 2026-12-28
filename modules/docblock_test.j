@@ -530,3 +530,15 @@ func testManyStructsLinear() {
         testing.assertEqual(task.wait($t), 600);
     }
 }
+
+func testGenericFunction() {
+    def d as FileDoc init parse("/**\n * Larger.\n * @param a \{T\} one\n * @param b \{T\} two\n */\n" +
+        "export func maxOf[T ordered, U](a as T, b as func(T, U) as T) as T \{\n\}\n");
+    testing.assertEqual(len($d.funcs), 1);
+    testing.assertEqual($d.funcs[0].name, "maxOf");
+    testing.assertEqual($d.funcs[0].typeParams, ["T ordered", "U"]);
+    testing.assertEqual($d.funcs[0].returns.type, "T");
+    testing.assertEqual(len($d.diagnostics), 0);
+    def plain as FileDoc init parse("/** P. */\nfunc p() \{\n\}\n");
+    testing.assertEqual(len($plain.funcs[0].typeParams), 0);
+}

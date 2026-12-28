@@ -478,10 +478,10 @@ A grab-bag, loosely grouped and recorded when it comes up.
 - **A return type for `args.dispatch`.** `dispatch` passes on whatever the
   chosen handler returns (an exit code, a struct, a string), so it declares no
   return type and its lint note L118 is suppressed; the caller's `def` checks
-  the result. With generic functions (M33.1) and `func` signatures it
-  becomes `dispatch[T](r, handlers as map of string to func(Result) as T) as
-  T`, and a handler returning the wrong type is caught where it is passed. Not
-  an `any` return (rejected); waits for M33.1.
+  the result. Generic functions (M33.1) and `func` signatures allow
+  `dispatch[T](r, handlers as map of string to func(Result) as T) as T`, which
+  catches a handler returning the wrong type where it is passed. Not an `any`
+  return (rejected).
 
 ### Decks
 

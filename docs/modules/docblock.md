@@ -117,7 +117,7 @@ are exported:
 | ------ | ------ |
 | `FileDoc` | `module`, `funcs`, `structs`, `enums`, `consts`, `diagnostics` |
 | `ModuleDoc` | `summary`, `description`, `author`, `version`, `license`, `deprecated`, `see`, `note` |
-| `FuncDoc` | `name`, `exported`, `summary`, `description`, `params`, `returns`, `throws`, `examples`, `since`, `deprecated`, `see`, `internal` |
+| `FuncDoc` | `name`, `exported`, `summary`, `description`, `typeParams` (a generic function's, `"T ordered"`), `params`, `returns`, `throws`, `examples`, `since`, `deprecated`, `see`, `internal` |
 | `StructDoc` | `name`, `exported`, `summary`, `description`, `fields`, `since`, `deprecated`, `see`, `internal` |
 | `EnumDoc` | `name`, `exported`, `summary`, `description`, `since`, `deprecated`, `see`, `internal` (variants are described in prose, so there is no field list) |
 | `ConstDoc` | `name`, `exported`, `type`, `summary`, `description`, `since`, `deprecated`, `see`, `internal` |

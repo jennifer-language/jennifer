@@ -678,6 +678,23 @@ Three compounded moves cut the recursive-call cost:
   parameter; the resolver's slot numbers align with the
   interpreter's storage layout automatically.
 
+### Generic functions
+
+A call never runs the body of a generic function itself. Each call path that
+meets a function with type parameters (`evalCall`, `callUserMethod`,
+`dispatchModuleMethod`, `callMethodWithDepthRoot`) first evaluates the arguments,
+binds the type parameters and goes on with the function's **instance** for that
+binding, an ordinary `MethodDef`; an ordinary function pays one length check. Binding adds about a microsecond to a
+generic call.
+
+| Step | Where |
+|---|---|
+| Bind | `runtime.InferTypes` reads the types off the values: a scalar's kind, a struct's identity, a collection's recorded types or, for a literal, its elements, a function's declared types. The types carry identities (stem and path), so a module's instance needs no names of the caller. |
+| Check | The constraint, then every argument against the substituted parameter type (`instanceFor`) |
+| Instance | `MethodDef.Instance` copies the nodes that mention a type parameter and their ancestors and shares the rest, with the annotations of the load passes, which ran on the original. A list on the function keeps up to 256 instances, replaced by compare-and-swap; a function that calls itself with an ever larger type builds the ones past that per call. |
+| Load check | `parser.CheckGenerics`: a scoped walk that types operands from declarations and refuses an operator the constraint does not have |
+| Debugger | The copied statements are registered as their originals, so a breakpoint holds in every instance |
+
 ### Namespaced-call fast paths
 
 Four more fast paths on top of the function-call frame work:

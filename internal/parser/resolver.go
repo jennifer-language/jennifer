@@ -610,6 +610,8 @@ func borrowSafeType(t *Type) bool {
 	switch t.Kind {
 	case TypeList, TypeMap, TypeStruct, TypeBytes:
 		return true
+	case TypeVar:
+		return true // decided again for the bound type (instantiator)
 	default:
 		return false
 	}

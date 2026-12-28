@@ -1,0 +1,5 @@
+[1, 2, 3]
+[fig, pear]
+6 0.75
+0
+argument 2 to "total" must be int (T is int from argument 1), got float

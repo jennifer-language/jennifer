@@ -81,6 +81,62 @@ module function without one, and L119 a `@return {type}` tag that disagrees
 with it. L120 reports a statement that is only a name (`math.sqrt;`): a
 function name without `(` is a value, not a call.
 
+### Generic functions
+
+A function may leave a type open and take it from each call. **Type parameters**
+stand in brackets after its name, and are types in the signature and the body:
+
+```jennifer
+func quicksort[T ordered](xs as list of T) as list of T {
+    if (len($xs) < 2) { return $xs; }
+    def pivot as T init $xs[0];
+    def low as list of T;
+    def high as list of T;
+    for (def k in 1..len($xs)) {
+        if ($xs[$k] < $pivot) { $low[] = $xs[$k]; } else { $high[] = $xs[$k]; }
+    }
+    def out as list of T init quicksort($low);
+    $out[] = $pivot;
+    for (def x in quicksort($high)) { $out[] = $x; }
+    return $out;
+}
+
+def words as list of string init quicksort(["pear", "apple", "fig"]);
+def nums as list of int init quicksort([3, 1, 2]);
+```
+
+`T` is one concrete type for the whole call. It is not an "any" type:
+`list of T` holds one type, and `def x as T` accepts only that type.
+
+| | |
+|---|---|
+| Bound by | the first argument whose parameter type mentions `T`, from the value: a variable's declared type, a literal's elements, a function's declared parameters and result |
+| Other arguments | must have exactly that type; an int does not become a float: `argument 2 to "maxOf" must be int (T is int from argument 1), got float` |
+| Nothing binds it | an empty literal `[]`, a task or channel not yet stored in a typed variable, a callback without a declared result: name the types, `quicksort[int]([])`, one per type parameter |
+| Named where the arguments bind it | refused at load, so a call has one spelling |
+| Result | may mention `T`; checked at every `return` |
+| Several | `func mapped[T, U](xs as list of T, f as func(T) as U) as list of U` |
+| Names | not the name of a struct, enum or other type parameter; the function's own name needs a lower-case letter |
+| Func literals | cannot declare type parameters; one inside a generic function may use the function's |
+| Structs, enums | cannot be generic |
+
+A **constraint** after the name says what the body may do with a value of type
+`T`. The body is checked against it at load, in code that never runs too, so a
+function that loads works for every type it accepts:
+
+| Constraint | Types | The body may |
+|---|---|---|
+| none | any | store, copy, pass and return it, compare it with `==` / `!=`, use it as a map key; take the `len` of a `list of T`, index it and iterate over it |
+| `ordered` | `int`, `float`, `string` | also `<` `<=` `>` `>=` |
+| `number` | `int`, `float` | also arithmetic: `+` `-` `*` `/` `//` `%` |
+
+`/` gives a float, so `def x as T init $a / $b;` fails when `T` is `int`.
+
+A module's generic function takes the importer's types: `m.firstOf($items)`
+returns the importer's own struct. As a [function value](#functions-as-values)
+a generic function binds its type parameters at each call; bound to a signature,
+`def f as func(int) as int init same;`, it must fit that signature.
+
 ## Hoisting and scope
 
 Functions are **hoisted**: all `func NAME() { ... }` declarations are collected

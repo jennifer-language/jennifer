@@ -99,8 +99,15 @@ func checkUnusedImport(c *checkCtx) {
 		},
 		expr: func(e parser.Expr) {
 			switch n := e.(type) {
+			case *parser.CallExpr:
+				for _, ta := range n.TypeArgs {
+					markType(ta)
+				}
 			case *parser.QualifiedCallExpr:
 				used[n.Prefix] = true
+				for _, ta := range n.TypeArgs {
+					markType(ta)
+				}
 			case *parser.QualifiedConstRefExpr:
 				used[n.Prefix] = true
 			case *parser.StructLit:
@@ -292,6 +299,9 @@ func callDeclaresError(c *checkCtx, e parser.Expr, shaped errorShape) bool {
 		for _, m := range c.prog.Methods {
 			if m.Name == n.Callee {
 				rt := m.ReturnType
+				if rt != nil && rt.Kind == types.TypeVar {
+					return true // the type of an argument, not known here
+				}
 				return rt != nil && rt.Kind == types.TypeStruct && shaped(rt.StructNS, rt.StructName, nil)
 			}
 		}

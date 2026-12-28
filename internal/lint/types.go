@@ -88,8 +88,12 @@ var errorFields = []parser.StructField{
 	{Name: "col", Type: types.Type{Kind: types.TypeInt}},
 }
 
-// known reports whether t carries a type (TypeInvalid is "unknown").
-func known(t types.Type) bool { return t.Kind != types.TypeInvalid }
+// known reports whether t carries a type (TypeInvalid is "unknown"). Inside a
+// generic function
+// a type parameter says nothing about a value, so it counts as unknown.
+func known(t types.Type) bool {
+	return t.Kind != types.TypeInvalid && t.Kind != types.TypeVar
+}
 
 // modNS returns the canonical prefix of a module import prefix.
 func (t *typer) modNS(prefix string) string {
@@ -313,6 +317,11 @@ func matchingSigs(sigs []libsig.Sig, n int) []libsig.Sig {
 // typeOf returns the type e certainly has, or ok=false. resolve finds the
 // binding a `$name` / bare name refers to in the current scope.
 func (t *typer) typeOf(e parser.Expr, resolve func(string) *binding) (types.Type, bool) {
+	ty, ok := t.exprType(e, resolve)
+	return ty, ok && known(ty)
+}
+
+func (t *typer) exprType(e parser.Expr, resolve func(string) *binding) (types.Type, bool) {
 	prim := func(k types.TypeKind) (types.Type, bool) { return types.Type{Kind: k}, true }
 	switch n := e.(type) {
 	case *parser.IntLit:
@@ -396,13 +405,15 @@ func (t *typer) typeOf(e parser.Expr, resolve func(string) *binding) (types.Type
 	case *parser.CallExpr:
 		// A same-file function with a declared return type (M30.21).
 		if m := t.methods[n.Callee]; m != nil && m.ReturnType != nil {
-			return t.norm(*m.ReturnType)
+			b := t.bindCall(m, t.norm, n.TypeArgs, n.Args, resolve)
+			return substituted(b, t.norm, *m.ReturnType)
 		}
 	case *parser.QualifiedCallExpr:
 		if mod := t.c.cfg.Modules[n.Prefix]; mod != nil {
 			for _, m := range mod.Methods {
 				if m != nil && m.Exported && m.Name == n.Callee && m.ReturnType != nil {
-					return t.fromModule(mod, n.Prefix, *m.ReturnType)
+					conv := func(ty types.Type) (types.Type, bool) { return t.fromModule(mod, n.Prefix, ty) }
+					return substituted(t.bindCall(m, conv, n.TypeArgs, n.Args, resolve), conv, *m.ReturnType)
 				}
 			}
 			return types.Type{}, false
@@ -440,6 +451,76 @@ func (t *typer) typeOf(e parser.Expr, resolve func(string) *binding) (types.Type
 		return t.binaryType(n, resolve)
 	}
 	return types.Type{}, false
+}
+
+// bindCall binds the type parameters of a call's function from the static types
+// of its arguments, or the type arguments the call names (M33.1); conv puts the
+// function's declared types in the linted file's terms. nil for a function that
+// is not generic.
+func (t *typer) bindCall(m *parser.MethodDef, conv func(types.Type) (types.Type, bool), targs []types.Type, args []parser.Expr, resolve func(string) *binding) *types.Binding {
+	if len(m.TypeParams) == 0 {
+		return nil
+	}
+	b := types.NewBinding(m.TypeParams)
+	if len(targs) == len(m.TypeParams) {
+		for k, ta := range targs {
+			if n, ok := t.norm(ta); ok {
+				b.Bind(m.TypeParams[k].Name, n)
+			}
+		}
+	}
+	for k, a := range args {
+		if k >= len(m.Params) || !types.HasVar(m.Params[k].Type) {
+			continue
+		}
+		if p, ok := conv(m.Params[k].Type); ok {
+			b.Infer(p, t.fullType(a, resolve))
+		}
+	}
+	return b
+}
+
+// substituted is conv of a declared type with b's types in place of the type
+// parameters (b nil: none).
+func substituted(b *types.Binding, conv func(types.Type) (types.Type, bool), ty types.Type) (types.Type, bool) {
+	n, ok := conv(ty)
+	if ok && b != nil {
+		n = b.Subst(n)
+	}
+	return n, ok
+}
+
+// fullType is typeOf for inference: with the element type of a list literal and
+// the declared signature of a function.
+func (t *typer) fullType(e parser.Expr, resolve func(string) *binding) types.Type {
+	var m *parser.MethodDef
+	switch x := e.(type) {
+	case *parser.ListLit:
+		if el, ok := literalElemType(t, e, resolve); ok {
+			return types.ListType(el)
+		}
+	case *parser.FuncLit:
+		m = x.Method
+	case *parser.ConstRefExpr:
+		if resolve(x.Name) == nil {
+			m = t.methods[x.Name]
+		}
+	}
+	if m != nil && len(m.TypeParams) == 0 {
+		sig := &types.FuncSig{Optional: m.FuncOptional()}
+		for _, p := range m.Params {
+			pt, _ := t.norm(p.Type)
+			sig.Params = append(sig.Params, pt)
+		}
+		if m.ReturnType != nil {
+			if rt, ok := t.norm(*m.ReturnType); ok {
+				sig.Result = &rt
+			}
+		}
+		return types.Type{Kind: types.TypeFunc, Sig: sig}
+	}
+	ty, _ := t.exprType(e, resolve)
+	return ty
 }
 
 // binaryType types an operator expression: comparisons and logic give bool,

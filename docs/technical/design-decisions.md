@@ -802,6 +802,26 @@ global's name. Since 0.32.0 it is the load error every other shadowing gets
 | The cost was measured | Lint over the workspace (2026-12-16) found 187 such parameters in 90 files, none in a library or a deck's `src/`: scripts, examples, demos, talks and Rosetta solutions with top-level state, often a global defined below the function. `jennifer fix` renames them mechanically. |
 | The argument for the exception was weak | It protected a parameter from a global added later, but a function's own `def` of that name breaks the same way, and the reach is one program and its `include`s: an imported module is resolved on its own. |
 
+## A call binds a type parameter from its arguments (M33.1)
+
+`maxOf(1, 2)` calls `func maxOf[T ordered](a as T, b as T) as T` without
+writing `int`. That is inference, in a language that prefers the explicit
+(stance 2).
+
+| Why | |
+| --- | --- |
+| Nothing is guessed | `T` is the type of a value the call writes down, fixed by the first argument that has one, and every other argument must have exactly that type. There is no promotion, no search and no fallback type. |
+| One spelling | Types are named, `quicksort[int]([])`, only where no argument gives them; naming them elsewhere is a load error. |
+| Not an `any` | A type parameter is one concrete type per call, so a `list of T` stays homogeneous; the rejected top type lets one variable change its type. |
+| Constraints are a closed set | `ordered` and `number` are what the operators need. There are no methods, so there is nothing for a user-defined constraint to name. |
+| Checked at load, not at the call | A body that uses `<` on an unconstrained `T` would otherwise work until the first caller with a struct. The declaration states what callers must bring. |
+| `==` and map keys need no constraint | Every kind of value compares, and any type is accepted as a key. |
+| A func value stays generic | `def f as func init maxOf;` binds at each call through `$f`; fixing it at the `def` would need a second way to write type arguments. |
+
+Whether a redundant type argument is refused depends on declared types only,
+never on the values of a run: `quicksort[int]($xs)` for an untyped `$xs` is
+accepted however full the list is.
+
 ## Kept as they are: the 2026-11-21 stance review
 
 A review of every built-in library against the stances found these

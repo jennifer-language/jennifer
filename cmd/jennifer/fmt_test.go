@@ -1385,3 +1385,14 @@ func TestFmtFuncLiteralLastArgHugs(t *testing.T) {
 		}
 	}
 }
+
+func TestFmtGenericFunctions(t *testing.T) {
+	src := "func  f [ T  ordered,U ] (x as T, ys as list of U) as U {\n    return $ys[0];\n}\nf [int , string]( [ ], [] );\nsh . g [list of int] ([]);\n"
+	want := "func f[T ordered, U](x as T, ys as list of U) as U {\n    return $ys[0];\n}\nf[int, string]([], []);\nsh.g[list of int]([]);\n"
+	if got := fmtSource(t, src); got != want {
+		t.Errorf("got\n%s", got)
+	}
+	if again := fmtSource(t, want); again != want {
+		t.Errorf("not stable:\n%s", again)
+	}
+}

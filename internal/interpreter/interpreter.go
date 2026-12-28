@@ -882,6 +882,12 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, captured []Bi
 			File: mf, Line: ml, Col: mc,
 		}
 	}
+	if len(m.TypeParams) > 0 {
+		m, err = i.instanceFor(m, args, genericCall{name: m.Name, at: m, argAt: func(int) parser.Node { return m }})
+		if err != nil {
+			return runtime.Value{}, err
+		}
+	}
 	if i.global == nil {
 		i.global = NewEnvironment(nil)
 	}
@@ -1169,6 +1175,9 @@ func (i *Interpreter) Run(prog *parser.Program) error {
 	// their loaded const values), since both dictate which prefixes are valid and
 	// module-const stamping needs the imported module's constants to exist.
 	i.resolveQualifiedRefs(prog)
+	if err := i.checkGenerics(prog); err != nil {
+		return err
+	}
 	// Every literal names its struct / variant statically, and must name every
 	// field exactly, so a wrong field set is a load-time error rather than one
 	// that waits for the branch holding the literal to run.
@@ -1512,6 +1521,12 @@ func (i *Interpreter) EvalInteractive(prog *parser.Program) (runtime.Value, erro
 	// Modules stay disabled (a positioned error) if the REPL never called
 	// EnableModules.
 	if err := i.loadModuleImports(prog); err != nil {
+		return runtime.Null(), err
+	}
+	if err := i.checkGenerics(prog); err != nil {
+		for _, m := range prog.Methods {
+			delete(i.methods, m.Name) // refused, so not defined
+		}
 		return runtime.Null(), err
 	}
 	// A top-level `defer` in the REPL runs at the end of the input that
@@ -6295,6 +6310,17 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, captured []Binding, ar
 	// call. The call frame is borrowed from the pool and pre-sized to hold the N
 	// parameter slots; its parent is globals - not the caller env - so a
 	// partially-bound frame is never visible to arg evaluation.
+	if len(m.TypeParams) > 0 {
+		vals, exprs, err := i.evalGenericArgs(argExprs, argSnap, env)
+		if err != nil {
+			return runtime.Value{}, err
+		}
+		m, err = i.instanceFor(m, vals, genericCall{name: calleeName, at: node, argAt: func(idx int) parser.Node { return exprs[idx] }})
+		if err != nil {
+			return runtime.Value{}, err
+		}
+		argExprs, argSnap = exprs, nil
+	}
 	numParams := len(m.Params)
 	callFrame := borrowBlockEnv(effectiveGlobal(env), numParams+len(m.Captured))
 	borrowCtx := i.methodBorrowCtx(m)
@@ -6559,6 +6585,12 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Va
 			return runtime.Value{}, &runtime.RuntimeError{
 				Msg:  fmt.Sprintf("function %q takes %s argument(s), got %d", c.Callee, m.ArityText(), len(c.Args)),
 				File: file, Line: line, Col: col,
+			}
+		}
+		if len(m.TypeParams) > 0 {
+			var err error
+			if m, c, err = i.bindNamedCall(m, c, env); err != nil {
+				return runtime.Value{}, err
 			}
 		}
 		numParams := len(m.Params)

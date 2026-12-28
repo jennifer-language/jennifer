@@ -186,6 +186,7 @@ export def struct EnumDoc {
  * @field exported {bool} whether the function is exported
  * @field summary {string} the summary (its first paragraph)
  * @field description {string} the description (the paragraphs after the summary)
+ * @field typeParams {list of string} the type parameters of a generic function ("T ordered")
  * @field params {list of ParamDoc} the documented parameters
  * @field returns {ReturnDoc} the documented return value
  * @field throws {list of ThrowDoc} the documented thrown errors
@@ -200,6 +201,7 @@ export def struct FuncDoc {
     exported as bool,
     summary as string,
     description as string,
+    typeParams as list of string,
     params as list of ParamDoc,
     returns as ReturnDoc,
     throws as list of ThrowDoc,
@@ -357,10 +359,11 @@ export func parse(source as string) as FileDoc {
             # span (not the rune count) bounds the newline scan.
             def trimmedBytes as int init len($window) - len(encoding.encode("utf-8", $tail));
             def line as int init $raw.line + countNewlineBytes($window, 0, $trimmedBytes);
+            # Type parameters may follow the name (`func f[T ordered](...)`).
             # The parameter list may hold `func(...)` signature types (one level
             # of parentheses), and a declared return type may follow it.
             def fm as regex.Match init regex.find(
-                '^(export\s+)?func\s+([A-Za-z][A-Za-z0-9]*)\s*' +
+                '^(export\s+)?func\s+([A-Za-z][A-Za-z0-9]*)\s*(?:\[([^\]]*)\]\s*)?' +
                     '\(((?:[^()]|\([^()]*\))*)\)\s*(?:as\s+([^{]*?))?\s*\{',
                 $tail);
             def sm as regex.Match init regex.find(
@@ -380,13 +383,14 @@ export func parse(source as string) as FileDoc {
                     $p,
                     $fm.groups[1],
                     not ($fm.groups[0] == ""),
-                    strings.trim($fm.groups[3]));
+                    strings.trim($fm.groups[4]),
+                    declParts($fm.groups[2]));
                 for (def d in crossCheck(
                     "param",
                     $fm.groups[1],
                     $line,
                     $p.params,
-                    declNames($fm.groups[2]))) {
+                    declNames($fm.groups[3]))) {
                     $diags[] = $d;
                 }
             } elseif (not ($sm.start == -1)) {
@@ -455,7 +459,12 @@ export func parse(source as string) as FileDoc {
 
 # buildFunc takes the returned type from the declaration when the function
 # declares one (`func f() as T`), keeping the tag's description.
-func buildFunc(p as Parsed, name as string, exported as bool, declared as string) {
+func buildFunc(
+    p as Parsed,
+    name as string,
+    exported as bool,
+    declared as string,
+    typeParams as list of string) {
     def returns as ReturnDoc init $p.returns;
     if ($declared != "") {
         $returns.type = $declared;
@@ -465,6 +474,7 @@ func buildFunc(p as Parsed, name as string, exported as bool, declared as string
         exported: $exported,
         summary: $p.summary,
         description: $p.description,
+        typeParams: $typeParams,
         params: $p.params,
         returns: $returns,
         throws: $p.throws,
@@ -1106,10 +1116,10 @@ func fieldDefault(part as string) as string {
     return strings.trim(regex.replace('\s*\n\s*', $m.groups[0], " "));
 }
 
-# declNames splits a parameter / field signature ("a as int, b as string") into
-# the declared names (["a", "b"]). Only commas outside parentheses separate:
-# a `func(int, string)` signature type carries its own.
-func declNames(sig as string) {
+# declParts splits a parameter / field signature or a list of type parameters
+# ("a as int, b as string") into its declarations, trimmed. Only commas outside
+# parentheses separate: a `func(int, string)` signature type carries its own.
+func declParts(sig as string) as list of string {
     def out as list of string init [];
     def trimmed as string init strings.trim(stripComments($sig));
     if ($trimmed == "") {
@@ -1117,9 +1127,18 @@ func declNames(sig as string) {
     }
     for (def part in topLevelParts($trimmed)) {
         def pt as string init strings.trim($part);
-        if (not ($pt == "")) {
-            $out[] = firstWord($pt);
+        if ($pt != "") {
+            $out[] = $pt;
         }
+    }
+    return $out;
+}
+
+# declNames is the declared names (["a", "b"]) of a signature's declarations.
+func declNames(sig as string) as list of string {
+    def out as list of string init [];
+    for (def part in declParts($sig)) {
+        $out[] = firstWord($part);
     }
     return $out;
 }

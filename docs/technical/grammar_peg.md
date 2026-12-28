@@ -32,7 +32,9 @@ UseStmt      <- "use" (IDENT / "task") ("as" IDENT)? ";"
 ModuleImport <- "import" STRING ("as" IDENT)? ";"
                  # STRING ends in ".j", or starts with "@" (a vendored deck
                  # reference, `"@scope/package/"`) - checked by the parser
-FunctionDef  <- "func" IDENT "(" ParamList? ")" ("as" Type)? Block
+FunctionDef  <- "func" IDENT TypeParams? "(" ParamList? ")" ("as" Type)? Block
+TypeParams   <- "[" TypeParam ("," TypeParam)* "]"
+TypeParam    <- IDENT ("ordered" / "number")?
 ParamList    <- Param ("," Param)*
 Param        <- IDENT "as" Type
 Block        <- "{" Statement* "}"

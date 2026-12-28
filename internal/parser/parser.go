@@ -12,6 +12,7 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/lexer"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // ParseError carries source position so the caller can produce useful messages.
@@ -206,6 +207,9 @@ type parser struct {
 	// `{` is unambiguous - so `when (Point{x:1})` and `when f(Rec{n:1})` still
 	// work. Mirrors Go's `exprLev` composite-literal rule.
 	noStructLit bool
+	// typeParams are the type parameters of the generic function being parsed:
+	// a bare type name that is one of them is a TypeVar.
+	typeParams []types.TypeParam
 
 	// Error recovery, set only by ParseAll / ParseAllTokens (recover.go).
 	// recovering turns a statement's or declaration's error into a recorded
@@ -521,10 +525,29 @@ func (p *parser) parseMethodDef() (*MethodDef, error) {
 	if containsUnderscore(name.Lexeme) {
 		return nil, &ParseError{Msg: fmt.Sprintf("function name %q may not contain `_` (use camelCase: `myFunction`)", name.Lexeme), File: name.File, Line: name.Line, Col: name.Col}
 	}
+	tparams, err := p.parseTypeParams(name)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := p.expect(lexer.TOKEN_LPAREN, "after function name"); err != nil {
 		return nil, err
 	}
-	return p.parseFuncRest(def, name.Lexeme)
+	// The names are types in the signature and the body, func literals in it
+	// included. Functions do not nest, so one list is enough.
+	p.typeParams = tparams
+	m, err := p.parseFuncRest(def, name.Lexeme)
+	p.typeParams = nil
+	if err != nil {
+		return nil, err
+	}
+	if len(tparams) > 0 {
+		m.TypeParams = tparams
+		m.instances = &instanceTable{}
+		if err := checkTypeParamsUsed(m); err != nil {
+			return nil, err
+		}
+	}
+	return m, nil
 }
 
 // parseFuncRest parses a function after its `(`: the parameters, the optional
@@ -1801,6 +1824,11 @@ func (p *parser) parseType() (Type, error) {
 			name := p.advance()
 			return NamespacedStructType(t.Lexeme, name.Lexeme), nil
 		}
+		for _, tp := range p.typeParams {
+			if tp.Name == t.Lexeme {
+				return Type{Kind: TypeVar, StructName: t.Lexeme}, nil
+			}
+		}
 		return StructType(t.Lexeme), nil
 	}
 	return Type{}, &ParseError{Msg: fmt.Sprintf("expected type, got %s (%q)", t.Type, t.Lexeme), File: t.File, Line: t.Line, Col: t.Col}
@@ -2308,7 +2336,7 @@ func (p *parser) parseMul() (Expr, error) {
 // parseCallTail parses the `(args...)` portion of a call expression. The
 // callee token (already consumed) is passed in so we can attach the right
 // position and callee lexeme.
-func (p *parser) parseCallTail(callee lexer.Token) (Expr, error) {
+func (p *parser) parseCallTail(callee lexer.Token, targs []Type) (Expr, error) {
 	// Type-keyword callers (int(...), float(...), etc.) come through here too
 	// with TOKEN_INT_TYPE / TOKEN_FLOAT_TYPE / .. tokens - their lexemes are
 	// always `int`/`float`/`string`/`bool` and never contain `_`. The check
@@ -2320,7 +2348,7 @@ func (p *parser) parseCallTail(callee lexer.Token) (Expr, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &CallExpr{pos: pos{File: callee.File, Line: callee.Line, Col: callee.Col}, Callee: callee.Lexeme, Args: args}, nil
+	return &CallExpr{pos: pos{File: callee.File, Line: callee.Line, Col: callee.Col}, Callee: callee.Lexeme, TypeArgs: targs, Args: args}, nil
 }
 
 // parseParenArgs parses a `(arg, arg, ...)` argument list, with the opening `(`
@@ -2456,6 +2484,7 @@ func (p *parser) parseQualifiedTail(prefix lexer.Token) (Expr, error) {
 		}
 		return &StructLit{pos: base, NS: prefix.Lexeme, Enum: name.Lexeme, Name: variant.Lexeme, Bare: true}, nil
 	}
+	targs := p.parseTypeArgs(name)
 	if p.check(lexer.TOKEN_LPAREN) {
 		if containsUnderscore(name.Lexeme) {
 			return nil, &ParseError{Msg: fmt.Sprintf("function name %q may not contain `_` (use camelCase)", name.Lexeme), File: name.File, Line: name.Line, Col: name.Col}
@@ -2479,10 +2508,11 @@ func (p *parser) parseQualifiedTail(prefix lexer.Token) (Expr, error) {
 			return nil, err
 		}
 		return &QualifiedCallExpr{
-			pos:    pos{File: prefix.File, Line: prefix.Line, Col: prefix.Col},
-			Prefix: prefix.Lexeme,
-			Callee: name.Lexeme,
-			Args:   args,
+			pos:      pos{File: prefix.File, Line: prefix.Line, Col: prefix.Col},
+			Prefix:   prefix.Lexeme,
+			Callee:   name.Lexeme,
+			TypeArgs: targs,
+			Args:     args,
 		}, nil
 	}
 	// Namespaced struct literal: prefix.Name { field: expr, ... }.
@@ -2746,7 +2776,7 @@ func (p *parser) buildInterpString(t lexer.Token) (Expr, error) {
 		// Every nesting count carries on into the slot: a slot can hold blocks
 		// and types (a func literal, a spawn), so a depth restarting at 0 in each
 		// would multiply the cap by the slot depth.
-		sub := &parser{tokens: stripTrivia(toks), exprDepth: p.exprDepth, stmtDepth: p.stmtDepth, typeDepth: p.typeDepth, sublexBudget: budget, slotTokens: p.slotTokens}
+		sub := &parser{typeParams: p.typeParams, tokens: stripTrivia(toks), exprDepth: p.exprDepth, stmtDepth: p.stmtDepth, typeDepth: p.typeDepth, sublexBudget: budget, slotTokens: p.slotTokens}
 		expr, err := sub.parseExpr()
 		if err != nil {
 			return nil, err
@@ -2899,10 +2929,11 @@ func (p *parser) parsePrimaryAtom() (Expr, error) {
 		if !p.noStructLit && p.check(lexer.TOKEN_LBRACE) {
 			return p.parseStructLitTail(t)
 		}
+		targs := p.parseTypeArgs(t)
 		if !p.check(lexer.TOKEN_LPAREN) {
 			return &ConstRefExpr{pos: pos{File: t.File, Line: t.Line, Col: t.Col}, Name: t.Lexeme, Depth: -1, Slot: -1}, nil
 		}
-		return p.parseCallTail(t)
+		return p.parseCallTail(t, targs)
 	case lexer.TOKEN_INT_TYPE, lexer.TOKEN_FLOAT_TYPE, lexer.TOKEN_STRING_TYPE, lexer.TOKEN_BOOL_TYPE, lexer.TOKEN_BYTES_TYPE:
 		// Type keywords have no expression-position meaning. The
 		// `int(v)` / `float(v)` / `string(v)` / `bool(v)` conversion-call

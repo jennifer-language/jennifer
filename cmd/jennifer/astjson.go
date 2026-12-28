@@ -99,6 +99,13 @@ func emitNode(b *bytes.Buffer, n parser.Node, indent int) {
 		emitTypeAndPos(b, "MethodDef", v, indent+1)
 		emitStringField(b, "name", v.Name, indent+1)
 		emitBoolField(b, "exported", v.Exported, indent+1)
+		if len(v.TypeParams) > 0 {
+			ps := make([]string, len(v.TypeParams))
+			for k, p := range v.TypeParams {
+				ps[k] = p.String()
+			}
+			emitStringsField(b, "typeParams", ps, indent+1)
+		}
 		emitParamsField(b, "params", v.Params, indent+1)
 		if v.ReturnType != nil {
 			emitStringField(b, "returnType", v.ReturnType.String(), indent+1)
@@ -305,6 +312,7 @@ func emitNode(b *bytes.Buffer, n parser.Node, indent int) {
 		startObj(b, indent)
 		emitTypeAndPos(b, "CallExpr", v, indent+1)
 		emitStringField(b, "callee", v.Callee, indent+1)
+		emitTypeArgs(b, v.TypeArgs, indent+1)
 		emitNodeListField(b, "args", asNodes(v.Args), indent+1)
 		endObj(b, indent)
 
@@ -336,6 +344,7 @@ func emitNode(b *bytes.Buffer, n parser.Node, indent int) {
 		emitTypeAndPos(b, "QualifiedCallExpr", v, indent+1)
 		emitStringField(b, "prefix", v.Prefix, indent+1)
 		emitStringField(b, "callee", v.Callee, indent+1)
+		emitTypeArgs(b, v.TypeArgs, indent+1)
 		emitNodeListField(b, "args", asNodes(v.Args), indent+1)
 		endObj(b, indent)
 
@@ -535,6 +544,27 @@ func writeIndent(b *bytes.Buffer, indent int) {
 func emitField(b *bytes.Buffer, key, rawValue string, indent int) {
 	writeIndent(b, indent)
 	fmt.Fprintf(b, "%q: %s,\n", key, rawValue)
+}
+
+// emitStringsField writes a list of strings on one line.
+func emitStringsField(b *bytes.Buffer, key string, items []string, indent int) {
+	quoted := make([]string, len(items))
+	for k, it := range items {
+		quoted[k] = jsonString(it)
+	}
+	emitField(b, key, "["+strings.Join(quoted, ", ")+"]", indent)
+}
+
+// emitTypeArgs writes a call's type arguments, `f[int](...)`, when it has any.
+func emitTypeArgs(b *bytes.Buffer, ts []parser.Type, indent int) {
+	if len(ts) == 0 {
+		return
+	}
+	names := make([]string, len(ts))
+	for k, t := range ts {
+		names[k] = t.String()
+	}
+	emitStringsField(b, "typeArgs", names, indent)
 }
 
 func emitStringField(b *bytes.Buffer, key, value string, indent int) {

@@ -107,6 +107,7 @@ const (
 	TypeTask    = types.TypeTask
 	TypeFunc    = types.TypeFunc
 	TypeChannel = types.TypeChannel
+	TypeVar     = types.TypeVar
 )
 
 var (
@@ -293,6 +294,12 @@ type MethodDef struct {
 	// and bound read-only into Slot of every call's frame, after the
 	// parameters. Set by the resolver.
 	Captured []Capture
+	// TypeParams are the type parameters of a generic function,
+	// `func f[T ordered](...)` (M33.1); nil for any other. A call never runs
+	// the body of a generic function itself but of its instance for the call's
+	// types (Instance), kept in instances.
+	TypeParams []types.TypeParam
+	instances  *instanceTable
 }
 
 // FuncLitName is the name a func literal's function carries in messages.
@@ -342,6 +349,40 @@ func (p Param) Display() string {
 		return p.Name + "? as " + p.Type.String()
 	}
 	return p.Name + " as " + p.Type.String()
+}
+
+// FuncTypeParams is the function's type parameters, nil when it is not
+// generic.
+func (m *MethodDef) FuncTypeParams() []types.TypeParam { return m.TypeParams }
+
+// TypeParamsText renders the type parameters as written, `[T ordered]`, or "".
+func (m *MethodDef) TypeParamsText() string {
+	if len(m.TypeParams) == 0 {
+		return ""
+	}
+	s := "["
+	for k, p := range m.TypeParams {
+		if k > 0 {
+			s += ", "
+		}
+		s += p.String()
+	}
+	return s + "]"
+}
+
+// TypeArgsText renders a call's type arguments as written, `[int]`, or "".
+func TypeArgsText(ts []Type) string {
+	if len(ts) == 0 {
+		return ""
+	}
+	s := "["
+	for k, t := range ts {
+		if k > 0 {
+			s += ", "
+		}
+		s += t.String()
+	}
+	return s + "]"
 }
 
 // FuncOptional reports whether the last parameter is optional (M32.13).
@@ -982,6 +1023,9 @@ type CallExpr struct {
 	// the global they alias (`f($g, mutatesG())`). Set by the interpreter's
 	// argument-snapshot pass; nil means none.
 	ArgSnap []bool
+	// TypeArgs are the type arguments written at the call,
+	// `quicksort[int]([])` (M33.1); nil when the arguments bind them.
+	TypeArgs []Type
 }
 
 func (*CallExpr) exprNode() {}
@@ -1111,6 +1155,8 @@ type QualifiedCallExpr struct {
 	// callback cannot write the list being walked (stampStableLists); an
 	// unstamped one walks a copy.
 	StableList bool
+	// TypeArgs are the type arguments written at the call, as on CallExpr.
+	TypeArgs []Type
 }
 
 func (*QualifiedCallExpr) exprNode() {}
@@ -1299,7 +1345,7 @@ func Sprint(n Node) string {
 			}
 			params += p.Display()
 		}
-		return fmt.Sprintf("Method(%s(%s), %s)", v.Name, params, Sprint(v.Body))
+		return fmt.Sprintf("Method(%s%s(%s), %s)", v.Name, v.TypeParamsText(), params, Sprint(v.Body))
 	case *Block:
 		s := "Block["
 		for i, st := range v.Stmts {

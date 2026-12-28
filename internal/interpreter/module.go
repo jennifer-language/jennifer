@@ -319,6 +319,12 @@ func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef
 			File: mf, Line: ml, Col: mc,
 		}
 	}
+	if len(md.TypeParams) > 0 {
+		var err error
+		if md, c, err = i.bindModuleCall(callee, md, c, env); err != nil {
+			return runtime.Value{}, err
+		}
+	}
 	callFrame := borrowBlockEnv(effectiveGlobal(callee.global), len(md.Params))
 	// From a module the arguments are module values, which alias no host
 	// global (methodBorrowCtx); from the host they may (boundaryBorrowCtx).
@@ -695,6 +701,13 @@ func (i *Interpreter) declTypesMethod(m *parser.MethodDef) {
 	}
 }
 
+// declTypeArgs stamps the type arguments of a call (M33.1).
+func (i *Interpreter) declTypeArgs(ts []types.Type, at parser.Node) {
+	for k := range ts {
+		i.noteDeclType(i.resolveDeclaredStructNS(&ts[k], at), "", 0, 0)
+	}
+}
+
 // noteDeclType keeps the first declared-type error in source order. file, line
 // and col, when set, replace the error's position with the declaring field's
 // or parameter's, which is where the type is written; otherwise the error keeps
@@ -816,10 +829,12 @@ func (i *Interpreter) declTypesExpr(e parser.Expr) {
 	case *parser.FuncLit:
 		i.declTypesMethod(ex.Method)
 	case *parser.CallExpr:
+		i.declTypeArgs(ex.TypeArgs, ex)
 		for _, a := range ex.Args {
 			i.declTypesExpr(a)
 		}
 	case *parser.QualifiedCallExpr:
+		i.declTypeArgs(ex.TypeArgs, ex)
 		for _, a := range ex.Args {
 			i.declTypesExpr(a)
 		}

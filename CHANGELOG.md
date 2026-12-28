@@ -15,6 +15,12 @@ Milestone M33.
 
 ### Added
 
+- Generic functions: `func maxOf[T ordered](a as T, b as T) as T` works for every
+  type its constraint admits. A call binds `T` from its arguments, or names it
+  where they do not say, `quicksort[int]([])`; `ordered` and `number` allow the
+  comparison and arithmetic operators, and the body is checked against them at
+  load (lint L126) (M33.1).
+
 - Mutual TLS: `net.TLSOptions.certPem` and `keyPem` are the certificate a
   client presents to a server that asks for one, in every module that takes a
   `net.TLSOptions`; `http` drops it on a redirect to another origin.

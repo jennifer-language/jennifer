@@ -882,7 +882,7 @@ func methodSignature(prefix string, m *parser.MethodDef) string {
 // offsets in the label.
 func methodLabel(prefix string, m *parser.MethodDef) (string, [][2]int) {
 	var sb strings.Builder
-	sb.WriteString(prefix + m.Name + "(")
+	sb.WriteString(prefix + m.Name + m.TypeParamsText() + "(")
 	var offs [][2]int
 	for k, p := range m.Params {
 		if k > 0 {
@@ -1635,10 +1635,11 @@ func (s *lspServer) signatureHelp(params json.RawMessage) (any, *rpcError) {
 			}
 		}
 	}
-	if open < 1 || toks[open-1].Type != lexer.TOKEN_IDENT && !nameLike(toks[open-1]) {
+	callee := beforeTypeArgs(toks, open-1)
+	if callee < 0 || toks[callee].Type != lexer.TOKEN_IDENT && !nameLike(toks[callee]) {
 		return nil, nil
 	}
-	tg := s.resolveToken(an, toks, open-1)
+	tg := s.resolveToken(an, toks, callee)
 	if tg == nil {
 		return nil, nil
 	}
@@ -1691,6 +1692,26 @@ func (s *lspServer) signatureHelp(params json.RawMessage) (any, *rpcError) {
 		}
 	}
 	return map[string]any{"signatures": sigs, "activeSignature": activeSig, "activeParameter": activeParam}, nil
+}
+
+// beforeTypeArgs returns the index of the token before the type arguments that
+// end at toks[k] (`f` for the `]` of `f[list of int](`), k when none end there.
+func beforeTypeArgs(toks []lexer.Token, k int) int {
+	if k < 0 || toks[k].Type != lexer.TOKEN_RBRACKET {
+		return k
+	}
+	depth := 0
+	for ; k >= 0; k-- {
+		switch toks[k].Type {
+		case lexer.TOKEN_RBRACKET:
+			depth++
+		case lexer.TOKEN_LBRACKET:
+			if depth--; depth == 0 {
+				return k - 1
+			}
+		}
+	}
+	return -1
 }
 
 // fieldSig is a struct or variant field as declared: `name as T`, with

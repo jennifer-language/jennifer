@@ -64,3 +64,20 @@ func TestASTDumpSpans(t *testing.T) {
 		}
 	}
 }
+
+func TestASTDumpGenerics(t *testing.T) {
+	prog, err := parser.Parse("func f[T ordered, U](x as T, y as U) as T { return $x; }\nf[int, list of int](1, 2);\nm.g[int]();\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	emitNode(&b, prog, 0)
+	if !json.Valid(b.Bytes()) {
+		t.Fatalf("dump is not JSON:\n%s", b.String())
+	}
+	for _, want := range []string{`"typeParams": ["T ordered", "U"]`, `"typeArgs": ["int", "list of int"]`, `"typeArgs": ["int"]`} {
+		if !bytes.Contains(b.Bytes(), []byte(want)) {
+			t.Errorf("no %s in the dump", want)
+		}
+	}
+}

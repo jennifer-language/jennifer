@@ -89,6 +89,8 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | `resolver.go` | Parse-time scope / slot resolution; undefined-variable + shadowing errors; enum `match` patterns + exhaustiveness; borrowable-parameter / local and move-on-last-use marking. |
 | `fold.go` | Parse-time constant folding of literal-only subtrees. |
 | `ownership.go` | Ownership analysis run from `Resolve`: which functions return solely owned values (`ReturnsOwned`) and which `$v = f($v, ...)` and `return f($v, ...)` calls move their argument (`MoveArg`). |
+| `generic.go` | Generic functions (M33.1): type parameters and type arguments, and `Instance`, which copies a function with its type parameters replaced and keeps the copy per binding. |
+| `genericcheck.go` | `CheckGenerics`: the load check of generic bodies and calls, shared by the interpreter and lint L126. |
 | `nameset.go` | `NameTable` / `NameSet`: bitsets of variable names, the per-function sets of the call-graph analyses (`topmove.go`, `interpreter/globalsafe.go`). |
 | `parser_test.go` / `fold_test.go` / `ownership_test.go` / `borrow_test.go` | Parser, constant-folding (incl. "runtime error stays runtime"), ownership, and borrow-analysis tests. |
 | `ranges_test.go` / `recover_test.go` | Node-range table over every node kind and range invariants; recovery cases, a corpus of workspace sources broken by truncation and token deletion (`testdata/corpus`), `FuzzParseAll`. |
@@ -98,6 +100,7 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | File | Description |
 | ---- | ----------- |
 | `types.go` | `Type`, `TypeKind`, `FuncSig`, `Field` and the constructors (`PrimitiveType`, `ListType`, `MapType`, ...): the static types, below the parser and the runtime (M32.3). The parser keeps the names as aliases. |
+| `generic.go` | Type parameters: constraints, `Binding`, inference from a type and substitution (M33.1). |
 
 ## Runtime (`internal/runtime/`)
 
@@ -133,6 +136,7 @@ interpreter.
 | `structlit_check.go` | `checkStructLits`: load-time field-set check of every struct / enum-variant literal (a field with a default may be left out). |
 | `closure.go` | Func literals (M32.4): `evalFuncLit` (the captured copies), the `closure` value, `bindCaptured` (binds them into a call frame). |
 | `optional.go` | An optional last parameter (M32.13): `checkOptionalParams` (a struct type, at load), `omittedArg` / `withOmitted` (the struct made without fields for a left-out argument). |
+| `generics.go` | Calls of generic functions (M33.1): evaluates the arguments, binds the type parameters and picks the instance to run. |
 | `nullfunc.go` | An optional callback (M32.35): `nullToFunc` turns a null bound to a func type into the null func; `funcExprName` names a callee for the null-call error. |
 | `fielddefault.go` | Struct field defaults (M32.12): `checkFieldDefaults` (constant forms, at load), `fieldDefault` (evaluated once in the declaring module, memoised on the field), `libraryDefault` (a Go library's `types.Field.Default`). |
 | `nesting.go` | Value-nesting cap (M28.37): list / map / struct / enum literals and index / field / append writes check that the value they build stays within `limits.MaxNestingDepth` levels (`runtime.NestHeight`, cached in `Value.Nest`) and raise a catchable `"limit"` error. |
@@ -238,6 +242,7 @@ interpreter.
 | `internal/lint/run.go` | Check driver + threshold `Config` + source-error diagnostic builder. |
 | `internal/lint/checks.go` | The individual check implementations. |
 | `internal/lint/scope.go` | Scope-aware traversal for binding-visibility checks (L101 unused-local, L104 throw-non-error, and the typed walk L110 / L111 / L117 / L301 / L302 use). |
+| `internal/lint/genericuse.go` | L126 generic-use: `parser.CheckGenerics` over the linted file. |
 | `internal/lint/nullcall.go` | L125 null-call: which func fields and variables may be null, and the per-function flow of `!= null` guards. |
 | `internal/lint/types.go` | The static typer behind L110 / L111: the type an expression certainly has, struct identity normalised to the linted file's terms, and the runtime-faithful mismatch test. |
 | `internal/lint/ide.go` | The language server's view of the scope walk and typer: `BuildIndex` (every binding and reference), `ScopeAt`, `TypeAt`, `Fields`. |
