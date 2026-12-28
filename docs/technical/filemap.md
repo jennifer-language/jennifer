@@ -100,6 +100,7 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | File | Description |
 | ---- | ----------- |
 | `types.go` | `Type`, `TypeKind`, `FuncSig`, `Field` and the constructors (`PrimitiveType`, `ListType`, `MapType`, ...): the static types, below the parser and the runtime (M32.3). The parser keeps the names as aliases. |
+| `arity.go` | How many arguments a function or signature takes, the type of each, and whether a function fits a signature. |
 | `generic.go` | Type parameters: constraints, `Binding`, inference from a type and substitution (M33.1). |
 
 ## Runtime (`internal/runtime/`)
@@ -136,6 +137,7 @@ interpreter.
 | `structlit_check.go` | `checkStructLits`: load-time field-set check of every struct / enum-variant literal (a field with a default may be left out). |
 | `closure.go` | Func literals (M32.4): `evalFuncLit` (the captured copies), the `closure` value, `bindCaptured` (binds them into a call frame). |
 | `optional.go` | An optional last parameter (M32.13): `checkOptionalParams` (a struct type, at load), `omittedArg` / `withOmitted` (the struct made without fields for a left-out argument). |
+| `variadic.go` | A variadic last parameter (M33.2): `bindRest` / `collectArgs` build the list of a call's remaining arguments, `collectValues` the one of a call that arrives as an argument slice (a callback, `meta.call`). |
 | `generics.go` | Calls of generic functions (M33.1): evaluates the arguments, binds the type parameters and picks the instance to run. |
 | `nullfunc.go` | An optional callback (M32.35): `nullToFunc` turns a null bound to a func type into the null func; `funcExprName` names a callee for the null-call error. |
 | `fielddefault.go` | Struct field defaults (M32.12): `checkFieldDefaults` (constant forms, at load), `fieldDefault` (evaluated once in the declaring module, memoised on the field), `libraryDefault` (a Go library's `types.Field.Default`). |

@@ -81,3 +81,18 @@ func TestASTDumpGenerics(t *testing.T) {
 		}
 	}
 }
+
+func TestASTDumpVariadic(t *testing.T) {
+	prog, err := parser.Parse("func f(...xs as list of int) { }\nf(...$a);\nm.g(...$a);\n$h(...$a);\nf(1);\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	emitNode(&b, prog, 0)
+	if !json.Valid(b.Bytes()) {
+		t.Fatalf("dump is not JSON:\n%s", b.String())
+	}
+	if v, s := bytes.Count(b.Bytes(), []byte(`"variadic": true`)), bytes.Count(b.Bytes(), []byte(`"spread": true`)); v != 1 || s != 3 {
+		t.Errorf("%d variadic parameters and %d spreads in the dump, want 1 and 3", v, s)
+	}
+}

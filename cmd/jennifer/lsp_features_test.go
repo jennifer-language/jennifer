@@ -266,6 +266,24 @@ func TestLSPGenericFunction(t *testing.T) {
 	}
 }
 
+// Every argument a variadic parameter collects highlights that parameter.
+func TestLSPVariadicFunction(t *testing.T) {
+	dir := writeTemp(t, nil)
+	c := startLSP(t, nil)
+	src := "func f(a as int, ...xs as list of int) {\n    return;\n}\nf(1, 2, 3, 4);\n"
+	uri, _ := c.open(filepath.Join(dir, "a.j"), src)
+	h := decode[struct {
+		Signatures []struct {
+			Label string `json:"label"`
+		} `json:"signatures"`
+		ActiveParameter int `json:"activeParameter"`
+	}](t, c.request("textDocument/signatureHelp", map[string]any{
+		"textDocument": map[string]any{"uri": uri}, "position": lspPos(t, src, "(1, 2, 3, 4", 0, 11, false)}))
+	if len(h.Signatures) != 1 || h.Signatures[0].Label != "f(a as int, ...xs as list of int)" || h.ActiveParameter != 1 {
+		t.Errorf("%+v", h)
+	}
+}
+
 type completionList struct {
 	Items []lspCompletionItem `json:"items"`
 }

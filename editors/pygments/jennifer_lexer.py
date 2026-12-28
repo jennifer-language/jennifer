@@ -81,7 +81,7 @@ class JenniferLexer(RegexLexer):
                 Number.Float,
             ),
             (r"[0-9](_?[0-9])*", Number.Integer),
-            (r"\.\.", Operator),
+            (r"\.\.\.?", Operator),
             # After a `.`, any spelling is a name, keywords included.
             (
                 r"(\.)([A-Za-z][A-Za-z0-9_]*)(?=\s*\()",

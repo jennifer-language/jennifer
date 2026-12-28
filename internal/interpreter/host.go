@@ -75,19 +75,18 @@ func (i *Interpreter) CallInHost(c runtime.BuiltinCtx, name string, args []runti
 	return i.CallHostWithDepth(name, ctxChain(c), args...)
 }
 
-// MethodParams returns the parameter types of the top-level method CallByName
-// would dispatch to and whether its last one is optional (M32.13), ok=false
-// when none is defined.
-func (i *Interpreter) MethodParams(name string) ([]types.Type, bool, bool) {
+// MethodSig returns the declared signature of the top-level method CallByName
+// would dispatch to, nil when none is defined.
+func (i *Interpreter) MethodSig(name string) *types.FuncSig {
 	m, ok := i.methods[name]
 	if !ok {
-		return nil, false, false
+		return nil
 	}
-	out := make([]types.Type, len(m.Params))
+	sig := &types.FuncSig{Params: make([]types.Type, len(m.Params)), Result: m.ReturnType, Optional: m.FuncOptional(), Variadic: m.FuncVariadic()}
 	for k := range m.Params {
-		out[k] = m.Params[k].Type
+		sig.Params[k] = m.Params[k].Type
 	}
-	return out, m.FuncOptional(), true
+	return sig
 }
 
 // methodOf returns the method a func value holds: the tree-walker's own

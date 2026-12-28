@@ -382,6 +382,10 @@ func (l *Lexer) next() (Token, error) {
 		l.advance()
 		if next, ok := l.peek(0); ok && next == '.' {
 			l.advance()
+			if next, ok := l.peek(0); ok && next == '.' {
+				l.advance()
+				return Token{Type: TOKEN_ELLIPSIS, Lexeme: "...", Line: startLine, Col: startCol}, nil
+			}
 			return Token{Type: TOKEN_DOTDOT, Lexeme: "..", Line: startLine, Col: startCol}, nil
 		}
 		return Token{Type: TOKEN_DOT, Lexeme: ".", Line: startLine, Col: startCol}, nil

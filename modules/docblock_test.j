@@ -275,6 +275,23 @@ func testOptionalParam() {
     testing.assertFalse($doc.funcs[0].params[0].optional);
 }
 
+func testVariadicParam() {
+    def doc as FileDoc init parse("/**\n * F.\n * @param x \{int\} x\n" +
+        " * @param ...xs \{list of int\} the rest\n */\n" +
+        "func f(x as int, ...xs as list of int) \{ return; \}");
+    testing.assertEqual(len($doc.diagnostics), 0);
+    testing.assertEqual($doc.funcs[0].params[1].name, "xs");
+    testing.assertEqual($doc.funcs[0].params[1].type, "list of int");
+    testing.assertTrue($doc.funcs[0].params[1].variadic);
+    testing.assertFalse($doc.funcs[0].params[0].variadic);
+    def untagged as FileDoc init parse("/**\n * F.\n * @param xs \{list of int\} x\n */\n" +
+        "func f(...xs as list of int) \{ return; \}");
+    testing.assertEqual(len($untagged.diagnostics), 1);
+    testing.assertContains(
+        $untagged.diagnostics[0].message,
+        "tagged required but declared variadic");
+}
+
 func testOptionalParamMismatch() {
     def untagged as FileDoc init parse("/**\n * F.\n * @param o \{O\} options\n */\n" +
         "func f(o? as O) \{ return; \}");

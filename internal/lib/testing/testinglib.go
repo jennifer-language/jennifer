@@ -185,8 +185,8 @@ func makeRunFn(_ runtime.Registry) runtime.Builtin {
 			return runtime.Null(), err
 		}
 		return timeAndRecord(name, func() (Value, error) {
-			if params, _, ok := ctx.MethodParams(name); ok && len(params) != 0 {
-				return Value{}, fmt.Errorf("function %q takes %d parameter(s); testing.run only invokes zero-parameter functions", name, len(params))
+			if sig := ctx.MethodSig(name); sig != nil && len(sig.Params) != 0 {
+				return Value{}, fmt.Errorf("function %q takes %d parameter(s); testing.run only invokes zero-parameter functions", name, len(sig.Params))
 			}
 			return ctx.CallByName(name)
 		}), nil

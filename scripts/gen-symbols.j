@@ -50,13 +50,15 @@ def const DEFAULT_OUT as string init "docs/api/symbols.json";
  * @field default {string} a struct field's declared default as source, "" for
  *   none and for a parameter
  * @field optional {bool} an optional last parameter (`opts? as T`)
+ * @field variadic {bool} a variadic last parameter (`...xs as list of T`)
  */
 def struct Param {
     name as string,
     type as string,
     description as string,
     default as string,
-    optional as bool
+    optional as bool,
+    variadic as bool
 };
 
 /**
@@ -324,7 +326,8 @@ func librarySymbols(d as json.Value, srcs as map of string to Source) as list of
                 type: json.asString($st, "/fields/{$k}/type"),
                 description: "",
                 default: $dflt,
-                optional: false
+                optional: false,
+                variadic: false
             };
         }
         $s.signature = [structSignature($s.qualified, $s.fields)];
@@ -445,7 +448,8 @@ func moduleParams(ps as list of docblock.ParamDoc) as list of Param {
             type: $p.type,
             description: $p.description,
             default: $p.default,
-            optional: $p.optional
+            optional: $p.optional,
+            variadic: $p.variadic
         };
     }
     return $out;
@@ -460,10 +464,14 @@ func deprecate(s as Symbol, text as string) as Symbol {
     return $s;
 }
 
-# paramDecl is a parameter as declared: `name as T`, `opts? as T`.
+# paramDecl is a parameter as declared: `name as T`, `opts? as T`, `...xs as list
+# of T`.
 func paramDecl(p as docblock.ParamDoc) as string {
     if ($p.optional) {
         return $p.name + "? as " + $p.type;
+    }
+    if ($p.variadic) {
+        return "..." + $p.name + " as " + $p.type;
     }
     return $p.name + " as " + $p.type;
 }

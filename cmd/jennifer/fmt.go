@@ -1073,7 +1073,7 @@ func (f *fmtState) writeSeparator(t lexer.Token) {
 		lexer.TOKEN_DOT, lexer.TOKEN_DOTDOT, lexer.TOKEN_RBRACKET, lexer.TOKEN_COLON, lexer.TOKEN_QUESTION:
 		return
 	}
-	if f.prev.Type == lexer.TOKEN_LPAREN || f.prev.Type == lexer.TOKEN_DOT ||
+	if f.prev.Type == lexer.TOKEN_LPAREN || f.prev.Type == lexer.TOKEN_DOT || f.prev.Type == lexer.TOKEN_ELLIPSIS ||
 		f.prev.Type == lexer.TOKEN_DOTDOT || f.prev.Type == lexer.TOKEN_LBRACKET {
 		return
 	}
@@ -1603,7 +1603,7 @@ func inlineSepWidth(prev, cur lexer.Token, prevUnary bool) int {
 		return 0
 	}
 	switch prev.Type {
-	case lexer.TOKEN_LPAREN, lexer.TOKEN_DOT, lexer.TOKEN_DOTDOT, lexer.TOKEN_LBRACKET:
+	case lexer.TOKEN_LPAREN, lexer.TOKEN_DOT, lexer.TOKEN_DOTDOT, lexer.TOKEN_ELLIPSIS, lexer.TOKEN_LBRACKET:
 		return 0
 	}
 	if cur.Type == lexer.TOKEN_LPAREN && noSpaceBeforeLParen(prev.Type) {
@@ -1870,7 +1870,7 @@ func (f *fmtState) leadingSepWidth(open int) int {
 		return 0
 	}
 	switch f.prev.Type {
-	case lexer.TOKEN_LPAREN, lexer.TOKEN_DOT, lexer.TOKEN_DOTDOT, lexer.TOKEN_LBRACKET:
+	case lexer.TOKEN_LPAREN, lexer.TOKEN_DOT, lexer.TOKEN_DOTDOT, lexer.TOKEN_ELLIPSIS, lexer.TOKEN_LBRACKET:
 		return 0
 	}
 	if cur.Type == lexer.TOKEN_LBRACKET && noSpaceBeforeLBracket(f.prev.Type) {

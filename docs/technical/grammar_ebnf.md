@@ -63,7 +63,9 @@ typeParam   = IDENT [ "ordered" | "number" ] ;
                                           function's name must not look like a
                                           constant's *)
 paramList   = param { "," param } ;
-param       = IDENT "as" type ;
+param       = IDENT [ "?" ] "as" type
+            | "..." IDENT "as" listType ;   (* `?` (optional, a struct) or `...`
+                                          (variadic) on the last one only *)
 block       = "{" { statement } "}" ;
 
 structDef   = "def" "struct" IDENT "{" [ structField { "," structField } [ "," ] ] "}" ";" ;
@@ -248,7 +250,8 @@ exprStmt    = expr ";" ;
 ```ebnf
 type        = primType | listType | mapType | taskType | channelType | funcType | structType ;
 primType    = "int" | "float" | "string" | "bool" | "null" | "bytes" ;
-funcType    = "func" [ "(" [ type { "," type } ] ")" [ "as" type ] ] ;
+funcType    = "func" [ "(" [ slot { "," slot } ] ")" [ "as" type ] ] ;
+slot        = type [ "?" ] | "..." listType ;   (* `?` and `...` on the last one only *)
                                        (* a first-class function value. A
                                           signature is optional; with one,
                                           a call through the binding checks
@@ -337,7 +340,8 @@ interpString = STRING_INTERP ;         (* a cooked "..." string carrying one or
                                           through a function value
                                           (CallValueExpr): `$f(x)`,
                                           `$fns[0](x)`, `makeAdder(1)(2)`. *)
-callArgs    = "(" [ expr { "," expr } ] ")" ;
+callArgs    = "(" [ arg { "," arg } ] ")" ;
+arg         = [ "..." ] expr ;         (* `...` (a spread list) on the last one only *)
 sliceTail   = orExpr ".." [ orExpr ]   (* `[a..]`, `[a..b]` *)
             | ".." [ orExpr ] ;        (* `[..]`, `[..b]` - endpoints parse at
                                           orExpr so a bool-keyed comparison
@@ -398,12 +402,12 @@ structBody  = "{" [ structLitField { "," structLitField } [ "," ] ] "}" ;
                                           field and an `Error` its `file` /
                                           `line` / `col`. *)
 structLitField = wordName ":" expr ;
-call        = IDENT [ typeArgs ] "(" [ expr { "," expr } ] ")" ;
+call        = IDENT [ typeArgs ] callArgs ;
 typeArgs    = "[" type { "," type } "]" ;
                                        (* only when the "]" is followed by "("
                                           and the name is not a constant's:
                                           `MAX[0]` indexes *)
-qualifiedCall      = IDENT "." wordName [ typeArgs ] "(" [ expr { "," expr } ] ")" ;
+qualifiedCall      = IDENT "." wordName [ typeArgs ] callArgs ;
 qualifiedConstRef  = IDENT "." wordName ;
                                        (* qualifiedCall / qualifiedConstRef:
                                           IDENT "." wordName, then `(` decides

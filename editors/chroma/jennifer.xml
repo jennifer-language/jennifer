@@ -72,7 +72,7 @@
       <rule pattern="[0-9](_?[0-9])*">
         <token type="LiteralNumberInteger"/>
       </rule>
-      <rule pattern="\.\.">
+      <rule pattern="\.\.\.?">
         <token type="Operator"/>
       </rule>
       <rule pattern="(\.)([A-Za-z][A-Za-z0-9_]*)(?=\s*\()">

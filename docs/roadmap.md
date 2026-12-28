@@ -76,39 +76,25 @@ Generic structs and enums (`def struct Stack[T]`) are a follow-on.
 
 #### M33.2 - variadic user functions (was DRAFT#32)
 
-**Planned.** Built-ins take a variable number of arguments (`path.join`,
-`meta.call`); a user function takes a list
-instead (`sum([1, 2, 3])`). The homogeneous form fits the language as it is:
+**Done.** `func sum(...xs as list of int) as int`: the last parameter collects a
+call's remaining arguments, zero or more, into an ordinary list.
 
-- **`...xs as list of T`, last parameter.** The remaining arguments are
-  collected into a `list of T` (zero or more); in the body it is an
-  ordinary list, so value semantics, borrowing and the frame pool are
-  unchanged. Each argument is checked against `T` at the call site; lint
-  L109 knows variadic counts from `libsig` already.
-- **Spread:** `sum(...$xs)` passes an existing list.
-- **When a function is variadic (stances 1 and 8):** the values are written
-  out at the call site (`path.join(a, b, c)`, `maxOf(x, y)`); data that
-  already lives in a list is a `list of T` parameter. A library offers one
-  of the two for an operation, never both; the rule goes into
-  conventions.md.
-- **One trailing special parameter.** A function ends in either an optional
-  options struct (M32.13) or a variadic, never both: either one makes the
-  call's last arguments positional by count, and together a call cannot say
-  which it filled.
-- **With generics** (M33.1), `func maxOf[T ordered](first as T, ...rest as
-  list of T) as T` covers what most variadic built-ins do.
-- **Mixed types stay out.** A `printf`-like API needs arguments of
-  different types, which runs into the rejected `any`; that is
-  `DRAFT#37` in horizon.md.
+| Settled | |
+|---|---|
+| Spread | `sum(...$xs)` passes a list as the variadic parameter; the last argument, in that parameter's place, not mixed with single values |
+| Next to `opts?` | refused: a function ends in one or the other |
+| Function types | `func(string, ...list of int)` needs a function variadic in the same place; a variadic function also fits each fixed signature it can take the arguments of |
+| `meta.call`, library callbacks | collect like a direct call |
+| Library functions | take no spread |
+| Generics | collected arguments bind `T`: `func maxOf[T ordered](first as T, ...rest as list of T) as T` |
+| Across modules | a list of a module's own structs is not rebuilt: a spread is borrowed or copied like any list argument |
+| Lint | L109 counts, L110 types each collected argument and the spread list |
+| Docblock | `@param ...xs {list of T}`, `ParamDoc.variadic` |
 
-Settle in the entry: how a function type and `meta.call` pass a variadic,
-and the cross-module rebuild cost of a list of a module's own structs.
-
-- **Tests:** zero, one and many arguments; a wrong element type at the call
-  site and by L109; spread, and spread of a wrong element type; a variadic
-  after required parameters; refused next to `opts?`.
-
-**Requires:** none. Composes with M33.1.
+Rules: [Variadic functions](user-guide/functions.md#variadic-functions). When a
+function is variadic: [conventions.md](technical/conventions.md). Arguments of
+mixed types (a user-level `printf`) are `DRAFT#37` in
+[horizon.md](horizon.md).
 
 #### M33.3 - `kvstore.sqlStore`: sessions and rate limits on SQL
 

@@ -52,13 +52,15 @@ def const END as string init "<!-- api:end -->";
  * @field description {string} what it means
  * @field default {string} a struct field's declared default as source, "" for none
  * @field optional {bool} an optional last parameter (`opts? as T`)
+ * @field variadic {bool} a variadic last parameter (`...xs as list of T`)
  */
 def struct Param {
     name as string,
     type as string,
     description as string,
     default as string,
-    optional as bool
+    optional as bool,
+    variadic as bool
 };
 
 /**
@@ -180,6 +182,8 @@ func signature(mod as string, f as Sym) {
     for (def p in $f.params) {
         if ($p.optional) {
             $parts[] = $p.name + "? as " + $p.type;
+        } elseif ($p.variadic) {
+            $parts[] = "..." + $p.name + " as " + $p.type;
         } else {
             $parts[] = $p.name + " as " + $p.type;
         }
@@ -310,6 +314,8 @@ func renderOneFunc(mod as string, f as Sym) {
         def label as string init "`" + $p.name + "`";
         if ($p.optional) {
             $label = "`" + $p.name + "` (optional)";
+        } elseif ($p.variadic) {
+            $label = "`" + $p.name + "` (variadic)";
         }
         $out = lists.concat($out, definition($label, $p.description));
     }
@@ -541,7 +547,8 @@ func params(v as json.Value, ptr as string) as list of Param {
             type: json.asString($p, "/type"),
             description: json.asString($p, "/description"),
             default: $dflt,
-            optional: json.has($p, "/optional") and json.asBool($p, "/optional")
+            optional: json.has($p, "/optional") and json.asBool($p, "/optional"),
+            variadic: json.has($p, "/variadic") and json.asBool($p, "/variadic")
         };
     }
     return $out;

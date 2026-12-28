@@ -1685,6 +1685,9 @@ func (s *lspServer) signatureHelp(params json.RawMessage) (any, *rpcError) {
 		return nil, nil
 	}
 	activeParam := active
+	if tg.kind == tFunc && tg.m.FuncVariadic() {
+		activeParam = min(activeParam, len(tg.m.Params)-1)
+	}
 	if tg.kind == tLibFunc {
 		sig := libsig.Lookup(tg.lib, tg.name)[activeSig]
 		if n := len(sig.Params); n > 0 && sig.Params[n-1].Variadic && activeParam >= n {

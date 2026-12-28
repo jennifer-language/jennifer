@@ -180,6 +180,9 @@ type Param struct {
 	// Optional marks the last parameter optional, `opts? as T` (M32.13): a
 	// call may leave it out, and it is then T made without fields.
 	Optional bool
+	// Variadic marks the last parameter variadic, `...xs as list of T` (M33.2):
+	// it collects the remaining arguments of a call. Type is the list.
+	Variadic bool
 	// Borrow is set by Resolve when the method body never writes this
 	// parameter and its type is borrow-safe (a compound whose type stamp does
 	// not recurse into element backing). The interpreter may then bind the
@@ -348,6 +351,9 @@ func (p Param) Display() string {
 	if p.Optional {
 		return p.Name + "? as " + p.Type.String()
 	}
+	if p.Variadic {
+		return "..." + p.Name + " as " + p.Type.String()
+	}
 	return p.Name + " as " + p.Type.String()
 }
 
@@ -390,20 +396,38 @@ func (m *MethodDef) FuncOptional() bool {
 	return len(m.Params) > 0 && m.Params[len(m.Params)-1].Optional
 }
 
-// TakesArgs reports whether a call with n arguments fits: all parameters, or
-// all but an optional last one.
-func (m *MethodDef) TakesArgs(n int) bool {
-	return n == len(m.Params) || (n == len(m.Params)-1 && m.FuncOptional())
+// FuncVariadic reports whether the last parameter is variadic (M33.2).
+func (m *MethodDef) FuncVariadic() bool {
+	return len(m.Params) > 0 && m.Params[len(m.Params)-1].Variadic
 }
 
-// ArityText is the parameter count as an arity message states it: "2", or
-// "1 or 2" with an optional last parameter.
-func (m *MethodDef) ArityText() string {
-	n := len(m.Params)
-	if m.FuncOptional() {
-		return fmt.Sprintf("%d or %d", n-1, n)
-	}
-	return fmt.Sprint(n)
+// Arity is how many arguments a call of m takes.
+func (m *MethodDef) Arity() types.Arity {
+	return types.Arity{N: len(m.Params), Optional: m.FuncOptional(), Variadic: m.FuncVariadic()}
+}
+
+// TakesArgs reports whether a call with n arguments, the last one a spread list
+// when spread, fits m.
+func (m *MethodDef) TakesArgs(n int, spread bool) bool {
+	return n == len(m.Params) && !spread || m.takesOther(n, spread)
+}
+
+// takesOther is TakesArgs past the plain case, apart so that TakesArgs inlines
+// into the call path.
+func (m *MethodDef) takesOther(n int, spread bool) bool {
+	return m.Arity().Takes(n, spread)
+}
+
+// ArgType is the type argument k (0-based) of a call must have: its
+// parameter's, or the element type for one a variadic parameter collects.
+func (m *MethodDef) ArgType(k int, spread bool) types.Type {
+	return types.ArgType(m.Arity(), k, spread, m.FuncParamType)
+}
+
+// Collects reports whether parameter k of a call collects the call's remaining
+// arguments: it is variadic and the call spreads no list into it.
+func (m *MethodDef) Collects(k int, spread bool) bool {
+	return m.Params[k].Variadic && !spread
 }
 
 func (*MethodDef) stmtNode() {}
@@ -996,6 +1020,9 @@ type CallExpr struct {
 	pos
 	Callee string
 	Args   []Expr
+	// Spread reports that the last argument is a list spread into the
+	// variadic parameter, `f(...$xs)` (M33.2).
+	Spread bool
 	// Pre-resolved pointer to the top-level user method
 	// this call targets. Filled in by Resolve() when Callee matches
 	// a hoisted method name. nil for builtin calls (dispatched
@@ -1040,6 +1067,9 @@ type CallValueExpr struct {
 	pos
 	Callee Expr // the function-valued expression
 	Args   []Expr
+	// Spread reports that the last argument is a list spread into the
+	// variadic parameter, `f(...$xs)` (M33.2).
+	Spread bool
 	// ArgSnap is CallExpr.ArgSnap: it marks the arguments to snapshot (deep-copy, or not borrow) as soon
 	// as they are evaluated, because a later argument may run code that mutates
 	// the global they alias (`f($g, mutatesG())`). Set by the interpreter's
@@ -1112,6 +1142,9 @@ type QualifiedCallExpr struct {
 	Prefix string
 	Callee string
 	Args   []Expr
+	// Spread reports that the last argument is a list spread into the
+	// variadic parameter, `f(...$xs)` (M33.2).
+	Spread bool
 	// Pre-resolved namespaced-builtin descriptor stamped by
 	// Interpreter.resolveQualifiedRefs after processImports runs.
 	// Kept `any` to avoid a parser -> interpreter import cycle; the
@@ -1317,6 +1350,19 @@ type BinaryExpr struct {
 
 func (*BinaryExpr) exprNode() {}
 
+// sprintArgs renders a call's arguments, each after a comma.
+func sprintArgs(args []Expr, spread bool) string {
+	s := ""
+	for k, a := range args {
+		s += ", "
+		if spread && k == len(args)-1 {
+			s += "..."
+		}
+		s += Sprint(a)
+	}
+	return s
+}
+
 // Sprint produces a stable, readable representation of any AST node - used in tests.
 func Sprint(n Node) string {
 	switch v := n.(type) {
@@ -1451,9 +1497,7 @@ func Sprint(n Node) string {
 		return fmt.Sprintf("Const(%s)", v.Name)
 	case *CallExpr:
 		s := fmt.Sprintf("Call(%s", v.Callee)
-		for _, a := range v.Args {
-			s += ", " + Sprint(a)
-		}
+		s += sprintArgs(v.Args, v.Spread)
 		return s + ")"
 	case *LenExpr:
 		return fmt.Sprintf("Len(%s)", Sprint(v.Operand))
@@ -1462,6 +1506,9 @@ func Sprint(n Node) string {
 		for i, p := range v.Method.Params {
 			if i > 0 {
 				s += ", "
+			}
+			if p.Variadic {
+				s += "..."
 			}
 			s += p.Name + " " + p.Type.String()
 		}
@@ -1484,9 +1531,7 @@ func Sprint(n Node) string {
 		return s + "}"
 	case *QualifiedCallExpr:
 		s := fmt.Sprintf("QCall(%s.%s", v.Prefix, v.Callee)
-		for _, a := range v.Args {
-			s += ", " + Sprint(a)
-		}
+		s += sprintArgs(v.Args, v.Spread)
 		return s + ")"
 	case *QualifiedConstRefExpr:
 		return fmt.Sprintf("QConst(%s.%s)", v.Prefix, v.Name)

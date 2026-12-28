@@ -55,6 +55,40 @@ fetch("https://example.org/", FetchOptions{retries: 0});    # timeoutMs 5000
 | Signature | `func(string, FetchOptions?)`: a function bound to it must declare the slot (a call through it may leave the argument out). A function with the slot also fits `func(string)`. The slot's type follows the rule above, wherever the type is written (`func(int?)` is a load error) |
 | Docblock | `@param opts? {FetchOptions} ...`; a tag that disagrees with the declaration is a docblock warning |
 
+### Variadic functions
+
+The last parameter may collect the remaining arguments of a call into a list:
+`...name as list of T`.
+
+```jennifer
+func sum(...xs as list of int) as int {
+    def total as int init 0;
+    for (def x in $xs) { $total = $total + $x; }
+    return $total;
+}
+
+sum();                 # 0
+sum(1, 2, 3);          # 6
+def scores as list of int init [70, 95];
+sum(...$scores);       # 165: the list is passed as $xs
+```
+
+| | |
+|---|---|
+| Which parameter | the last one only; a function has either a variadic or an optional parameter, not both |
+| In the body | an ordinary `list of T`, empty when the call passes nothing for it |
+| Arguments | each must be a `T`; the error names the argument: `argument 2 to "sum" must be int, got string` |
+| Spread `...list` | the last argument, in the variadic parameter's place: `f(1, ...$xs)` for `f(a as int, ...xs as list of int)`. It does not mix with single values (`sum(1, ...$xs)` is an error) |
+| Library functions | take no spread, also those that take any number of arguments (`path.join`, `io.printf`) |
+| Generic | `func maxOf[T ordered](first as T, ...rest as list of T) as T`; collected arguments bind `T` like any other |
+| Signature | `func(...list of int) as int`: a function bound to it must be variadic in the same place. A variadic function also fits every fixed signature it can take the arguments of: `sum` fits `func(int, int) as int` |
+| By name | `meta.call("sum", 1, 2)` collects like a direct call |
+| Docblock | `@param ...xs {list of int} ...`; a tag that disagrees with the declaration is a docblock warning |
+
+Make a function variadic when its callers write the values out
+(`maxOf($a, $b)`); data that is in a list already is a `list of T` parameter
+(`total($prices)`). Offer one of the two, not both.
+
 ### Declared return types
 
 A function may declare the type it returns, written like any other type:

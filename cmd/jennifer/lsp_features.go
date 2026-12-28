@@ -594,7 +594,7 @@ func isOperatorToken(t lexer.TokenType) bool {
 	case lexer.TOKEN_ASSIGN, lexer.TOKEN_PLUS, lexer.TOKEN_MINUS, lexer.TOKEN_STAR, lexer.TOKEN_SLASH,
 		lexer.TOKEN_PERCENT, lexer.TOKEN_DIV, lexer.TOKEN_LT, lexer.TOKEN_GT, lexer.TOKEN_LE, lexer.TOKEN_GE,
 		lexer.TOKEN_EQ, lexer.TOKEN_NEQ, lexer.TOKEN_BIT_AND, lexer.TOKEN_BIT_OR, lexer.TOKEN_BIT_XOR,
-		lexer.TOKEN_BIT_NOT, lexer.TOKEN_SHL, lexer.TOKEN_SHR, lexer.TOKEN_DOTDOT:
+		lexer.TOKEN_BIT_NOT, lexer.TOKEN_SHL, lexer.TOKEN_SHR, lexer.TOKEN_DOTDOT, lexer.TOKEN_ELLIPSIS:
 		return true
 	}
 	return false

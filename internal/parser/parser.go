@@ -557,7 +557,8 @@ func (p *parser) parseFuncRest(def lexer.Token, name string) (*MethodDef, error)
 	var params []Param
 	if !p.check(lexer.TOKEN_RPAREN) {
 		for {
-			// `name as TYPE`
+			// `name as TYPE`, `name? as TYPE`, `...name as list of TYPE`
+			dots, variadic := p.match(lexer.TOKEN_ELLIPSIS)
 			if v := p.peek(); v.Type == lexer.TOKEN_VARREF {
 				return nil, &ParseError{
 					Msg:  fmt.Sprintf("parameter name has no `$`: write `%s as TYPE`", v.Lexeme),
@@ -571,7 +572,13 @@ func (p *parser) parseFuncRest(def lexer.Token, name string) (*MethodDef, error)
 			if containsUnderscore(pname.Lexeme) {
 				return nil, &ParseError{Msg: fmt.Sprintf("parameter name %q may not contain `_` (use camelCase)", pname.Lexeme), File: pname.File, Line: pname.Line, Col: pname.Col}
 			}
-			_, optional := p.match(lexer.TOKEN_QUESTION)
+			q, optional := p.match(lexer.TOKEN_QUESTION)
+			if optional && variadic {
+				return nil, &ParseError{
+					Msg:  fmt.Sprintf("parameter %q cannot be variadic and optional: a variadic parameter already takes no argument", pname.Lexeme),
+					File: q.File, Line: q.Line, Col: q.Col,
+				}
+			}
 			if _, err := p.expect(lexer.TOKEN_AS, "after parameter name"); err != nil {
 				return nil, err
 			}
@@ -579,7 +586,13 @@ func (p *parser) parseFuncRest(def lexer.Token, name string) (*MethodDef, error)
 			if err != nil {
 				return nil, err
 			}
-			params = append(params, Param{Name: pname.Lexeme, Type: ptype, File: pname.File, Line: pname.Line, Col: pname.Col, Optional: optional})
+			if variadic && ptype.Kind != TypeList {
+				return nil, &ParseError{
+					Msg:  fmt.Sprintf("variadic parameter %q must be a list, as in `...%s as list of %s`", pname.Lexeme, pname.Lexeme, ptype),
+					File: dots.File, Line: dots.Line, Col: dots.Col,
+				}
+			}
+			params = append(params, Param{Name: pname.Lexeme, Type: ptype, File: pname.File, Line: pname.Line, Col: pname.Col, Optional: optional, Variadic: variadic})
 			if _, ok := p.match(lexer.TOKEN_COMMA); !ok {
 				break
 			}
@@ -589,6 +602,12 @@ func (p *parser) parseFuncRest(def lexer.Token, name string) (*MethodDef, error)
 		if prm.Optional {
 			return nil, &ParseError{
 				Msg:  fmt.Sprintf("parameter %q is optional but not the last: only the last parameter may be optional", prm.Name),
+				File: prm.File, Line: prm.Line, Col: prm.Col,
+			}
+		}
+		if prm.Variadic {
+			return nil, &ParseError{
+				Msg:  fmt.Sprintf("parameter %q is variadic but not the last: only the last parameter may be variadic", prm.Name),
 				File: prm.File, Line: prm.Line, Col: prm.Col,
 			}
 		}
@@ -1771,9 +1790,19 @@ func (p *parser) parseType() (Type, error) {
 		sig := &FuncSig{}
 		if !p.check(lexer.TOKEN_RPAREN) {
 			for {
+				dots, variadic := p.match(lexer.TOKEN_ELLIPSIS)
 				pt, err := p.parseType()
 				if err != nil {
 					return Type{}, err
+				}
+				if variadic {
+					if pt.Kind != TypeList {
+						return Type{}, &ParseError{Msg: fmt.Sprintf("the variadic parameter of a `func(...)` signature must be a list, as in `...list of %s`", pt), File: dots.File, Line: dots.Line, Col: dots.Col}
+					}
+					if !p.check(lexer.TOKEN_RPAREN) {
+						return Type{}, &ParseError{Msg: "only the last parameter of a `func(...)` signature may be variadic, and not optional too", File: dots.File, Line: dots.Line, Col: dots.Col}
+					}
+					sig.Variadic = true
 				}
 				sig.Params = append(sig.Params, pt)
 				if q, ok := p.match(lexer.TOKEN_QUESTION); ok {
@@ -2344,36 +2373,41 @@ func (p *parser) parseCallTail(callee lexer.Token, targs []Type) (Expr, error) {
 	if callee.Type == lexer.TOKEN_IDENT && containsUnderscore(callee.Lexeme) {
 		return nil, &ParseError{Msg: fmt.Sprintf("function name %q may not contain `_` (use camelCase)", callee.Lexeme), File: callee.File, Line: callee.Line, Col: callee.Col}
 	}
-	args, err := p.parseParenArgs()
+	args, spread, err := p.parseParenArgs()
 	if err != nil {
 		return nil, err
 	}
-	return &CallExpr{pos: pos{File: callee.File, Line: callee.Line, Col: callee.Col}, Callee: callee.Lexeme, TypeArgs: targs, Args: args}, nil
+	return &CallExpr{pos: pos{File: callee.File, Line: callee.Line, Col: callee.Col}, Callee: callee.Lexeme, TypeArgs: targs, Args: args, Spread: spread}, nil
 }
 
 // parseParenArgs parses a `(arg, arg, ...)` argument list, with the opening `(`
 // as the current token. Shared by parseCallTail (a named call) and the postfix
-// `(` on a function value (parsePrimary's CallValueExpr case).
-func (p *parser) parseParenArgs() ([]Expr, error) {
+// `(` on a function value (parsePrimary's CallValueExpr case). spread reports a
+// last argument written `...list` (M33.2).
+func (p *parser) parseParenArgs() (args []Expr, spread bool, err error) {
 	p.advance()                // consume LPAREN
 	defer p.allowStructLit()() // inside args, a `{` is a struct literal, not a block
-	var args []Expr
 	if !p.check(lexer.TOKEN_RPAREN) {
 		for {
+			var dots lexer.Token
+			dots, spread = p.match(lexer.TOKEN_ELLIPSIS)
 			arg, err := p.parseExpr()
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			args = append(args, arg)
 			if _, ok := p.match(lexer.TOKEN_COMMA); !ok {
 				break
 			}
+			if spread {
+				return nil, false, &ParseError{Msg: "a spread argument `...list` must be the last one", File: dots.File, Line: dots.Line, Col: dots.Col}
+			}
 		}
 	}
 	if _, err := p.expect(lexer.TOKEN_RPAREN, "to close call argument list"); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return args, nil
+	return args, spread, nil
 }
 
 // parseStructLitTail parses the `{ field: expr, ... }` portion of a
@@ -2489,22 +2523,8 @@ func (p *parser) parseQualifiedTail(prefix lexer.Token) (Expr, error) {
 		if containsUnderscore(name.Lexeme) {
 			return nil, &ParseError{Msg: fmt.Sprintf("function name %q may not contain `_` (use camelCase)", name.Lexeme), File: name.File, Line: name.Line, Col: name.Col}
 		}
-		p.advance()                // consume LPAREN
-		defer p.allowStructLit()() // inside args, a `{` is a struct literal, not a block
-		var args []Expr
-		if !p.check(lexer.TOKEN_RPAREN) {
-			for {
-				arg, err := p.parseExpr()
-				if err != nil {
-					return nil, err
-				}
-				args = append(args, arg)
-				if _, ok := p.match(lexer.TOKEN_COMMA); !ok {
-					break
-				}
-			}
-		}
-		if _, err := p.expect(lexer.TOKEN_RPAREN, "to close qualified call argument list"); err != nil {
+		args, spread, err := p.parseParenArgs()
+		if err != nil {
 			return nil, err
 		}
 		return &QualifiedCallExpr{
@@ -2513,6 +2533,7 @@ func (p *parser) parseQualifiedTail(prefix lexer.Token) (Expr, error) {
 			Callee:   name.Lexeme,
 			TypeArgs: targs,
 			Args:     args,
+			Spread:   spread,
 		}, nil
 	}
 	// Namespaced struct literal: prefix.Name { field: expr, ... }.
@@ -2717,11 +2738,11 @@ func (p *parser) parsePrimary() (Expr, error) {
 			// parseCallTail - so this fires only when the callee is a runtime
 			// function value.
 			lp := p.peek()
-			args, err := p.parseParenArgs()
+			args, spread, err := p.parseParenArgs()
 			if err != nil {
 				return nil, err
 			}
-			e = p.closeFrom(&CallValueExpr{pos: pos{File: lp.File, Line: lp.Line, Col: lp.Col}, Callee: e, Args: args}, e)
+			e = p.closeFrom(&CallValueExpr{pos: pos{File: lp.File, Line: lp.Line, Col: lp.Col}, Callee: e, Args: args, Spread: spread}, e)
 		default:
 			return e, nil
 		}

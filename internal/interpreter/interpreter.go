@@ -862,13 +862,15 @@ func (i *Interpreter) callMethodWithDepth(m *parser.MethodDef, callerDepth *Call
 // parents at i.global, the right frame for a cross-interpreter dispatch (a module
 // call, meta.callMain), which must use the callee interpreter's own global.
 // moveArg is 1 + the index of an argument taken by move (parser.CallExpr.MoveArg:
-// that parameter binds it without the value-semantics copy), 0 for none.
+// that parameter binds it without the value-semantics copy), 0 for none, or
+// spreadLast.
 func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, captured []Binding, callerDepth *CallChain, callerRoot *Environment, moveArg int, args ...runtime.Value) (runtime.Value, error) {
+	spread := moveArg == spreadLast
 	args, err := i.withOmitted(m, args)
 	if err != nil {
 		return runtime.Value{}, err
 	}
-	if len(args) != len(m.Params) {
+	if !m.TakesArgs(len(args), spread) {
 		// A *runtime.RuntimeError (not a plain fmt.Errorf) so this is catchable by a
 		// surrounding try/catch, exactly like the same-interpreter callUserMethod
 		// path. This dispatch entry is reached for a cross-module method call and
@@ -878,14 +880,22 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, captured []Bi
 		// leave the request unanswered instead of raising a catchable error.
 		mf, ml, mc := posFor(m)
 		return runtime.Value{}, &runtime.RuntimeError{
-			Msg:  fmt.Sprintf("function %q takes %s parameter(s), got %d", m.Name, m.ArityText(), len(args)),
+			Msg:  m.Arity().Fault(fmt.Sprintf("function %q", m.Name), "parameter(s)", len(args), spread),
 			File: mf, Line: ml, Col: mc,
 		}
 	}
 	if len(m.TypeParams) > 0 {
-		m, err = i.instanceFor(m, args, genericCall{name: m.Name, at: m, argAt: func(int) parser.Node { return m }})
+		m, err = i.instanceFor(m, args, genericCall{name: m.Name, spread: spread, at: m, argAt: func(int) parser.Node { return m }})
 		if err != nil {
 			return runtime.Value{}, err
+		}
+	}
+	if m.FuncVariadic() && !spread {
+		if args, err = collectValues(m, args); err != nil {
+			return runtime.Value{}, err
+		}
+		if moveArg >= len(m.Params) {
+			moveArg = 0 // one element of the list, whose others are the caller's
 		}
 	}
 	if i.global == nil {
@@ -911,10 +921,7 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, captured []Bi
 			releaseBlockEnv(callFrame)
 			// Catchable *runtime.RuntimeError (see the arity check above): a plain error
 			// would escape a surrounding try/catch on the cross-boundary path.
-			return runtime.Value{}, &runtime.RuntimeError{
-				Msg:  fmt.Sprintf("argument %d to %q must be %s, got %s", idx+1, m.Name, p.Type, mismatchLabel(args[idx])),
-				File: p.File, Line: p.Line, Col: p.Col,
-			}
+			return runtime.Value{}, argMismatch(m, idx, p.Type, args[idx])
 		}
 		var bound runtime.Value
 		owned := true
@@ -1506,9 +1513,13 @@ func (i *Interpreter) EvalInteractive(prog *parser.Program) (runtime.Value, erro
 	if err := i.checkOptionalParams(prog); err != nil {
 		return runtime.Null(), err
 	}
+	replaced := map[string]*parser.MethodDef{} // by this input; nil for a new name
 	for _, m := range prog.Methods {
 		if err := i.checkMethodNoShadow(m); err != nil {
 			return runtime.Null(), err
+		}
+		if _, seen := replaced[m.Name]; !seen {
+			replaced[m.Name] = i.methods[m.Name]
 		}
 		i.methods[m.Name] = m
 	}
@@ -1524,8 +1535,13 @@ func (i *Interpreter) EvalInteractive(prog *parser.Program) (runtime.Value, erro
 		return runtime.Null(), err
 	}
 	if err := i.checkGenerics(prog); err != nil {
-		for _, m := range prog.Methods {
-			delete(i.methods, m.Name) // refused, so not defined
+		// Refused: the input defines nothing, and what it redefined stays.
+		for name, old := range replaced {
+			if old != nil {
+				i.methods[name] = old
+			} else {
+				delete(i.methods, name)
+			}
 		}
 		return runtime.Null(), err
 	}
@@ -6297,11 +6313,11 @@ func wrapTask(state *runtime.TaskState) runtime.Value {
 // guard while concurrent chains stay isolated), runs the body, and maps the block
 // result to a return value. `calleeName` and `node` supply the display name and
 // positions for errors / the profiler.
-func (i *Interpreter) callUserMethod(m *parser.MethodDef, captured []Binding, argExprs []parser.Expr, argSnap []bool, env *Environment, calleeName string, node parser.Expr) (runtime.Value, error) {
-	if !m.TakesArgs(len(argExprs)) {
+func (i *Interpreter) callUserMethod(m *parser.MethodDef, captured []Binding, argExprs []parser.Expr, argSnap []bool, spread bool, env *Environment, calleeName string, node parser.Expr) (runtime.Value, error) {
+	if !m.TakesArgs(len(argExprs), spread) {
 		file, line, col := posFor(node)
 		return runtime.Value{}, &runtime.RuntimeError{
-			Msg:  fmt.Sprintf("function %q takes %s argument(s), got %d", calleeName, m.ArityText(), len(argExprs)),
+			Msg:  m.Arity().Fault(fmt.Sprintf("function %q", calleeName), "argument(s)", len(argExprs), spread),
 			File: file, Line: line, Col: col,
 		}
 	}
@@ -6315,7 +6331,7 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, captured []Binding, ar
 		if err != nil {
 			return runtime.Value{}, err
 		}
-		m, err = i.instanceFor(m, vals, genericCall{name: calleeName, at: node, argAt: func(idx int) parser.Node { return exprs[idx] }})
+		m, err = i.instanceFor(m, vals, genericCall{name: calleeName, spread: spread, at: node, argAt: func(idx int) parser.Node { return exprs[idx] }})
 		if err != nil {
 			return runtime.Value{}, err
 		}
@@ -6326,17 +6342,17 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, captured []Binding, ar
 	borrowCtx := i.methodBorrowCtx(m)
 	callFrame.borrowDefs = borrowCtx
 	for idx, p := range m.Params {
-		if idx == len(argExprs) {
-			// The optional last parameter, left out (M32.13).
-			v, err := i.omittedArg(m)
-			if err == nil {
-				err = callFrame.DefineAt(idx, p.Name, v, p.Type, false)
-			}
-			if err != nil {
+		if idx == len(argExprs) || (p.Variadic && !spread) {
+			if err := i.bindRest(i, m, argExprs, env, callFrame, func(k int, want types.Type, v runtime.Value) error {
+				file, line, col := posFor(argExprs[k])
+				return &runtime.RuntimeError{
+					Msg:  fmt.Sprintf("argument %d to %q must be %s, got %s", k+1, calleeName, want, mismatchLabel(v)),
+					File: file, Line: line, Col: col,
+				}
+			}); err != nil {
 				releaseBlockEnv(callFrame)
 				return runtime.Value{}, err
 			}
-			callFrame.markOwned(idx)
 			continue
 		}
 		a := argExprs[idx]
@@ -6485,13 +6501,9 @@ func (i *Interpreter) evalCallValue(c *parser.CallValueExpr, env *Environment) (
 // kind "result", apart from a fault inside the function.
 func (i *Interpreter) callWithSig(fv runtime.Value, sig *types.FuncSig, c *parser.CallValueExpr, env *Environment) (runtime.Value, error) {
 	file, line, col := posFor(c)
-	if n := len(sig.Params); len(c.Args) != n && (!sig.Optional || len(c.Args) != n-1) {
-		want := fmt.Sprint(n)
-		if sig.Optional {
-			want = fmt.Sprintf("%d or %d", n-1, n)
-		}
+	if !sig.Arity().Takes(len(c.Args), c.Spread) {
 		return runtime.Value{}, &runtime.RuntimeError{
-			Msg:  fmt.Sprintf("a %s value takes %s argument(s), got %d", types.Type{Kind: types.TypeFunc, Sig: sig}, want, len(c.Args)),
+			Msg:  sig.Arity().Fault(fmt.Sprintf("a %s value", types.Type{Kind: types.TypeFunc, Sig: sig}), "argument(s)", len(c.Args), c.Spread),
 			File: file, Line: line, Col: col,
 		}
 	}
@@ -6503,11 +6515,12 @@ func (i *Interpreter) callWithSig(fv runtime.Value, sig *types.FuncSig, c *parse
 		if err != nil {
 			return runtime.Value{}, err
 		}
-		v = nullToFunc(v, sig.Params[idx])
-		if !v.MatchesDeclared(sig.Params[idx]) {
+		want := sig.ArgType(idx, c.Spread)
+		v = nullToFunc(v, want)
+		if !v.MatchesDeclared(want) {
 			af, al, ac := posFor(a)
 			return runtime.Value{}, &runtime.RuntimeError{
-				Msg:  fmt.Sprintf("argument %d to a %s value must be %s, got %s", idx+1, types.Type{Kind: types.TypeFunc, Sig: sig}, sig.Params[idx], runtime.TypeLabel(v)),
+				Msg:  fmt.Sprintf("argument %d to a %s value must be %s, got %s", idx+1, types.Type{Kind: types.TypeFunc, Sig: sig}, want, runtime.TypeLabel(v)),
 				File: af, Line: al, Col: ac,
 			}
 		}
@@ -6554,10 +6567,14 @@ func (i *Interpreter) callFuncValue(fv runtime.Value, c *parser.CallValueExpr, e
 			}
 			args[idx] = snapArg(v, c.ArgSnap, idx)
 		}
-		return home.callFromModule(methodOf(fv), capturedOf(fv), env.depth, 0, args)
+		move := 0
+		if c.Spread {
+			move = spreadLast
+		}
+		return home.callFromModule(methodOf(fv), capturedOf(fv), env.depth, move, args)
 	}
 	m := methodOf(fv)
-	return i.callUserMethod(m, capturedOf(fv), c.Args, c.ArgSnap, env, m.Name, c)
+	return i.callUserMethod(m, capturedOf(fv), c.Args, c.ArgSnap, c.Spread, env, m.Name, c)
 }
 
 func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Value, error) {
@@ -6580,10 +6597,10 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Va
 		// to callUserMethod (which serves the rarer dynamic `$f(args)` path); the
 		// deliberate duplication trades a little repetition for the inlined hot
 		// path. Keep the two in lock-step if either changes.
-		if !m.TakesArgs(len(c.Args)) {
+		if !m.TakesArgs(len(c.Args), c.Spread) {
 			file, line, col := posFor(c)
 			return runtime.Value{}, &runtime.RuntimeError{
-				Msg:  fmt.Sprintf("function %q takes %s argument(s), got %d", c.Callee, m.ArityText(), len(c.Args)),
+				Msg:  m.Arity().Fault(fmt.Sprintf("function %q", c.Callee), "argument(s)", len(c.Args), c.Spread),
 				File: file, Line: line, Col: col,
 			}
 		}
@@ -6598,17 +6615,17 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Va
 		borrowCtx := i.methodBorrowCtx(m)
 		callFrame.borrowDefs = borrowCtx
 		for idx, p := range m.Params {
-			if idx == len(c.Args) {
-				// The optional last parameter, left out (M32.13).
-				v, err := i.omittedArg(m)
-				if err == nil {
-					err = callFrame.DefineAt(idx, p.Name, v, p.Type, false)
-				}
-				if err != nil {
+			if idx == len(c.Args) || (p.Variadic && !c.Spread) {
+				if err := i.bindRest(i, m, c.Args, env, callFrame, func(k int, want types.Type, v runtime.Value) error {
+					file, line, col := posFor(c.Args[k])
+					return &runtime.RuntimeError{
+						Msg:  fmt.Sprintf("argument %d to %q must be %s, got %s", k+1, c.Callee, want, mismatchLabel(v)),
+						File: file, Line: line, Col: col,
+					}
+				}); err != nil {
 					releaseBlockEnv(callFrame)
 					return runtime.Value{}, err
 				}
-				callFrame.markOwned(idx)
 				continue
 			}
 			a := c.Args[idx]
@@ -6710,6 +6727,9 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Va
 		if !i.imported[b.Lib] {
 			file, line, col := posFor(c)
 			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("`%s` requires `use %s;`", c.Callee, b.Lib), File: file, Line: line, Col: col}
+		}
+		if c.Spread {
+			return runtime.Value{}, librarySpreadError(c)
 		}
 		args := make([]runtime.Value, 0, len(c.Args))
 		for _, a := range c.Args {
@@ -6822,6 +6842,9 @@ func (i *Interpreter) evalQualifiedCall(c *parser.QualifiedCallExpr, env *Enviro
 			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unknown function %q in namespace %q", c.Callee, ns), File: file, Line: line, Col: col}
 		}
 		fn = hit
+	}
+	if c.Spread {
+		return runtime.Value{}, librarySpreadError(c)
 	}
 	args := make([]runtime.Value, 0, len(c.Args))
 	for idx, a := range c.Args {
@@ -7239,6 +7262,9 @@ func (i *Interpreter) walkExprForQualifiedRefs(e parser.Expr) {
 // the arguments evaluated as for a direct call, the builtin's own checks, and
 // its error anchored at the call.
 func (i *Interpreter) callBuiltinValue(bi runtime.Builtin, c *parser.CallValueExpr, env *Environment) (runtime.Value, error) {
+	if c.Spread {
+		return runtime.Value{}, librarySpreadError(c)
+	}
 	args := make([]runtime.Value, 0, len(c.Args))
 	for idx, a := range c.Args {
 		env.depth.n++

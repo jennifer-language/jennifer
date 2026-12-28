@@ -429,6 +429,10 @@ greet("ada");
   last; no optional scalars. In a signature: `func(string, Options?)`; a
   function bound to it must declare the slot, and one with the slot also
   fits `func(string)`.
+- **Variadic last parameter**: `func sum(...xs as list of int)` collects the
+  remaining arguments (zero or more) into a list; `sum(...$list)` passes a
+  list, alone in that place. Not next to an optional parameter; library functions
+  take no spread. In a signature: `func(...list of int)`.
 - **Generic functions**: `func maxOf[T ordered](a as T, b as T) as T`. `T` is
   one concrete type per call, bound by the first argument that mentions it; the
   others must match exactly (no int to float). Nothing binds it (an empty `[]`):

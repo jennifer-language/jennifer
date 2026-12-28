@@ -150,7 +150,7 @@ contexts:
   # The name after a `.` is never a keyword: `strings.repeat(...)`,
   # `json.map()`, `$e.to`.
   member:
-    - match: '\.\.'
+    - match: '\.\.\.?'
       scope: keyword.operator.range.jennifer
     - match: '(\.)([A-Za-z][A-Za-z0-9_]*)(?=\s*\()'
       captures:

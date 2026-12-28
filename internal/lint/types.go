@@ -405,7 +405,7 @@ func (t *typer) exprType(e parser.Expr, resolve func(string) *binding) (types.Ty
 	case *parser.CallExpr:
 		// A same-file function with a declared return type (M30.21).
 		if m := t.methods[n.Callee]; m != nil && m.ReturnType != nil {
-			b := t.bindCall(m, t.norm, n.TypeArgs, n.Args, resolve)
+			b := t.bindCall(m, t.norm, n.TypeArgs, n.Args, n.Spread, resolve)
 			return substituted(b, t.norm, *m.ReturnType)
 		}
 	case *parser.QualifiedCallExpr:
@@ -413,7 +413,7 @@ func (t *typer) exprType(e parser.Expr, resolve func(string) *binding) (types.Ty
 			for _, m := range mod.Methods {
 				if m != nil && m.Exported && m.Name == n.Callee && m.ReturnType != nil {
 					conv := func(ty types.Type) (types.Type, bool) { return t.fromModule(mod, n.Prefix, ty) }
-					return substituted(t.bindCall(m, conv, n.TypeArgs, n.Args, resolve), conv, *m.ReturnType)
+					return substituted(t.bindCall(m, conv, n.TypeArgs, n.Args, n.Spread, resolve), conv, *m.ReturnType)
 				}
 			}
 			return types.Type{}, false
@@ -457,7 +457,7 @@ func (t *typer) exprType(e parser.Expr, resolve func(string) *binding) (types.Ty
 // of its arguments, or the type arguments the call names (M33.1); conv puts the
 // function's declared types in the linted file's terms. nil for a function that
 // is not generic.
-func (t *typer) bindCall(m *parser.MethodDef, conv func(types.Type) (types.Type, bool), targs []types.Type, args []parser.Expr, resolve func(string) *binding) *types.Binding {
+func (t *typer) bindCall(m *parser.MethodDef, conv func(types.Type) (types.Type, bool), targs []types.Type, args []parser.Expr, spread bool, resolve func(string) *binding) *types.Binding {
 	if len(m.TypeParams) == 0 {
 		return nil
 	}
@@ -469,11 +469,15 @@ func (t *typer) bindCall(m *parser.MethodDef, conv func(types.Type) (types.Type,
 			}
 		}
 	}
+	if !m.TakesArgs(len(args), spread) {
+		return b
+	}
 	for k, a := range args {
-		if k >= len(m.Params) || !types.HasVar(m.Params[k].Type) {
+		want := m.ArgType(k, spread)
+		if !types.HasVar(want) {
 			continue
 		}
-		if p, ok := conv(m.Params[k].Type); ok {
+		if p, ok := conv(want); ok {
 			b.Infer(p, t.fullType(a, resolve))
 		}
 	}
@@ -507,7 +511,7 @@ func (t *typer) fullType(e parser.Expr, resolve func(string) *binding) types.Typ
 		}
 	}
 	if m != nil && len(m.TypeParams) == 0 {
-		sig := &types.FuncSig{Optional: m.FuncOptional()}
+		sig := &types.FuncSig{Optional: m.FuncOptional(), Variadic: m.FuncVariadic()}
 		for _, p := range m.Params {
 			pt, _ := t.norm(p.Type)
 			sig.Params = append(sig.Params, pt)

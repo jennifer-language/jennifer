@@ -72,6 +72,7 @@ type symParam struct {
 	Description string `json:"description"`
 	Default     string `json:"default"`
 	Optional    bool   `json:"optional"`
+	Variadic    bool   `json:"variadic"`
 }
 
 type symTyped struct {
@@ -513,6 +514,9 @@ func printSymbol(s symSymbol, out io.Writer) {
 
 func paramLine(p symParam) string {
 	l := p.Name
+	if p.Variadic {
+		l = "..." + l
+	}
 	if p.Optional {
 		l += "?"
 	}

@@ -36,7 +36,7 @@ FunctionDef  <- "func" IDENT TypeParams? "(" ParamList? ")" ("as" Type)? Block
 TypeParams   <- "[" TypeParam ("," TypeParam)* "]"
 TypeParam    <- IDENT ("ordered" / "number")?
 ParamList    <- Param ("," Param)*
-Param        <- IDENT "as" Type
+Param        <- IDENT "?"? "as" Type / "..." IDENT "as" ListType   # `?`, `...`: the last one only
 Block        <- "{" Statement* "}"
 
 StructDef    <- "def" "struct" IDENT "{" (StructField ("," StructField)* ","?)? "}" ";"
@@ -148,7 +148,8 @@ TaskType     <- "task" "of" Type
 ChannelType  <- "channel" "of" Type   # contextual keyword: `channel` is a type
                                       # only here (in `channel of T`); elsewhere it
                                       # is an ordinary identifier
-FuncType     <- "func" ("(" (Type ("," Type)*)? ")" ("as" Type)?)?
+FuncType     <- "func" ("(" (Slot ("," Slot)*)? ")" ("as" Type)?)?
+Slot         <- Type "?"? / "..." ListType   # `?`, `...`: the last one only
                                       # first-class function value; the
                                       # signature is optional
 PrimType     <- "int" / "float" / "string" / "bool" / "null" / "bytes"
@@ -187,7 +188,8 @@ Unary        <- ("-" / "~") Unary / Primary
 
 Primary      <- Atom Postfix*
 Postfix      <- "[" (SliceTail / Expr) "]" / "." WordName / CallArgs
-CallArgs     <- "(" (Expr ("," Expr)*)? ")"
+CallArgs     <- "(" (Arg ("," Arg)*)? ")"
+Arg          <- "..."? Expr   # `...` (a spread list): the last one only
                                         # a call through a function value
                                         # (CallValueExpr): `$f(x)`, `$fns[0](x)`,
                                         # `makeAdder(1)(2)`
@@ -257,7 +259,7 @@ TaskCall     <- "task" "." WordName CallArgs   # the call form, as DeferCall tak
 
 PlainCall     <- IDENT CallArgs
 QualifiedCall <- IDENT "." WordName CallArgs
-CallArgs      <- "(" (Expr ("," Expr)*)? ")"
+CallArgs      <- "(" (Arg ("," Arg)*)? ")"
 StructBody    <- "{" (StructLitField ("," StructLitField)* ","?)? "}"
 StructLitField <- WordName ":" Expr
                  # `P{}` parses; "every field present exactly once" is a

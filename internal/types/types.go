@@ -110,6 +110,9 @@ type FuncSig struct {
 	// Optional marks the last parameter optional (`func(string, T?)`, M32.13):
 	// a call through the binding passes it or leaves it out.
 	Optional bool
+	// Variadic marks the last parameter variadic (`func(string, ...list of
+	// int)`, M33.2); its type is the list.
+	Variadic bool
 }
 
 // IsPrimitive reports whether t is a declared scalar or bytes type. A list / map
@@ -167,6 +170,9 @@ func (t Type) String() string {
 		for k, p := range t.Sig.Params {
 			if k > 0 {
 				s += ", "
+			}
+			if t.Sig.Variadic && k == len(t.Sig.Params)-1 {
+				s += "..."
 			}
 			s += p.String()
 		}

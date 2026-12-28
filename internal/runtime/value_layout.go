@@ -452,6 +452,8 @@ type Func interface {
 	FuncReturnsOwned() bool
 	// FuncOptional reports an optional last parameter (M32.13).
 	FuncOptional() bool
+	// FuncVariadic reports a variadic last parameter (M33.2).
+	FuncVariadic() bool
 	// FuncTypeParams is a generic function's type parameters (M33.1), nil for
 	// any other: its parameter and result types may then mention them.
 	FuncTypeParams() []types.TypeParam

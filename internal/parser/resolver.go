@@ -1091,7 +1091,7 @@ func (r *resolver) subjectTypeWith(e Expr, lookup func(name string) *Type) *Type
 // handles them). Returns nil when the head is not such a pattern.
 func (r *resolver) rejectBinderPatternOnUntypedSubject(v Expr) error {
 	call, ok := v.(*CallExpr)
-	if !ok || len(call.Args) != 1 {
+	if !ok || len(call.Args) != 1 || call.Spread {
 		return nil
 	}
 	if _, ok := call.Args[0].(*ConstRefExpr); !ok || r.callsFunction(call) {
@@ -1159,7 +1159,7 @@ func variantShapedArm(e Expr) bool {
 	case *ConstRefExpr:
 		return !isValidConstName(ex.Name)
 	case *CallExpr:
-		if len(ex.Args) != 1 || isValidConstName(ex.Callee) {
+		if len(ex.Args) != 1 || ex.Spread || isValidConstName(ex.Callee) {
 			return false
 		}
 		_, isName := ex.Args[0].(*ConstRefExpr)
@@ -1183,7 +1183,7 @@ func (r *resolver) patternExpr(e Expr) (variant, bind string, ok bool, err error
 			file, line, col := posFor(ex)
 			return "", "", false, &ParseError{Msg: fmt.Sprintf("payload-less variant pattern is written `when %s`, without `()`", ex.Callee), File: file, Line: line, Col: col}
 		}
-		if len(ex.Args) != 1 {
+		if len(ex.Args) != 1 || ex.Spread {
 			file, line, col := posFor(ex)
 			return "", "", false, &ParseError{Msg: fmt.Sprintf("variant pattern `%s(...)` binds exactly one payload name", ex.Callee), File: file, Line: line, Col: col}
 		}

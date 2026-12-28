@@ -25,6 +25,7 @@ type genericCall struct {
 	// byName reports a call that can name type arguments, one through a func
 	// value cannot.
 	byName bool
+	spread bool        // the last argument is a list spread into the variadic parameter
 	at     parser.Node // the call, or the function when no call node exists
 	argAt  func(idx int) parser.Node
 }
@@ -90,7 +91,7 @@ func (i *Interpreter) bindNamedCall(m *parser.MethodDef, c *parser.CallExpr, env
 		return nil, nil, err
 	}
 	inst, err := i.instanceFor(m, vals, genericCall{
-		name: c.Callee, named: c.TypeArgs, byName: true, at: c,
+		name: c.Callee, named: c.TypeArgs, byName: true, spread: c.Spread, at: c,
 		argAt: func(idx int) parser.Node { return c.Args[idx] },
 	})
 	if err != nil {
@@ -113,7 +114,7 @@ func (i *Interpreter) bindModuleCall(callee *Interpreter, m *parser.MethodDef, c
 		return nil, nil, err
 	}
 	inst, err := callee.instanceFor(m, vals, genericCall{
-		name: c.Prefix + "." + c.Callee, named: c.TypeArgs, byName: true, at: c,
+		name: c.Prefix + "." + c.Callee, named: c.TypeArgs, byName: true, spread: c.Spread, at: c,
 		argAt: func(idx int) parser.Node { return c.Args[idx] },
 	})
 	if err != nil {
@@ -158,7 +159,7 @@ func (i *Interpreter) instanceFor(m *parser.MethodDef, args []runtime.Value, c g
 		if b.Unbound() < 0 {
 			break
 		}
-		runtime.InferTypes(b, m.Params[idx].Type, args[idx])
+		runtime.InferTypes(b, m.ArgType(idx, c.spread), args[idx])
 		for k := range b.Types {
 			if boundBy[k] == 0 && b.Types[k].Kind != types.TypeInvalid && len(c.named) == 0 {
 				boundBy[k] = idx + 1
@@ -186,11 +187,11 @@ func (i *Interpreter) instanceFor(m *parser.MethodDef, args []runtime.Value, c g
 		inst = m.Instance(b, i.onInstanceStmt())
 	}
 	for idx, v := range args {
-		want := inst.Params[idx].Type
+		want := inst.ArgType(idx, c.spread)
 		if v = nullToFunc(v, want); v.MatchesDeclared(want) {
 			continue
 		}
-		p := m.Params[idx].Type
+		p := m.ArgType(idx, c.spread)
 		if !types.HasVar(p) {
 			continue // the call reports it, as for any function
 		}

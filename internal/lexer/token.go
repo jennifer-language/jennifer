@@ -89,6 +89,7 @@ const (
 	TOKEN_ASSIGN   // =
 	TOKEN_DOT      // . (qualified names `ns.name`, field access `$p.x`)
 	TOKEN_DOTDOT   // .. (half-open range: `a..b`, `$xs[a..b]`, `for i in a..b`)
+	TOKEN_ELLIPSIS // ... (a variadic parameter `...xs as list of T`, a spread argument `f(...$xs)`)
 
 	// Arithmetic operators
 	TOKEN_PLUS    // +
@@ -197,6 +198,7 @@ var tokenNames = map[TokenType]string{
 	TOKEN_ASSIGN:        "ASSIGN",
 	TOKEN_DOT:           "DOT",
 	TOKEN_DOTDOT:        "DOTDOT",
+	TOKEN_ELLIPSIS:      "ELLIPSIS",
 	TOKEN_PLUS:          "PLUS",
 	TOKEN_MINUS:         "MINUS",
 	TOKEN_STAR:          "STAR",

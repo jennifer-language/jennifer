@@ -766,6 +766,9 @@ func checkAccumulatorParam(c *checkCtx) {
 		m := c.prog.Methods[mi]
 		cand := map[string]*accumState{}
 		for _, p := range m.Params {
+			if p.Variadic {
+				continue // each call builds its list, so none accumulates in it
+			}
 			if accumType(p.Type) {
 				cand[p.Name] = &accumState{}
 			}
@@ -1505,13 +1508,17 @@ func checkCallArity(c *checkCtx) {
 			if mod := c.cfg.Modules[qc.Prefix]; mod != nil {
 				// A call into an imported module: check it against the module's
 				// exported method. An unexported or unknown name is L114.
-				if m := exportedMethod(mod, qc.Callee); m != nil && !m.TakesArgs(len(qc.Args)) {
-					c.report("L109", qc, fmt.Sprintf("function `%s.%s` takes %s argument(s), got %d", qc.Prefix, qc.Callee, m.ArityText(), len(qc.Args)))
+				if m := exportedMethod(mod, qc.Callee); m != nil && !m.TakesArgs(len(qc.Args), qc.Spread) {
+					c.report("L109", qc, m.Arity().Fault(fmt.Sprintf("function `%s.%s`", qc.Prefix, qc.Callee), "argument(s)", len(qc.Args), qc.Spread))
 				}
 				return
 			}
 			if lib, ok := t.libCall(qc.Prefix); ok {
 				sigs := libsig.Lookup(lib, qc.Callee)
+				if qc.Spread && len(sigs) > 0 {
+					c.report("L109", qc, fmt.Sprintf("library function `%s.%s` takes no spread argument", qc.Prefix, qc.Callee))
+					return
+				}
 				if len(sigs) > 0 && len(matchingSigs(sigs, len(qc.Args))) == 0 && !removedShape(t, lib, qc, nil) {
 					counts := make([]string, 0, len(sigs))
 					seen := map[string]bool{}
@@ -1534,8 +1541,8 @@ func checkCallArity(c *checkCtx) {
 		if !ok {
 			return // undefined (L107) or a func-value binding - not an arity question
 		}
-		if !m.TakesArgs(len(call.Args)) {
-			c.report("L109", call, fmt.Sprintf("function `%s` takes %s argument(s), got %d", call.Callee, m.ArityText(), len(call.Args)))
+		if !m.TakesArgs(len(call.Args), call.Spread) {
+			c.report("L109", call, m.Arity().Fault(fmt.Sprintf("function `%s`", call.Callee), "argument(s)", len(call.Args), call.Spread))
 		}
 	}}
 	check.program(c.prog)

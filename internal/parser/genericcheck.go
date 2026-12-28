@@ -356,7 +356,7 @@ func (g *genericCheck) expr(e Expr) Type {
 		}
 	case *CallExpr:
 		m, _ := g.method("", x.Callee)
-		return g.call(x, x.Callee, m, x.TypeArgs, g.exprs(x.Args))
+		return g.call(x, x.Callee, m, x.TypeArgs, g.exprs(x.Args), x.Spread)
 	case *QualifiedCallExpr:
 		args := g.exprs(x.Args)
 		m, library := g.method(x.Prefix, x.Callee)
@@ -364,7 +364,7 @@ func (g *genericCheck) expr(e Expr) Type {
 			g.fault(x, "library function %q has no type parameters", x.Prefix+"."+x.Callee)
 			return Type{}
 		}
-		if t := g.call(x, x.Prefix+"."+x.Callee, m, x.TypeArgs, args); !t.Any(isNamed) {
+		if t := g.call(x, x.Prefix+"."+x.Callee, m, x.TypeArgs, args, x.Spread); !t.Any(isNamed) {
 			return t // a named type in it is the module's, unknown here
 		}
 	case *CallValueExpr:
@@ -430,7 +430,7 @@ func isNamed(t Type) bool { return t.Kind == TypeStruct }
 
 // call checks a call of the user function m (nil when unknown) and returns the
 // type of its result.
-func (g *genericCheck) call(at Node, name string, m *MethodDef, targs, args []Type) Type {
+func (g *genericCheck) call(at Node, name string, m *MethodDef, targs, args []Type, spread bool) Type {
 	if m == nil {
 		return Type{}
 	}
@@ -444,9 +444,9 @@ func (g *genericCheck) call(at Node, name string, m *MethodDef, targs, args []Ty
 		return Type{}
 	}
 	b := types.NewBinding(m.TypeParams)
-	for k := range args {
-		if k < len(m.Params) {
-			b.Infer(m.Params[k].Type, args[k])
+	if m.TakesArgs(len(args), spread) {
+		for k := range args {
+			b.Infer(m.ArgType(k, spread), args[k])
 		}
 	}
 	if len(targs) > 0 {
@@ -514,7 +514,7 @@ func indexed(t Type) Type {
 
 // funcType is a function's declared type.
 func funcType(m *MethodDef) Type {
-	sig := &FuncSig{Result: m.ReturnType, Optional: m.FuncOptional()}
+	sig := &FuncSig{Result: m.ReturnType, Optional: m.FuncOptional(), Variadic: m.FuncVariadic()}
 	for _, p := range m.Params {
 		sig.Params = append(sig.Params, p.Type)
 	}

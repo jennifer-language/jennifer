@@ -23,9 +23,9 @@ type Host interface {
 	CallNamed(c BuiltinCtx, name string, args []Value) (Value, error)
 	// CallInHost runs a top-level method of the entry program by name.
 	CallInHost(c BuiltinCtx, name string, args []Value) (Value, error)
-	// MethodParams returns the parameters of the calling interpreter's method
-	// and whether the last one is optional.
-	MethodParams(name string) (params []types.Type, optional, ok bool)
+	// MethodSig returns the declared signature of the calling interpreter's
+	// method, nil when it defines none.
+	MethodSig(name string) *types.FuncSig
 	// HasMethod reports whether the calling interpreter defines the method.
 	HasMethod(name string) bool
 	// HostHasMethod reports whether the entry program defines the method.
@@ -208,15 +208,14 @@ func (c BuiltinCtx) CallHost(name string, args ...Value) (Value, error) {
 	return c.Host.CallInHost(c, name, args)
 }
 
-// MethodParams returns the parameter types of the top-level method CallByName
-// would dispatch to and whether its last one is optional, ok=false when none is
-// defined. A dispatcher checks it first to tell a usage error (unknown name,
+// MethodSig returns the declared signature of the top-level method CallByName
+// would dispatch to, nil when none is defined. A dispatcher checks it first to tell a usage error (unknown name,
 // wrong arity) from an error the body raises.
-func (c BuiltinCtx) MethodParams(name string) ([]types.Type, bool, bool) {
+func (c BuiltinCtx) MethodSig(name string) *types.FuncSig {
 	if c.Host == nil {
-		return nil, false, false
+		return nil
 	}
-	return c.Host.MethodParams(name)
+	return c.Host.MethodSig(name)
 }
 
 // HasMethod reports whether the calling interpreter defines a top-level method

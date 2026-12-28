@@ -13,7 +13,7 @@ set cpo&vim
 
 " Operators. Defined before the comments: at the same position the later item
 " wins, so `/*` still starts a comment rather than a `/` operator.
-syn match   jenniferOperator "//\|<<\|>>\|<=\|>=\|==\|!=\|\.\.\|[-+*/%&|^~<>=]"
+syn match   jenniferOperator "//\|<<\|>>\|<=\|>=\|==\|!=\|\.\.\.\=\|[-+*/%&|^~<>=]"
 
 " Comments: # line, /* */ block (block comments nest in Jennifer), and /** */
 " docblocks with @tags. Directives are highlighted inside their comment, as

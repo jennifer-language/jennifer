@@ -678,14 +678,20 @@ Three compounded moves cut the recursive-call cost:
   parameter; the resolver's slot numbers align with the
   interpreter's storage layout automatically.
 
+A variadic parameter (M33.2) takes the last slot. The binding loops hand it to
+`bindRest`, which evaluates the arguments from there on, checks each against the
+element type and binds the new list without another copy. A spread sets `Spread`
+on the call node and binds its list like any argument, borrowed where that is
+allowed.
+
 ### Generic functions
 
 A call never runs the body of a generic function itself. Each call path that
 meets a function with type parameters (`evalCall`, `callUserMethod`,
 `dispatchModuleMethod`, `callMethodWithDepthRoot`) first evaluates the arguments,
 binds the type parameters and goes on with the function's **instance** for that
-binding, an ordinary `MethodDef`; an ordinary function pays one length check. Binding adds about a microsecond to a
-generic call.
+binding, an ordinary `MethodDef`; an ordinary function pays one length check.
+Binding adds about a microsecond to a generic call.
 
 | Step | Where |
 |---|---|

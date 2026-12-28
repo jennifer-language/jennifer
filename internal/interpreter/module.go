@@ -312,10 +312,10 @@ type moduleMethodTarget struct {
 // slice (a func value from another module, meta.call, meta.callMain).
 func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef, c *parser.QualifiedCallExpr, env *Environment) (runtime.Value, error) {
 	callee := m.interp
-	if !md.TakesArgs(len(c.Args)) {
+	if !md.TakesArgs(len(c.Args), c.Spread) {
 		mf, ml, mc := posFor(md)
 		return runtime.Value{}, &runtime.RuntimeError{
-			Msg:  fmt.Sprintf("function %q takes %s parameter(s), got %d", md.Name, md.ArityText(), len(c.Args)),
+			Msg:  md.Arity().Fault(fmt.Sprintf("function %q", md.Name), "parameter(s)", len(c.Args), c.Spread),
 			File: mf, Line: ml, Col: mc,
 		}
 	}
@@ -334,17 +334,15 @@ func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef
 	}
 	callFrame.borrowDefs = borrowCtx
 	for idx, p := range md.Params {
-		if idx == len(c.Args) {
-			// The optional last parameter, left out (M32.13).
-			v, err := callee.omittedArg(md)
-			if err == nil {
-				err = callFrame.DefineAt(idx, p.Name, v, p.Type, false)
-			}
-			if err != nil {
+		if idx == len(c.Args) || (p.Variadic && !c.Spread) {
+			if err := i.bindRest(callee, md, c.Args, env, callFrame, func(k int, want types.Type, v runtime.Value) error {
+				elem := p
+				elem.Type = want
+				return moduleArgError(m, md, c, k, v, elem)
+			}); err != nil {
 				releaseBlockEnv(callFrame)
 				return runtime.Value{}, err
 			}
-			callFrame.markOwned(idx)
 			continue
 		}
 		env.depth.n++

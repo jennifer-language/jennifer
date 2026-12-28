@@ -142,10 +142,10 @@ func checkArgTypes(c *checkCtx) {
 	typedWalk(c, nil, func(t *typer, e parser.Expr, resolve func(string) *binding) {
 		switch call := e.(type) {
 		case *parser.CallExpr:
-			if m := t.methods[call.Callee]; m != nil && m.TakesArgs(len(call.Args)) {
-				b := t.bindCall(m, t.norm, call.TypeArgs, call.Args, resolve)
+			if m := t.methods[call.Callee]; m != nil && m.TakesArgs(len(call.Args), call.Spread) {
+				b := t.bindCall(m, t.norm, call.TypeArgs, call.Args, call.Spread, resolve)
 				for i, a := range call.Args {
-					if want, ok := substituted(b, t.norm, m.Params[i].Type); ok {
+					if want, ok := substituted(b, t.norm, m.ArgType(i, call.Spread)); ok {
 						t.reportArg(a, i, call.Callee, want, false, resolve)
 					}
 				}
@@ -154,19 +154,19 @@ func checkArgTypes(c *checkCtx) {
 			name := call.Prefix + "." + call.Callee
 			if mod := c.cfg.Modules[call.Prefix]; mod != nil {
 				m := exportedMethod(mod, call.Callee)
-				if m == nil || !m.TakesArgs(len(call.Args)) {
+				if m == nil || !m.TakesArgs(len(call.Args), call.Spread) {
 					return
 				}
 				conv := func(ty types.Type) (types.Type, bool) { return t.fromModule(mod, call.Prefix, ty) }
-				b := t.bindCall(m, conv, call.TypeArgs, call.Args, resolve)
+				b := t.bindCall(m, conv, call.TypeArgs, call.Args, call.Spread, resolve)
 				for i, a := range call.Args {
-					if want, ok := substituted(b, conv, m.Params[i].Type); ok {
+					if want, ok := substituted(b, conv, m.ArgType(i, call.Spread)); ok {
 						t.reportArg(a, i, name, want, false, resolve)
 					}
 				}
 				return
 			}
-			if lib, ok := t.libCall(call.Prefix); ok && !removedShape(t, lib, call, resolve) {
+			if lib, ok := t.libCall(call.Prefix); ok && !call.Spread && !removedShape(t, lib, call, resolve) {
 				t.checkLibArgs(call, name, matchingSigs(libsig.Lookup(lib, call.Callee), len(call.Args)), resolve)
 				t.checkMapsGet(call, name, resolve)
 			}

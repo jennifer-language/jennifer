@@ -1396,3 +1396,14 @@ func TestFmtGenericFunctions(t *testing.T) {
 		t.Errorf("not stable:\n%s", again)
 	}
 }
+
+func TestFmtVariadic(t *testing.T) {
+	src := "func f(a as int,... xs as list of int) {\n    return;\n}\nf(1,... $a);\nf(... [1 , 2]);\ndef g as func(int,... list of int);\n"
+	want := "func f(a as int, ...xs as list of int) {\n    return;\n}\nf(1, ...$a);\nf(...[1, 2]);\ndef g as func(int, ...list of int);\n"
+	if got := fmtSource(t, src); got != want {
+		t.Errorf("got\n%s", got)
+	}
+	if again := fmtSource(t, want); again != want {
+		t.Errorf("not stable:\n%s", again)
+	}
+}

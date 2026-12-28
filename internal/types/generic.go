@@ -128,11 +128,10 @@ func (b *Binding) Infer(param, arg Type) {
 	sub(param.KeyType, arg.KeyType)
 	sub(param.ValType, arg.ValType)
 	if param.Sig != nil && arg.Sig != nil {
-		for k := range param.Sig.Params {
-			if k < len(arg.Sig.Params) {
-				b.Infer(param.Sig.Params[k], arg.Sig.Params[k])
-			}
-		}
+		SigFits(arg.Sig.Arity(), func(k int) Type { return arg.Sig.Params[k] }, param.Sig, func(have, slot Type) bool {
+			b.Infer(slot, have)
+			return true
+		})
 		sub(param.Sig.Result, arg.Sig.Result)
 	}
 }
@@ -215,7 +214,7 @@ func MapParts(t Type, f func(Type) Type) Type {
 	}
 	t.Element, t.KeyType, t.ValType = sub(t.Element), sub(t.KeyType), sub(t.ValType)
 	if t.Sig != nil {
-		sig := &FuncSig{Params: make([]Type, len(t.Sig.Params)), Result: sub(t.Sig.Result), Optional: t.Sig.Optional}
+		sig := &FuncSig{Params: make([]Type, len(t.Sig.Params)), Result: sub(t.Sig.Result), Optional: t.Sig.Optional, Variadic: t.Sig.Variadic}
 		for k, p := range t.Sig.Params {
 			sig.Params[k] = f(p)
 		}

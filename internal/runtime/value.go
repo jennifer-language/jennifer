@@ -1423,23 +1423,23 @@ func (v Value) MatchesDeclared(t types.Type) bool {
 // declare one, a result the signature's result accepts. A signature with an
 // optional last parameter needs a function that declares it optional too (a
 // call through it may leave the argument out); a function with an optional
-// last parameter also fits the signature without it. True for a builtin and
+// last parameter also fits the signature without it. A variadic one works the
+// same way: a signature with it needs it in the function, a function with it
+// fits every fixed signature it can take the arguments of. True for a builtin and
 // the null func, whose signature is not known here.
 func FuncFitsSig(v Value, sig *types.FuncSig) bool {
 	m := v.Fn()
 	if m == nil {
 		return true
 	}
-	if !arityFits(m.FuncParamCount(), m.FuncOptional(), len(sig.Params), sig.Optional) {
-		return false
-	}
+	a := funcArity(m)
 	param, res := m.FuncParamType, m.FuncResult()
 	if tps := m.FuncTypeParams(); tps != nil {
 		// A generic function fits when the signature's parameter types bind its
 		// type parameters and it accepts them so bound.
 		b := types.NewBinding(tps)
-		for k := range sig.Params {
-			b.Infer(m.FuncParamType(k), sig.Params[k])
+		if !types.SigFits(a, param, sig, func(p, slot types.Type) bool { b.Infer(p, slot); return true }) {
+			return false
 		}
 		if b.Unbound() >= 0 {
 			return false
@@ -1455,10 +1455,8 @@ func FuncFitsSig(v Value, sig *types.FuncSig) bool {
 			res = &rt
 		}
 	}
-	for k := range sig.Params {
-		if !typeAccepts(param(k), sig.Params[k]) {
-			return false
-		}
+	if !types.SigFits(a, param, sig, typeAccepts) {
+		return false
 	}
 	if sig.Result != nil && res != nil {
 		return typeAccepts(*sig.Result, *res)
@@ -1466,15 +1464,8 @@ func FuncFitsSig(v Value, sig *types.FuncSig) bool {
 	return true
 }
 
-// arityFits reports whether a function of n parameters (the last optional when
-// opt) can be called through a signature of sn (the last optional when sopt):
-// the same count, and an optional slot only on a function that has it; or the
-// function's optional parameter beyond a signature without it.
-func arityFits(n int, opt bool, sn int, sopt bool) bool {
-	if n == sn {
-		return opt || !sopt
-	}
-	return opt && !sopt && n == sn+1
+func funcArity(m Func) types.Arity {
+	return types.Arity{N: m.FuncParamCount(), Optional: m.FuncOptional(), Variadic: m.FuncVariadic()}
 }
 
 // typeAccepts reports whether every value of type narrow fits type wide: the
@@ -1484,13 +1475,8 @@ func typeAccepts(wide, narrow types.Type) bool {
 		if wide.Sig == nil {
 			return true
 		}
-		if narrow.Sig == nil || !arityFits(len(narrow.Sig.Params), narrow.Sig.Optional, len(wide.Sig.Params), wide.Sig.Optional) {
+		if narrow.Sig == nil || !types.SigFits(narrow.Sig.Arity(), func(k int) types.Type { return narrow.Sig.Params[k] }, wide.Sig, typeAccepts) {
 			return false
-		}
-		for k := range wide.Sig.Params {
-			if !typeAccepts(narrow.Sig.Params[k], wide.Sig.Params[k]) {
-				return false
-			}
 		}
 		if wide.Sig.Result == nil {
 			return true
@@ -1785,7 +1771,7 @@ func TypeLabel(v Value) string {
 		// A user function names its declared signature (`func g(int) as
 		// bool`), so a binding that refuses it says why.
 		if m := v.Fn(); m != nil {
-			sig := types.FuncSig{Params: make([]types.Type, m.FuncParamCount()), Result: m.FuncResult(), Optional: m.FuncOptional()}
+			sig := types.FuncSig{Params: make([]types.Type, m.FuncParamCount()), Result: m.FuncResult(), Optional: m.FuncOptional(), Variadic: m.FuncVariadic()}
 			for k := range sig.Params {
 				sig.Params[k] = m.FuncParamType(k)
 			}

@@ -62,13 +62,15 @@ export def struct Diagnostic {
  * @field default {string} a struct field's declared default as source
  *   (`init ","` gives `","`), "" when it declares none or for a parameter
  * @field optional {bool} an optional last parameter, tagged `@param opts? {T}`
+ * @field variadic {bool} a variadic last parameter, tagged `@param ...xs {list of T}`
  */
 export def struct ParamDoc {
     name as string,
     type as string,
     description as string,
     default as string,
-    optional as bool
+    optional as bool,
+    variadic as bool
 };
 /**
  * A documented return value.
@@ -931,11 +933,11 @@ func isTag(line as string) {
     return strings.startsWith($line, "@");
 }
 
-# parseParam parses `name {type} desc`, or `name? {type} desc` for an optional
-# parameter. Without a `{type}` the type stays empty and the text is kept.
+# parseParam parses `name {type} desc`, `name? {type} desc` for an optional
+# parameter or `...name {type} desc` for a variadic one. Without a `{type}` the type stays empty and the text is kept.
 func parseParam(rest as string) {
     def m as regex.Match init regex.find(
-        '^([A-Za-z][A-Za-z0-9]*)(\??)\s+\{([^}]*)\}\s*(.*)$',
+        '^((?:\.\.\.)?[A-Za-z][A-Za-z0-9]*\??)\s+\{([^}]*)\}\s*(.*)$',
         $rest);
     if ($m.start == -1) {
         def word as string init firstWord($rest);
@@ -944,24 +946,39 @@ func parseParam(rest as string) {
             type: "",
             description: strings.trim(strings.trim($rest)[len($word)..]),
             default: "",
-            optional: strings.endsWith($word, "?")
+            optional: strings.endsWith($word, "?"),
+            variadic: strings.startsWith($word, "...")
         };
     }
     return ParamDoc{
-        name: $m.groups[0],
-        type: strings.trim($m.groups[2]),
-        description: strings.trim($m.groups[3]),
+        name: bareName($m.groups[0]),
+        type: strings.trim($m.groups[1]),
+        description: strings.trim($m.groups[2]),
         default: "",
-        optional: $m.groups[1] == "?"
+        optional: strings.endsWith($m.groups[0], "?"),
+        variadic: strings.startsWith($m.groups[0], "...")
     };
 }
 
-# bareName drops the `?` that marks an optional parameter.
+# bareName drops the `?` of an optional parameter and the `...` of a variadic one.
 func bareName(word as string) as string {
+    if (strings.startsWith($word, "...")) {
+        return $word[3..];
+    }
     if (strings.endsWith($word, "?")) {
         return $word[0..len($word) - 1];
     }
     return $word;
+}
+
+func paramKind(optional as bool, variadic as bool) as string {
+    if ($optional) {
+        return "optional";
+    }
+    if ($variadic) {
+        return "variadic";
+    }
+    return "required";
 }
 
 # parseTyped parses `{type} desc` (for @return / @throws).
@@ -1157,21 +1174,22 @@ func crossCheck(
     for (def d in $docParams) {
         $docNames[] = $d.name;
     }
-    # A declared name ending in `?` is an optional parameter: its tag must say
-    # so too, `@param opts? {T}`, and only its tag.
+    # A declared `opts?` is an optional parameter and `...xs` a variadic one:
+    # the tag must say the same, `@param opts? {T}`, `@param ...xs {list of T}`.
     def bare as list of string init [];
     for (def rn in $realNames) {
         $bare[] = bareName($rn);
     }
     for (def d in $docParams) {
-        def declOptional as bool init lists.contains($realNames, $d.name + "?");
-        if (lists.contains($bare, $d.name) and not ($declOptional == $d.optional)) {
-            def said as string init "required";
-            def decl as string init "optional";
-            if ($d.optional) {
-                $said = "optional";
-                $decl = "required";
-            }
+        def at as int init lists.indexOf($bare, $d.name);
+        if ($at == -1) {
+            continue;
+        }
+        def said as string init paramKind($d.optional, $d.variadic);
+        def decl as string init paramKind(
+            strings.endsWith($realNames[$at], "?"),
+            strings.startsWith($realNames[$at], "..."));
+        if ($said != $decl) {
             $diags[] = Diagnostic{
                 severity: "warning",
                 line: $line,

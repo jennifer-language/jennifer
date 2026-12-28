@@ -314,6 +314,9 @@ func emitNode(b *bytes.Buffer, n parser.Node, indent int) {
 		emitStringField(b, "callee", v.Callee, indent+1)
 		emitTypeArgs(b, v.TypeArgs, indent+1)
 		emitNodeListField(b, "args", asNodes(v.Args), indent+1)
+		if v.Spread {
+			emitField(b, "spread", "true", indent+1)
+		}
 		endObj(b, indent)
 
 	case *parser.CallValueExpr:
@@ -321,6 +324,9 @@ func emitNode(b *bytes.Buffer, n parser.Node, indent int) {
 		emitTypeAndPos(b, "CallValueExpr", v, indent+1)
 		emitNodeField(b, "callee", v.Callee, indent+1)
 		emitNodeListField(b, "args", asNodes(v.Args), indent+1)
+		if v.Spread {
+			emitField(b, "spread", "true", indent+1)
+		}
 		endObj(b, indent)
 
 	case *parser.FuncLit:
@@ -346,6 +352,9 @@ func emitNode(b *bytes.Buffer, n parser.Node, indent int) {
 		emitStringField(b, "callee", v.Callee, indent+1)
 		emitTypeArgs(b, v.TypeArgs, indent+1)
 		emitNodeListField(b, "args", asNodes(v.Args), indent+1)
+		if v.Spread {
+			emitField(b, "spread", "true", indent+1)
+		}
 		endObj(b, indent)
 
 	case *parser.QualifiedConstRefExpr:
@@ -737,6 +746,9 @@ func emitParamsField(b *bytes.Buffer, key string, params []parser.Param, indent 
 		emitStringField(b, "type", p.Type.String(), indent+2)
 		if p.Optional {
 			emitField(b, "optional", "true", indent+2)
+		}
+		if p.Variadic {
+			emitField(b, "variadic", "true", indent+2)
 		}
 		if p.File != "" {
 			emitStringField(b, "file", p.File, indent+2)

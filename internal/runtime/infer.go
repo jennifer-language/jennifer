@@ -84,17 +84,19 @@ func inferFunc(b *types.Binding, sig *types.FuncSig, v Value) {
 		return
 	}
 	own := types.NewBinding(m.FuncTypeParams())
-	n := min(m.FuncParamCount(), len(sig.Params))
-	for k := 0; k < n; k++ {
-		if !openIn(b, sig.Params[k]) {
-			own.Infer(m.FuncParamType(k), b.Subst(sig.Params[k]))
+	a := funcArity(m)
+	types.SigFits(a, m.FuncParamType, sig, func(param, slot types.Type) bool {
+		if !openIn(b, slot) {
+			own.Infer(param, b.Subst(slot))
 		}
-	}
-	for k := 0; k < n; k++ {
-		if t := m.FuncParamType(k); !openIn(own, t) {
-			b.Infer(sig.Params[k], own.Subst(t))
+		return true
+	})
+	types.SigFits(a, m.FuncParamType, sig, func(param, slot types.Type) bool {
+		if !openIn(own, param) {
+			b.Infer(slot, own.Subst(param))
 		}
-	}
+		return true
+	})
 	if res := m.FuncResult(); res != nil && sig.Result != nil && !openIn(own, *res) {
 		b.Infer(*sig.Result, own.Subst(*res))
 	}

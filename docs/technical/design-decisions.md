@@ -744,6 +744,19 @@ without fields, its declared defaults else zero values, the same value as
 | Not named parameters | One more call syntax ([rejected](rejected.md#named-parameters-fa-maxdepth-10)); a struct literal already names each setting at the call site, and a struct can be kept and passed on. |
 | Replaces `xWith` | One name per operation: `x(a)` and `x(a, T{})` are one function, and the old `xWith` names are gone (M33.21). |
 
+## A variadic parameter collects, or takes a list, not both (M33.2)
+
+`func f(a as int, ...xs as list of int)` collects the arguments after `a`;
+`f(1, ...$list)` passes a list in their place.
+
+| Why | |
+| --- | --- |
+| The declared type is the list | The body sees an ordinary `list of T`; nothing in value semantics, borrowing or lint needs a second kind of parameter. |
+| No `f(1, 2, ...$rest)` past the first | A spread is one argument for one parameter, so it is borrowed or copied like any list, and a wrong type is reported as one. Mixing would build a new list the call site can build visibly. |
+| Not next to an optional parameter | Either one makes the last arguments positional by count; with both, a call cannot say which it filled. |
+| A variadic function fits fixed signatures | `func(int, int) as int` promises calls with two ints, which `sum` takes. A variadic signature may be called with any count and with a spread, so it needs a function that is variadic in the same place. |
+| Library functions take no spread | A Go builtin declares no element type a list could be checked against, and several (`io.printf`, `sql.exec`) take values of mixed types, which no list holds. |
+
 ## A builtin may end in one optional data argument (M32.27)
 
 A built-in library function (Go, `internal/libsig`) may end in one optional
@@ -922,8 +935,8 @@ optional like `binary.join`'s;
   `math.randSeed` makes a whole analysis repeatable with one call, which a
   source per library would not; the crypto source is separate and unseedable.
 - **`sql.exec` / `query` spread a single list argument** into the parameters:
-  without variadic user functions or a spread operator, a parameter list built
-  at run time could not be passed otherwise.
+  library functions take no spread (`f(...$xs)`), so a parameter list built at
+  run time could not be passed otherwise.
 - **`httpd.setMaxBufferBudget` is process-wide**: the budget is the host's
   memory, which every server in the process shares; per-server budgets would
   add up past it.

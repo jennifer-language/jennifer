@@ -21,6 +21,11 @@ Milestone M33.
   comparison and arithmetic operators, and the body is checked against them at
   load (lint L126) (M33.1).
 
+- Variadic functions: `func sum(...xs as list of int)` collects the remaining
+  arguments of a call into a list, and `sum(...$list)` passes one. A signature may
+  be variadic, `func(...list of int) as int`; `docblock` reads `@param ...xs {T}`
+  (M33.2).
+
 - Mutual TLS: `net.TLSOptions.certPem` and `keyPem` are the certificate a
   client presents to a server that asks for one, in every module that takes a
   `net.TLSOptions`; `http` drops it on a redirect to another origin.

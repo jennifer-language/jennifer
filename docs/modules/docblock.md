@@ -70,7 +70,7 @@ unambiguous.
 
 | Tag | On | Meaning |
 | --- | -- | ------- |
-| `@param name {type} desc` | func | One per parameter. |
+| `@param name {type} desc` | func | One per parameter; `@param opts? {T}` for an optional and `@param ...xs {list of T}` for a variadic one. |
 | `@field name {type} desc` | struct | One per field. |
 | `@return {type} desc` | func | The return value. |
 | `@throws {type} desc` | func | An error the function may throw (repeatable). |
@@ -121,7 +121,7 @@ are exported:
 | `StructDoc` | `name`, `exported`, `summary`, `description`, `fields`, `since`, `deprecated`, `see`, `internal` |
 | `EnumDoc` | `name`, `exported`, `summary`, `description`, `since`, `deprecated`, `see`, `internal` (variants are described in prose, so there is no field list) |
 | `ConstDoc` | `name`, `exported`, `type`, `summary`, `description`, `since`, `deprecated`, `see`, `internal` |
-| `ParamDoc` | `name`, `type`, `description` (also used for a struct's `fields`) |
+| `ParamDoc` | `name`, `type`, `description`, `default` (a struct field's), `optional`, `variadic` (also used for a struct's `fields`) |
 | `ReturnDoc`, `ThrowDoc` | `type`, `description` |
 | `Diagnostic` | `severity` (always `"warning"`), `line`, `message` |
 
