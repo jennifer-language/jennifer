@@ -103,6 +103,8 @@ the time's stored `offset`.
 | `time.second($t)`      | 0-59             | Whole seconds; sub-second precision lives in `nanosecond` / `unixNanos`. |
 | `time.nanosecond($t)`  | 0-999_999_999    | Fractional second.                                                   |
 | `time.weekday($t)`     | 1-7 (ISO 8601)   | Monday = 1, Sunday = 7 (not Go's 0-based).                           |
+| `time.isoWeek($t)`     | 1-53 (ISO 8601)  | Weeks start on Monday; week 1 holds the year's first Thursday.       |
+| `time.isoWeekYear($t)` | full year        | The year that week belongs to: 1 January 2027 is in week 53 of 2026. |
 
 ### Duration accessors
 
@@ -280,14 +282,16 @@ def back as time.Time init time.parse($s, "%Y-%m-%dT%H:%M:%S%z");
 | `%B` | Long month name (English)                | `June`           | full name, case-insensitive (sets the month) |
 | `%j` | Day of year 001-366                      | `167`            | format-only             |
 | `%u` | ISO weekday 1-7 (Mon=1, Sun=7)           | `6`              | format-only             |
+| `%V` | ISO week 01-53                           | `24`             | format-only             |
+| `%G` | Year of the ISO week                     | `2024`           | format-only; `%G-W%V` is the ISO form, `%Y` is wrong beside `%V` near New Year |
 | `%%` | Literal `%`                              | `%`              | matches `%` in input    |
 
 Codes not listed (e.g. `%y`, `%e`) are reserved.
 
 ### Number width: `pad`
 
-The numeric codes are zero-padded to a default width: `%m %d %H %I %M %S`
-to 2, `%j` to 3, `%Y` to 4. Each takes `io.printf`'s modifier syntax with one
+The numeric codes are zero-padded to a default width: `%m %d %H %I %M %S %V`
+to 2, `%j` to 3, `%Y %G` to 4. Each takes `io.printf`'s modifier syntax with one
 modifier, `pad`, the minimum width: `pad=0` prints the number unpadded, a
 larger `pad` widens it with zeros.
 

@@ -198,6 +198,12 @@ func strftimeFormat(t stdtime.Time, offset int64, layout string) (string, error)
 				wd = 7
 			}
 			b.WriteByte(byte('0' + wd))
+		case 'G':
+			year, _ := t.ISOWeek()
+			writePadded(&b, year, pad)
+		case 'V':
+			_, week := t.ISOWeek()
+			writePadded(&b, week, pad)
 		}
 	}
 	return b.String(), nil
@@ -205,18 +211,18 @@ func strftimeFormat(t stdtime.Time, offset int64, layout string) (string, error)
 
 // isFormatVerb reports whether c is a code time.format knows (`%%` aside).
 func isFormatVerb(c byte) bool {
-	return strings.IndexByte("YmdHIpMSzaAbBju", c) >= 0
+	return strings.IndexByte("YmdHIpMSzaAbBjuGV", c) >= 0
 }
 
 // codeWidth is the default zero-padded width of a numeric code, or 0 for a
 // code that takes no modifiers (the names, %p, %z, %u).
 func codeWidth(verb byte) int {
 	switch verb {
-	case 'Y':
+	case 'Y', 'G':
 		return 4
 	case 'j':
 		return 3
-	case 'm', 'd', 'H', 'I', 'M', 'S':
+	case 'm', 'd', 'H', 'I', 'M', 'S', 'V':
 		return 2
 	}
 	return 0

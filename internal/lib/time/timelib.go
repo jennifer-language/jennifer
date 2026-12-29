@@ -88,6 +88,8 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "second", secondFn)
 	in.RegisterNamespaced(LibraryName, "nanosecond", nanosecondFn)
 	in.RegisterNamespaced(LibraryName, "weekday", weekdayFn)
+	in.RegisterNamespaced(LibraryName, "isoWeek", isoWeekFn)
+	in.RegisterNamespaced(LibraryName, "isoWeekYear", isoWeekYearFn)
 
 	in.RegisterNamespacedOwned(LibraryName, "fromSeconds", fromSecondsFn)
 	in.RegisterNamespacedOwned(LibraryName, "fromMilliseconds", fromMillisecondsFn)
@@ -385,6 +387,24 @@ func weekdayFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error
 			return 7
 		}
 		return wd
+	})
+}
+
+// isoWeekFn returns the ISO 8601 week number, 1 to 53: weeks start on Monday,
+// and week 1 is the one with the year's first Thursday.
+func isoWeekFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	return calendarPart("time.isoWeek", args, func(t stdtime.Time) int64 {
+		_, week := t.ISOWeek()
+		return int64(week)
+	})
+}
+
+// isoWeekYearFn returns the year the ISO week belongs to, which around New Year
+// is not always the calendar year.
+func isoWeekYearFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	return calendarPart("time.isoWeekYear", args, func(t stdtime.Time) int64 {
+		year, _ := t.ISOWeek()
+		return int64(year)
 	})
 }
 

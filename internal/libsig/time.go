@@ -23,6 +23,8 @@ minute(time.Time) int -- Returns the minute of the time, 0 to 59.
 second(time.Time) int -- Returns the whole second of the time, 0 to 59.
 nanosecond(time.Time) int -- Returns the fractional second of the time in nanoseconds, 0 to 999999999.
 weekday(time.Time) int -- Returns the ISO 8601 weekday of the time, Monday 1 to Sunday 7.
+isoWeek(time.Time) int -- Returns the ISO 8601 week number of the time, 1 to 53; weeks start on Monday.
+isoWeekYear(time.Time) int -- Returns the year the ISO week of the time belongs to, which near New Year can differ from year.
 owned fromSeconds(int) time.Duration -- Returns a duration of the given count of seconds.
 owned fromMilliseconds(int) time.Duration -- Returns a duration of the given count of milliseconds.
 owned fromMinutes(int) time.Duration -- Returns a duration of the given count of minutes.
