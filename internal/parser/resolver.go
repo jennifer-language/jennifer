@@ -93,6 +93,8 @@ type resolver struct {
 	// litLater is laterConsts as it was around the func literal being resolved
 	// (see ConstRefExpr.Later).
 	litLater map[string]*DefineStmt
+	// foldedBytes counts the bytes string folds wrote (maxFoldTotalBytes).
+	foldedBytes int
 }
 
 // namedTypeOf returns a pointer to t when t names a struct / enum type, else
@@ -1350,6 +1352,7 @@ func (r *resolver) resolveStmt(s Stmt) error {
 		if err := r.resolveMutTarget(st.Target); err != nil {
 			return err
 		}
+		markAccum(st.Value, func(e Expr) bool { return sameTarget(e, st.Target) })
 		return r.resolveExpr(st.Value)
 	case *AppendStmt:
 		if err := r.resolveMutTarget(st.Target); err != nil {
@@ -1360,6 +1363,7 @@ func (r *resolver) resolveStmt(s Stmt) error {
 		if err := r.resolveMutTarget(st.Target); err != nil {
 			return err
 		}
+		markAccum(st.Value, func(e Expr) bool { return sameTarget(e, st.Target) })
 		return r.resolveExpr(st.Value)
 	case *IfStmt:
 		if err := r.resolveExpr(st.Cond); err != nil {
@@ -1636,7 +1640,89 @@ func (r *resolver) resolveAssign(st *AssignStmt) error {
 	st.Depth = depth
 	st.Slot = slot
 	markMoveableAssign(st)
+	markAccum(st.Value, func(e Expr) bool {
+		v, ok := e.(*VarExpr)
+		return ok && v.Name == st.VarName
+	})
 	return nil
+}
+
+// markAccum sets Accum on the `+` operators and interpolated strings of e that
+// build on the assignment's own target, read first: `$s = $s + a + b`,
+// `$s = "{$s}a" + b`. isTarget recognises that read. The mark is only a hint
+// that room to grow will be used: appending in place is safe for any value
+// (runtime.AppendStr).
+func markAccum(e Expr, isTarget func(Expr) bool) {
+	first := func(e Expr) (Expr, *bool) {
+		switch n := e.(type) {
+		case *BinaryExpr:
+			if n.Op == OpAdd {
+				return n.Left, &n.Accum
+			}
+		case *InterpStringExpr:
+			if len(n.Parts) > 0 && n.Parts[0].Expr != nil {
+				return n.Parts[0].Expr, &n.Accum
+			}
+		}
+		return nil, nil
+	}
+	leaf := e
+	for {
+		next, _ := first(leaf)
+		if next == nil {
+			break
+		}
+		leaf = next
+	}
+	if leaf == e || !isTarget(leaf) {
+		return
+	}
+	for e != leaf {
+		next, mark := first(e)
+		*mark = true
+		e = next
+	}
+}
+
+// sameTarget reports whether a and b are the same chain of field reads and
+// index reads (by a variable or a literal) on the same variable.
+func sameTarget(a, b Expr) bool {
+	for {
+		switch x := a.(type) {
+		case *FieldAccessExpr:
+			y, ok := b.(*FieldAccessExpr)
+			if !ok || x.Field != y.Field {
+				return false
+			}
+			a, b = x.Target, y.Target
+		case *IndexExpr:
+			y, ok := b.(*IndexExpr)
+			if !ok || !sameSimpleIndex(x.Index, y.Index) {
+				return false
+			}
+			a, b = x.Target, y.Target
+		case *VarExpr:
+			y, ok := b.(*VarExpr)
+			return ok && x.Name == y.Name
+		default:
+			return false
+		}
+	}
+}
+
+func sameSimpleIndex(a, b Expr) bool {
+	switch x := a.(type) {
+	case *VarExpr:
+		y, ok := b.(*VarExpr)
+		return ok && x.Name == y.Name
+	case *IntLit:
+		y, ok := b.(*IntLit)
+		return ok && x.Value == y.Value
+	case *StringLit:
+		y, ok := b.(*StringLit)
+		return ok && x.Value == y.Value
+	}
+	return false
 }
 
 // markMoveableAssign enables move-on-last-use for `$v = EXPR` where EXPR is a
@@ -1907,7 +1993,7 @@ func (r *resolver) resolveExpr(e Expr) error {
 			return err
 		}
 		// Same fold pass as UnaryExpr.
-		ex.Folded = tryFoldBinary(ex)
+		r.foldBinary(ex)
 		return nil
 	case *InterpStringExpr:
 		// Each `{expr}` slot is real code: resolve it so an undefined variable or a

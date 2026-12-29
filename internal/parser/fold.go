@@ -3,7 +3,11 @@
 
 package parser
 
-import "math"
+import (
+	"math"
+
+	"jennifer-lang.dev/jennifer/internal/limits"
+)
 
 // foldMinInt64 mirrors the interpreter's minInt64: the one int64 value with no
 // positive image, so `MinInt64 // -1` and `MinInt64 * -1` are left unfolded.
@@ -13,6 +17,31 @@ const foldMinInt64 = -1 << 63
 // Above it the chain is left for the runtime, keeping constant folding off the
 // quadratic path a long `"a"+"a"+...` chain would otherwise take at parse time.
 const maxFoldStringBytes = 64 << 10
+
+// maxFoldTotalBytes caps the bytes all string folds of one program write. A
+// chain of n literals folds n growing prefixes, so a source made of long chains
+// would copy far more than its own size; past the cap strings are no longer
+// folded and the runtime joins them.
+const maxFoldTotalBytes = limits.MaxSourceBytes
+
+// foldBinary folds ex if its operands are literals. A string result replaces
+// the operands' own folded strings, which nothing reads once ex has a value:
+// kept, each node of a chain would hold a copy of the prefix it ends.
+func (r *resolver) foldBinary(ex *BinaryExpr) {
+	maxStr := maxFoldStringBytes
+	if r.foldedBytes >= maxFoldTotalBytes {
+		maxStr = 0
+	}
+	ex.Folded = tryFoldBinary(ex, maxStr)
+	if s, ok := litString(ex.Folded); ok {
+		r.foldedBytes += len(s)
+		for _, operand := range [...]Expr{ex.Left, ex.Right} {
+			if b, ok := operand.(*BinaryExpr); ok {
+				b.Folded = nil
+			}
+		}
+	}
+}
 
 // foldFloat builds a folded FloatLit, but leaves the node UNFOLDED (returns nil)
 // when the result is non-finite (+/-Inf or NaN), so the runtime raises the strict
@@ -148,8 +177,8 @@ func tryFoldUnary(ex *UnaryExpr) Expr {
 // tryFoldBinary returns a literal Expr for `left op right` when
 // both operands are compile-time literals and the operation is
 // well-defined (no division by zero, no unsupported type combo).
-// Returns nil otherwise.
-func tryFoldBinary(ex *BinaryExpr) Expr {
+// Returns nil otherwise, also for a string over maxStr bytes.
+func tryFoldBinary(ex *BinaryExpr, maxStr int) Expr {
 	left := asLit(ex.Left)
 	right := asLit(ex.Right)
 	if left == nil || right == nil {
@@ -163,7 +192,7 @@ func tryFoldBinary(ex *BinaryExpr) Expr {
 	if ex.Op == OpAdd {
 		if l, ok := litString(left); ok {
 			if r, ok := litString(right); ok {
-				if len(l)+len(r) > maxFoldStringBytes {
+				if len(l)+len(r) > maxStr {
 					return nil
 				}
 				return &StringLit{pos: ex.pos, Value: l + r}

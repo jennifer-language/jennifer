@@ -94,8 +94,10 @@ func checkTypeParamsUsed(m *MethodDef) error {
 // parseTypeArgs parses the type arguments of a call, `[int]` in
 // `quicksort[int]([])`, after the callee's name. It returns nil, consuming
 // nothing, unless the brackets hold types and a `(` follows: `MAX[0]` indexes a
-// constant, and `xs[0]` is reported by the evaluator as before.
-func (p *parser) parseTypeArgs(callee lexer.Token) []Type {
+// constant, and `xs[0]` is reported by the evaluator as before. A constant or
+// an enum variant in the brackets reads as a type name: when callee is a
+// constant's field (`CFG.table[KEY](1)`), a lone type name is an index.
+func (p *parser) parseTypeArgs(callee lexer.Token, constField bool) []Type {
 	if !p.check(lexer.TOKEN_LBRACKET) || isValidConstName(callee.Lexeme) {
 		return nil
 	}
@@ -112,6 +114,9 @@ func (p *parser) parseTypeArgs(callee lexer.Token) []Type {
 			continue
 		}
 		if _, ok := p.match(lexer.TOKEN_RBRACKET); ok && p.check(lexer.TOKEN_LPAREN) {
+			if constField && len(out) == 1 && (out[0].Kind == TypeStruct || out[0].Kind == TypeVar) {
+				break
+			}
 			return out
 		}
 		break
@@ -123,7 +128,12 @@ func (p *parser) parseTypeArgs(callee lexer.Token) []Type {
 // instanceTable holds the instances of one generic function.
 type instanceTable struct {
 	list atomic.Pointer[[]instance]
+	memo atomic.Value
 }
+
+// InstanceMemo is a slot beside the instances of the generic function m where
+// the evaluator remembers which one a call took. This package never reads it.
+func (m *MethodDef) InstanceMemo() *atomic.Value { return &m.instances.memo }
 
 type instance struct {
 	types []Type

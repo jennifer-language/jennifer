@@ -255,3 +255,38 @@ func TestGenericSyntaxErrors(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// Brackets after a constant's field index it, whatever the index is spelled
+// like; after an alias's function they hold type arguments, also when the alias
+// is named in capitals.
+func TestTypeArgsOrConstField(t *testing.T) {
+	const pre = "use math as LIB;\nimport \"./m.j\" as MOD;\n"
+	for expr, wantCall := range map[string]bool{
+		`CFG.table[KEY](1)`:        false,
+		`CFG.table[Kind.RED](1)`:   false,
+		`CFG.table[0](1)`:          false,
+		`"{CFG.table[KEY](1)}"`:    false,
+		`mod.f[Point](1)`:          true,
+		`mod.f[int, string](1)`:    true,
+		`MOD.f[Point](1)`:          true,
+		`LIB.f[Point](1)`:          true,
+		`"{MOD.f[Point](1)}"`:      true,
+		`mod.CFG.table[KEY](1)`:    false,
+		`mod.f[list of Point](1)`:  true,
+		`$c.table[KEY](1)`:         false,
+		`CFG.sub.table[KEY](1)(2)`: false,
+	} {
+		prog, err := Parse(pre + "def v as int init " + expr + ";")
+		if err != nil {
+			t.Errorf("%s: %v", expr, err)
+			continue
+		}
+		e := prog.TopLevel[0].(*DefineStmt).InitExpr
+		if s, ok := e.(*InterpStringExpr); ok {
+			e = s.Parts[0].Expr
+		}
+		if c, ok := e.(*QualifiedCallExpr); ok != wantCall || ok && len(c.TypeArgs) == 0 {
+			t.Errorf("%s parsed as %T", expr, e)
+		}
+	}
+}

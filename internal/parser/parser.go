@@ -164,6 +164,61 @@ func hasTrivia(toks []lexer.Token) bool {
 	return false
 }
 
+// fileState is the state of one parse that the root parser shares with the
+// sub-parsers of interpolation slots.
+type fileState struct {
+	// slotBytes is how many more bytes may be lexed from slots, slotLimit the
+	// amount it started at. Each `{expr}` slot is tokenised again by a
+	// sub-parser; a slot that is itself an interpolated string repeats that, so
+	// a nested `"{"{...}"}"` scans a copy of everything beneath it per level:
+	// the cost is depth times payload, which exprDepth alone does not bound.
+	slotBytes, slotLimit int
+	// slotTokens counts the tokens lexed from slots, against limits.MaxTokens.
+	// The lexer's token budget covers the main stream only, and each slot is
+	// lexed again on its own, so without this a few strings full of slots could
+	// hold any number of tokens.
+	slotTokens int
+	// aliases holds the names `use X as NAME;` and `import "..." as NAME;` give.
+	aliases map[string]bool
+}
+
+// minSlotBytes is the least a file may re-lex from interpolation slots, so a
+// small file may nest them deeply.
+const minSlotBytes = 1 << 20
+
+// shared returns the parse's fileState, built from the main token stream on
+// first use. The slot budget is four times the slot text of that stream:
+// lexing every slot once takes one share, each further nesting level at most
+// another.
+func (p *parser) shared() *fileState {
+	if p.file != nil {
+		return p.file
+	}
+	f := &fileState{aliases: map[string]bool{}}
+	for k := range p.tokens {
+		t := &p.tokens[k]
+		switch t.Type {
+		case lexer.TOKEN_STRING_INTERP:
+			for _, sp := range t.Parts {
+				if sp.IsExpr {
+					f.slotLimit += 4 * len(sp.Text)
+				}
+			}
+		case lexer.TOKEN_USE, lexer.TOKEN_IMPORT:
+			if k+3 < len(p.tokens) && p.tokens[k+2].Type == lexer.TOKEN_AS {
+				f.aliases[p.tokens[k+3].Lexeme] = true
+			}
+		}
+	}
+	f.slotLimit = max(minSlotBytes, f.slotLimit)
+	f.slotBytes = f.slotLimit
+	p.file = f
+	return f
+}
+
+// isAlias reports whether the file gives a library or module the name name.
+func (p *parser) isAlias(name string) bool { return p.shared().aliases[name] }
+
 type parser struct {
 	tokens []lexer.Token
 	pos    int
@@ -184,20 +239,9 @@ type parser struct {
 	// generated input; the counters cap them at limits.MaxNestingDepth.
 	stmtDepth int
 	typeDepth int
-	// sublexBudget bounds the cumulative bytes re-lexed across one top-level
-	// interpolated string's nesting. Each `{expr}` slot is re-tokenised by a
-	// sub-parser; a slot that is itself an interpolated string repeats that, so a
-	// nested `"{"{...}"}"` re-scans a copy of everything beneath it per level -
-	// cost is depth times payload, which exprDepth alone does not bound. Shared
-	// down the nesting via the sub-parser and reset per top-level string: nil on
-	// the root parser, set on the sub-parsers a nested interpolation spawns.
-	sublexBudget *int
-	// slotTokens counts the tokens lexed from interpolation slots across the
-	// whole parse, against limits.MaxTokens. The lexer's token budget covers the
-	// main stream only, and each slot is lexed again on its own, so without this
-	// a few strings full of slots could hold any number of tokens. One counter
-	// for the root parser and every sub-parser; nil until the first slot.
-	slotTokens *int
+	// file is what the root parser and its sub-parsers (one per `{expr}` slot)
+	// share; see shared.
+	file *fileState
 	// noStructLit suppresses parsing a trailing `Name{...}` as a struct literal in
 	// a header position where the `{` must instead open a block - specifically a
 	// `match` subject and a `when` value. Zero value (false) = struct literals
@@ -1312,6 +1356,9 @@ func (p *parser) parseAppend(vref lexer.Token, target Expr) (Stmt, bool, error) 
 			File: vref.File, Line: vref.Line, Col: vref.Col,
 		}
 	}
+	if err := rejectSliceTarget(target); err != nil {
+		return nil, false, err
+	}
 	val, err := p.parseExpr()
 	if err != nil {
 		return nil, false, err
@@ -1399,6 +1446,9 @@ func (p *parser) tryParseIndexAssign() (Stmt, bool, error) {
 		return &ExprStmt{pos: pos{File: vref.File, Line: vref.Line, Col: vref.Col}, Expr: expr}, true, nil
 	}
 	p.exprDepth = saved
+	if err := rejectSliceTarget(target); err != nil {
+		return nil, false, err
+	}
 	val, err := p.parseExpr()
 	if err != nil {
 		return nil, false, err
@@ -1420,14 +1470,29 @@ func (p *parser) tryParseIndexAssign() (Stmt, bool, error) {
 			Target: leaf,
 			Value:  val,
 		}, true, nil
-	case *SliceExpr:
-		l, c := leaf.Pos()
-		return nil, false, &ParseError{
-			Msg:  "slice assignment (`$xs[a..b] = ...`) is not supported; a slice is a read-only copy",
-			File: leaf.Filename(), Line: l, Col: c,
-		}
 	}
 	return nil, false, &ParseError{Msg: "expected index or field expression on left of `=`", File: vref.File, Line: vref.Line, Col: vref.Col}
+}
+
+// rejectSliceTarget returns an error when the lvalue chain target takes a slice
+// anywhere: the write would go to a copy.
+func rejectSliceTarget(target Expr) error {
+	for {
+		switch n := target.(type) {
+		case *IndexExpr:
+			target = n.Target
+		case *FieldAccessExpr:
+			target = n.Target
+		case *SliceExpr:
+			l, c := n.Pos()
+			return &ParseError{
+				Msg:  "slice assignment (`$xs[a..b] = ...`) is not supported; a slice is a read-only copy",
+				File: n.Filename(), Line: l, Col: c,
+			}
+		default:
+			return nil
+		}
+	}
 }
 
 // parseAssign parses `$x = expr;`. If consumeSemi is false (e.g. inside a
@@ -2518,7 +2583,7 @@ func (p *parser) parseQualifiedTail(prefix lexer.Token) (Expr, error) {
 		}
 		return &StructLit{pos: base, NS: prefix.Lexeme, Enum: name.Lexeme, Name: variant.Lexeme, Bare: true}, nil
 	}
-	targs := p.parseTypeArgs(name)
+	targs := p.parseTypeArgs(name, isValidConstName(prefix.Lexeme) && !p.isAlias(prefix.Lexeme))
 	if p.check(lexer.TOKEN_LPAREN) {
 		if containsUnderscore(name.Lexeme) {
 			return nil, &ParseError{Msg: fmt.Sprintf("function name %q may not contain `_` (use camelCase)", name.Lexeme), File: name.File, Line: name.Line, Col: name.Col}
@@ -2756,14 +2821,7 @@ func (p *parser) parsePrimary() (Expr, error) {
 // statement keyword in a slot is rejected. An empty slot `{}` is likewise an
 // error.
 func (p *parser) buildInterpString(t lexer.Token) (Expr, error) {
-	// Cumulative byte budget bounding the depth-times-payload blow-up of nested
-	// interpolation (see the sublexBudget field): fresh per top-level string,
-	// threaded onto each sub-parser so nested slots share the remaining budget.
-	budget := p.sublexBudget
-	if budget == nil {
-		n := limits.MaxSourceBytes
-		budget = &n
-	}
+	file := p.shared()
 	node := &InterpStringExpr{pos: pos{File: t.File, Line: t.Line, Col: t.Col}}
 	for _, sp := range t.Parts {
 		if !sp.IsExpr {
@@ -2773,10 +2831,10 @@ func (p *parser) buildInterpString(t lexer.Token) (Expr, error) {
 		if strings.TrimSpace(sp.Text) == "" {
 			return nil, &ParseError{Msg: "empty interpolation slot `{}`; a slot must hold one expression", File: t.File, Line: sp.Line, Col: sp.Col}
 		}
-		*budget -= len(sp.Text)
-		if *budget < 0 {
+		file.slotBytes -= len(sp.Text)
+		if file.slotBytes < 0 {
 			return nil, &ParseError{
-				Msg:  fmt.Sprintf("nested string interpolation re-lexes more than %d bytes; flatten the interpolation", limits.MaxSourceBytes),
+				Msg:  fmt.Sprintf("nested string interpolation re-lexes more than %d bytes; flatten the interpolation", file.slotLimit),
 				File: t.File, Line: sp.Line, Col: sp.Col,
 			}
 		}
@@ -2784,11 +2842,8 @@ func (p *parser) buildInterpString(t lexer.Token) (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		if p.slotTokens == nil {
-			p.slotTokens = new(int)
-		}
-		*p.slotTokens += len(toks)
-		if *p.slotTokens > limits.MaxTokens {
+		file.slotTokens += len(toks)
+		if file.slotTokens > limits.MaxTokens {
 			return nil, &ParseError{
 				Msg:  fmt.Sprintf("interpolation slots hold more than %d tokens in total; the source is too large", limits.MaxTokens),
 				File: t.File, Line: sp.Line, Col: sp.Col,
@@ -2797,7 +2852,7 @@ func (p *parser) buildInterpString(t lexer.Token) (Expr, error) {
 		// Every nesting count carries on into the slot: a slot can hold blocks
 		// and types (a func literal, a spawn), so a depth restarting at 0 in each
 		// would multiply the cap by the slot depth.
-		sub := &parser{typeParams: p.typeParams, tokens: stripTrivia(toks), exprDepth: p.exprDepth, stmtDepth: p.stmtDepth, typeDepth: p.typeDepth, sublexBudget: budget, slotTokens: p.slotTokens}
+		sub := &parser{typeParams: p.typeParams, tokens: stripTrivia(toks), exprDepth: p.exprDepth, stmtDepth: p.stmtDepth, typeDepth: p.typeDepth, file: file}
 		expr, err := sub.parseExpr()
 		if err != nil {
 			return nil, err
@@ -2950,7 +3005,7 @@ func (p *parser) parsePrimaryAtom() (Expr, error) {
 		if !p.noStructLit && p.check(lexer.TOKEN_LBRACE) {
 			return p.parseStructLitTail(t)
 		}
-		targs := p.parseTypeArgs(t)
+		targs := p.parseTypeArgs(t, false)
 		if !p.check(lexer.TOKEN_LPAREN) {
 			return &ConstRefExpr{pos: pos{File: t.File, Line: t.Line, Col: t.Col}, Name: t.Lexeme, Depth: -1, Slot: -1}, nil
 		}

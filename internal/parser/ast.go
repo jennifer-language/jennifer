@@ -816,6 +816,9 @@ func (*StringLit) exprNode() {}
 type InterpStringExpr struct {
 	pos
 	Parts []InterpPart
+	// Accum is BinaryExpr.Accum for a string whose first part is the target's
+	// slot, `$s = "{$s}..."`.
+	Accum bool
 }
 
 func (*InterpStringExpr) exprNode() {}
@@ -1346,6 +1349,9 @@ type BinaryExpr struct {
 	// alias a global that evaluating Right may change in place: the evaluator copies it
 	// as soon as it is evaluated, as for CallExpr.ArgSnap.
 	SnapLeft bool
+	// Accum marks a `+` on the way to the target read first in `$s = $s + ...`
+	// (markAccum): a string result replaces Left, so it may grow Left's buffer.
+	Accum bool
 }
 
 func (*BinaryExpr) exprNode() {}
