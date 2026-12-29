@@ -112,13 +112,14 @@ func resetStreams() {
 	endedStreamOrder = nil
 }
 
-// resolveMaxStreams applies the caps' rules to httpd.Options.maxStreams.
-func resolveMaxStreams(n int64) (int64, error) {
+// resolveCount applies the caps' rules to an httpd.Options field that counts
+// something: 0 is def and math.MAX_INT is no limit.
+func resolveCount(name string, n, def int64) (int64, error) {
 	if n < 0 {
-		return 0, fmt.Errorf("maxStreams must be >= 0 (0 selects the default %d, %d = none), got %d", defaultMaxStreams, int64(math.MaxInt64), n)
+		return 0, fmt.Errorf("%s must be >= 0 (0 selects the default %d, %d = none), got %d", name, def, int64(math.MaxInt64), n)
 	}
 	if n == 0 {
-		return defaultMaxStreams, nil
+		return def, nil
 	}
 	return n, nil
 }
@@ -493,6 +494,19 @@ func openStream(fnName string, v Value) (*streamState, int64, error) {
 	return s, id, nil
 }
 
+// errStreamEnded is do's result when the stream ended before it took the op,
+// after the caller had looked it up.
+var errStreamEnded = errors.New("the stream has ended")
+
+// send is do for write and flush, for which an ended stream is an error.
+func (s *streamState) send(op streamOp, cancel <-chan struct{}) error {
+	err := s.do(op, cancel)
+	if err == errStreamEnded {
+		return endedErr(op.fn(), s.id)
+	}
+	return err
+}
+
 // do hands op to the handler goroutine and waits for its result. A cancelled
 // task gives up; a write it was in the middle of ends the stream, whose client
 // has part of it. cancel is nil for close, which a cancelled task must still be
@@ -502,7 +516,7 @@ func (s *streamState) do(op streamOp, cancel <-chan struct{}) error {
 	select {
 	case s.ops <- op:
 	case <-s.ended:
-		return endedErr(op.fn(), s.id)
+		return errStreamEnded
 	case <-cancel:
 		return runtime.ErrTaskCancelled()
 	}
@@ -536,7 +550,7 @@ func writeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return runtime.Null(), err
 	}
-	return runtime.Null(), s.do(streamOp{kind: opWrite, data: data}, ctx.Cancel.CancelSignal())
+	return runtime.Null(), s.send(streamOp{kind: opWrite, data: data}, ctx.Cancel.CancelSignal())
 }
 
 // flushFn implements `httpd.flush(stream)`: send what write has buffered.
@@ -549,7 +563,7 @@ func flushFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return runtime.Null(), err
 	}
-	return runtime.Null(), s.do(streamOp{kind: opFlush}, ctx.Cancel.CancelSignal())
+	return runtime.Null(), s.send(streamOp{kind: opFlush}, ctx.Cancel.CancelSignal())
 }
 
 // closeFn implements `httpd.close(stream)`: flush and end the response. It
@@ -571,12 +585,12 @@ func closeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	s := streams[id]
 	streamsMu.Unlock()
 	if s != nil {
-		err := s.do(streamOp{kind: opClose}, nil)
-		if err == nil || !s.isCut() {
+		if err := s.do(streamOp{kind: opClose}, nil); err != errStreamEnded {
+			if err != nil && s.isCut() {
+				dropEnded(id)
+			}
 			return runtime.Null(), err
 		}
-		dropEnded(id)
-		return runtime.Null(), err
 	}
 	if end := dropEnded(id); end != nil && !end.told {
 		return runtime.Null(), end.err(fn)
@@ -752,6 +766,7 @@ func (st *serverState) serveUpgrade(w http.ResponseWriter, rc *http.ResponseCont
 	}
 	// What the client sent ahead belongs to the new protocol.
 	ahead, _ := buf.Reader.Peek(buf.Reader.Buffered())
+	c = plainConn(c)
 	conn, drop, err := netlib.AdoptConn(fn, c, append([]byte(nil), ahead...), st.freeStream)
 	if err != nil {
 		u.result <- upgradeResult{err: err}

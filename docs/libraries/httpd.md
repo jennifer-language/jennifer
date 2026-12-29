@@ -67,6 +67,7 @@ for (def i in 0..4) {
 | `httpd.header(req, name)` | `string` | Request header (`""` if absent; case-insensitive name). Repeated header lines come back as one value joined with `", "` (RFC 9110 5.3), `Cookie` lines with `"; "`. `Host` is the host the client asked for, as `httpd.host`. |
 | `httpd.host(req)` | `string` | The host the client asked for: the request line's authority, else the `Host` header (with its port, if it names one). |
 | `httpd.body(req)` | `bytes` | The request body (buffered; a body over the 10 MiB cap is answered 413 by the engine). |
+| `httpd.formFields(req)` | `map of string to string` | The body parsed as `application/x-www-form-urlencoded`, as [`encoding.parseForm`](encoding.md) parses it (the same cap and errors), once per request. |
 | `httpd.formParts(req)` | `list of encoding.FormPart` | The body parsed as `multipart/form-data` with the request's `Content-Type`, as [`encoding.parseMultipart`](encoding.md) parses it (the same caps and errors). The parse runs once per request: a later call returns the same parts, or throws the same error. `web.multipartForm` reads it, so `web.csrfCheck` and the handler share one parse. |
 | `httpd.remoteAddr(req)` | `string` | Client `host:port`. |
 | `httpd.isOpen(req)` | `bool` | Whether the request still awaits its answer: `false` once it is answered, by the program or by the engine after the [respond timeout](#the-respond-timeout). A slow handler checks it before work whose reply could no longer be sent. |
@@ -94,14 +95,15 @@ a request the engine already answered after the respond timeout fails with
 kind `"closed"` too, and says so (`httpd.timedOut` tells it from the program's
 own double answer).
 
-`httpd.path`, `query`, `rawQuery` and `header` return strings, so the engine
+`httpd.path`, `query`, `rawQuery`, `header` and `host` return strings, so the engine
 answers **400** itself, before reading the body and before `accept` sees the
 request, when the decoded path, the raw query, any decoded query key or value,
 or any header value is not valid UTF-8 (`/a%FF`, `?x=%C3`, a latin-1 header
-byte), and when the query is malformed: a bad percent escape (`?a=%zz`) or a
-`;` separator, which a lenient parser would drop silently. The body reads
+byte), when the query is malformed (a bad percent escape, `?a=%zz`, or a
+`;` separator, which a lenient parser would drop silently), and when the host has
+a character a URL's host cannot have. The body reads
 `bad request: path is not valid UTF-8` (`query`, `header NAME`; `query is
-malformed`). The accessors check again and error (`httpd.path: invalid
+malformed`, `host is malformed`). The accessors check again and error (`httpd.path: invalid
 UTF-8 at byte 2`) should a request reach them some other way. The request body
 is `bytes` and is not checked.
 
@@ -125,7 +127,7 @@ finished request (`httpd.Request id 7 is not open ...`) throws
 | `"closed"` | `accept` on a shut-down server (a parked `accept` included), any call on a shut-down server or a finished request, a second answer, a write after the engine answered at the respond timeout; a call on a stream that is closed, whose client is gone or whose server was shut down; `respondStream` or `upgrade` for a client that is gone |
 | `"timeout"` | a call on a stream whose write stalled or whose deadline passed; a response head the client does not take within `writeTimeoutMs` |
 | `"limit"` | a `listen` with 4096 servers open; a `respondStream` or `upgrade` over `maxStreams`, with the request still open to answer |
-| `"cancelled"` | `write` or `flush` in a cancelled task |
+| `"cancelled"` | `accept`, `write` or `flush` in a cancelled task; a parked `accept` wakes, and takes no request |
 | `"runtime"` | misuse: a wrong argument, a bad `httpd.Options` value or a pair over the memory budget, an invalid header name or value, a status outside `200` to `999`, a stream body that does not match its `Content-Length`, an upgrade the request does not allow, a listen or TLS failure |
 
 ## Request-scoped notes
@@ -438,6 +440,8 @@ split a fixed memory budget the way your traffic needs it.
 | `maxBodyBytes as int` | Per-request body cap in bytes. `0` selects the 10 MiB default. |
 | `maxInFlight as int` | Concurrent in-flight requests. `0` selects the default 256. |
 | `maxStreams as int` | Streaming responses and upgraded connections open at once. `0` selects the default 256; negative is an error; `math.MAX_INT` is none. Past it `respondStream` and `upgrade` throw `"limit"`. |
+| `maxQueued as int` | Requests waiting for an in-flight slot. Past it the engine answers `503` with `Retry-After: 1` at once. `0` selects the default, `4 x maxInFlight` but at least 1024; negative is an error; `math.MAX_INT` is none. |
+| `maxConnections as int` | Connections open at once, idle keep-alive ones included. Past it a new client waits in the system's accept queue until another connection closes. `0` selects the default, 10000, or `maxInFlight + maxQueued + maxStreams` if that is more; negative is an error; `math.MAX_INT` is none. An upgraded connection counts against `maxStreams` only. |
 | `respondTimeoutMs as int` | How long an admitted request may wait to be accepted, and then to be answered, before the engine answers `503` itself (see [The respond timeout](#the-respond-timeout)). `0` selects the default 60 s; negative is an error. `math.MAX_INT` (none, for other timeouts) is refused: a server timeout is always bounded. |
 | `bodyTimeoutMs as int` | How long a client may take to send its whole request body; past it the engine answers `408`. Any single read also gives up after 10 s of silence. `0` selects the default 60 s; negative is an error. A server taking only small bodies can set a few seconds. `math.MAX_INT` (none, for other timeouts) is refused: a server timeout is always bounded. |
 | `writeTimeoutMs as int` | How long writing one response may take; past it the engine drops the connection, so a client that stops reading cannot hold an in-flight slot. `0` selects the default 5 minutes; negative is an error. A server sending large downloads to slow clients can raise it. For a [stream](#streaming-responses) it bounds the head, and is the first idle timeout. `math.MAX_INT` (none, for other timeouts) is refused: a server timeout is always bounded. |
@@ -552,11 +556,10 @@ handler that fails is answered `500` by the program (the `web` module does
 this).
 
 Waiting for an admission slot is not part of it: a request whose body has
-arrived and finds every slot busy waits for one without a deadline, so
-`maxInFlight` and the respond timeout work together: the slots bound the
-requests in flight, the timeout bounds how long one admitted request can keep a
-slot. Set the timeout above your slowest legitimate
-handler.
+arrived and finds every slot busy waits for one without a deadline. The limits
+work together: the slots bound the requests in flight, the timeout bounds how
+long one admitted request can keep a slot, and `maxQueued` bounds how many wait
+behind them. Set the timeout above your slowest legitimate handler.
 
 A request whose client closes the connection while it waits, for a slot or for
 `httpd.accept`, is dropped and never reaches the program. A client that only
@@ -605,17 +608,26 @@ long handler can check before it starts work whose reply has nowhere to go.
 - The request body is buffered with a **10 MiB cap** by default; a body over the
   cap is rejected with **413 Request Entity Too Large** before it reaches the
   program (never silently truncated: a truncated body would defeat body-signature
-  checks), whatever `Content-Length` the client declares. The cap is per-server settable; see
+  checks). A declared `Content-Length` over the cap is refused before any of the body is read. The cap is per-server settable; see
   [Tuning the body / concurrency limits](#tuning-the-body--concurrency-limits).
 - **Admission control.** The body is read first, then the request takes one of
   256 (by default) in-flight slots; further requests wait for a slot. Reading
   the body outside the slots means clients that trickle an upload tie up only
   their own connections: they can never hold every slot and stall the server.
+  At most `maxQueued` requests wait; one more is answered **503** at once, and
+  at most `maxConnections` connections are open.
+- **Body length.** A request that states its length in two ways is answered
+  **400** and its connection closed: `Transfer-Encoding` with `Content-Length`,
+  `Transfer-Encoding` in HTTP/1.0, or a `Content-Length` folded over two lines.
+  A proxy in front could read the other length and take what follows for a
+  request (request smuggling). After any chunked HTTP/1.1 request the server
+  closes the connection, so a reverse proxy that streams uploads chunked (nginx
+  with `proxy_request_buffering off`) opens a new one for each.
 - **Request paths.** A decoded path with a `.` or `..` segment (`/a/../b`,
   `/a%2F..%2Fb`) is answered **400** before the program sees it, so a route
   parameter or a path built from `httpd.path` cannot climb out of a directory.
   Browsers resolve dot segments before sending, so only crafted requests hit it.
-  A path, query or header value that is not valid UTF-8 is answered **400**
+  A path, query or header value that is not valid UTF-8, or a malformed host, is answered **400**
   the same way (see [Surface](#surface)).
 - **Body memory.** Body buffers are bounded by the bytes they actually hold:
   at most `maxInFlight x maxBody` across the server, reserved as each buffer

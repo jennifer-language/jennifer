@@ -254,6 +254,7 @@ func readWithFdsFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	}
 	s.readMu.Lock()
 	defer s.readMu.Unlock()
+	s.unreadPartial()
 	s.mu.Lock()
 	r, sticky := s.r, s.sticky
 	idle, userDeadline := s.idle, s.deadline

@@ -148,3 +148,32 @@ func TestReadRegIsOneUnit(t *testing.T) {
 		}
 	}
 }
+
+// A transfer whose bus was closed after it had looked it up is kind "closed".
+func TestTransferOnBusClosedMeanwhile(t *testing.T) {
+	ResetForTest()
+	f, err := os.Create(filepath.Join(t.TempDir(), "bus"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := addBus(f)
+	st := buses[nextID]
+	if _, err := closeFn(runtime.BuiltinCtx{}, []Value{b}); err != nil {
+		t.Fatal(err)
+	}
+	buses[nextID] = st // as a transfer that waits for the close holds it
+	defer delete(buses, nextID)
+	ctx := runtime.BuiltinCtx{}
+	iv, bv := runtime.IntVal, runtime.BytesVal([]byte("x"))
+	for name, call := range map[string]func() error{
+		"read":      func() error { _, err := readFn(ctx, []Value{b, iv(1)}); return err },
+		"write":     func() error { _, err := writeFn(ctx, []Value{b, bv}); return err },
+		"readReg":   func() error { _, err := readRegFn(ctx, []Value{b, iv(1), iv(1)}); return err },
+		"writeReg":  func() error { _, err := writeRegFn(ctx, []Value{b, iv(1), bv}); return err },
+		"writeRead": func() error { _, err := writeReadFn(ctx, []Value{b, bv, iv(1)}); return err },
+	} {
+		if kind, _, _, _, _ := runtime.ClassifyError(call()); kind != "closed" {
+			t.Errorf("%s: kind %q, want closed", name, kind)
+		}
+	}
+}

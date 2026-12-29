@@ -653,7 +653,9 @@ files in effect and the ones looked for.
   `myhost` in the chosen file, `net.lookup("myhost")`, `net.connect`,
   `net.sendTo` and `sql`'s connections take the file's addresses before the
   search list is tried, and `myhost.corp.example` is asked of the DNS like
-  any other name. Names in the file that are not valid DNS names (an empty
+  any other name. Of several addresses for a name, `connect` tries each in
+  turn with an equal share of the time left (at least 2 s), and `sendTo` takes
+  the first of the socket's address family. Names in the file that are not valid DNS names (an empty
   label, a label over 63 bytes) are skipped.
 - `lookup` with `dnsServers` reads none of these files. Each query
   carries a random ID; a reply counts only when it echoes the question, and

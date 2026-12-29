@@ -1124,7 +1124,7 @@ func TestIdleKeepAliveTimesOut(t *testing.T) {
 }
 
 // TestEtagMatches pins the RFC 7232 If-None-Match parsing the engine does for
-// httpd.etag: exact quoted, bare-tag fallback, "*", comma list, and the W/ weak
+// httpd.etag: exact quoted, "*", comma list, and the W/ weak
 // prefix a cache/proxy may add; a non-match and an empty header return false.
 func TestEtagMatches(t *testing.T) {
 	cases := []struct {
@@ -1133,7 +1133,7 @@ func TestEtagMatches(t *testing.T) {
 		reason string
 	}{
 		{`"v1"`, true, "exact quoted"},
-		{`v1`, true, "bare-tag fallback"},
+		{`v1`, false, "an unquoted value is no entity-tag"},
 		{`*`, true, "star matches any"},
 		{`"v0", "v1"`, true, "comma list contains it"},
 		{`W/"v1"`, true, "weak prefix stripped"},
@@ -1141,19 +1141,22 @@ func TestEtagMatches(t *testing.T) {
 		{``, false, "empty header"},
 		{`"v10"`, false, "no substring false-positive"},
 		{`"x,v1,y"`, false, "part of another tag"},
-		{`v0, v1`, true, "bare list"},
+		{`v0, v1`, false, "unquoted list"},
 		{`"v0`, false, "unterminated"},
 		{`, ,"v0",W/ "v1"`, true, "empty list elements"},
 	}
 	for _, c := range cases {
-		if got := etagMatches(c.inm, `"v1"`, "v1"); got != c.want {
+		if got := etagMatches(c.inm, `"v1"`); got != c.want {
 			t.Errorf("etagMatches(%q) = %v, want %v (%s)", c.inm, got, c.want, c.reason)
 		}
 	}
 	for _, inm := range []string{`"a,b"`, `"x", "a,b"`, `W/"a,b", "x"`} {
-		if !etagMatches(inm, `"a,b"`, "a,b") {
+		if !etagMatches(inm, `"a,b"`) {
 			t.Errorf("etagMatches(%q) = false for the tag a,b", inm)
 		}
+	}
+	if etagMatches("W/,", `""`) {
+		t.Error("an empty tag matches a list without tags")
 	}
 }
 

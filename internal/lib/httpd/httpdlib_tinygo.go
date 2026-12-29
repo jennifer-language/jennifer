@@ -53,6 +53,9 @@ func bodyFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)   { return unavailab
 func formPartsFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.formParts")
 }
+func formFieldsFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("httpd.formFields")
+}
 func remoteAddrFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.remoteAddr")
 }

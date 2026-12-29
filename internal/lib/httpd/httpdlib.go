@@ -72,6 +72,8 @@ func Install(in runtime.Registry) {
 		{Name: "minVersion", Type: types.PrimitiveType(types.TypeString), Default: `"auto"`},
 		{Name: "keyExchange", Type: types.PrimitiveType(types.TypeString), Default: `"default"`},
 		{Name: "maxStreams", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "maxQueued", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "maxConnections", Type: types.PrimitiveType(types.TypeInt)},
 	})
 
 	// Lifecycle.
@@ -94,6 +96,7 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "host", hostFn)
 	in.RegisterNamespaced(LibraryName, "body", bodyFn)
 	in.RegisterNamespacedOwned(LibraryName, "formParts", formPartsFn)
+	in.RegisterNamespacedOwned(LibraryName, "formFields", formFieldsFn)
 	in.RegisterNamespaced(LibraryName, "remoteAddr", remoteAddrFn)
 	in.RegisterNamespaced(LibraryName, "isOpen", isOpenFn)
 	in.RegisterNamespaced(LibraryName, "timedOut", timedOutFn)
@@ -185,8 +188,9 @@ func takeBytesArg(fnName string, args []Value, idx int, role string) ([]byte, er
 // set it (0 = "use the default"); resolveServerLimits / resolveRespondTimeout
 // validate the ranges.
 type serverOpts struct {
-	maxBody, inFlight, respondMs, bodyMs, writeMs, maxHeader, maxStreams int64
-	dirListing, followSymlinks, etag                                     bool
+	maxBody, inFlight, respondMs, bodyMs, writeMs, maxHeader int64
+	maxStreams, maxQueued, maxConns                          int64
+	dirListing, followSymlinks, etag                         bool
 	// certPem / keyPem make listen with options serve TLS (both or neither).
 	certPem, keyPem []byte
 	// minVersion / keyExchange as written ("auto" / "default" without
@@ -264,6 +268,10 @@ func takeOptionsArg(fnName string, v Value) (serverOpts, error) {
 			dst = &o.maxHeader
 		case "maxStreams":
 			dst = &o.maxStreams
+		case "maxQueued":
+			dst = &o.maxQueued
+		case "maxConnections":
+			dst = &o.maxConns
 		default:
 			continue
 		}

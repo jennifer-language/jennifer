@@ -13,6 +13,7 @@ package netlib
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -22,6 +23,7 @@ import (
 	"math"
 	stdnet "net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -80,6 +82,11 @@ type connState struct {
 	// pending holds the bytes pushBack put in front of the stream, which r
 	// reads before the socket (readWithFds serves them first). Under readMu.
 	pending *bytes.Reader
+	// partial is what a readN or readAll had read when it timed out or was
+	// cancelled. It comes before r; the next one goes on from it, so a frame
+	// polled for with a short timeout is not copied each time. Any other read
+	// calls unreadPartial first. Under readMu.
+	partial []byte
 	// onClose, when set, runs once the handle is closed or aborted (AdoptConn).
 	onClose func()
 }
@@ -98,31 +105,40 @@ func (s *connState) closed() {
 // holding the connection - a peer trickling a byte per idle period holds it
 // indefinitely. nil (no watch) outside a task.
 type cancelWatch struct {
-	mu    sync.Mutex // orders the cancel against a re-arm of the deadline
-	c     deadlineSetter
-	fired bool
-	done  chan struct{}
-	ended chan struct{}
-	once  sync.Once
+	mu      sync.Mutex // orders the cancel against a re-arm of the deadline and stop
+	c       deadlineSetter
+	fired   bool
+	stopped bool
+	remove  func()
 }
 
 func watchCancel(ctx runtime.BuiltinCtx, c deadlineSetter) *cancelWatch {
 	if ctx.Cancel == nil {
 		return nil
 	}
-	w := &cancelWatch{c: c, done: make(chan struct{}), ended: make(chan struct{})}
-	go func() {
-		defer close(w.ended)
-		select {
-		case <-ctx.Cancel.CancelSignal():
-			w.mu.Lock()
+	w := &cancelWatch{c: c}
+	w.remove = ctx.Cancel.OnCancel(func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if !w.stopped {
 			w.fired = true
 			_ = c.SetReadDeadline(time.Unix(1, 0))
-			w.mu.Unlock()
-		case <-w.done:
 		}
-	}()
+	})
 	return w
+}
+
+// watchRead is watchCancel for a read of n bytes from r: when they are buffered
+// the read cannot block and needs no watch. A cancelled task gets
+// ErrTaskCancelled instead, with nothing read.
+func watchRead(ctx runtime.BuiltinCtx, c deadlineSetter, r *bufio.Reader, n int64) (*cancelWatch, error) {
+	if ctx.Cancel == nil || int64(r.Buffered()) < n {
+		return watchCancel(ctx, c), nil
+	}
+	if ctx.Cancel.Cancelled.Load() {
+		return nil, runtime.ErrTaskCancelled()
+	}
+	return nil, nil
 }
 
 // arm sets the read deadline unless the task was cancelled, so a per-chunk
@@ -144,8 +160,10 @@ func (w *cancelWatch) stop() bool {
 	if w == nil {
 		return false
 	}
-	w.once.Do(func() { close(w.done) })
-	<-w.ended
+	w.remove()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.stopped = true
 	return w.fired
 }
 
@@ -599,11 +617,14 @@ func dial(ctx runtime.BuiltinCtx, fnName, addr string, o dialOptions) (Value, er
 	// One deadline covers every address the hosts file lists for the name
 	// and the TLS handshake, so a name with several addresses waits no
 	// longer than o.timeout in all.
-	dialer := &stdnet.Dialer{Timeout: o.timeout}
+	dialer := &stdnet.Dialer{}
+	var deadline time.Time
 	if o.timeout > 0 {
-		dialer.Deadline = time.Now().Add(o.timeout)
+		deadline = time.Now().Add(o.timeout)
 	}
+	targets := dialTargets(addr)
 	var c stdnet.Conn
+	var dialErr error // the first address's, when all fail
 	if o.tls {
 		if splitErr != nil {
 			return runtime.Null(), fmt.Errorf("%s: address must be host:port: %v", fnName, splitErr)
@@ -616,27 +637,29 @@ func dial(ctx runtime.BuiltinCtx, fnName, addr string, o dialOptions) (Value, er
 		// handshake as a whole, and leaves no deadline on the connection. The
 		// certificate is checked against the name, also when the hosts file
 		// gave the address.
-		var dialErr error
-		for _, target := range dialTargets(addr) {
-			var tc *tls.Conn
-			if tc, dialErr = tls.DialWithDialer(dialer, "tcp", target, cfg); dialErr == nil {
+		for i, target := range targets {
+			dialer.Deadline = addressDeadline(deadline, len(targets)-i)
+			tc, err := tls.DialWithDialer(dialer, "tcp", target, cfg)
+			if err == nil {
 				c = tc
 				break
 			}
+			dialErr = cmp.Or(dialErr, err)
 		}
-		if dialErr != nil {
+		if c == nil {
 			return runtime.Null(), tlsDialFailure(ctx, fnName+": "+addr, dialErr)
 		}
 	} else {
-		var dialErr error
-		for _, target := range dialTargets(addr) {
-			var tcp stdnet.Conn
-			if tcp, dialErr = dialer.Dial("tcp", target); dialErr == nil {
+		for i, target := range targets {
+			dialer.Deadline = addressDeadline(deadline, len(targets)-i)
+			tcp, err := dialer.Dial("tcp", target)
+			if err == nil {
 				c = tcp
 				break
 			}
+			dialErr = cmp.Or(dialErr, err)
 		}
-		if dialErr != nil {
+		if c == nil {
 			return runtime.Null(), failure(ctx, fnName+": "+addr, "connect", dialErr)
 		}
 	}
@@ -651,6 +674,24 @@ func dial(ctx runtime.BuiltinCtx, fnName, addr string, o dialOptions) (Value, er
 	conns[id] = &connState{c: c, r: bufio.NewReader(c), host: host}
 	connsMu.Unlock()
 	return makeConn(id), nil
+}
+
+// minAddressTime is the least time one of several addresses gets to connect, as
+// in Go's own dialer. A var so tests can lower it.
+var minAddressTime = 2 * time.Second
+
+// addressDeadline is the deadline for the next of n addresses still to try: an
+// equal share of the time left, so that one that never answers leaves the
+// others theirs. A zero deadline (none) stays.
+func addressDeadline(deadline time.Time, n int) time.Time {
+	if deadline.IsZero() {
+		return deadline
+	}
+	share := max(time.Until(deadline)/time.Duration(n), minAddressTime)
+	if when := time.Now().Add(share); when.Before(deadline) {
+		return when
+	}
+	return deadline
 }
 
 // registerConn adds a connection to the registry under the handle cap, and
@@ -920,7 +961,11 @@ func readAllConn(ctx runtime.BuiltinCtx, fnName string, id int64, maxBytes int64
 	if sticky {
 		return runtime.BytesVal([]byte{}), nil
 	}
-	var out []byte
+	out := s.partial
+	s.partial = nil
+	if capped && int64(len(out)) > maxBytes {
+		return runtime.Null(), readAllTooLong(fnName, maxBytes)
+	}
 	tmp := make([]byte, 32*1024)
 	w := watchCancel(ctx, c)
 	if idle > 0 || w != nil {
@@ -938,16 +983,14 @@ func readAllConn(ctx runtime.BuiltinCtx, fnName string, id int64, maxBytes int64
 		}
 		nread, rerr := r.Read(tmp)
 		if rerr != nil && w.stop() {
-			// Cancelled: what was read goes back in front of the stream, as
-			// on a timeout, for whoever reads the connection next.
-			s.pushBack(r, append(out, tmp[:nread]...))
+			// Cancelled: what was read stays in front of the stream, as on a
+			// timeout, for whoever reads the connection next.
+			s.partial = append(out, tmp[:nread]...)
 			return runtime.Null(), runtime.ErrTaskCancelled()
 		}
 		if nread > 0 {
 			if capped && int64(len(out))+int64(nread) > maxBytes {
-				// kind "limit": a cap was reached, so a caller tells it from an
-				// I/O failure by kind, not by the message text
-				return runtime.Null(), runtime.KindedError("limit", fmt.Sprintf("%s: stream exceeds the %d-byte limit", fnName, maxBytes))
+				return runtime.Null(), readAllTooLong(fnName, maxBytes)
 			}
 			out = append(out, tmp[:nread]...)
 		}
@@ -958,12 +1001,16 @@ func readAllConn(ctx runtime.BuiltinCtx, fnName string, id int64, maxBytes int64
 				s.mu.Unlock()
 				return runtime.BytesVal(out), nil
 			}
-			// A timeout leaves the stream where it was: what was read goes
-			// back in front of the next read.
-			s.pushBack(r, out)
+			// A timeout leaves the stream where it was: what was read stays
+			// in front of the next read.
+			s.partial = out
 			return runtime.Null(), failure(ctx, fnName, "read", rerr)
 		}
 	}
+}
+
+func readAllTooLong(fnName string, maxBytes int64) error {
+	return runtime.KindedError("limit", fmt.Sprintf("%s: stream exceeds the %d-byte limit", fnName, maxBytes))
 }
 
 // readNFn implements `net.readN(conn, n) -> bytes`: read
@@ -1001,12 +1048,19 @@ func readNFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	}
 	s.readMu.Lock() // before reading s.r, as in readAll
 	defer s.readMu.Unlock()
+	if int64(len(s.partial)) > n {
+		s.unreadPartial()
+	}
 	s.mu.Lock()
 	r := s.r
 	c := s.c
 	idle, userDeadline := s.idle, s.deadline
 	s.mu.Unlock()
-	w := watchCancel(ctx, c)
+	missing := n - int64(len(s.partial))
+	w, err := watchRead(ctx, c, r, missing)
+	if err != nil {
+		return runtime.Null(), err
+	}
 	if idle > 0 || w != nil {
 		// Restore the net.setReadDeadline deadline (zero when none) on every exit,
 		// as in readAll: the per-chunk idle re-arm (or a cancel) must not leak
@@ -1016,9 +1070,13 @@ func readNFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	arm := idleArmer(c, w, idle, userDeadline)
 	// The buffer grows with the bytes that arrive, so a wire-derived n from a
 	// peer that then stalls does not commit n bytes up front.
-	buf, rerr := limits.ReadN(r, n, arm)
+	buf, rerr := limits.ReadN(r, missing, arm)
+	if len(s.partial) > 0 {
+		buf = append(s.partial, buf...)
+		s.partial = nil
+	}
 	if w.stop() {
-		s.pushBack(r, buf) // the frame (or its start) stays readable, as on a timeout
+		s.partial = buf // the frame (or its start) stays readable, as on a timeout
 		return runtime.Null(), runtime.ErrTaskCancelled()
 	}
 	if rerr != nil {
@@ -1029,8 +1087,8 @@ func readNFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 			return runtime.Null(), runtime.KindedError("closed", fmt.Sprintf("net.readN: connection closed after %d of %d bytes", len(buf), n))
 		}
 		// A timeout leaves the stream where it was: the part of the frame
-		// that arrived goes back in front of the next read.
-		s.pushBack(r, buf)
+		// that arrived stays in front of the next read.
+		s.partial = buf
 		return runtime.Null(), failure(ctx, "net.readN", "read", rerr)
 	}
 	return runtime.BytesVal(buf), nil
@@ -1086,6 +1144,7 @@ func upgradeTLS(ctx runtime.BuiltinCtx, fnName string, id int64, o dialOptions) 
 	// net.setReadDeadline writes s.deadline under mu, so an unlocked read races it.
 	s.readMu.Lock()
 	defer s.readMu.Unlock()
+	s.unreadPartial()
 	s.mu.Lock()
 	r := s.r
 	c := s.c
@@ -1206,6 +1265,7 @@ func readBytesFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	// swap it); do the blocking read outside the lock so net.setReadDeadline can
 	// still interrupt it.
 	s.readMu.Lock() // before reading s.r, as in readAll
+	s.unreadPartial()
 	s.mu.Lock()
 	r := s.r
 	c := s.c
@@ -1225,7 +1285,11 @@ func readBytesFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	} else {
 		buf = make([]byte, n)
 	}
-	w := watchCancel(ctx, c)
+	w, err := watchRead(ctx, c, r, 1)
+	if err != nil {
+		s.readMu.Unlock()
+		return runtime.Null(), err
+	}
 	// An idle timeout arms the deadline for this read (one underlying read at
 	// most) and the setReadDeadline one is restored after it, before readMu
 	// is released: a restore after the unlock would overwrite the deadline
@@ -1336,12 +1400,14 @@ func applyDeadline(fnName string, args []Value, kind deadlineKind) (Value, error
 		if err != nil {
 			return runtime.Null(), err
 		}
+		// Armed under mu, as a cancelled recvFrom re-arms it.
+		s.mu.Lock()
 		if kind == dlRead {
-			s.mu.Lock()
 			s.deadline = when
-			s.mu.Unlock()
 		}
-		if derr := armDeadline(s.c, when, kind); derr != nil {
+		derr := armDeadline(s.c, when, kind)
+		s.mu.Unlock()
+		if derr != nil {
 			return runtime.Null(), fmt.Errorf("%s: %v", fnName, derr)
 		}
 		return runtime.Null(), nil
@@ -1383,9 +1449,17 @@ func (s *connState) restoreReadDeadline(c stdnet.Conn) {
 	s.mu.Unlock()
 }
 
-// pushBack puts the bytes a read took before it timed out or was cancelled
-// back in front of the stream, so the next read sees them again (a
-// poll-with-timeout loop must not lose the start of a frame). The caller holds readMu and r is s.r; the
+// unreadPartial puts what a timed-out readN or readAll had read back into the
+// stream, for a read that does not go on from it. The caller holds readMu, and
+// takes s.r after this.
+func (s *connState) unreadPartial() {
+	taken := s.partial
+	s.partial = nil
+	s.pushBack(s.r, taken)
+}
+
+// pushBack puts the bytes a read took back in front of the stream, so the next
+// read sees them again. The caller holds readMu and r is s.r; the
 // replacement reader holds those bytes, then what r had buffered, then what is
 // left of an earlier pushBack, then the connection.
 func (s *connState) pushBack(r *bufio.Reader, taken []byte) {
@@ -1715,6 +1789,24 @@ func listenUDPFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	return makeUDPSocket(id), nil
 }
 
+// resolvePeer is the address net.sendTo sends to from c. Of several addresses
+// the hosts file lists, it is the first of the socket's address family; a
+// socket on a wildcard address sends to both.
+func resolvePeer(c stdnet.PacketConn, peer string) (*stdnet.UDPAddr, error) {
+	targets := dialTargets(peer)
+	target := targets[0]
+	if local, ok := c.LocalAddr().(*stdnet.UDPAddr); ok && len(targets) > 1 && !local.IP.IsUnspecified() {
+		v4 := local.IP.To4() != nil
+		if i := slices.IndexFunc(targets, func(t string) bool {
+			a, err := netip.ParseAddrPort(t)
+			return err == nil && a.Addr().Is4() == v4
+		}); i >= 0 {
+			target = targets[i]
+		}
+	}
+	return stdnet.ResolveUDPAddr("udp", target)
+}
+
 func sendToFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 3 {
 		return runtime.Null(), fmt.Errorf("net.sendTo expects 3 arguments (net.UDPSocket, peer, bytes), got %d", len(args))
@@ -1738,7 +1830,7 @@ func sendToFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if network, path := splitUnix(peer); s.unix || network != "" {
 		return sendToUnix(ctx, s, peer, network, path, data)
 	}
-	peerAddr, resolveErr := stdnet.ResolveUDPAddr("udp", dialTargets(peer)[0])
+	peerAddr, resolveErr := resolvePeer(s.c, peer)
 	if resolveErr != nil {
 		msg := fmt.Sprintf("net.sendTo: %s: %v", peer, resolveErr)
 		var dnsErr *stdnet.DNSError

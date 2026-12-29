@@ -85,28 +85,24 @@ func watchCancel(ctx runtime.BuiltinCtx, p *portState) (stop func() bool) {
 	if ctx.Cancel == nil {
 		return func() bool { return false }
 	}
-	fired := false
-	done, ended := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(ended)
-		select {
-		case <-ctx.Cancel.CancelSignal():
+	fired, stopped := false, false // under p.mu
+	remove := ctx.Cancel.OnCancel(func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if !stopped {
 			fired = true
-			p.mu.Lock()
 			p.waking++
 			_ = p.f.SetReadDeadline(time.Unix(1, 0))
-			p.mu.Unlock()
-		case <-done:
 		}
-	}()
+	})
 	return func() bool {
-		close(done)
-		<-ended
+		remove()
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		stopped = true
 		if fired {
-			p.mu.Lock()
 			p.waking--
 			_ = p.applyReadDeadline()
-			p.mu.Unlock()
 		}
 		return fired || ctx.Cancel.Cancelled.Load()
 	}

@@ -79,8 +79,19 @@ func overMessage(ctx runtime.BuiltinCtx, fn, what string, n int64) error {
 // reused by a later open).
 type busState struct {
 	mu   sync.Mutex
-	f    *os.File
+	f    *os.File // nil once closed; under mu
 	addr int64
+}
+
+// begin locks the bus for a transfer and returns its descriptor; the caller
+// unlocks b.mu. A bus closed while the transfer waited is kind "closed".
+func (b *busState) begin(ctx runtime.BuiltinCtx, fn string) (int, error) {
+	b.mu.Lock()
+	if b.f == nil {
+		b.mu.Unlock()
+		return 0, runtime.RaiseError("closed", fn+": the bus was closed", ctx.File, ctx.Line, ctx.Col)
+	}
+	return int(b.f.Fd()), nil
 }
 
 var (
@@ -218,9 +229,12 @@ func readFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 		return runtime.Null(), overMessage(ctx, "i2c.read", "to read", n)
 	}
 	buf := make([]byte, sz)
-	b.mu.Lock()
+	fd, err := b.begin(ctx, "i2c.read")
+	if err != nil {
+		return runtime.Null(), err
+	}
 	defer b.mu.Unlock()
-	got, rerr := unix.Read(int(b.f.Fd()), buf)
+	got, rerr := unix.Read(fd, buf)
 	if rerr != nil {
 		return runtime.Null(), failure(ctx, "i2c.read", b.addr, rerr)
 	}
@@ -246,9 +260,12 @@ func writeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(data) > maxRead {
 		return runtime.Null(), overMessage(ctx, "i2c.write", "to write", int64(len(data)))
 	}
-	b.mu.Lock()
+	fd, err := b.begin(ctx, "i2c.write")
+	if err != nil {
+		return runtime.Null(), err
+	}
 	defer b.mu.Unlock()
-	wrote, werr := unix.Write(int(b.f.Fd()), data)
+	wrote, werr := unix.Write(fd, data)
 	if werr != nil {
 		return runtime.Null(), failure(ctx, "i2c.write", b.addr, werr)
 	}
@@ -286,13 +303,16 @@ func readRegFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	}
 	// Two transfers (a STOP between them), held as one unit against other
 	// tasks on this bus.
-	b.mu.Lock()
+	fd, err := b.begin(ctx, "i2c.readReg")
+	if err != nil {
+		return runtime.Null(), err
+	}
 	defer b.mu.Unlock()
-	if _, werr := unix.Write(int(b.f.Fd()), []byte{byte(reg)}); werr != nil {
+	if _, werr := unix.Write(fd, []byte{byte(reg)}); werr != nil {
 		return runtime.Null(), failure(ctx, fmt.Sprintf("i2c.readReg: selecting register 0x%02x", reg), b.addr, werr)
 	}
 	buf := make([]byte, sz)
-	got, rerr := unix.Read(int(b.f.Fd()), buf)
+	got, rerr := unix.Read(fd, buf)
 	if rerr != nil {
 		return runtime.Null(), failure(ctx, "i2c.readReg", b.addr, rerr)
 	}
@@ -329,9 +349,12 @@ func writeRegFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	frame := make([]byte, 0, len(data)+1)
 	frame = append(frame, byte(reg))
 	frame = append(frame, data...)
-	b.mu.Lock()
+	fd, err := b.begin(ctx, "i2c.writeReg")
+	if err != nil {
+		return runtime.Null(), err
+	}
 	defer b.mu.Unlock()
-	wrote, werr := unix.Write(int(b.f.Fd()), frame)
+	wrote, werr := unix.Write(fd, frame)
 	if werr != nil {
 		return runtime.Null(), failure(ctx, "i2c.writeReg", b.addr, werr)
 	}
@@ -372,14 +395,17 @@ func writeReadFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 		return runtime.Null(), runtime.RaiseError("limit", fmt.Sprintf("i2c.writeRead: a message is at most %d bytes (i2c-dev), got %d to write and %d to read", maxRead, len(data), n), ctx.File, ctx.Line, ctx.Col)
 	}
 	rx := make([]byte, n)
-	b.mu.Lock()
+	fd, err := b.begin(ctx, "i2c.writeRead")
+	if err != nil {
+		return runtime.Null(), err
+	}
 	defer b.mu.Unlock()
 	msgs := []i2cMsg{
 		{addr: uint16(b.addr), len: uint16(len(data)), buf: &data[0]},
 		{addr: uint16(b.addr), flags: i2cMRd, len: uint16(n), buf: &rx[0]},
 	}
 	req := i2cRdwrData{msgs: &msgs[0], nmsgs: uint32(len(msgs))}
-	ran, ierr := rdwr(int(b.f.Fd()), &req)
+	ran, ierr := rdwr(fd, &req)
 	goruntime.KeepAlive(msgs)
 	goruntime.KeepAlive(data)
 	goruntime.KeepAlive(rx)
@@ -411,7 +437,9 @@ func closeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	busesMu.Unlock()
 	b.mu.Lock() // wait for a transfer in flight
 	defer b.mu.Unlock()
-	if cerr := b.f.Close(); cerr != nil {
+	f := b.f
+	b.f = nil
+	if cerr := f.Close(); cerr != nil {
 		return runtime.Null(), fmt.Errorf("i2c.close: %v", cerr)
 	}
 	return runtime.Null(), nil

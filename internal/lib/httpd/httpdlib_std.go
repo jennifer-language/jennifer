@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	iofs "io/fs"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -166,6 +167,8 @@ type serverState struct {
 	// streams counts the streaming responses and upgraded connections, which
 	// hold no slot of sem; bounded by maxStreams.
 	streams atomic.Int64
+	// queued counts the requests waiting for a slot, bounded by maxQueued.
+	queued atomic.Int64
 	serverLimits
 }
 
@@ -177,6 +180,10 @@ type serverLimits struct {
 	// maxStreams caps the streaming responses and upgraded connections
 	// (httpd.Options.maxStreams).
 	maxStreams int64
+	// maxQueued caps the requests waiting for a slot
+	// (httpd.Options.maxQueued); maxConns the open connections
+	// (httpd.Options.maxConnections).
+	maxQueued, maxConns int64
 	// respondTimeout is the wait for the program to accept and then answer a
 	// request (httpd.Options.respondTimeoutMs).
 	respondTimeout time.Duration
@@ -205,7 +212,19 @@ func resolveLimits(o serverOpts) (serverLimits, error) {
 	if err != nil {
 		return serverLimits{}, err
 	}
-	maxStreams, err := resolveMaxStreams(o.maxStreams)
+	maxStreams, err := resolveCount("maxStreams", o.maxStreams, defaultMaxStreams)
+	if err != nil {
+		return serverLimits{}, err
+	}
+	maxQueued, err := resolveCount("maxQueued", o.maxQueued, max(minDefaultQueued, 4*int64(inFlight)))
+	if err != nil {
+		return serverLimits{}, err
+	}
+	need := int64(inFlight)
+	for _, n := range []int64{maxQueued, maxStreams} {
+		need += min(n, math.MaxInt64-need)
+	}
+	maxConns, err := resolveCount("maxConnections", o.maxConns, max(defaultMaxConnections, need))
 	if err != nil {
 		return serverLimits{}, err
 	}
@@ -230,7 +249,7 @@ func resolveLimits(o serverOpts) (serverLimits, error) {
 	case o.maxHeader > 0:
 		maxHeader = o.maxHeader
 	}
-	return serverLimits{maxBody: maxBody, inFlight: inFlight, maxStreams: maxStreams, respondTimeout: respond, bodyTimeout: body, writeTimeout: write, maxHeader: int(maxHeader), dirListing: o.dirListing, followSymlinks: o.followSymlinks, etag: o.etag}, nil
+	return serverLimits{maxBody: maxBody, inFlight: inFlight, maxStreams: maxStreams, maxQueued: maxQueued, maxConns: maxConns, respondTimeout: respond, bodyTimeout: body, writeTimeout: write, maxHeader: int(maxHeader), dirListing: o.dirListing, followSymlinks: o.followSymlinks, etag: o.etag}, nil
 }
 
 // defaultMaxInFlight caps concurrent in-flight (body-buffered) requests for a
@@ -239,6 +258,11 @@ func resolveLimits(o serverOpts) (serverLimits, error) {
 // it: registerReq runs only after a slot is acquired, and unregisterReq is
 // deferred on the same handler. Stored per-server on serverState.inFlight.
 const defaultMaxInFlight = 256
+
+// minDefaultQueued is the least default of httpd.Options.maxQueued, which is
+// otherwise four times maxInFlight: a server with few slots still queues the
+// burst of requests a browser sends for one page.
+const minDefaultQueued = 1024
 
 // maxInFlightCeiling hard-caps the per-server concurrency knob. A slot is a
 // buffered-channel entry plus a potential concurrent handler goroutine, so an
@@ -322,6 +346,12 @@ type reqState struct {
 	formOnce sync.Once
 	form     encodinglib.Multipart
 	formErr  error
+
+	// fields is the body parsed as an urlencoded form, once, on the first
+	// httpd.formFields; each call hands out a copy.
+	fieldsOnce sync.Once
+	fields     Value
+	fieldsErr  error
 }
 
 var (
@@ -591,14 +621,32 @@ func hasDotSegment(p string) bool {
 	return false
 }
 
+// validHost reports whether a Host has only the bytes net/http takes in a Host
+// header: those of a URL's authority (RFC 3986 3.2), without a user name. A
+// host from the request line has not been checked.
+func validHost(host string) bool {
+	for i := 0; i < len(host); i++ {
+		c := host[i]
+		alnum := '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
+		if !alnum && strings.IndexByte("!$%&'()*+,-.:;=[]_~", c) < 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // invalidRequestText names the first part of r that is malformed ("query":
 // a bad percent escape or a `;` separator, which url.Query would drop
-// silently) or not valid UTF-8 once decoded ("path", "query", "header NAME"),
-// with the reason; it returns "" when all are valid. It also returns the
-// decoded query (nil when there is none), so the accessors read the same.
+// silently; "host") or not valid UTF-8 once decoded ("path", "query",
+// "header NAME"), with the reason; it returns "" when all are valid. It also
+// returns the decoded query (nil when there is none), so the accessors read the
+// same.
 func invalidRequestText(r *http.Request) (part, reason string, q url.Values) {
 	if !utf8.ValidString(r.URL.Path) {
 		return "path", "is not valid UTF-8", nil
+	}
+	if !validHost(r.Host) {
+		return "host", "is malformed", nil
 	}
 	if raw := r.URL.RawQuery; raw != "" {
 		var err error
@@ -653,6 +701,11 @@ func clientGone(w http.ResponseWriter) {
 // the response from this goroutine.
 func makeHandler(st *serverState) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// headScan does not look past a chunked request.
+		chunked := r.ProtoMajor == 1 && len(r.TransferEncoding) > 0
+		if chunked {
+			w.Header().Set("Connection", "close")
+		}
 		// A `.` or `..` segment in the decoded path (`/a/../b`, `/a%2F..%2Fb`)
 		// never comes from a browser, which resolves them before sending. Handed
 		// on, it would let a route parameter or a path built from httpd.path
@@ -671,6 +724,21 @@ func makeHandler(st *serverState) http.Handler {
 		if part != "" {
 			w.Header().Set("Connection", "close")
 			http.Error(w, "bad request: "+part+" "+reason, http.StatusBadRequest)
+			return
+		}
+		tooLarge := func() {
+			// It must be REJECTED with 413, never silently truncated - a
+			// truncated-but-complete-looking body defeats body-signature
+			// verification and smuggles content past inspection. Connection:
+			// close, because the client may still be streaming the rest. Name
+			// the actual limit so the rejection is self-explaining.
+			w.Header().Set("Connection", "close")
+			http.Error(w, fmt.Sprintf("request body exceeds the server's limit of %d bytes", st.maxBody), http.StatusRequestEntityTooLarge)
+		}
+		// A declared length over the cap needs none of the body, nor any of
+		// the budget it would be read into.
+		if r.ContentLength > st.maxBody {
+			tooLarge()
 			return
 		}
 		// Read the body first, outside the admission slots: a client trickling
@@ -705,28 +773,31 @@ func makeHandler(st *serverState) http.Handler {
 			return
 		}
 		if int64(len(body)) > st.maxBody {
-			// It must be REJECTED with 413, never silently truncated - a
-			// truncated-but-complete-looking body defeats body-signature
-			// verification and smuggles content past inspection. Same drain
-			// concern: the client may still be streaming the rest. Name the
-			// actual limit so the rejection is self-explaining.
-			w.Header().Set("Connection", "close")
-			http.Error(w, fmt.Sprintf("request body exceeds the server's limit of %d bytes", st.maxBody), http.StatusRequestEntityTooLarge)
+			tooLarge()
 			return
 		}
 		// Admission control: bound how many requests are in flight at once.
 		// Wait for a slot or bail on shutdown; the slot is held until the
 		// response is written / the request times out. A client that hangs up
-		// meanwhile gives up its place and its connection: the wait has no
-		// time limit, so its descriptor would stay open for as long as the
-		// slots are busy. The body has been read, which is when net/http
-		// starts to watch the connection. A free slot is taken first, so a
-		// client that only closed its sending side is served then.
+		// meanwhile gives up its place and its connection: maxQueued bounds
+		// how many wait, not how long, so its descriptor would stay open for
+		// as long as the slots are busy. The body has been read, which is when
+		// net/http starts to watch the connection. A free slot is taken first,
+		// so a client that only closed its sending side is served then.
 		select {
 		case st.sem <- struct{}{}:
 		default:
+			if st.queued.Add(1) > st.maxQueued {
+				st.queued.Add(-1)
+				w.Header().Set("Retry-After", "1")
+				http.Error(w, "server busy: too many requests are waiting", http.StatusServiceUnavailable)
+				return
+			}
+			dequeue := sync.OnceFunc(func() { st.queued.Add(-1) })
+			defer dequeue()
 			select {
 			case st.sem <- struct{}{}:
+				dequeue()
 			case <-r.Context().Done():
 				clientGone(w)
 				return
@@ -823,8 +894,14 @@ func makeHandler(st *serverState) http.Handler {
 			st.serveUpgrade(w, rc, upgrade)
 			return
 		}
-		if stream != nil {
+		setHeaders := func() {
 			applyHeaders(w.Header(), headers)
+			if chunked { // whatever the program set
+				w.Header().Set("Connection", "close")
+			}
+		}
+		if stream != nil {
+			setHeaders()
 			st.serveStream(w, r, rc, stream, status, releaseSlot)
 			return
 		}
@@ -862,7 +939,7 @@ func makeHandler(st *serverState) http.Handler {
 		// Apply the handler's headers first, so a Cache-Control / CORS /
 		// Set-Cookie set before serveFile / serveDir is preserved (ServeFile
 		// adds its own headers without clearing these).
-		applyHeaders(w.Header(), headers)
+		setHeaders()
 		if useFile {
 			// Set the content validator (Options.etag) before
 			// ServeFile, so http.ServeContent honours If-None-Match against it and
@@ -1054,8 +1131,8 @@ func openServer(fnName, addr string, lim serverLimits) (Value, error) {
 	if err != nil {
 		return runtime.Null(), err
 	}
-	st := newServer(ln, lim)
-	go func() { _ = st.srv.Serve(ln) }()
+	st := newServer(ln, lim, nil)
+	go func() { _ = st.srv.Serve(st.ln) }()
 	return makeServer(registerServer(st)), nil
 }
 
@@ -1117,24 +1194,26 @@ func openServerTLS(fnName, addr string, certPEM, keyPEM []byte, lim serverLimits
 	if err != nil {
 		return runtime.Null(), err
 	}
-	st := newServer(ln, lim)
 	// Floor at TLS 1.2 (pol may raise it to 1.3): 1.0/1.1 are deprecated
 	// (RFC 8996) and fail compliance scans. TLS 1.2 is AEAD-only: Go's
 	// default list also has the ECDHE AES-CBC-SHA1 suites.
-	st.srv.TLSConfig = &tls.Config{
+	cfg := &tls.Config{
 		Certificates: []tls.Certificate{cert},
 		CipherSuites: tlsconf.ServerCipherSuites,
+		NextProtos:   []string{"h2", "http/1.1"},
 	}
-	pol.Apply(st.srv.TLSConfig)
-	go func() { _ = st.srv.ServeTLS(ln, "", "") }()
+	pol.Apply(cfg)
+	st := newServer(ln, lim, cfg)
+	go func() { _ = st.srv.Serve(st.ln) }()
 	return makeServer(registerServer(st)), nil
 }
 
 // newServer builds the serverState + http.Server for an already-open listener,
-// with the resolved per-server limits.
-func newServer(ln net.Listener, lim serverLimits) *serverState {
+// with the resolved per-server limits; it speaks TLS when tlsCfg is set.
+func newServer(ln net.Listener, lim serverLimits, tlsCfg *tls.Config) *serverState {
+	conns := newConnListener(ln, lim.maxConns, tlsCfg)
 	st := &serverState{
-		ln:           ln,
+		ln:           conns,
 		addr:         ln.Addr().String(),
 		reqs:         make(chan *reqState),
 		closing:      make(chan struct{}),
@@ -1148,6 +1227,11 @@ func newServer(ln net.Listener, lim serverLimits) *serverState {
 		ReadHeaderTimeout: readHeaderTimeout,
 		IdleTimeout:       idleTimeout,
 		MaxHeaderBytes:    lim.maxHeader,
+		TLSConfig:         tlsCfg,
+		ConnState:         conns.connState,
+		// Otherwise a client writes to the program's stderr by failing a TLS
+		// handshake, a line each.
+		ErrorLog: log.New(io.Discard, "", 0),
 		// Over HTTP/2 the write deadline is per stream, and an expired one still
 		// waits to write its RST_STREAM. A peer that stops reading the connection
 		// would keep its handlers, and their in-flight slots, for as long as it
@@ -1239,7 +1323,8 @@ func shutdownFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 
 // -------- pull loop --------
 
-func acceptFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
+// acceptFn implements `httpd.accept(srv) -> httpd.Request`.
+func acceptFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
 		return runtime.Null(), fmt.Errorf("httpd.accept expects 1 argument (httpd.Server), got %d", len(args))
 	}
@@ -1251,9 +1336,17 @@ func acceptFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return runtime.Null(), err
 	}
+	cancel := ctx.Cancel.CancelSignal()
+	select {
+	case <-cancel: // a cancelled task takes no request, also when one is ready
+		return runtime.Null(), runtime.ErrTaskCancelled()
+	default:
+	}
 	select {
 	case rs := <-st.reqs:
 		return makeRequest(rs.id), nil
+	case <-cancel:
+		return runtime.Null(), runtime.ErrTaskCancelled()
 	case <-st.closing:
 		return runtime.Null(), runtime.KindedError("closed", "httpd.accept: server has been shut down")
 	}
@@ -1408,6 +1501,26 @@ func formPartsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		return runtime.Null(), rs.formErr
 	}
 	return rs.form.Value(), nil
+}
+
+// formFieldsFn implements `httpd.formFields(req) -> map of string to string`: the
+// body parsed as application/x-www-form-urlencoded, as encoding.parseForm parses
+// it (the same caps and errors), once per request.
+func formFieldsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
+	if len(args) != 1 {
+		return runtime.Null(), fmt.Errorf("httpd.formFields expects 1 argument (httpd.Request), got %d", len(args))
+	}
+	rs, err := reqField("httpd.formFields", args)
+	if err != nil {
+		return runtime.Null(), err
+	}
+	rs.fieldsOnce.Do(func() {
+		rs.fields, rs.fieldsErr = encodinglib.ParseForm("httpd.formFields", string(rs.body))
+	})
+	if rs.fieldsErr != nil {
+		return runtime.Null(), rs.fieldsErr
+	}
+	return rs.fields.Copy(), nil
 }
 
 func remoteAddrFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
@@ -1645,9 +1758,9 @@ func checkContentLength(rs *reqState, status int, body []byte) error {
 // per RFC 7232: "*" matches any current representation, the value is a comma
 // list, and a weak-validator prefix (W/, which a cache or a gzip proxy may add)
 // is stripped before comparing - so a 304 still fires behind a proxy that
-// weakened the tag. quoted is the `"tag"` form; tag is the bare form (a lenient
-// fallback for a client that sends the tag unquoted).
-func etagMatches(inm, quoted, tag string) bool {
+// weakened the tag. quoted is the `"tag"` form; a member without quotes is not
+// an entity-tag and matches nothing.
+func etagMatches(inm, quoted string) bool {
 	rest := strings.TrimSpace(inm)
 	if rest == "*" {
 		return true
@@ -1664,7 +1777,7 @@ func etagMatches(inm, quoted, tag string) bool {
 		if end < 0 {
 			end = len(rest)
 		}
-		if cand := strings.TrimSpace(rest[:end]); cand == quoted || cand == tag {
+		if cand := strings.TrimSpace(rest[:end]); cand == quoted {
 			return true
 		}
 		rest = rest[end:]
@@ -1718,7 +1831,7 @@ func etagFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	}
 	// Set the validator now, so it is present on whichever response follows.
 	rs.respHeaders = append(rs.respHeaders, respHeader{key: "ETag", value: quoted})
-	if etagMatches(inm, quoted, tag) {
+	if etagMatches(inm, quoted) {
 		// A match means "not modified" only for a read. For a write (a PUT
 		// with If-None-Match: * to create only) it is a failed precondition,
 		// RFC 9110 13.1.2.
