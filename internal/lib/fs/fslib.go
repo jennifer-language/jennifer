@@ -35,6 +35,7 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/module"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/types"
 )
@@ -406,7 +407,8 @@ func appendBytesFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 // realpathFn resolves a path to its canonical form: made absolute (against the
 // working directory) and with every symlink in the chain followed. It is the
 // userland companion to the entry-script resolution the interpreter does for
-// module imports - a program locates data files beside its *real* file by
+// module imports, and names the file every other fs function opens for that
+// path (`link/..` is the parent of the link's target) - a program locates data files beside its *real* file by
 // resolving `os.ARGS[0]`, whose raw value is the invocation path (a symlink when
 // the tool was installed by symlinking its entry point onto PATH). Unlike the
 // interpreter's internal base-dir resolution, which falls back on error, this
@@ -420,11 +422,7 @@ func realpathFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return runtime.Null(), err
 	}
-	abs, absErr := filepath.Abs(path)
-	if absErr != nil {
-		return runtime.Null(), fmt.Errorf("fs.realpath: %s: %s", path, osErr(absErr, path))
-	}
-	resolved, evalErr := filepath.EvalSymlinks(abs)
+	resolved, evalErr := module.EvalPath(path)
 	if evalErr != nil {
 		return runtime.Null(), fmt.Errorf("fs.realpath: %s: %s", path, osErr(evalErr, path))
 	}
@@ -787,18 +785,33 @@ func checkName(fn, path, what, name, instead string) error {
 	return dataerr.New(dataKind, "%s: %s: %s %q is not valid UTF-8 at byte %d%s", fn, path, what, name, off, hint)
 }
 
+// maxDirEntries caps what fs.list, fs.walk and fs.watch hold of a directory or
+// tree. A variable so tests can lower it.
+var maxDirEntries = limits.MaxSplitParts
+
+const readNamesBatch = 4096
+
 // readNames returns the sorted entry names of the directory at path.
 func readNames(fn, path string) ([]string, error) {
-	entries, readErr := os.ReadDir(path)
-	if readErr != nil {
-		return nil, fmt.Errorf("%s: %s: %s", fn, path, osErr(readErr, path))
+	dir, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %s: %s", fn, path, osErr(err, path))
 	}
-	if len(entries) > limits.MaxSplitParts {
-		return nil, limits.Capf("%s: %s holds more than %d entries", fn, path, limits.MaxSplitParts)
-	}
-	names := make([]string, len(entries))
-	for i, e := range entries {
-		names[i] = e.Name()
+	defer dir.Close()
+	var names []string
+	for {
+		// In batches: a huge directory stops at the cap, not after it is read.
+		batch, err := dir.Readdirnames(readNamesBatch)
+		if len(names)+len(batch) > maxDirEntries {
+			return nil, limits.Capf("%s: %s holds more than %d entries", fn, path, maxDirEntries)
+		}
+		names = append(names, batch...)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %s: %s", fn, path, osErr(err, path))
+		}
 	}
 	sort.Strings(names)
 	return names, nil
@@ -910,7 +923,7 @@ func walkTree(fn, path string) ([]walkEntry, error) {
 				return werr
 			}
 			if info != nil && info.IsDir() {
-				if len(results) >= limits.MaxSplitParts {
+				if len(results) >= maxDirEntries {
 					return errWalkCap
 				}
 				results = append(results, walkEntry{walkReported(path, walkRoot, p), info})
@@ -926,14 +939,14 @@ func walkTree(fn, path string) ([]walkEntry, error) {
 		}
 		// A list one entry per file: capped as io.readLines caps its lines,
 		// so a huge tree is a catchable "limit", not memory without bound.
-		if len(results) >= limits.MaxSplitParts {
+		if len(results) >= maxDirEntries {
 			return errWalkCap
 		}
 		results = append(results, walkEntry{walkReported(path, walkRoot, p), info})
 		return nil
 	})
 	if walkErr == errWalkCap {
-		return nil, limits.Capf("%s: %s holds more than %d entries", fn, path, limits.MaxSplitParts)
+		return nil, limits.Capf("%s: %s holds more than %d entries", fn, path, maxDirEntries)
 	}
 	if walkErr != nil {
 		return nil, fmt.Errorf("%s: %s: %s", fn, path, osErr(walkErr, path, walkRoot))
@@ -941,7 +954,7 @@ func walkTree(fn, path string) ([]walkEntry, error) {
 	return results, nil
 }
 
-// errWalkCap stops walkTree's walk at limits.MaxSplitParts entries.
+// errWalkCap stops the walk of walkTree and scanTree at maxDirEntries entries.
 var errWalkCap = errors.New("walk cap")
 
 // walkFn implements fs.walk(path) -> list of fs.Stat. A path that is not

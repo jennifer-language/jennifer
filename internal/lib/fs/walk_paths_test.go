@@ -72,7 +72,7 @@ func TestReportedPathsExist(t *testing.T) {
 		check("fs.walkBytes", root, raw)
 
 		var watched []string
-		for p := range scanTree(root) {
+		for p := range scan(t, root) {
 			watched = append(watched, p)
 		}
 		check("fs.watch", root, watched)

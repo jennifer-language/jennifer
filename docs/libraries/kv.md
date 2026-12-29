@@ -70,14 +70,16 @@ io.printf("%s\n", kv.get($store, "greeting"));
   it. The registry is created fresh each run and never leaks into the next.
 - **Single process.** State lives in this process only. `open` is in-memory
   (gone when the program exits); `openFile` persists to disk and survives across
-  runs. Each mutation rewrites and fsyncs the whole file (simple and correct,
-  not fast), so cost grows with store size: about 0.3 to 0.4 ms per write at
-  2,000 short keys on an SSD. A mutation whose flush fails raises an error and
+  runs. Each mutation checks that the file is still its own (by inode, size and
+  modification time, else by reading it back), rewrites it whole and fsyncs it (simple and correct, not fast), so cost grows with
+  store size: about 0.3 to 0.4 ms per write at 2,000 short keys on an SSD, and
+  filling a store of n keys one `set` at a time costs O(n^2) bytes of I/O. For
+  a store that grows large or is loaded in bulk, use a database. A mutation whose flush fails raises an error and
   leaves the store unchanged in memory too, so memory and file never disagree (a delete that could
   not be written does not reappear after the next `openFile`). A new store file
   is created 0600; an existing file keeps its mode. A file that is not a kv
   store, or a damaged one (a malformed or unterminated line, a key given twice,
-  base64 that is not what the writer writes, a signed expiry), fails to open
+  base64 that is not what the writer writes, an expiry with a sign or leading zeros), fails to open
   with the file and line, instead of opening as an empty or partial store that
   the next write would save over. A store file is at most 256 MiB (32 MiB on
   `jennifer-tiny`): `openFile` of a larger one, and a write that would make it

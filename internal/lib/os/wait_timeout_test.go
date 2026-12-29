@@ -245,3 +245,148 @@ func TestSpawnStreamOptions(t *testing.T) {
 		t.Errorf("three arguments: %v", err)
 	}
 }
+
+// TestCancelWakesBlockedCalls: task.cancel ends an unbounded os.wait, which
+// leaves the child and its handle, and an os.run, whose child it kills. An
+// exited process wins over the cancel.
+func TestCancelWakesBlockedCalls(t *testing.T) {
+	skipIfNotLinux(t)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	p, err := spawnFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("sleep", "30")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv := stringList("sh", "-c", "echo $$ > "+pidFile+".new; mv "+pidFile+".new "+pidFile+"; exec sleep 30")
+	for _, c := range []struct {
+		name string
+		fn   runtime.Builtin
+		arg  runtime.Value
+	}{{"os.wait", waitFn, p}, {"os.waitBytes", waitBytesFn, p}, {"os.run", runFn, argv}, {"os.runBytes", runBytesFn, argv}} {
+		run := strings.HasPrefix(c.name, "os.run")
+		_ = stdos.Remove(pidFile)
+		ts := &runtime.TaskState{}
+		done := make(chan error, 1)
+		go func() {
+			_, err := c.fn(runtime.BuiltinCtx{Cancel: ts}, []runtime.Value{c.arg})
+			done <- err
+		}()
+		if run {
+			for {
+				if _, err := stdos.Stat(pidFile); err == nil {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		} else {
+			time.Sleep(20 * time.Millisecond)
+		}
+		ts.RequestCancel()
+		select {
+		case err := <-done:
+			if kindOf(err) != "cancelled" {
+				t.Errorf("%s: %v, want kind cancelled", c.name, err)
+			}
+		case <-time.After(testslow.Scale(10 * time.Second)):
+			t.Fatalf("%s did not wake", c.name)
+		}
+		if run {
+			pid, _ := stdos.ReadFile(pidFile)
+			if _, err := stdos.Stat("/proc/" + strings.TrimSpace(string(pid))); err == nil {
+				t.Errorf("%s: the child still runs", c.name)
+			}
+		}
+		if _, err := c.fn(runtime.BuiltinCtx{Cancel: ts}, []runtime.Value{c.arg}); kindOf(err) != "cancelled" {
+			t.Errorf("%s in a cancelled task: %v, want kind cancelled", c.name, err)
+		}
+	}
+	if polled, err := pollFn(runtime.BuiltinCtx{}, []runtime.Value{p}); err != nil || polled.Bool() {
+		t.Errorf("the waited-for process is gone: %v, %v", polled, err)
+	}
+	if _, err := killFn(runtime.BuiltinCtx{}, []runtime.Value{p}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := waitFn(runtime.BuiltinCtx{}, []runtime.Value{p}); err != nil {
+		t.Fatal(err)
+	}
+	ts := &runtime.TaskState{}
+	ts.RequestCancel()
+	if _, err := waitFn(runtime.BuiltinCtx{Cancel: ts}, []runtime.Value{p}); err != nil {
+		t.Errorf("os.wait on an exited process in a cancelled task: %v", err)
+	}
+}
+
+// TestCancelledTaskCanReap: a cancelled task that asked a child to end can wait
+// for it, so os.release finds it gone. A bounded wait keeps its bound.
+func TestCancelledTaskCanReap(t *testing.T) {
+	skipIfNotLinux(t)
+	ts := &runtime.TaskState{}
+	ts.RequestCancel()
+	ctx := runtime.BuiltinCtx{Cancel: ts}
+	signal := func(name string) runtime.Builtin {
+		return func(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+			return signalFn(ctx, append(args, runtime.StringVal(name)))
+		}
+	}
+	for name, stop := range map[string]runtime.Builtin{"kill": killFn, "term": signal("term"), "SIGKILL": signal("kill")} {
+		p, err := spawnFn(ctx, []runtime.Value{stringList("sleep", "30")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := waitFn(ctx, []runtime.Value{p}); kindOf(err) != "cancelled" {
+			t.Errorf("%s: wait for a running child: %v, want kind cancelled", name, err)
+		}
+		if _, err := stop(ctx, []runtime.Value{p}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := waitFn(ctx, []runtime.Value{p}); err != nil {
+			t.Errorf("%s: wait after it: %v", name, err)
+		}
+		if _, err := releaseFn(ctx, []runtime.Value{p}); err != nil {
+			t.Errorf("%s: release: %v", name, err)
+		}
+	}
+
+	ready := filepath.Join(t.TempDir(), "ready")
+	p, err := spawnFn(ctx, []runtime.Value{stringList("sh", "-c", "trap '' TERM; : > "+ready+"; while :; do sleep 0.1; done")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := stdos.Stat(ready); err == nil {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if _, err := killFn(ctx, []runtime.Value{p}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := waitTimeoutFn(ctx, []runtime.Value{p, runtime.IntVal(100)}); kindOf(err) != "timeout" {
+		t.Errorf("bounded wait for a child that ignores SIGTERM: %v, want kind timeout", err)
+	}
+	if _, err := signal("kill")(ctx, []runtime.Value{p}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := waitFn(ctx, []runtime.Value{p}); err != nil {
+		t.Errorf("wait after SIGKILL: %v", err)
+	}
+}
+
+// TestEnvNameRules: every reader and writer refuses a name no variable can have.
+func TestEnvNameRules(t *testing.T) {
+	for _, name := range []string{"", "A=B", "A\x00"} {
+		n := runtime.StringVal(name)
+		for what, err := range map[string]error{
+			"getEnv":      errOf(getEnvFn(runtime.BuiltinCtx{}, []runtime.Value{n})),
+			"getEnvBytes": errOf(getEnvBytesFn(runtime.BuiltinCtx{}, []runtime.Value{n})),
+			"hasEnv":      errOf(hasEnvFn(runtime.BuiltinCtx{}, []runtime.Value{n})),
+			"setEnv":      errOf(setEnvFn(runtime.BuiltinCtx{}, []runtime.Value{n, n})),
+			"unsetEnv":    errOf(unsetEnvFn(runtime.BuiltinCtx{}, []runtime.Value{n})),
+		} {
+			if err == nil {
+				t.Errorf("os.%s(%q): no error", what, name)
+			}
+		}
+	}
+}
+
+func errOf(_ runtime.Value, err error) error { return err }

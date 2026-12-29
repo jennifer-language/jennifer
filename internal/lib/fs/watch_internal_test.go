@@ -58,7 +58,7 @@ func TestScanTreeFileAndDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	snap := scanTree(dir)
+	snap := scan(t, dir)
 	// root dir + a.txt + sub + sub/b.txt
 	if len(snap) != 4 {
 		t.Fatalf("scanTree got %d entries, want 4", len(snap))
@@ -74,11 +74,11 @@ func TestScanTreeFileAndDir(t *testing.T) {
 	}
 
 	// A single file scans to exactly one entry.
-	if single := scanTree(filepath.Join(dir, "a.txt")); len(single) != 1 {
+	if single := scan(t, filepath.Join(dir, "a.txt")); len(single) != 1 {
 		t.Fatalf("single-file scan got %d entries, want 1", len(single))
 	}
 	// A missing path scans to an empty snapshot (later appearance = "created").
-	if missing := scanTree(filepath.Join(dir, "nope")); len(missing) != 0 {
+	if missing := scan(t, filepath.Join(dir, "nope")); len(missing) != 0 {
 		t.Fatalf("missing-path scan got %d entries, want 0", len(missing))
 	}
 }
@@ -94,7 +94,7 @@ func TestWatcherDetectsChange(t *testing.T) {
 	// so the rewrite differs however coarse the clock.
 	backdate(t, target)
 	w := &watcher{root: dir, events: make(chan watchEvent, watchBuffer), done: make(chan struct{})}
-	go w.run(20*time.Millisecond, scanTree(dir))
+	go w.run(20*time.Millisecond, scan(t, dir))
 	defer w.stop()
 
 	if err := os.WriteFile(target, []byte("changed"), 0o644); err != nil {

@@ -27,7 +27,7 @@ func TestPoolLimits(t *testing.T) {
 		{poolLimits{maxOpen: 50, maxIdle: 4}, poolSettings{50, 4, 30 * time.Minute, 5 * time.Minute}},
 		{poolLimits{maxOpen: 5, maxIdle: none}, poolSettings{5, 5, 30 * time.Minute, 5 * time.Minute}},
 		{poolLimits{none, 0, none, none}, poolSettings{0, math.MaxInt32, 0, 0}},
-		{poolLimits{none, 7, 1, none - 1}, poolSettings{0, 7, time.Millisecond, time.Duration(maxTimeoutMs) * time.Millisecond}},
+		{poolLimits{none, 7, 1, maxTimeoutMs}, poolSettings{0, 7, time.Millisecond, time.Duration(maxTimeoutMs) * time.Millisecond}},
 	}
 	for _, c := range cases {
 		if got, err := c.in.resolve("sql.open"); err != nil || got != c.want {
@@ -49,6 +49,10 @@ func TestPoolLimitsRefused(t *testing.T) {
 		{[]runtime.StructField{field("maxIdle", -1)}, "sql.open: maxIdle must be >= 0"},
 		{[]runtime.StructField{field("maxLifetimeMs", -1)}, "sql.open: maxLifetimeMs must be >= 0"},
 		{[]runtime.StructField{field("maxIdleTimeMs", -5)}, "sql.open: maxIdleTimeMs must be >= 0"},
+		{[]runtime.StructField{field("maxOpen", math.MaxInt32+1)}, "sql.open: maxOpen must be at most 2147483647"},
+		{[]runtime.StructField{field("maxIdle", math.MaxInt64-1)}, "sql.open: maxIdle must be at most 2147483647"},
+		{[]runtime.StructField{field("maxLifetimeMs", maxTimeoutMs+1)}, "sql.open: maxLifetimeMs must be at most"},
+		{[]runtime.StructField{field("maxIdleTimeMs", math.MaxInt64-1)}, "sql.open: maxIdleTimeMs must be at most"},
 		{[]runtime.StructField{field("maxOpen", 2), field("maxIdle", 3)}, "maxIdle (3) is above maxOpen (2)"},
 		{[]runtime.StructField{field("maxIdle", 21)}, "maxIdle (21) is above maxOpen (20)"},
 		{[]runtime.StructField{{Name: "maxOpen", Value: runtime.StringVal("9")}}, "sql.Options.maxOpen must be int, got string"},

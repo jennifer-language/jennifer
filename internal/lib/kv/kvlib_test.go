@@ -280,7 +280,7 @@ func TestConcurrentCrossProcessFlush(t *testing.T) {
 		t.Fatalf("concurrent cross-process flush errored (a fixed temp path ENOENT-crashes here): %v", err)
 	}
 	// The file must still be a well-formed store afterwards (never torn).
-	if _, _, err := loadFile(path); err != nil {
+	if _, _, _, err := loadFile(path); err != nil {
 		t.Fatalf("file was corrupted by concurrent writers: %v", err)
 	}
 }

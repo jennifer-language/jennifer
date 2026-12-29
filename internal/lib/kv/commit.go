@@ -73,9 +73,11 @@ func (s *store) commitLocked(tmp string) error {
 	if testHookLocked != nil {
 		testHookLocked(lp)
 	}
-	now, err := currentVersion(s.path)
-	if err != nil {
-		return err
+	now := s.onDisk
+	if !s.sameFile() {
+		if now, err = currentVersion(s.path); err != nil {
+			return err
+		}
 	}
 	if now != s.onDisk {
 		what := "changed"
@@ -92,7 +94,27 @@ func (s *store) commitLocked(tmp string) error {
 	if !held() {
 		return dataerr.New("kv", "%s: the write lock was broken by another writer while this one held it; not written, close every handle and reopen to continue", s.path)
 	}
-	return os.Rename(tmp, s.path)
+	if err := os.Rename(tmp, s.path); err != nil {
+		return err
+	}
+	// Still under the lock, so it is this store's file. Without the stat the next
+	// write reads the file back.
+	s.onDiskInfo, _ = os.Stat(s.path)
+	return nil
+}
+
+// sameFile reports whether the file at s.path is the one this store last read or
+// wrote, going by its identity, size and modification time; then its content need
+// not be read back. Every other kv writer replaces the file, which changes its
+// identity. A time without a fraction may come from a file system that keeps
+// whole seconds, too coarse to tell two writes apart: that is false.
+func (s *store) sameFile() bool {
+	if s.onDiskInfo == nil || s.onDiskInfo.ModTime().Nanosecond() == 0 {
+		return false
+	}
+	fi, err := os.Stat(s.path)
+	return err == nil && os.SameFile(fi, s.onDiskInfo) && fi.Size() == s.onDiskInfo.Size() &&
+		fi.ModTime().Equal(s.onDiskInfo.ModTime())
 }
 
 // testHookLocked, when set by a test, runs once the write lock is taken.

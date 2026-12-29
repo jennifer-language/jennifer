@@ -37,7 +37,7 @@ Reading a file that does not exist is a positioned runtime error; check
 | `fs.isFile(path)`   | `bool`    | True iff the path exists and is a regular file. False for missing.           |
 | `fs.isDir(path)`    | `bool`    | True iff the path exists and is a directory. False for missing.              |
 | `fs.stat(path)`     | `fs.Stat` | Missing path errors. Pair with `fs.exists` when tolerating absent files.     |
-| `fs.realpath(path)` | `string`  | Absolute, symlink-resolved canonical path. A missing / unresolvable path errors; a result that is not valid UTF-8 throws kind `"fs"`. |
+| `fs.realpath(path)` | `string`  | Absolute, symlink-resolved canonical path of the file the other functions open for `path`. A missing / unresolvable path errors; a result that is not valid UTF-8 throws kind `"fs"`. |
 | `fs.readlink(path)` | `string`  | The target a symlink points to, **verbatim** (the stored link text, not resolved; use `fs.realpath` to fully resolve). A non-symlink or missing path errors; a target that is not valid UTF-8 throws kind `"fs"`. |
 | `fs.symlink(target, linkPath)` | `null` | Create a symlink at `linkPath` pointing to `target` (argument order mirrors `ln -s TARGET LINK`). An already-existing `linkPath` errors; `fs.remove` it first to re-point. |
 | `fs.mkfifo(path[, mode])` | `null` | Create a named pipe (FIFO) at `path`, owner-only `0o600` unless `mode` (in `[0, 0o777]`, less the umask) says otherwise. An existing `path` errors. Unix only; elsewhere a catchable error. |
@@ -52,6 +52,10 @@ use os; use path; use fs;
 def self as string init fs.realpath(os.ARGS[0]);   # the real file, symlinks followed
 def assets as string init path.join(path.dir($self), "assets");
 ```
+
+A `..` after a symlink is the parent of the link's target, as for the OS:
+`fs.realpath("link/../x")` names the file `fs.readString("link/../x")` reads.
+`path.clean` and `path.join` drop `link/..` as text and may name another one.
 
 `fs.mkfifo` lets a child process stream into the program without a temporary
 file: the child writes the pipe while the program reads it with `fs.open` /
@@ -395,11 +399,16 @@ other work (a dev server rebuilding on save, a live reloader).
 | Call                     | Returns      | Notes                                                                        |
 | ------------------------ | ------------ | ---------------------------------------------------------------------------- |
 | `fs.watch(path, opts?)`  | `fs.Watcher` | Watch a file, or a directory recursively (a symlinked `path` is followed, symlinks below it are not), polling every `fs.WatchOptions.intervalMs` (default 300, also without options): at least 20 and small enough to fit a duration (a smaller value, `0` and negative included, or a larger one is a catchable error). |
-| `fs.next($w)`            | `fs.Event`   | Block until the next change; throws kind `"closed"` if the watcher is closed (which is how a blocked loop is released). A changed path that is not valid UTF-8 throws kind `"fs"` (the event is consumed). The baseline the changes are measured against is taken before `fs.watch` returns. |
-| `fs.hasEvent($w)`        | `bool`       | Whether an event is queued (non-blocking peek).                              |
+| `fs.next($w)`            | `fs.Event`   | Block until the next change; throws kind `"closed"` if the watcher is closed (which is how a blocked loop is released), `"cancelled"` on `task.cancel`. A changed path that is not valid UTF-8 throws kind `"fs"` (the event is consumed). The baseline the changes are measured against is taken before `fs.watch` returns. |
+| `fs.hasEvent($w)`        | `bool`       | Whether an event, or the error of a watch that ended, is waiting (non-blocking peek). |
 | `fs.close($w)`           | `null`       | Stop the watcher. `fs.close` is polymorphic over `fs.File` and `fs.Watcher`. |
 
-At most 1024 watchers are open at once; one more is kind `"limit"`.
+At most 1024 watchers are open at once; one more is kind `"limit"`. So is a
+tree of more than 4,194,304 entries (262,144 on `jennifer-tiny`), as for
+`fs.walk`: `fs.watch` throws it, or `fs.next` when the tree grows past it later,
+after the events seen before; the watch then ends. A part of the tree that
+cannot be read for a while (permissions, no free descriptor) reports nothing
+until it is readable again.
 
 An `fs.Event` is `{ path as string, kind as string, isDir as bool }`, where
 `kind` is `"created"`, `"modified"`, or `"deleted"`.
@@ -481,7 +490,8 @@ is correct but sequential. See
 | Kind | Raised for |
 |---|---|
 | `"fs"` | text that is not valid UTF-8 in `readString`, `readLine`, `readChars` and `readSecretString`, and a name that is not in `list`, `walk`, `readlink`, `realpath`, `makeTempFile` and `makeTempDir` (a temporary directory with such a name; nothing is left behind); a secret file refused by `readSecretBytes` / `readSecretString` ([Reading a secret](#reading-a-secret)) |
-| `"limit"` | a size cap, the open-handle or watcher count |
+| `"limit"` | a size cap, the open-handle or watcher count, too many entries in a directory or tree (`list`, `walk`, `watch`, `next`) |
+| `"cancelled"` | `task.cancel` of a task blocked in `fs.next` |
 | `"closed"` | any call but `close` on a closed `fs.File` or `fs.Watcher`, and an `fs.next` the watcher's close wakes |
 | `"runtime"` | an operating-system failure (a missing file, a permission denied, ...) and misuse: a wrong argument, an unknown mode, a handle used in the wrong mode |
 

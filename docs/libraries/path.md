@@ -19,7 +19,7 @@ hardcoding `"/"` and they stay portable; the separator itself is
 | `path.ext(p)`            | string           | The extension including the leading dot (`".txt"`), or `""` when there is none.         |
 | `path.stem(p)`           | string           | The base name without its extension (`"/a/c.txt"` -> `"c"`).                            |
 | `path.join(a, b, ...)`   | string           | Join one or more elements with the separator and clean the result; empty elements are dropped (all empty gives `""`). |
-| `path.clean(p)`          | string           | The shortest path equivalent to `p` (collapses `.`, `..`, and repeated separators). `""` -> `"."`. |
+| `path.clean(p)`          | string           | The shortest path equivalent to `p` (collapses `.`, `..`, and repeated separators). `""` -> `"."`. Text only: when a component before `..` is a symlink, the OS opens another file for `p`; resolve such a path with [`fs.realpath`](fs.md). |
 | `path.isAbs(p)`          | bool             | Whether `p` is absolute.                                                                |
 | `path.split(p)`          | list of string   | `[dir, file]`, where `dir` keeps its trailing separator so `dir + file == p`.           |
 

@@ -33,12 +33,12 @@ while (sql.next($rows)) {
 | ---- | ------- | ----- |
 | `sql.open(driver, dsn, opts?)` | `sql.Connection` | `driver`: `"mysql"` (MySQL, MariaDB, Galera Cluster) or `"postgres"`. Applies the TLS rules below, then pings, so a bad DSN or an unreachable server fails here. The ping is bounded by the query timeout. Without options, the zero `sql.Options`. |
 | `sql.stats(conn)` | `sql.PoolStats` | The [pool](#the-pool) now: `open`, `inUse` and `idle` connections, `waitCount` (calls that had to wait for one) and `waitMs` (for how long in total). |
-| `sql.close(conn)` | `null` | Closes the connection pool and the statements prepared on it. A second `close` does nothing. |
+| `sql.close(conn)` | `null` | Closes the connection pool with its cursors and prepared statements, and rolls back its open transactions; those handles are then closed. A second `close` does nothing. |
 
 | `sql.Options` field | Type | Default (zero value) |
 | --- | --- | --- |
 | `allowInsecure` | `bool` | `false`: a DSN that weakens TLS is refused. `true` accepts it |
-| `queryTimeoutMs` | `int` | `0`: the 30 s default. The connection's client query deadline (below); `math.MAX_INT` is none, a negative value throws `"runtime"` |
+| `queryTimeoutMs` | `int` | `0`: the 30 s default. The connection's client query deadline (below); `math.MAX_INT` is none, a negative value or one over 9,223,372,036,854 throws `"runtime"` |
 | `maxOpen`, `maxIdle`, `maxLifetimeMs`, `maxIdleTimeMs` | `int` | `0`: the defaults of the [pool](#the-pool) |
 | `caCert`, `certPem`, `keyPem` | `bytes` | empty: the system CAs, no client certificate ([below](#a-private-ca-and-a-client-certificate)) |
 
@@ -69,7 +69,8 @@ persistent connections are for.
 | `maxLifetimeMs` | 1,800,000 (30 min) | A connection older than this is replaced, so a failover, a DNS change or a server-side limit is picked up. |
 | `maxIdleTimeMs` | 300,000 (5 min) | A connection idle for this long is closed, so a quiet program holds none. |
 
-`math.MAX_INT` is no limit; a negative value throws `"runtime"`.
+`math.MAX_INT` is no limit. A negative value throws `"runtime"`, as does a count
+over 2,147,483,647 or a time over 9,223,372,036,854 ms.
 
 - **Choosing `maxOpen`:** a server's connections are shared by every process
   that uses it (PostgreSQL allows 100 by default, MySQL 151). A web app with
@@ -232,8 +233,8 @@ Close every statement, ideally with a `defer` right after `prepare`.
 | `"timeout"` | the client query deadline passed (`queryTimeoutMs`): in a query, an exec, a `sql.next` read, the ping of `open`, `begin`, `commit`, `rollback`, or waiting for a pool connection |
 | `"net"` | the network failed (refused, reset, unreachable, DNS, a certificate that does not verify); always a [`net.NetError`](net.md#errors) |
 | `"limit"` | 4096 open connections, cursors, statements or transactions (each counted on its own); a server message over 256 MiB |
-| `"closed"` | a closed connection, statement or cursor (exhausted or `closeRows`), a statement whose connection is closed, a committed or rolled-back transaction (`sql.query: sql.Connection id 1 is closed`); `close`, `closeRows`, `closeStmt` and `rollback` on such a handle do nothing |
-| `"runtime"` | misuse: a DSN refused by the TLS rules, a DSN the driver cannot parse, an unknown driver, a negative `queryTimeoutMs` or pool limit, `maxIdle` above `maxOpen`, a client certificate without its key, a parameter that cannot bind, a `NULL` column read without `sql.isNull`, a column read as a type it does not hold |
+| `"closed"` | a closed connection, statement or cursor (exhausted or `closeRows`), a cursor, statement or transaction whose connection is closed, a committed or rolled-back transaction (`sql.query: sql.Connection id 1 is closed`); `close`, `closeRows`, `closeStmt` and `rollback` on such a handle do nothing |
+| `"runtime"` | misuse: a DSN refused by the TLS rules, a DSN the driver cannot parse, an unknown driver, a `queryTimeoutMs` or pool limit that is negative or too large, `maxIdle` above `maxOpen`, a client certificate without its key, a parameter that cannot bind, a `NULL` column read without `sql.isNull`, a column read as a type it does not hold |
 
 The message cap and the check of a result's column count do not reach a MySQL
 session under TLS or `compress=true`: there a server that passed the

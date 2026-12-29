@@ -36,6 +36,7 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/module"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/types"
 )
@@ -71,6 +72,8 @@ type store struct {
 	// file existed and the SHA-256 of its content. A flush refuses to replace a
 	// file that no longer matches it (another writer got there first).
 	onDisk fileVersion
+	// onDiskInfo is the stat of that file, nil when there is none (sameFile).
+	onDiskInfo os.FileInfo
 	// owner is the call chain (BuiltinCtx.Depth) of the kv.update holding mu,
 	// nil otherwise, guarded by ownMu: a call from that chain is refused
 	// rather than waiting for itself (M32.22).
@@ -234,30 +237,35 @@ var maxFileBytes int64 = limits.MaxAllocBytes
 const maxWrappedExpiry = math.MinInt64 / 2
 
 // loadFile reads a store file written by flushLocked, dropping entries that have
-// already expired, and returns the version it read. A missing file is an empty
+// already expired, and returns the version it read and its stat. A missing file is an empty
 // store; a damaged one is a data error of kind "kv", an unreadable one a plain
 // error.
-func loadFile(path string) (map[string]entry, fileVersion, error) {
+func loadFile(path string) (map[string]entry, fileVersion, os.FileInfo, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return map[string]entry{}, fileVersion{}, nil
+			return map[string]entry{}, fileVersion{}, nil, nil
 		}
-		return nil, fileVersion{}, err
+		return nil, fileVersion{}, nil, err
 	}
 	defer f.Close()
+	// Taken before the read: a change during it shows as a newer time.
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fileVersion{}, nil, err
+	}
 	data, err := limits.ReadAll(f, maxFileBytes)
 	if errors.Is(err, limits.ErrTooLarge) {
-		return nil, fileVersion{}, limits.Capf("%s exceeds the %d-byte limit of a store file", path, maxFileBytes)
+		return nil, fileVersion{}, nil, limits.Capf("%s exceeds the %d-byte limit of a store file", path, maxFileBytes)
 	}
 	if err != nil {
-		return nil, fileVersion{}, err
+		return nil, fileVersion{}, nil, err
 	}
 	m, err := parseFile(path, data)
 	if err != nil {
-		return nil, fileVersion{}, err
+		return nil, fileVersion{}, nil, err
 	}
-	return m, versionOf(data), nil
+	return m, versionOf(data), info, nil
 }
 
 // parseFile decodes the content of a store file.
@@ -280,17 +288,17 @@ func parseFile(path string, data []byte) (map[string]entry, error) {
 		}
 		// The parser reads exactly what the writer writes: canonical base64
 		// (DecodeString also takes CR / LF inside, and non-zero padding bits),
-		// a digits-only expiry, and each key once.
+		// an expiry without sign or leading zeros, and each key once.
 		kb, e1 := base64.StdEncoding.DecodeString(parts[0])
 		vb, e2 := base64.StdEncoding.DecodeString(parts[1])
 		exp, e3 := strconv.ParseInt(parts[2], 10, 64)
-		if e3 == nil && exp < maxWrappedExpiry {
-			exp, parts[2] = 0, "0"
+		canonical := e3 == nil && strconv.FormatInt(exp, 10) == parts[2]
+		if canonical && exp < maxWrappedExpiry {
+			exp = 0
 		}
-		if e1 != nil || e2 != nil || e3 != nil || exp < 0 ||
+		if e1 != nil || e2 != nil || !canonical || exp < 0 ||
 			base64.StdEncoding.EncodeToString(kb) != parts[0] ||
-			base64.StdEncoding.EncodeToString(vb) != parts[1] ||
-			strings.Trim(parts[2], "0123456789") != "" {
+			base64.StdEncoding.EncodeToString(vb) != parts[1] {
 			return nil, dataerr.New("kv", "%s:%d: malformed entry (want \"key value expiry\")", path, i+1)
 		}
 		if seen[string(kb)] {
@@ -328,18 +336,20 @@ type registry struct {
 // through its directory, and through links to the name it will be created
 // under.
 func canonicalPath(path string) string {
-	abs, err := filepath.Abs(path)
+	at, err := module.OSAbs(path)
 	if err != nil {
 		return path
 	}
-	at := abs
 	for hops := 0; hops < 40; hops++ { // the kernel's own bound on a link chain
 		if real, err := filepath.EvalSymlinks(at); err == nil {
 			return real
 		}
-		dir, err := filepath.EvalSymlinks(filepath.Dir(at))
+		// Split, unlike Dir, does not clean: `link/..` is the parent of the
+		// link's target.
+		dir, _ := filepath.Split(at)
+		dir, err := filepath.EvalSymlinks(dir)
 		if err != nil {
-			return abs
+			return module.RealPath(path)
 		}
 		at = filepath.Join(dir, filepath.Base(at))
 		target, err := os.Readlink(at)
@@ -347,11 +357,11 @@ func canonicalPath(path string) string {
 			return at
 		}
 		if !filepath.IsAbs(target) {
-			target = filepath.Join(dir, target)
+			target = dir + string(filepath.Separator) + target
 		}
 		at = target
 	}
-	return abs
+	return module.RealPath(path)
 }
 
 // stateKey names the kv registry inside the host interpreter's shared state.
@@ -546,7 +556,7 @@ func (r *registry) openFileFn(_ runtime.BuiltinCtx, args []runtime.Value) (runti
 	// Everything below uses the canonical path: a write renames a new file over
 	// it, which on a symlink would replace the link and leave its target stale,
 	// and the lock beside it must be the same one under every spelling.
-	data, version, lerr := loadFile(key)
+	data, version, info, lerr := loadFile(key)
 	if lerr != nil {
 		return runtime.Null(), fmt.Errorf("kv.openFile: %w", lerr)
 	}
@@ -555,7 +565,7 @@ func (r *registry) openFileFn(_ runtime.BuiltinCtx, args []runtime.Value) (runti
 	}
 	r.nextID++
 	id := r.nextID
-	s := &store{data: data, path: key, key: key, refs: 1, onDisk: version}
+	s := &store{data: data, path: key, key: key, refs: 1, onDisk: version, onDiskInfo: info}
 	r.stores[id] = s
 	r.paths[key] = s
 	return makeStore(id), nil

@@ -78,11 +78,11 @@ func TestScanTreeFollowsRootLink(t *testing.T) {
 	if err := os.Symlink(one, link); err != nil {
 		t.Skipf("no symlinks: %v", err)
 	}
-	base := scanTree(link)
+	base := scan(t, link)
 	if err := os.WriteFile(filepath.Join(one, "f"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	next := scanTree(link)
+	next := scan(t, link)
 	created := func(ev []watchEvent, path string) bool {
 		return slices.ContainsFunc(ev, func(e watchEvent) bool { return e.path == path && e.kind == "created" })
 	}
@@ -98,7 +98,7 @@ func TestScanTreeFollowsRootLink(t *testing.T) {
 	if err := os.Symlink(two, link); err != nil {
 		t.Fatal(err)
 	}
-	if ev := diffSnap(next, scanTree(link)); !created(ev, filepath.Join(link, "g")) {
+	if ev := diffSnap(next, scan(t, link)); !created(ev, filepath.Join(link, "g")) {
 		t.Errorf("events %v after re-pointing, want link/g created", ev)
 	}
 }

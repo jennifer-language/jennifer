@@ -57,10 +57,17 @@ type watcher struct {
 	events    chan watchEvent
 	done      chan struct{}
 	closeOnce sync.Once
+	err       error // why the watcher stopped by itself; set before done closes
 }
 
-func (w *watcher) stop() {
-	w.closeOnce.Do(func() { close(w.done) })
+func (w *watcher) stop() { w.fail(nil) }
+
+// fail stops the watcher; err is what fs.next then throws.
+func (w *watcher) fail(err error) {
+	w.closeOnce.Do(func() {
+		w.err = err
+		close(w.done)
+	})
 }
 
 // The registry: integer id -> live watcher. Guarded by watchMu so spawn tasks
@@ -191,7 +198,10 @@ func checkWatchInterval(fn string, ms int64) (int64, error) {
 func startWatcher(path string, intervalMs int64) (Value, error) {
 	// The baseline is taken before fs.watch returns, so a change the program
 	// makes right after the call is a change against it, not part of it.
-	snap := scanTree(path)
+	snap, err := scanTree(path, nil)
+	if err != nil {
+		return runtime.Null(), limits.Capf("fs.watch: %v", err)
+	}
 	watchMu.Lock()
 	if len(watchers) >= maxWatchers {
 		watchMu.Unlock()
@@ -223,7 +233,7 @@ func resolveWatcher(fnName string, id int64) (*watcher, error) {
 	return w, nil
 }
 
-func watchNextFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
+func watchNextFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
 		return runtime.Null(), fmt.Errorf("fs.next expects 1 argument (fs.Watcher), got %d", len(args))
 	}
@@ -235,17 +245,30 @@ func watchNextFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return runtime.Null(), err
 	}
-	// Block until the next change, or until the watcher is closed (so a `spawn`
-	// pull loop can be released by fs.close from another task).
-	select {
-	case e := <-w.events:
+	event := func(e watchEvent) (Value, error) {
 		// A path that is not valid UTF-8 is refused as fs.list refuses the
 		// name (M29.50); the event is consumed.
 		if err := checkName("fs.next", w.root, "path", e.path, ""); err != nil {
 			return runtime.Null(), err
 		}
 		return makeEvent(e), nil
+	}
+	// Block until the next change, or until the watcher is closed (so a `spawn`
+	// pull loop can be released by fs.close from another task).
+	select {
+	case e := <-w.events:
+		return event(e)
+	case <-ctx.Cancel.CancelSignal():
+		return runtime.Null(), runtime.ErrTaskCancelled()
 	case <-w.done:
+		if w.err != nil {
+			select {
+			case e := <-w.events: // what was seen before the watcher gave up
+				return event(e)
+			default:
+			}
+			return runtime.Null(), limits.Capf("fs.next: %v", w.err)
+		}
 		return runtime.Null(), runtime.KindedError("closed", fmt.Sprintf("fs.next: fs.Watcher id %d was closed", id))
 	}
 }
@@ -263,6 +286,12 @@ func watchHasEventFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		return runtime.Null(), err
 	}
 	// A non-consuming check: len() of a buffered channel is the queued count.
+	// A watcher that gave up has its error waiting.
+	select {
+	case <-w.done:
+		return runtime.BoolVal(len(w.events) > 0 || w.err != nil), nil
+	default:
+	}
 	return runtime.BoolVal(len(w.events) > 0), nil
 }
 
@@ -302,7 +331,11 @@ func (w *watcher) run(interval time.Duration, snap map[string]snapEntry) {
 		case <-w.done:
 			return
 		case <-ticker.C:
-			cur := scanTree(w.root)
+			cur, err := scanTree(w.root, snap)
+			if err != nil {
+				w.fail(err)
+				return
+			}
 			for _, e := range diffSnap(snap, cur) {
 				select {
 				case w.events <- e:
@@ -318,30 +351,69 @@ func (w *watcher) run(interval time.Duration, snap map[string]snapEntry) {
 // scanTree returns a path->state snapshot of `root`: a single file, or every
 // entry under a directory (recursive; of the symlinks only the root is
 // followed, as in fs.walk, and anew in each scan, so a re-pointed one shows
-// up). A missing / unreadable path yields an empty map, so its later appearance
-// reads as "created" and its removal as "deleted".
-func scanTree(root string) map[string]snapEntry {
+// up). A missing path yields an empty map, so its later appearance reads as
+// "created" and its removal as "deleted". What cannot be read for another
+// reason keeps its entries of prev, the snapshot before, so a passing failure
+// (permissions, no free descriptor) does not read as a deletion. A tree over
+// maxDirEntries entries is an error.
+func scanTree(root string, prev map[string]snapEntry) (map[string]snapEntry, error) {
 	out := map[string]snapEntry{}
 	walkRoot, err := resolveRoot(root)
-	if err != nil {
-		return out
+	var info os.FileInfo
+	if err == nil {
+		info, err = os.Lstat(walkRoot)
 	}
-	info, err := os.Lstat(walkRoot)
 	if err != nil {
-		return out
+		if !missing(err) && prev != nil {
+			return prev, nil
+		}
+		return out, nil
 	}
 	if !info.IsDir() {
 		out[root] = snapEntry{mtime: info.ModTime().UnixNano(), isDir: false}
-		return out
+		return out, nil
 	}
-	_ = filepath.Walk(walkRoot, func(p string, fi os.FileInfo, werr error) error {
-		if werr != nil || fi == nil {
-			return nil // skip an unreadable entry, keep walking
+	unread := map[string]bool{} // as reported; the root under its own name
+	walkErr := filepath.Walk(walkRoot, func(p string, fi os.FileInfo, werr error) error {
+		if missing(werr) {
+			return nil
 		}
-		out[walkReported(root, walkRoot, p)] = snapEntry{mtime: fi.ModTime().UnixNano(), isDir: fi.IsDir()}
+		name := walkReported(root, walkRoot, p)
+		if werr != nil {
+			unread[name] = true
+		}
+		if fi == nil {
+			return nil
+		}
+		if len(out) >= maxDirEntries {
+			return errWalkCap
+		}
+		out[name] = snapEntry{mtime: fi.ModTime().UnixNano(), isDir: fi.IsDir()}
 		return nil
 	})
-	return out
+	if walkErr != nil {
+		return nil, fmt.Errorf("%s holds more than %d entries", root, maxDirEntries)
+	}
+	if len(unread) > 0 {
+		for p, e := range prev {
+			if _, ok := out[p]; !ok && (unread[root] || underAny(unread, p)) {
+				out[p] = e
+			}
+		}
+	}
+	return out, nil
+}
+
+// underAny reports whether p or a directory above it is in set.
+func underAny(set map[string]bool, p string) bool {
+	for !set[p] {
+		up := filepath.Dir(p)
+		if up == p {
+			return false
+		}
+		p = up
+	}
+	return true
 }
 
 // diffSnap compares two snapshots and returns the change events, sorted by path

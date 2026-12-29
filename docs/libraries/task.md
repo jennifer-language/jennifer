@@ -155,7 +155,8 @@ computation is instead bounded by the call-depth guard.
 A non-terminating `spawn` can therefore be cancelled. A body blocked in
 `time.sleep`, `channel.send` / `recv` / `select` (and their timeout forms), a
 `task` wait (`wait`, `waitAll`, `waitAny` and their timeout forms),
-`os.waitTimeout` / `waitBytesTimeout` or a socket read
+`os.wait` / `waitTimeout` (and their bytes forms), `os.run` / `runBytes` (the
+child is killed), `fs.next` or a socket read
 (`net.readBytes`, `readN`, `readAll`, UDP `recvFrom`, and so the `http`
 module's requests) wakes at once and the call raises the same "task
 cancelled"; a cancelled
@@ -203,7 +204,8 @@ The flag stays set, so every later loop in the body throws at its start too,
 in a `catch` as well. Deferred calls are exempt: their loops run to the end, also
 in the functions they call. A blocking call (a `channel.send` with no room,
 `time.sleep`, a socket read) still throws `"cancelled"` there, so cleanup should
-only close and release.
+only close and release. The exceptions are `os.run`, `os.wait` and their other
+forms, so cleanup can run a command or [end a child process](os.md).
 
 `task.cancelled()` is a **non-raising** poll of the current body's cancel flag,
 for use at any point (before an expensive step, say). It does **not**
@@ -266,9 +268,9 @@ def t as task of int init spawn {
 
 | | |
 | --- | --- |
-| Counted | An eager copy (`def`, assignment, a parameter), an append, an index write (and the cells a new key adds), a field write, string `+` and interpolation, a list / map / struct / enum literal, a materialised range or slice, a for-each's copy of its collection, a `spawn`'s copy of what it captures, the copy `channel.send` makes, and every builtin's result. A write over budget changes nothing |
+| Counted | An eager copy (`def`, assignment, a parameter), an append, an index write (and the cells a new key adds), a field write, string `+` and interpolation, a list / map / struct / enum literal, a materialised range or slice, a for-each's copy of its collection, a `spawn`'s copy of what it captures, the copy `channel.send` makes, and every builtin's result (of one that grows its argument in place, `$xs = lists.push($xs, $x)`, the growth). A write over budget changes nothing |
 | Size | One `Value` cell (48 bytes) per list element and struct field, two per map entry, the bytes of a `bytes`, the bytes of a new string. An eager copy, a copied literal element and a slice count every level of the copied value; a builtin's result counts its own level plus the level below, extrapolated from the first 8 elements; an opaque library value counts what its payload reports building (`heap.push` / `pop`: the new entry, the copied element's own level and the rebuilt nodes; a `decimal.Decimal`: its digits; an `images.Image`: its pixels, 4 bytes each), others nothing |
-| Cumulative | Bytes allocated, not live: a value that is dropped stays counted, and `$s = $s + $x` in a loop counts every intermediate string |
+| Cumulative | Bytes allocated, not live: a value that is dropped stays counted, and a string concatenation counts its whole result. An append, `$s = $s + $x` or `$s = "{$s}..."`, counts what it adds, and the new buffer when the string outgrows its own: 3 to 5 times the final string in all |
 | A second call | Changes the limit and keeps the count; `math.MAX_INT` lifts the limit, the count goes on |
 | `0` or negative | Throws (kind `"runtime"`) |
 | Spawned tasks | A task spawned by a task with a budget shares it (count and limit); a task without one spawns tasks without one |

@@ -106,8 +106,8 @@ type connState struct {
 	db *sql.DB
 	// timeoutNs is the connection's deadline (0 = none).
 	timeoutNs int64
-	// closed is set (under mu) by sql.close: a Statement prepared on the
-	// connection is then closed too.
+	// closed is set (under mu) by sql.close: a call still in progress then
+	// registers no new handle.
 	closed bool
 }
 
@@ -135,8 +135,8 @@ func (c *connState) queryContext() (context.Context, context.CancelFunc) {
 const maxTimeoutMs = int64(9_223_372_036_854)
 
 // resolveQueryTimeout applies the queryTimeoutMs rules: 0 is the default
-// (30 s), the largest int is none (0 ns), a value past what a duration holds
-// is clamped to it, a negative value throws.
+// (30 s), the largest int is none (0 ns), a negative value and one past what a
+// duration holds throw.
 func resolveQueryTimeout(fn string, ms int64) (ns int64, err error) {
 	switch {
 	case ms < 0:
@@ -146,9 +146,15 @@ func resolveQueryTimeout(fn string, ms int64) (ns int64, err error) {
 	case ms == noTimeoutMs:
 		return 0, nil
 	case ms > maxTimeoutMs:
-		return maxTimeoutMs * int64(time.Millisecond), nil
+		return 0, tooLarge(fn, "queryTimeoutMs", maxTimeoutMs, ms)
 	}
 	return ms * int64(time.Millisecond), nil
+}
+
+// tooLarge refuses an option value above max that is not the "none" of
+// noTimeoutMs.
+func tooLarge(fn, name string, max, got int64) error {
+	return fmt.Errorf("%s: %s must be at most %d (or %d = none), got %d", fn, name, max, int64(noTimeoutMs), got)
 }
 
 // txState is an open transaction and the pool connection it was begun on.
@@ -169,14 +175,18 @@ func bounded(limit time.Duration, abort func(), run func() error) error {
 	if limit <= 0 || abort == nil {
 		return run()
 	}
-	var passed atomic.Bool
+	// Either the statement or the timer decides, never both: a statement that
+	// ends with the deadline is not reported done on a connection the timer
+	// then breaks.
+	var decided atomic.Bool
 	timer := time.AfterFunc(limit, func() {
-		passed.Store(true)
-		abort()
+		if decided.CompareAndSwap(false, true) {
+			abort()
+		}
 	})
 	defer timer.Stop()
 	err := run()
-	if err != nil && passed.Load() {
+	if !decided.CompareAndSwap(false, true) {
 		return context.DeadlineExceeded
 	}
 	return err
@@ -214,13 +224,20 @@ var (
 // context-cancel. On overflow it closes rs, cancels the context, and returns an
 // error. Call without mu held.
 func registerRows(rs *sql.Rows, cols []string, cancel context.CancelFunc, owner *connState) (int64, error) {
-	mu.Lock()
-	if len(rows) >= maxHandles {
+	discard := func() {
 		mu.Unlock()
 		_ = rs.Close()
 		if cancel != nil {
 			cancel()
 		}
+	}
+	mu.Lock()
+	if owner != nil && owner.closed {
+		discard()
+		return 0, errClosedMeanwhile("")
+	}
+	if len(rows) >= maxHandles {
+		discard()
 		return 0, limits.Capf("too many open sql.Rows (limit %d); each sql.query needs a matching sql.closeRows or a full sql.next", maxHandles)
 	}
 	nid++
@@ -228,6 +245,12 @@ func registerRows(rs *sql.Rows, cols []string, cancel context.CancelFunc, owner 
 	rows[id] = &rowState{id: id, rows: rs, cols: cols, cancel: cancel, owner: owner}
 	mu.Unlock()
 	return id, nil
+}
+
+// errClosedMeanwhile is the error of a call that another task's sql.close
+// overtook: what the call opened is not registered.
+func errClosedMeanwhile(prefix string) error {
+	return closedError("%sthe sql.Connection was closed during the call", prefix)
 }
 
 // exitWait bounds CloseAll: a server that no longer answers a rollback must not
@@ -241,12 +264,12 @@ var exitWait = 3 * time.Second
 // transaction dangling past process teardown.
 func CloseAll() {
 	mu.Lock()
-	closeHandles := takeHandles()
+	closeHandles := takeHandles(nil)
 	mu.Unlock()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		closeHandles()
+		_ = closeHandles()
 	}()
 	timer := time.NewTimer(exitWait)
 	defer timer.Stop()
@@ -260,20 +283,36 @@ func CloseAll() {
 func ResetForTest() {
 	mu.Lock()
 	defer mu.Unlock()
-	takeHandles()()
+	takeHandles(nil)()
 	nid = 0
 }
 
-// takeHandles empties the registries and returns the function that closes what
-// they held. Called with mu held; the function needs no lock.
-func takeHandles() func() {
-	oldConns, oldRows, oldTxs, oldStmts := conns, rows, txs, stmts
-	conns, rows, txs, stmts = map[int64]*connState{}, map[int64]*rowState{}, map[int64]*txState{}, map[int64]*stmtState{}
-	return func() {
+// take removes the handles of owner (all for a nil owner) from m and returns
+// them.
+func take[T any](m map[int64]*T, owner *connState, ownerOf func(*T) *connState) []*T {
+	var out []*T
+	for id, h := range m {
+		if owner != nil && (h == nil || ownerOf(h) != owner) {
+			continue
+		}
+		delete(m, id)
+		if h != nil {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// takeHandles removes a connection and its cursors, statements and
+// transactions from the registries (every one for a nil owner) and returns the
+// function that closes them. Called with mu held; the function needs no lock.
+func takeHandles(owner *connState) func() error {
+	oldConns := take(conns, owner, func(c *connState) *connState { return c })
+	oldRows := take(rows, owner, func(r *rowState) *connState { return r.owner })
+	oldTxs := take(txs, owner, func(t *txState) *connState { return t.owner })
+	oldStmts := take(stmts, owner, func(s *stmtState) *connState { return s.owner })
+	return func() (err error) {
 		for _, r := range oldRows {
-			if r == nil {
-				continue
-			}
 			if r.cancel != nil {
 				r.cancel() // first: a close reads the rest of the result
 			}
@@ -282,20 +321,15 @@ func takeHandles() func() {
 			}
 		}
 		for _, s := range oldStmts {
-			if s != nil {
-				_ = s.st.Close()
-			}
+			_ = s.st.Close()
 		}
 		for _, t := range oldTxs {
-			if t != nil {
-				_ = t.end(false)
-			}
+			_ = t.end(false)
 		}
 		for _, d := range oldConns {
-			if d != nil {
-				_ = d.db.Close()
-			}
+			err = errors.Join(err, d.db.Close())
 		}
+		return err
 	}
 }
 
@@ -580,7 +614,8 @@ func openConn(ctx runtime.BuiltinCtx, fn string, args []Value, o openOptions) (V
 	return handle("Connection", id), nil
 }
 
-// sql.close(conn) -> null. A second close does nothing (M29.46), so
+// sql.close(conn) -> null. Closes the connection's cursors and statements too
+// and rolls its transactions back. A second close does nothing (M29.46), so
 // `defer sql.close($db);` is safe next to an explicit close.
 func closeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
@@ -596,10 +631,10 @@ func closeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 		mu.Unlock()
 		return runtime.Null(), nil
 	}
-	delete(conns, id)
 	c.closed = true
+	closeHandles := takeHandles(c)
 	mu.Unlock()
-	if cerr := c.db.Close(); cerr != nil {
+	if cerr := closeHandles(); cerr != nil {
 		return runtime.Null(), dbFailure(ctx, "sql.close", "write", cerr, 0)
 	}
 	return runtime.Null(), nil
@@ -1132,11 +1167,19 @@ func beginFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 		return err
 	})
 	if berr != nil {
+		if tx != nil { // begun as the deadline passed
+			_ = tx.Rollback()
+		}
 		_ = conn.Close()
 		return runtime.Null(), dbFailure(ctx, "sql.begin", "read", berr, c.limit())
 	}
 	ts := &txState{tx: tx, conn: conn, owner: c, abort: abort}
 	mu.Lock()
+	if c.closed {
+		mu.Unlock()
+		_ = ts.end(false)
+		return runtime.Null(), errClosedMeanwhile("sql.begin: ")
+	}
 	if len(txs) >= maxHandles {
 		mu.Unlock()
 		_ = ts.end(false)
@@ -1212,6 +1255,11 @@ func prepareFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 		return runtime.Null(), c.poolFailure(ctx, "sql.prepare", "read", perr)
 	}
 	mu.Lock()
+	if c.closed {
+		mu.Unlock()
+		_ = st.Close()
+		return runtime.Null(), errClosedMeanwhile("sql.prepare: ")
+	}
 	if len(stmts) >= maxHandles {
 		mu.Unlock()
 		_ = st.Close()
@@ -1234,9 +1282,6 @@ func resolveStmt(fn string, v Value) (*stmtState, error) {
 	st, ok := stmts[id]
 	if !ok {
 		return nil, closedError("%s: sql.Statement id %d is closed", fn, id)
-	}
-	if st.owner != nil && st.owner.closed {
-		return nil, closedError("%s: the sql.Connection of sql.Statement id %d is closed", fn, id)
 	}
 	return st, nil
 }

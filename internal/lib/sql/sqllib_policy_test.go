@@ -409,7 +409,9 @@ func TestQueryTimeoutRules(t *testing.T) {
 		{0, int64(30 * time.Second), false},
 		{1500, int64(1500 * time.Millisecond), false},
 		{math.MaxInt64, 0, false},
-		{maxTimeoutMs + 1, maxTimeoutMs * int64(time.Millisecond), false},
+		{maxTimeoutMs, maxTimeoutMs * int64(time.Millisecond), false},
+		{maxTimeoutMs + 1, 0, true},
+		{math.MaxInt64 - 1, 0, true},
 		{-1, 0, true},
 	} {
 		ns, err := resolveQueryTimeout("sql.open", c.ms)

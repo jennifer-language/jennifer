@@ -164,8 +164,13 @@ func (w *wireConn) refuse(b []byte, size int) string {
 		return ""
 	}
 	// In a row or a column description this is the length of its first text;
-	// longer than the packet, it is a column count or nonsense.
-	if result && n > mysqlMaxColumns || n > uint64(size) {
+	// longer than the packet (all its split parts, whose sum nextPacket caps),
+	// it is a column count or nonsense.
+	most := uint64(size)
+	if size == mysqlSplit {
+		most = uint64(maxPacketBytes)
+	}
+	if result && n > mysqlMaxColumns || n > most {
 		return "impossible column count or text length"
 	}
 	return ""

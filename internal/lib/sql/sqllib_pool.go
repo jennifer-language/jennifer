@@ -39,16 +39,22 @@ type poolSettings struct {
 }
 
 // resolve applies the caps' rules: 0 is the default, the largest int none, a
-// negative value throws. maxIdle follows maxOpen when left out; above it,
+// negative value and one past the field's range throw. maxIdle follows maxOpen when left out; above it,
 // it throws, where database/sql would lower it without a word.
 func (p poolLimits) resolve(fn string) (poolSettings, error) {
 	var s poolSettings
 	for _, f := range []struct {
-		name string
-		v    int64
-	}{{"maxOpen", p.maxOpen}, {"maxIdle", p.maxIdle}, {"maxLifetimeMs", p.maxLifetimeMs}, {"maxIdleTimeMs", p.maxIdleTimeMs}} {
+		name   string
+		v, max int64
+	}{
+		{"maxOpen", p.maxOpen, math.MaxInt32}, {"maxIdle", p.maxIdle, math.MaxInt32},
+		{"maxLifetimeMs", p.maxLifetimeMs, maxTimeoutMs}, {"maxIdleTimeMs", p.maxIdleTimeMs, maxTimeoutMs},
+	} {
 		if f.v < 0 {
 			return s, fmt.Errorf("%s: %s must be >= 0 (0 = the default, %d = none), got %d", fn, f.name, int64(math.MaxInt64), f.v)
+		}
+		if f.v > f.max && f.v != noTimeoutMs {
+			return s, tooLarge(fn, f.name, f.max, f.v)
 		}
 	}
 	open := p.maxOpen
@@ -63,7 +69,7 @@ func (p poolLimits) resolve(fn string) (poolSettings, error) {
 		return s, fmt.Errorf("%s: maxIdle (%d) is above maxOpen (%d)", fn, idle, open)
 	}
 	if open != math.MaxInt64 {
-		s.maxOpen = int(min(open, math.MaxInt32))
+		s.maxOpen = int(open)
 	}
 	s.maxIdle = int(min(idle, math.MaxInt32))
 	s.maxLifetime = poolDuration(p.maxLifetimeMs, defaultMaxLifetimeMs)
@@ -79,7 +85,7 @@ func poolDuration(ms, def int64) time.Duration {
 	case ms == math.MaxInt64:
 		return 0
 	}
-	return time.Duration(min(ms, maxTimeoutMs)) * time.Millisecond
+	return time.Duration(ms) * time.Millisecond
 }
 
 // apply sets the limits on a new pool.

@@ -176,12 +176,13 @@ func getEnvFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	if len(args) != 1 {
 		return runtime.Null(), fmt.Errorf("os.getEnv expects 1 argument, got %d", len(args))
 	}
-	if args[0].Kind != runtime.KindString {
-		return runtime.Null(), fmt.Errorf("os.getEnv: variable name must be string, got %s", args[0].Kind)
+	name, err := envName("os.getEnv", args[0])
+	if err != nil {
+		return runtime.Null(), err
 	}
-	v := stdos.Getenv(args[0].Str())
+	v := stdos.Getenv(name)
 	if off := limits.InvalidUTF8At(v); off >= 0 {
-		return runtime.Null(), dataerr.New(dataKind, "os.getEnv: %s: invalid UTF-8 at byte %d; use os.getEnvBytes", args[0].Str(), off)
+		return runtime.Null(), dataerr.New(dataKind, "os.getEnv: %s: invalid UTF-8 at byte %d; use os.getEnvBytes", name, off)
 	}
 	return runtime.StringVal(v), nil
 }
@@ -193,10 +194,11 @@ func getEnvBytesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, e
 	if len(args) != 1 {
 		return runtime.Null(), fmt.Errorf("os.getEnvBytes expects 1 argument, got %d", len(args))
 	}
-	if args[0].Kind != runtime.KindString {
-		return runtime.Null(), fmt.Errorf("os.getEnvBytes: variable name must be string, got %s", args[0].Kind)
+	name, err := envName("os.getEnvBytes", args[0])
+	if err != nil {
+		return runtime.Null(), err
 	}
-	return runtime.BytesVal([]byte(stdos.Getenv(args[0].Str()))), nil
+	return runtime.BytesVal([]byte(stdos.Getenv(name))), nil
 }
 
 // setEnvFn sets an environment variable for the current process (and any

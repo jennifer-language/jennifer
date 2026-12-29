@@ -144,3 +144,46 @@ func TestBrokenLockHolderStepsBack(t *testing.T) {
 		t.Error("the new holder's lock was removed")
 	}
 }
+
+// An unchanged file is recognised by its stat and not read back; a file edited
+// in place or replaced, also by one of the same size, is still noticed.
+func TestSameFileByStat(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "st.kv")
+	r := &registry{stores: map[int64]*store{}}
+	a := call(t, r.openFileFn, str(path))
+	call(t, r.setFn, a, str("x"), str("1"), iv(0))
+	s := r.paths[canonicalPath(path)]
+	if s.onDiskInfo.ModTime().Nanosecond() == 0 {
+		t.Skip("the file system keeps whole seconds")
+	}
+	if !s.sameFile() {
+		t.Fatal("own write not recognised")
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".new", content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".new", path); err != nil {
+		t.Fatal(err)
+	}
+	if s.sameFile() {
+		t.Fatal("replaced file taken for the own one")
+	}
+	// The same content is no lost update.
+	call(t, r.setFn, a, str("x"), str("2"), iv(0))
+	content, _ = os.ReadFile(path)
+	content[len(content)-2] ^= 1
+	time.Sleep(20 * time.Millisecond) // past the clock's step for file times
+	if err := os.WriteFile(path, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if s.sameFile() {
+		t.Fatal("edited file taken for the own one")
+	}
+	if _, err := r.setFn(ctx, []runtime.Value{a, str("x"), str("3"), iv(0)}); dataerr.KindOf(err) != "kv" {
+		t.Fatalf("write over an edited file: %v", err)
+	}
+}

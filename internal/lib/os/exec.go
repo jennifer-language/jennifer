@@ -5,6 +5,7 @@ package oslib
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	goruntime "runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -128,6 +130,10 @@ type processState struct {
 	// group id that os.signal addresses.
 	group bool
 	pid   int
+	// ending is set once the program asked the process to end (os.kill, or
+	// os.signal with "term" or "kill"): a wait for it then runs to its end in a
+	// cancelled task too (awaitExit).
+	ending atomic.Bool
 }
 
 var (
@@ -269,18 +275,19 @@ func stdinBytes(fnName string, v runtime.Value) ([]byte, error) {
 // bytes.Reader) and the output is drained into the capped buffers as the child
 // runs, so neither side blocks on a full pipe. Output stays capped at 16 MiB per
 // stream (capBuffer).
-func runFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return runCommand("os.run", args, false)
+func runFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	return runCommand(ctx, "os.run", args, false)
 }
 
 // runBytesFn implements `os.runBytes(argv[, stdin]) -> os.BytesResult`: os.run
 // with stdout and stderr returned as bytes (binary output, no UTF-8 check).
-func runBytesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return runCommand("os.runBytes", args, true)
+func runBytesFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	return runCommand(ctx, "os.runBytes", args, true)
 }
 
 // runCommand is os.run (asBytes false) and os.runBytes (asBytes true).
-func runCommand(fnName string, args []runtime.Value, asBytes bool) (runtime.Value, error) {
+// task.cancel kills the child, which no handle would reach, and throws.
+func runCommand(ctx runtime.BuiltinCtx, fnName string, args []runtime.Value, asBytes bool) (runtime.Value, error) {
 	if !execSupported() {
 		return runtime.Null(), execUnsupportedErr(fnName)
 	}
@@ -292,7 +299,23 @@ func runCommand(fnName string, args []runtime.Value, asBytes bool) (runtime.Valu
 	if err != nil {
 		return runtime.Null(), err
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
+	life, stop := context.WithCancel(context.Background())
+	defer stop()
+	if cancelled := cancelOf(ctx); cancelled != nil {
+		select {
+		case <-cancelled:
+			return runtime.Null(), runtime.ErrTaskCancelled()
+		default:
+		}
+		go func() {
+			select {
+			case <-cancelled:
+				stop()
+			case <-life.Done():
+			}
+		}()
+	}
+	cmd := exec.CommandContext(life, argv[0], argv[1:]...)
 	if len(args) == 2 {
 		in, serr := stdinBytes(fnName, args[1])
 		if serr != nil {
@@ -308,6 +331,9 @@ func runCommand(fnName string, args []runtime.Value, asBytes bool) (runtime.Valu
 		return captureResult(fnName, asBytes, int64(code), outBuf.buf.String(), errBuf.buf.String(), outBuf.truncated, errBuf.truncated)
 	}
 	if err := cmd.Run(); err != nil {
+		if life.Err() != nil {
+			return runtime.Null(), runtime.ErrTaskCancelled()
+		}
 		// ExitError means the process ran and reported non-zero exit;
 		// that's a result, not a boundary error.
 		if exitErr, ok := err.(*exec.ExitError); ok {
@@ -792,15 +818,16 @@ func closeSpawnFiles(files ...*stdos.File) {
 // waitFn implements `os.wait(p) -> os.Result`. Blocks until the
 // process terminates, then returns the captured streams and exit
 // code. Subsequent calls on the same handle return the same result
-// (idempotent).
-func waitFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return waitProcess(runtime.BuiltinCtx{}, "os.wait", args, false, false)
+// (idempotent). task.cancel wakes it with "task cancelled"; the process and
+// its handle stay.
+func waitFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	return waitProcess(ctx, "os.wait", args, false, false)
 }
 
 // waitBytesFn implements `os.waitBytes(p) -> os.BytesResult`: os.wait with
 // the captured streams as bytes. Either form may read the same handle.
-func waitBytesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	return waitProcess(runtime.BuiltinCtx{}, "os.waitBytes", args, true, false)
+func waitBytesFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	return waitProcess(ctx, "os.waitBytes", args, true, false)
 }
 
 // waitTimeoutFn implements `os.waitTimeout(p, ms) -> os.Result`: os.wait
@@ -833,7 +860,7 @@ func waitProcess(ctx runtime.BuiltinCtx, fnName string, args []runtime.Value, as
 	if err != nil {
 		return runtime.Null(), err
 	}
-	var ms int64
+	ms := int64(-1)
 	if bounded {
 		if args[1].Kind != runtime.KindInt {
 			return runtime.Null(), fmt.Errorf("%s: ms must be int, got %s", fnName, args[1].Kind)
@@ -849,12 +876,8 @@ func waitProcess(ctx runtime.BuiltinCtx, fnName string, args []runtime.Value, as
 	if !ok {
 		return runtime.Null(), runtime.KindedError("closed", fmt.Sprintf("%s: unknown process handle (%d): already released, or never spawned", fnName, handle))
 	}
-	if bounded {
-		if err := awaitExit(ctx, fnName, state, ms); err != nil {
-			return runtime.Null(), err
-		}
-	} else {
-		<-state.done
+	if err := awaitExit(ctx, fnName, state, ms); err != nil {
+		return runtime.Null(), err
 	}
 	// A non-ExitError from cmd.Wait (a stdout/stderr pipe-copy failure, say)
 	// means the process didn't cleanly report an exit code - surfacing exit 0
@@ -874,23 +897,47 @@ func waitProcess(ctx runtime.BuiltinCtx, fnName string, args []runtime.Value, as
 	return captureResult(fnName, asBytes, state.exitCode, state.outRaw, state.errRaw, state.outTrunc, state.errTrunc)
 }
 
-// awaitExit waits up to ms for the process to exit: nil once it has, a
-// "timeout" error when ms pass first (the process keeps running), "task
-// cancelled" when task.cancel fires first. An exited process wins over a ready
-// timer or cancel, so ms 0 on a finished process always returns it.
+// cancelOf is the caller's cancel signal, nil (which never fires) in a deferred
+// call: the cleanup of a cancelled task runs to its end.
+func cancelOf(ctx runtime.BuiltinCtx) <-chan struct{} {
+	if ctx.Deferring {
+		return nil
+	}
+	return ctx.Cancel.CancelSignal()
+}
+
+// awaitExit waits up to ms (-1: without a limit) for the process to exit: nil
+// once it has, a "timeout" error when ms pass first (the process keeps
+// running), "task cancelled" when task.cancel fires first. An exited process
+// wins over a ready timer or cancel, so ms 0 on a finished process always
+// returns it. A cancel does not end the wait for a process that was asked to end:
+// that is the cleanup of a cancelled task, which has to see it gone before
+// os.release.
 func awaitExit(ctx runtime.BuiltinCtx, fnName string, state *processState, ms int64) error {
 	select {
 	case <-state.done:
 		return nil
 	default:
 	}
-	timer := time.NewTimer(time.Duration(ms) * time.Millisecond)
-	defer timer.Stop()
+	var passed <-chan time.Time
+	if ms >= 0 {
+		timer := time.NewTimer(time.Duration(ms) * time.Millisecond)
+		defer timer.Stop()
+		passed = timer.C
+	}
 	select {
 	case <-state.done:
 		return nil
-	case <-timer.C:
-	case <-ctx.Cancel.CancelSignal():
+	case <-passed:
+	case <-cancelOf(ctx):
+		if state.ending.Load() {
+			select {
+			case <-state.done:
+				return nil
+			case <-passed:
+			}
+			break
+		}
 		select {
 		case <-state.done:
 			return nil
@@ -987,6 +1034,7 @@ func killFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 			return runtime.Null(), fmt.Errorf("os.kill: %v", err)
 		}
 	}
+	state.ending.Store(true)
 	return runtime.Null(), nil
 }
 
@@ -1035,6 +1083,9 @@ func signalFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 		if err := signalGroup(state.pid, name); err != nil {
 			return runtime.Null(), fmt.Errorf("%s: %v", fn, err)
 		}
+		if name == "kill" || name == "term" {
+			state.ending.Store(true)
+		}
 		return runtime.Null(), nil
 	}
 	select {
@@ -1044,6 +1095,9 @@ func signalFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	}
 	if err := signalChild(state.cmd.Process, name); err != nil && !errors.Is(err, stdos.ErrProcessDone) {
 		return runtime.Null(), fmt.Errorf("%s: %v", fn, err)
+	}
+	if name == "kill" || name == "term" {
+		state.ending.Store(true)
 	}
 	return runtime.Null(), nil
 }

@@ -24,8 +24,8 @@ function; see [rejected.md > `os.exit(n)`](../technical/rejected.md#osexitn).
 
 | Call               | Returns      | Notes                                                                               |
 | ------------------ | ------------ | ----------------------------------------------------------------------------------- |
-| `os.getEnv(name)`  | string       | Reads an environment variable. Unset variables return `""`, no error. A value that is not valid UTF-8 throws `"os"`, naming the variable and the byte offset (`os.getEnv: LANG: invalid UTF-8 at byte 3; use os.getEnvBytes`). |
-| `os.getEnvBytes(name)` | bytes    | The variable's raw value; unset is empty `bytes`, as for `getEnv` (`hasEnv` tells unset from empty). |
+| `os.getEnv(name)`  | string       | Reads an environment variable. Unset variables return `""`, no error. A name that cannot exist (empty, or with `=` or a NUL byte) is an error, as in `setEnv` and `hasEnv`. A value that is not valid UTF-8 throws `"os"`, naming the variable and the byte offset (`os.getEnv: LANG: invalid UTF-8 at byte 3; use os.getEnvBytes`). |
+| `os.getEnvBytes(name)` | bytes    | The variable's raw value; unset is empty `bytes` and an impossible name an error, as for `getEnv` (`hasEnv` tells unset from empty). |
 | `os.argsBytes()`   | list of bytes | The arguments of `os.ARGS` as raw `bytes`, for a program that must take any argument. |
 | `os.setEnv(name, value)` | null   | Sets an environment variable for this process (and any child it later spawns). An invalid name (empty, or containing `=` / NUL) is a positioned error. |
 | `os.unsetEnv(name)` | null | Removes an environment variable from this process and any child it later spawns; a no-op when it is not set. Not the same as `setEnv(name, "")`, which leaves it set to the empty string (`GIT_DIR=` still changes what `git` does). Same name rule as `setEnv`. |
@@ -69,6 +69,10 @@ while ($running) {
 }
 shutdownCleanly();                       # close connections, remove temp files, ...
 ```
+
+The default action of an uncaught signal ends the program without running its
+`defer`s; after a caught one they run as usual
+([Cleanup at program end](../user-guide/control-flow.md#cleanup-at-program-end)).
 
 **Trapping is opt-in per signal**, so defaults survive: until the program calls
 `os.catchSignal("int")`, Ctrl-C terminates it as usual; once it traps SIGINT it
@@ -243,7 +247,7 @@ io.printf("done: exit=%d\n", $r.exitCode);
 `$p` has not exited within `ms` milliseconds it throws `"timeout"` and the
 child keeps running, so the caller can `os.kill` it or wait again. `ms` `0`
 polls; a negative `ms`, or one above 9,223,372,036,854, is a `"runtime"`
-error. `task.cancel` wakes a task blocked in it with `"cancelled"`.
+error.
 
 ```jennifer
 try {
@@ -256,6 +260,17 @@ try {
     def killed as os.Result init os.wait($p);
 }
 ```
+
+`task.cancel` wakes a task blocked in `os.wait`, `os.waitTimeout` or their
+bytes forms with `"cancelled"`; the child keeps running and its handle stays. A
+task in `os.run` / `os.runBytes`, whose child has no handle, throws
+`"cancelled"` and the child is killed. Two waits run to their end in a cancelled
+task too, so cleanup can stop, reap and release a child:
+
+- any of these calls in a [deferred call](task.md#cancellation);
+- a wait for a child the program has asked to end (`os.kill`, or `os.signal`
+  with `"term"` or `"kill"`). A child may ignore `"term"`, so bound that wait
+  with `os.waitTimeout`.
 
 `os.wait` is **idempotent**: calling it again on the same handle
 returns the same `os.Result` immediately. If the child did not
@@ -514,7 +529,7 @@ net.close($p.conn);
 | `"os"` | text that is not valid UTF-8: a child's captured stdout or stderr in `os.run` / `os.wait`, an environment variable in `os.getEnv`, an argument when `os.ARGS` is read |
 | `"limit"` | `os.spawn` with 4096 handles not yet released (`os.wait` keeps the handle; `os.release` frees it) |
 | `"timeout"` | `os.waitTimeout` / `waitBytesTimeout`: the process did not exit within `ms` (it keeps running) |
-| `"cancelled"` | `task.cancel` of a task blocked in `os.waitTimeout` / `waitBytesTimeout` |
+| `"cancelled"` | `task.cancel` of a task blocked in `os.wait`, `os.waitTimeout`, their bytes forms, or `os.run` / `runBytes` (the child is killed) |
 | `"closed"` | a released process handle (or one never spawned) passed to `os.wait`, `waitTimeout`, `poll`, `kill` or `signal`; `os.release` of it returns `false` |
 | `"runtime"` | a program that cannot be started, any other operating-system failure, and misuse: a wrong argument, an unknown signal or stream name, a `dir` that is missing or not a directory, a bad `env` name or value, `group` or a signal not available on the platform, `ms` negative or above 9,223,372,036,854 |
 
