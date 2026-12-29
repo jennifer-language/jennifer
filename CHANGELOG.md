@@ -37,6 +37,11 @@ Milestone M33.
   when the connection was not dialled to it, so TLS also runs over a `unix:`
   socket (M33.17).
 
+- `httpd` sends a response in parts, `httpd.respondStream` with `write`, `flush`
+  and `close` (server-sent events, large downloads), and hands a connection to
+  the program for another protocol, `httpd.upgrade`. `httpd.Options.maxStreams`
+  (256) bounds both; they hold no in-flight slot (M33.5).
+
 - Mutual TLS: `net.TLSOptions.certPem` and `keyPem` are the certificate a
   client presents to a server that asks for one, in every module that takes a
   `net.TLSOptions`; `http` drops it on a redirect to another origin.

@@ -119,9 +119,9 @@ $s = sse.open("GET", $url, $headers, "");
 
 ## Serving
 
-`sse.format` writes the event lines a server sends. `httpd` answers each
-request with one complete body, so a server that holds a stream open writes the
-response itself over `net` (or sends a finished batch of events as one body).
+`sse.format` writes the event lines a server sends, each to an
+[`httpd` stream](../libraries/httpd.md#streaming-responses) opened with
+`Content-Type: text/event-stream`: `httpd.write` the event, then `httpd.flush`.
 
 ## Performance
 

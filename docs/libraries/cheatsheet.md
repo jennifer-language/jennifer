@@ -158,7 +158,7 @@ authoritative.
 | [`hash`](hash.md)`.finalize($s)`                      | Final digest as bytes; consumes the handle (later calls error).                                                                     |
 | [`hash`](hash.md)`.stream(algo)`                      | Allocate a `hash.Stream` for `algo`; feed chunks via `hash.update` then close with `hash.finalize`.                                 |
 | [`hash`](hash.md)`.update($s, $bytes)`                | Feed one chunk into a `hash.Stream` (mutates by side effect).                                                                       |
-| [`httpd`](httpd.md)`.listen(addr[, opts])` | Start an HTTP server -> `httpd.Server`; `httpd.Options{maxBodyBytes, maxInFlight, respondTimeoutMs, bodyTimeoutMs, writeTimeoutMs, maxHeaderBytes, dirListing, followSymlinks, etag, certPem, keyPem, minVersion, keyExchange}` (`certPem` + `keyPem`: HTTPS; `minVersion` `"auto"`/`"1.2"`/`"1.3"`, `keyExchange` `"default"`/`"hybrid"`/`"classical"`; `etag`: content-hash ETags from `serveFile` / `serveDir`; `0` = default). |
+| [`httpd`](httpd.md)`.listen(addr[, opts])` | Start an HTTP server -> `httpd.Server`; `httpd.Options{maxBodyBytes, maxInFlight, respondTimeoutMs, bodyTimeoutMs, writeTimeoutMs, maxHeaderBytes, dirListing, followSymlinks, etag, certPem, keyPem, minVersion, keyExchange, maxStreams}` (`certPem` + `keyPem`: HTTPS; `minVersion` `"auto"`/`"1.2"`/`"1.3"`, `keyExchange` `"default"`/`"hybrid"`/`"classical"`; `etag`: content-hash ETags from `serveFile` / `serveDir`; `0` = default). |
 | [`httpd`](httpd.md)`.setMaxBufferBudget(bytes)` | Move the process-wide memory-guard ceiling (default 4 GiB) `listen` enforces; raise it for a big-RAM host, lower it for a small one (floored at 10 MiB). |
 | [`httpd`](httpd.md)`.setMaxBufferBudgetFromRAM(fraction)` | Opt-in, cgroup-aware: set the budget to `fraction` of the detected machine limit (min of host RAM and cgroup limit) -> the bytes set; errors if undeterminable. |
 | [`httpd`](httpd.md)`.address($srv)` / `.shutdown($srv)`  | Bound address of a server / graceful drain (unblocks parked `accept`).                                                            |
@@ -170,6 +170,8 @@ authoritative.
 | [`httpd`](httpd.md)`.setHeader($req, name, value)` / `.respond($req, status, body)` | Set a response header / send the response once (`body` is string or bytes). |
 | [`httpd`](httpd.md)`.isOpen($req)` / `.timedOut($req)` | `bool`: the request still awaits its answer / the engine answered `503` itself after the respond timeout. |
 | [`httpd`](httpd.md)`.etag($req, tag)`                 | Set the `ETag` and honour a conditional GET -> `bool` (`true` = a `304` was sent, stop; handles `If-None-Match` list / `*` / `W/`).  |
+| [`httpd`](httpd.md)`.respondStream($req, status, headers)` | Send the head -> `httpd.Stream`, then `.write($s, data)` / `.flush($s)` / `.close($s)`; `.setWriteDeadline($s, ms)` / `.setIdleTimeout($s, ms)` bound it. `"closed"` once the client is gone. |
+| [`httpd`](httpd.md)`.upgrade($req, status, headers)` | Send a `101` head and take the HTTP/1.1 connection over -> `net.Conn`. |
 | [`httpd`](httpd.md)`.serveFile($req, path)` / `.serveDir($req, root)` | Answer with a file / the file under `root` for the request path (`..` cannot escape `root`).                    |
 | [`i2c`](i2c.md)`.open(path, addr)`                   | Open an I2C bus and select 7-bit slave `addr` -> `i2c.Bus`. Linux only. |
 | [`i2c`](i2c.md)`.read($bus, n)` / `.write($bus, data)` | Read `n` raw bytes / write raw bytes to the selected slave. |

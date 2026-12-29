@@ -33,6 +33,13 @@ setHeader(httpd.Request, string, string) null -- Sets a response header before r
 removeHeader(httpd.Request, string) null -- Drops the response headers of that name (case-insensitive) set so far; none set is no error.
 etag(httpd.Request, string) bool -- Sets the ETag and returns true after answering 304 (or 412) when If-None-Match matches it, else false.
 respond(httpd.Request, int, string|bytes) null -- Sends the response with the final status (200 to 999) and the string or bytes body.
+respondStream(httpd.Request, int, map of string to string) httpd.Stream -- Sends the response head with the headers and returns the stream its body is written to.
+write(httpd.Stream, string|bytes) null -- Writes a part of the body; throws "closed" once the client is gone and "timeout" when it stops reading.
+flush(httpd.Stream) null -- Sends what write has buffered.
+close(httpd.Stream) null -- Flushes and ends the response; a second close does nothing.
+setWriteDeadline(httpd.Stream, int) null -- Ends the whole stream this many milliseconds from now; 0 is no deadline.
+setIdleTimeout(httpd.Stream, int) null -- Bounds how long a write may stall, in milliseconds (default: writeTimeoutMs); 0 is no limit.
+upgrade(httpd.Request, int, map of string to string) net.Conn -- Sends a 101 head (2xx for CONNECT) and hands the HTTP/1.1 connection to the program.
 serveFile(httpd.Request, string) null -- Answers the request with the file at the path, handling content type and range requests.
 serveDir(httpd.Request, string) null -- Answers the request with the file under the root matching the request path, never escaping the root.
 `)

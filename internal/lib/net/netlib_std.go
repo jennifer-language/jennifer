@@ -80,6 +80,15 @@ type connState struct {
 	// pending holds the bytes pushBack put in front of the stream, which r
 	// reads before the socket (readWithFds serves them first). Under readMu.
 	pending *bytes.Reader
+	// onClose, when set, runs once the handle is closed or aborted (AdoptConn).
+	onClose func()
+}
+
+// closed runs onClose. The caller has taken s out of the registry.
+func (s *connState) closed() {
+	if s.onClose != nil {
+		s.onClose()
+	}
 }
 
 // cancelWatch lets task.cancel interrupt a blocking read, as it does
@@ -659,6 +668,28 @@ func registerConn(fnName string, c stdnet.Conn, peer string) (Value, error) {
 	conns[id] = &connState{c: c, r: bufio.NewReader(c), unix: isUnix, peer: peer}
 	connsMu.Unlock()
 	return makeConn(id), nil
+}
+
+// AdoptConn registers a connection another library has set up, such as one an
+// HTTP server hands over: ahead is what its peer has already sent, which the
+// first read returns, and onClose runs once the program has closed the handle,
+// or at once when the handle cap refuses it. drop closes it again.
+func AdoptConn(fnName string, c stdnet.Conn, ahead []byte, onClose func()) (conn Value, drop func(), err error) {
+	conn, err = registerConn(fnName, c, "")
+	if err != nil {
+		onClose()
+		return runtime.Null(), nil, err
+	}
+	id, err := extractID(fnName, "Conn", conn)
+	if err != nil {
+		return runtime.Null(), nil, err
+	}
+	connsMu.Lock()
+	s := conns[id]
+	connsMu.Unlock()
+	s.onClose = onClose
+	s.pushBack(s.r, ahead)
+	return conn, func() { _ = closeConn(runtime.BuiltinCtx{}, id) }, nil
 }
 
 // registerListener adds a listener to the registry under the handle cap, and
@@ -1511,6 +1542,7 @@ func closeConn(ctx runtime.BuiltinCtx, id int64) error {
 	}
 	delete(conns, id)
 	connsMu.Unlock()
+	defer s.closed()
 	s.mu.Lock() // a startTLS in another task may be swapping s.c
 	c := s.c
 	s.mu.Unlock()
@@ -1562,6 +1594,7 @@ func abortFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	}
 	delete(conns, id)
 	connsMu.Unlock()
+	defer s.closed()
 	s.mu.Lock()
 	c := s.c
 	s.mu.Unlock()

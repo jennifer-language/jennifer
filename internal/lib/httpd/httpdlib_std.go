@@ -163,6 +163,9 @@ type serverState struct {
 	// connections upload at once.
 	buffered  atomic.Int64
 	bufBudget int64
+	// streams counts the streaming responses and upgraded connections, which
+	// hold no slot of sem; bounded by maxStreams.
+	streams atomic.Int64
 	serverLimits
 }
 
@@ -171,6 +174,9 @@ type serverState struct {
 type serverLimits struct {
 	maxBody  int64
 	inFlight int
+	// maxStreams caps the streaming responses and upgraded connections
+	// (httpd.Options.maxStreams).
+	maxStreams int64
 	// respondTimeout is the wait for the program to accept and then answer a
 	// request (httpd.Options.respondTimeoutMs).
 	respondTimeout time.Duration
@@ -199,6 +205,10 @@ func resolveLimits(o serverOpts) (serverLimits, error) {
 	if err != nil {
 		return serverLimits{}, err
 	}
+	maxStreams, err := resolveMaxStreams(o.maxStreams)
+	if err != nil {
+		return serverLimits{}, err
+	}
 	respond, err := resolveMsOption("respondTimeoutMs", o.respondMs, respondTimeout)
 	if err != nil {
 		return serverLimits{}, err
@@ -220,7 +230,7 @@ func resolveLimits(o serverOpts) (serverLimits, error) {
 	case o.maxHeader > 0:
 		maxHeader = o.maxHeader
 	}
-	return serverLimits{maxBody: maxBody, inFlight: inFlight, respondTimeout: respond, bodyTimeout: body, writeTimeout: write, maxHeader: int(maxHeader), dirListing: o.dirListing, followSymlinks: o.followSymlinks, etag: o.etag}, nil
+	return serverLimits{maxBody: maxBody, inFlight: inFlight, maxStreams: maxStreams, respondTimeout: respond, bodyTimeout: body, writeTimeout: write, maxHeader: int(maxHeader), dirListing: o.dirListing, followSymlinks: o.followSymlinks, etag: o.etag}, nil
 }
 
 // defaultMaxInFlight caps concurrent in-flight (body-buffered) requests for a
@@ -297,6 +307,8 @@ type reqState struct {
 	serveFile    string
 	serveRoot    string            // serveDir contained in this root: serveFile is then a slash path relative to it
 	serveEtag    bool              // set a content ETag before ServeFile (serveFile / serveDir with Options.etag)
+	stream       *streamState      // the answer is a stream (httpd.respondStream)
+	upgrade      *upgradeState     // the answer hands the connection over (httpd.upgrade)
 	scratch      map[string]string // request-scoped key/value notes (httpd.requestValue / setRequestValue); nil until first write
 
 	// query is the parsed query string, filled once on the first httpd.query
@@ -350,6 +362,8 @@ func ResetForTest() {
 	timedOut = map[int64]bool{}
 	timedOutOrder = nil
 	reqsMu.Unlock()
+
+	resetStreams()
 
 	etagCacheMu.Lock()
 	etagCache = map[string]etagCacheEntry{}
@@ -721,7 +735,9 @@ func makeHandler(st *serverState) http.Handler {
 				return
 			}
 		}
-		defer func() { <-st.sem }()
+		// A stream gives its slot back once its head is out.
+		releaseSlot := sync.OnceFunc(func() { <-st.sem })
+		defer releaseSlot()
 		rs := &reqState{r: r, body: body, done: make(chan struct{}), status: 200, srv: st}
 		if query != nil {
 			rs.queryOnce.Do(func() { rs.query = query })
@@ -801,7 +817,17 @@ func makeHandler(st *serverState) http.Handler {
 		withEtag := rs.serveEtag
 		status, respBody := rs.status, rs.respBody
 		headers := rs.respHeaders
+		stream, upgrade := rs.stream, rs.upgrade
 		rs.mu.Unlock()
+		if upgrade != nil {
+			st.serveUpgrade(w, rc, upgrade)
+			return
+		}
+		if stream != nil {
+			applyHeaders(w.Header(), headers)
+			st.serveStream(w, r, rc, stream, status, releaseSlot)
+			return
+		}
 
 		// Options.etag: the content digest of a served file is computed here, on
 		// the connection's goroutine, so hashing a large file never stalls the
@@ -836,16 +862,7 @@ func makeHandler(st *serverState) http.Handler {
 		// Apply the handler's headers first, so a Cache-Control / CORS /
 		// Set-Cookie set before serveFile / serveDir is preserved (ServeFile
 		// adds its own headers without clearing these).
-		for _, h := range headers {
-			// Set-Cookie is the canonical multi-value response header: a handler
-			// may emit several. Add() keeps each; Set() (used for every other
-			// header) would collapse them to the last one.
-			if strings.EqualFold(h.key, "Set-Cookie") {
-				w.Header().Add(h.key, h.value)
-			} else {
-				w.Header().Set(h.key, h.value)
-			}
-		}
+		applyHeaders(w.Header(), headers)
 		if useFile {
 			// Set the content validator (Options.etag) before
 			// ServeFile, so http.ServeContent honours If-None-Match against it and
@@ -871,6 +888,20 @@ func makeHandler(st *serverState) http.Handler {
 			_, _ = w.Write(respBody)
 		}
 	})
+}
+
+// applyHeaders sets the program's response headers on dst. Set-Cookie is the
+// canonical multi-value response header: a handler may emit several. Add()
+// keeps each; Set() (used for every other header) would collapse them to the
+// last one.
+func applyHeaders(dst http.Header, headers []respHeader) {
+	for _, h := range headers {
+		if strings.EqualFold(h.key, "Set-Cookie") {
+			dst.Add(h.key, h.value)
+		} else {
+			dst.Set(h.key, h.value)
+		}
+	}
 }
 
 // -------- lifecycle --------
@@ -1408,19 +1439,8 @@ func setHeaderFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return runtime.Null(), err
 	}
-	// net/http drops a header with an invalid name and turns CR / LF in a value
-	// into spaces, both silently; a lost or rewritten Set-Cookie should be an
-	// error the handler sees instead.
-	if !validHeaderName(name) {
-		return runtime.Null(), fmt.Errorf("httpd.setHeader: invalid header name %q (letters, digits and !#$%%&'*+-.^_`|~ only)", name)
-	}
-	if !validHeaderValue(value) {
-		return runtime.Null(), fmt.Errorf("httpd.setHeader: header %s value contains a control character (CR, LF, NUL, ...)", name)
-	}
-	// The engine frames the response; a Transfer-Encoding of the program's
-	// would describe an encoding the body never gets.
-	if strings.EqualFold(name, "Transfer-Encoding") {
-		return runtime.Null(), fmt.Errorf("httpd.setHeader: Transfer-Encoding is set by the server, not the program")
+	if err := checkRespHeader("httpd.setHeader", name, value); err != nil {
+		return runtime.Null(), err
 	}
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
@@ -1429,6 +1449,25 @@ func setHeaderFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	}
 	rs.respHeaders = append(rs.respHeaders, respHeader{key: name, value: value})
 	return runtime.Null(), nil
+}
+
+// checkRespHeader refuses a response header the client would not get as given.
+// net/http drops one with an invalid name and turns CR / LF in a value into
+// spaces, both silently; a lost or rewritten Set-Cookie should be an error the
+// handler sees instead.
+func checkRespHeader(fnName, name, value string) error {
+	if !validHeaderName(name) {
+		return fmt.Errorf("%s: invalid header name %q (letters, digits and !#$%%&'*+-.^_`|~ only)", fnName, name)
+	}
+	if !validHeaderValue(value) {
+		return fmt.Errorf("%s: header %s value contains a control character (CR, LF, NUL, ...)", fnName, name)
+	}
+	// The engine frames the response; a Transfer-Encoding of the program's
+	// would describe an encoding the body never gets.
+	if strings.EqualFold(name, "Transfer-Encoding") {
+		return fmt.Errorf("%s: Transfer-Encoding is set by the server, not the program", fnName)
+	}
+	return nil
 }
 
 // removeHeaderFn drops the response headers of one name set so far (setHeader,

@@ -800,6 +800,7 @@ everything. The rule is in [conventions.md](conventions.md#arguments-and-values)
 | --- | --- |
 | A server cannot wait forever | Each is a wait on a client: one that stalls would hold a goroutine, a connection and an in-flight slot for as long as it likes, which is the attack these timeouts exist to stop. |
 | A client can | `net`, `http` and the protocol modules wait on a server the program chose to talk to; there "none" is the caller's decision. |
+| A stream is the program's | `httpd.setIdleTimeout` and `setWriteDeadline` take "none" on one `httpd.Stream`: it starts bounded by `writeTimeoutMs`, holds no in-flight slot and counts against `maxStreams`, so lifting its limit cannot stall the server. |
 | Refused, not clamped | An explicit `math.MAX_INT` asks for something the server will not do; clamping it to a large bound would hide that. |
 
 ## No shadowing, without exception (M32.25)

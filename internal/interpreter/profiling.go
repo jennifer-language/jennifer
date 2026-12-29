@@ -112,7 +112,7 @@ func (i *Interpreter) declareProfileFuncs(prog *parser.Program) {
 
 // blockingBuiltins are the library functions whose time is mostly spent
 // waiting: the builtins that watch task cancellation while they block, plus
-// httpd.accept, net.accept, os.wait / waitBytes and the stdin reads of io and
+// httpd.accept, httpd's stream writes, net.accept, os.wait / waitBytes and the stdin reads of io and
 // term. Under the statement profiler their time is reported as the
 // statement's wait, not its self time. Every name must be a library function
 // (TestBlockingBuiltinsAreLibraryFunctions).
@@ -123,7 +123,7 @@ var blockingBuiltins = map[string]map[string]bool{
 	"os":      {"wait": true, "waitBytes": true, "waitTimeout": true, "waitBytesTimeout": true},
 	"net":     {"accept": true, "readBytes": true, "readAll": true, "readN": true, "recvFrom": true, "readWithFds": true},
 	"serial":  {"read": true},
-	"httpd":   {"accept": true},
+	"httpd":   {"accept": true, "respondStream": true, "write": true, "flush": true, "close": true, "upgrade": true},
 	"io":      {"readLine": true, "readBytes": true, "readChars": true, "readLines": true},
 	"term":    {"readByte": true, "readByteTimeout": true},
 }

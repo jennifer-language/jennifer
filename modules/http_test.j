@@ -3212,3 +3212,31 @@ func testExchangeReopensAfterFailure() {
     testing.assertEqual(exchange($s, "POST", "/", {}, "").response.body, "ok");
     task.wait($server);
 }
+
+# A response httpd sends in parts, read part by part as it comes.
+func testStreamFromHttpd() {
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    defer httpd.shutdown($srv);
+    def turn as channel of bool init channel.make(0);
+    def server as task of null init spawn {
+        def req as httpd.Request init httpd.accept($srv);
+        def out as httpd.Stream init httpd.respondStream($req, 200, {"X-Kind": "parts"});
+        for (def i in 1..4) {
+            channel.recv($turn);
+            httpd.write($out, "part {$i};");
+            httpd.flush($out);
+        }
+        httpd.close($out);
+        return null;
+    };
+    def st as Stream init openStream("GET", "http://" + httpd.address($srv) + "/", {}, "");
+    testing.assertEqual($st.headers["x-kind"], "parts");
+    for (def i in 1..4) {
+        channel.send($turn, true);
+        def part as StreamRead init readStream($st);
+        testing.assertEqual(encoding.decode("utf-8", $part.data), "part {$i};");
+        $st = $part.stream;
+    }
+    testing.assertTrue(readStream($st).done);
+    task.wait($server);
+}

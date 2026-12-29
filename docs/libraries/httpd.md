@@ -77,12 +77,18 @@ for (def i in 0..4) {
 | `httpd.removeHeader(req, name)` | `null` | Drop every response header of that name set so far, whatever its case (`Set-Cookie` and an `ETag` from `httpd.etag` too), before an error answer replaces the body they described. A name not set is no error. |
 | `httpd.etag(req, tag)` | `bool` | Set the `ETag` validator and honour a conditional GET: answers `304` and returns `true` (stop) when the request's `If-None-Match` matches `tag` (`412` for a method other than GET / HEAD), else returns `false` (send the full body). A `tag` with a quote, space or control character is an error. |
 | `httpd.respond(req, status, body)` | `null` | Send the response; `body` is a `string` or `bytes`. `status` is a final status, `200` to `999` (a 1xx is an error). A `Content-Length` header that does not match the body is an error, except on a HEAD answer, a `204` or a `304`. |
+| `httpd.respondStream(req, status, headers)` | `httpd.Stream` | Send the response head and return the stream its body is written to (see [Streaming responses](#streaming-responses)). `headers` is a `map of string to string`, added to those from `setHeader`. |
+| `httpd.write(stream, data)` | `null` | Write a part of the body, a `string` or `bytes`. |
+| `httpd.flush(stream)` | `null` | Send what `write` has buffered. |
+| `httpd.close(stream)` | `null` | Flush and end the response. A second `close` does nothing. |
+| `httpd.setWriteDeadline(stream, ms)` / `httpd.setIdleTimeout(stream, ms)` | `null` | Bound the whole stream / one stalled write. `0` or `math.MAX_INT` is no limit; negative is an error. |
+| `httpd.upgrade(req, status, headers)` | `net.Conn` | Send the response head and hand the connection to the program (see [Connection upgrade](#connection-upgrade)). |
 | `httpd.serveFile(req, path)` | `null` | Answer with a file (content type, range requests handled by `net/http`). A directory is served through its `index.html`; one without is `404` unless `dirListing` is on. With `etag` on, plus a content-hash `ETag` (see [Static files](#static-files)). |
 | `httpd.serveDir(req, root)` | `null` | Answer with the file under `root` matching the request path (neither `..` nor a symlink can escape `root`). Dotfiles, directories without an `index.html` and symlinks out of `root` are `404` (see [Static files](#static-files)). |
 | `httpd.shutdown(srv)` | `null` | Graceful drain: stop accepting, unblock parked `accept` calls, answer requests not yet accepted `503`, give accepted requests 5 s to be answered and written, then close what is left. A second `shutdown` does nothing. |
 
 Each request must be answered **exactly once**: a second `respond` /
-`serveFile` / `serveDir` on the same request, or a `setHeader` /
+`respondStream` / `upgrade` / `serveFile` / `serveDir` on the same request, or a `setHeader` /
 `removeHeader` after the answer, throws `Error{kind: "closed"}` (`request already answered`). A write to
 a request the engine already answered after the respond timeout fails with
 kind `"closed"` too, and says so (`httpd.timedOut` tells it from the program's
@@ -101,7 +107,7 @@ is `bytes` and is not checked.
 
 ## Handles
 
-`httpd.Server` and `httpd.Request` are `{id as int}` handles into a Go-side
+`httpd.Server`, `httpd.Request` and `httpd.Stream` are `{id as int}` handles into a Go-side
 registry (the same pattern as `fs`, `net`, `os.Process`): value-semantic to
 copy, but every copy refers to the same underlying server / request. That is
 what lets a copied `Server` handle inside a `spawn` worker pull from the same
@@ -116,9 +122,11 @@ finished request (`httpd.Request id 7 is not open ...`) throws
 
 | Kind | Raised for |
 |---|---|
-| `"closed"` | `accept` on a shut-down server (a parked `accept` included), any call on a shut-down server or a finished request, a second answer, a write after the engine answered at the respond timeout |
-| `"limit"` | a `listen` with 4096 servers open |
-| `"runtime"` | misuse: a wrong argument, a bad `httpd.Options` value or a pair over the memory budget, an invalid header name or value, a status outside `200` to `999`, a listen or TLS failure |
+| `"closed"` | `accept` on a shut-down server (a parked `accept` included), any call on a shut-down server or a finished request, a second answer, a write after the engine answered at the respond timeout; a call on a stream that is closed, whose client is gone or whose server was shut down; `respondStream` or `upgrade` for a client that is gone |
+| `"timeout"` | a call on a stream whose write stalled or whose deadline passed; a response head the client does not take within `writeTimeoutMs` |
+| `"limit"` | a `listen` with 4096 servers open; a `respondStream` or `upgrade` over `maxStreams`, with the request still open to answer |
+| `"cancelled"` | `write` or `flush` in a cancelled task |
+| `"runtime"` | misuse: a wrong argument, a bad `httpd.Options` value or a pair over the memory budget, an invalid header name or value, a status outside `200` to `999`, a stream body that does not match its `Content-Length`, an upgrade the request does not allow, a listen or TLS failure |
 
 ## Request-scoped notes
 
@@ -154,6 +162,77 @@ while (true) {
     httpd.respond($req, 200, json.encode($out));
 }
 ```
+
+## Streaming responses
+
+`respondStream` sends the head at once; the body follows in parts, as chunks
+over HTTP/1.1 and as DATA frames over HTTP/2.
+
+```jennifer
+use httpd;
+use task;
+use time;
+
+def srv as httpd.Server init httpd.listen("127.0.0.1:8080");
+
+func clock(req as httpd.Request) {
+    def out as httpd.Stream init httpd.respondStream($req, 200,
+        {"Content-Type": "text/event-stream", "Cache-Control": "no-store"});
+    try {
+        while (true) {
+            httpd.write($out, "data: " + time.iso(time.now()) + "\n\n");
+            httpd.flush($out);
+            time.sleep(time.fromSeconds(1));
+        }
+    } catch (e) {
+        if ($e.kind != "closed") {      # "closed": the client left
+            throw $e;
+        }
+    }
+}
+
+while (true) {
+    def req as httpd.Request init httpd.accept($srv);
+    task.discard(spawn { clock($req); });
+}
+```
+
+`write` buffers a few KiB; `flush` sends them now, `close` at the end.
+
+| Point | Rule |
+| ----- | ---- |
+| In-flight slot | given back once the head is sent, and the respond timeout ends there. The stream counts against `maxStreams` instead. The request can still be read (`httpd.body`) until the stream ends |
+| The client leaves | the stream ends by itself and the next call throws `"closed"`. A client that only shuts down its sending side counts as gone too |
+| A stalled client | a `write` that makes no progress for the idle timeout throws `"timeout"`. It starts at `writeTimeoutMs`; a slow but steady client is not cut, nor is a stream the program leaves quiet |
+| `setWriteDeadline` | ends the whole stream when it passes, a blocked `write` and a quiet stream alike |
+| A stream that did not end with `close` | the connection is broken off, so the client does not take a part for the whole. `close` throws the reason unless a call before it did |
+| `Content-Length` header | sent instead of chunks. A `write` past it throws, as does a `close` short of it, which breaks the connection off |
+| `HEAD` | the head is sent, what is written is dropped |
+| `204`, `304` | refused: they have no body; use `respond` |
+| `shutdown` | an open stream has the 5 s grace period, then ends (`"closed"`) |
+| Several tasks | may write to one stream; each `write` goes out whole. Cancelling a task in a blocked `write` ends the stream |
+
+A stream the program never closes keeps its place under `maxStreams` until the
+client leaves, its deadline passes or the server shuts down.
+
+## Connection upgrade
+
+`upgrade` answers with a head only and hands the connection over as a
+[`net.Conn`](net.md), for a protocol of the program's own:
+
+```jennifer
+def conn as net.Conn init httpd.upgrade($req, 101, {"Upgrade": "echo"});
+defer net.close($conn);
+net.writeBytes($conn, net.readBytes($conn, 1024));
+```
+
+| Point | Rule |
+| ----- | ---- |
+| Status `101` | needs an `Upgrade` header naming a protocol the request asks for (`Connection: Upgrade` is added); otherwise the client would read what follows as another response |
+| Status `200` to `299` | for a `CONNECT` request only |
+| HTTP/1.1 only | a request over HTTP/2 or HTTP/1.0 is refused (`"runtime"`) and can still be answered |
+| Bytes the client sent ahead | returned by the first read |
+| Ownership | the connection has none of the server's timeouts or slots, and `shutdown` leaves it open. It counts against `maxStreams` until `net.close` |
 
 ## Static files
 
@@ -358,9 +437,10 @@ split a fixed memory budget the way your traffic needs it.
 | ----- | ------- |
 | `maxBodyBytes as int` | Per-request body cap in bytes. `0` selects the 10 MiB default. |
 | `maxInFlight as int` | Concurrent in-flight requests. `0` selects the default 256. |
+| `maxStreams as int` | Streaming responses and upgraded connections open at once. `0` selects the default 256; negative is an error; `math.MAX_INT` is none. Past it `respondStream` and `upgrade` throw `"limit"`. |
 | `respondTimeoutMs as int` | How long an admitted request may wait to be accepted, and then to be answered, before the engine answers `503` itself (see [The respond timeout](#the-respond-timeout)). `0` selects the default 60 s; negative is an error. `math.MAX_INT` (none, for other timeouts) is refused: a server timeout is always bounded. |
 | `bodyTimeoutMs as int` | How long a client may take to send its whole request body; past it the engine answers `408`. Any single read also gives up after 10 s of silence. `0` selects the default 60 s; negative is an error. A server taking only small bodies can set a few seconds. `math.MAX_INT` (none, for other timeouts) is refused: a server timeout is always bounded. |
-| `writeTimeoutMs as int` | How long writing one response may take; past it the engine drops the connection, so a client that stops reading cannot hold an in-flight slot. `0` selects the default 5 minutes; negative is an error. A server sending large downloads to slow clients can raise it. `math.MAX_INT` (none, for other timeouts) is refused: a server timeout is always bounded. |
+| `writeTimeoutMs as int` | How long writing one response may take; past it the engine drops the connection, so a client that stops reading cannot hold an in-flight slot. `0` selects the default 5 minutes; negative is an error. A server sending large downloads to slow clients can raise it. For a [stream](#streaming-responses) it bounds the head, and is the first idle timeout. `math.MAX_INT` (none, for other timeouts) is refused: a server timeout is always bounded. |
 | `maxHeaderBytes as int` | Cap on the request line plus headers; past it the client gets `431`. `0` selects the default 64 KiB (well above what browsers send); at most 1 MiB (`net/http`'s own default); negative is an error. Headers are read before the body budget applies, so this is what bounds a header-only request. |
 | `dirListing as bool` | Let `serveDir` answer a directory without an `index.html` with a file listing. `false` (the default): `404`. |
 | `followSymlinks as bool` | Let `serveDir` follow a symlink to a target outside `root`. `false` (the default): `404` (see [Static files](#static-files)). |
@@ -548,7 +628,7 @@ long handler can check before it starts work whose reply has nowhere to go.
   A body that is not complete within the body timeout (60 s, `bodyTimeoutMs`), or
   sends nothing for 10 s, is answered **408**.
 - **Must respond.** Every accepted request must be answered with
-  `httpd.respond` (or `serveFile` / `serveDir`); one left unanswered gets
+  `httpd.respond` (or `respondStream`, `upgrade`, `serveFile`, `serveDir`); one left unanswered gets
   **503** after the [respond timeout](#the-respond-timeout).
 - **Connection timeouts.** Request headers must arrive within 15 s; an idle
   keep-alive connection is closed after 2 minutes. Neither is configurable.

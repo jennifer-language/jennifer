@@ -177,35 +177,23 @@ trusts proxies by address reads it); streaming replies (`sendGzip`, a large
 
 #### M33.5 - `httpd`: streaming responses and connection upgrade
 
-**Planned.** `httpd` answers each request with one complete body
-(`respond`), so a server cannot send a response in parts (server-sent
-events, a large download, long polling) or take over the connection for
-another protocol (WebSocket). The `sse` docs tell a server holding a stream
-open to "write the response itself over `net`". M33.6 and M33.7 build on
-this entry.
+**Done.** `httpd.respondStream(req, status, headers)` sends the head and returns
+an `httpd.Stream` for `write`, `flush` and `close`; `httpd.upgrade(req, status,
+headers)` sends the head and returns the connection as a `net.Conn`. M33.6 and
+M33.7 build on it.
 
-- **Streaming:** `httpd.respondStream(req, status, headers) -> Stream`,
-  then `write(stream, data)`, `flush(stream)` and `close(stream)`: chunked
-  transfer on HTTP/1.1, DATA frames on HTTP/2. A stream has the settings
-  `net` streams have (conventions.md, the wait shapes): a deadline bounding
-  the whole stream and an idle timeout bounding a stall, `0` none;
-  `writeTimeoutMs` keeps bounding the response head only. A client gone
-  mid-stream throws `"closed"`, and control-flow.md's "Error kinds" gains
-  that write side (today it names a peer closing mid-read).
-- **Upgrade:** `httpd.upgrade(req, status, headers) -> net.Conn` writes the
-  response head (`101 Switching Protocols`) and hands the HTTP/1.1
-  connection to the program; HTTP/2 refuses it (`"runtime"`). The
-  connection leaves the server's in-flight count and its timeouts, so the
-  program owns it.
-- **Limits:** an upgraded or streaming connection counts against a separate
-  cap, `Options.maxStreams`, with the caps' rules (`0` the default, a
-  negative value throws, `math.MAX_INT` none), so long-lived connections
-  cannot use up the request slots.
-- **Tests:** chunked output read by `http` and by a raw socket; a client
-  closing mid-stream; an upgrade exchanging bytes both ways; HTTP/2 refusing
-  the upgrade; the stream cap.
+| Settled | |
+|---|---|
+| Stream settings | `httpd.setWriteDeadline` (the whole stream) and `setIdleTimeout` (one stalled write), as `net`'s. The idle timeout starts at `writeTimeoutMs`, since a server timeout is always bounded (M32.20); the program may lift it |
+| Client gone | the stream ends without a call from the program; the next one throws `"closed"` |
+| A stream not ended by `close` | breaks the connection off, so a part never passes for the whole |
+| Declared `Content-Length` | kept: a `write` past it and a `close` short of it throw |
+| Upgrade | `101` for a protocol the request asks for, `2xx` for `CONNECT`; HTTP/2 and HTTP/1.0 are refused with the request still open |
+| Limit | `Options.maxStreams`, 256 by default, for streams and upgraded connections together; neither holds an in-flight slot |
+| `shutdown` | gives a stream the grace period, leaves an upgraded connection to the program |
 
-**Requires:** none.
+Rules: [Streaming responses](libraries/httpd.md#streaming-responses),
+[Connection upgrade](libraries/httpd.md#connection-upgrade).
 
 #### M33.6 - `web`: streaming responses
 

@@ -49,6 +49,10 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "Request", []types.Field{
 		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
+	// Stream is a response sent in parts (respondStream).
+	in.RegisterNamespacedStruct(LibraryName, "Stream", []types.Field{
+		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
+	})
 	// Options carries the per-server limits, TLS certificate and switches for
 	// httpd.listen with options. A 0 field selects that limit's built-in default.
 	in.RegisterNamespacedStruct(LibraryName, "Options", []types.Field{
@@ -67,6 +71,7 @@ func Install(in runtime.Registry) {
 		// "classical" (internal/tlsconf).
 		{Name: "minVersion", Type: types.PrimitiveType(types.TypeString), Default: `"auto"`},
 		{Name: "keyExchange", Type: types.PrimitiveType(types.TypeString), Default: `"default"`},
+		{Name: "maxStreams", Type: types.PrimitiveType(types.TypeInt)},
 	})
 
 	// Lifecycle.
@@ -104,6 +109,15 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "respond", respondFn)
 	in.RegisterNamespaced(LibraryName, "serveFile", serveFileFn)
 	in.RegisterNamespaced(LibraryName, "serveDir", serveDirFn)
+
+	// A response in parts, and a connection handed over.
+	in.RegisterNamespaced(LibraryName, "respondStream", respondStreamFn)
+	in.RegisterNamespaced(LibraryName, "write", writeFn)
+	in.RegisterNamespaced(LibraryName, "flush", flushFn)
+	in.RegisterNamespaced(LibraryName, "close", closeFn)
+	in.RegisterNamespaced(LibraryName, "setWriteDeadline", setWriteDeadlineFn)
+	in.RegisterNamespaced(LibraryName, "setIdleTimeout", setIdleTimeoutFn)
+	in.RegisterNamespaced(LibraryName, "upgrade", upgradeFn)
 }
 
 // makeServer / makeRequest build the Jennifer struct values wrapping a registry
@@ -116,6 +130,12 @@ func makeServer(id int64) Value {
 
 func makeRequest(id int64) Value {
 	return runtime.NamespacedStructVal(LibraryName, "Request", []runtime.StructField{
+		{Name: "id", Value: runtime.IntVal(id)},
+	})
+}
+
+func makeStream(id int64) Value {
+	return runtime.NamespacedStructVal(LibraryName, "Stream", []runtime.StructField{
 		{Name: "id", Value: runtime.IntVal(id)},
 	})
 }
@@ -165,8 +185,8 @@ func takeBytesArg(fnName string, args []Value, idx int, role string) ([]byte, er
 // set it (0 = "use the default"); resolveServerLimits / resolveRespondTimeout
 // validate the ranges.
 type serverOpts struct {
-	maxBody, inFlight, respondMs, bodyMs, writeMs, maxHeader int64
-	dirListing, followSymlinks, etag                         bool
+	maxBody, inFlight, respondMs, bodyMs, writeMs, maxHeader, maxStreams int64
+	dirListing, followSymlinks, etag                                     bool
 	// certPem / keyPem make listen with options serve TLS (both or neither).
 	certPem, keyPem []byte
 	// minVersion / keyExchange as written ("auto" / "default" without
@@ -242,6 +262,8 @@ func takeOptionsArg(fnName string, v Value) (serverOpts, error) {
 			dst = &o.writeMs
 		case "maxHeaderBytes":
 			dst = &o.maxHeader
+		case "maxStreams":
+			dst = &o.maxStreams
 		default:
 			continue
 		}

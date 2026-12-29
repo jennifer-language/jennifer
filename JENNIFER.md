@@ -697,11 +697,12 @@ result, errors and examples (a unique prefix is enough).
   Stream. `equal` is constant-time: compare MACs with it.
 - **`heap`** - new peek pop push size; structs: Options; types: Heap. A value,
   not a handle: `$h = heap.push($h, x)`.
-- **`httpd`** `[full]` - accept address body etag formParts header host isOpen
-  listen maxInFlight method path query rawQuery remoteAddr removeHeader
-  requestValue respond serveDir serveFile setHeader setMaxBufferBudget
-  setMaxBufferBudgetFromRAM setRequestValue shutdown timedOut; structs: Options
-  Request Server. A pull loop: `accept` a Request, `respond` to it; `spawn`
+- **`httpd`** `[full]` - accept address body close etag flush formParts header
+  host isOpen listen maxInFlight method path query rawQuery remoteAddr
+  removeHeader requestValue respond respondStream serveDir serveFile setHeader
+  setIdleTimeout setMaxBufferBudget setMaxBufferBudgetFromRAM setRequestValue
+  setWriteDeadline shutdown timedOut upgrade write; structs: Options Request
+  Server Stream. A pull loop: `accept` a Request, `respond` to it; `spawn`
   several loops for a pool. After `shutdown`, and on a finished request, calls
   throw "closed".
 - **`i2c`** `[full]` - close open read readReg write writeRead writeReg;

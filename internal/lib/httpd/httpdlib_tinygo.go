@@ -82,3 +82,24 @@ func serveFileFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 func serveDirFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.serveDir")
 }
+func respondStreamFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("httpd.respondStream")
+}
+func writeFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("httpd.write")
+}
+func flushFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("httpd.flush")
+}
+func closeFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("httpd.close")
+}
+func setWriteDeadlineFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("httpd.setWriteDeadline")
+}
+func setIdleTimeoutFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("httpd.setIdleTimeout")
+}
+func upgradeFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("httpd.upgrade")
+}
