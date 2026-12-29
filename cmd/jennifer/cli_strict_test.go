@@ -113,7 +113,9 @@ func TestReplContinuesOpenInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inputComplete(toks) {
+	var st inputState
+	st.add(toks)
+	if st.complete() {
 		t.Error("an open `[` ending in `}` was taken as complete")
 	}
 	for _, src := range []string{"def s as string init 'a\n", "/* open\n"} {

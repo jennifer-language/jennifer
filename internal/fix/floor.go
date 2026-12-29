@@ -131,14 +131,17 @@ func RaisePragma(text string, line int, to, max string) (string, error) {
 	if line < 1 || line > len(lines) {
 		return "", fmt.Errorf("pragma line %d is outside the file", line)
 	}
-	old := lines[line-1]
+	lead, old := "", lines[line-1]
+	if strings.HasPrefix(old, bom) {
+		lead, old = bom, old[len(bom):]
+	}
 	trimmed := strings.TrimRight(old, "\r\n")
 	indent := old[:len(old)-len(strings.TrimLeft(old, " \t"))]
 	val := ">=" + to
 	if max != "" {
 		val += " <" + max
 	}
-	lines[line-1] = indent + "# pragma-jennifer-version: " + val + old[len(trimmed):]
+	lines[line-1] = lead + indent + "# pragma-jennifer-version: " + val + old[len(trimmed):]
 	return strings.Join(lines, ""), nil
 }
 
@@ -148,9 +151,9 @@ func RaisePragma(text string, line int, to, max string) (string, error) {
 // lines, or first. A blank line follows it unless the next line is blank or
 // another pragma.
 func InsertPragma(text, to string) string {
-	bom := ""
-	if strings.HasPrefix(text, "\uFEFF") {
-		bom, text = "\uFEFF", text[len("\uFEFF"):]
+	lead := ""
+	if strings.HasPrefix(text, bom) {
+		lead, text = bom, text[len(bom):]
 	}
 	lines := strings.SplitAfter(text, "\n")
 	eol := "\n"
@@ -185,7 +188,7 @@ func InsertPragma(text, to string) string {
 		}
 	}
 	out := append(append(append([]string{}, lines[:at]...), ins), lines[at:]...)
-	return bom + strings.Join(out, "")
+	return lead + strings.Join(out, "")
 }
 
 // manifests are the deck manifest names, in the order jvc reads them.

@@ -932,3 +932,22 @@ func TestDAPBlockLocals(t *testing.T) {
 		t.Errorf("exit %d, output %q", code, out)
 	}
 }
+
+// A client that counts lines from 0 sets a breakpoint on the first line.
+func TestDAPLinesStartAtZero(t *testing.T) {
+	c, dir := startDAP(t, map[string]string{"main.j": "def a as int init 1;\ndef b as int init $a + 1;\n"})
+	c.do("initialize", map[string]any{"adapterID": "jennifer", "linesStartAt1": false})
+	c.do("launch", map[string]any{"program": filepath.Join(dir, "main.j")})
+	c.event("initialized")
+	bps := c.do("setBreakpoints", map[string]any{"source": map[string]any{"path": filepath.Join(dir, "main.j")},
+		"breakpoints": []any{map[string]any{"line": 0}, map[string]any{"line": -1}}})["breakpoints"].([]any)
+	if v := bps[0].(map[string]any); v["verified"] != true || v["line"] != float64(0) {
+		t.Errorf("breakpoint on line 0: %v", v)
+	}
+	if v := bps[1].(map[string]any); v["verified"] != false || v["line"] != float64(-1) {
+		t.Errorf("breakpoint on line -1: %v", v)
+	}
+	c.do("configurationDone", nil)
+	c.stopped("breakpoint", 1)
+	c.disconnect()
+}

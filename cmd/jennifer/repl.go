@@ -129,14 +129,14 @@ func runRepl(searchDirs []string) int {
 		stdin := bufio.NewReader(os.Stdin)
 		readLine = func(prompt string) (string, error) {
 			fmt.Print(prompt)
-			return stdin.ReadString('\n')
+			return readPipedLine(stdin)
 		}
 	}
 
-	var buf strings.Builder
+	var input replInput
 	for {
 		prompt := replPrompt
-		if buf.Len() > 0 {
+		if !input.empty() {
 			prompt = replContPrompt
 		}
 
@@ -146,14 +146,14 @@ func runRepl(searchDirs []string) int {
 		// start over at a fresh prompt. The editor already printed "^C"
 		// on the line being cancelled.
 		if errors.Is(readErr, errLineCancelled) {
-			buf.Reset()
+			input.reset()
 			continue
 		}
 		// Treat EOF as an exit signal when the buffer is empty; otherwise
 		// let the current input be evaluated (the user finished without
 		// a newline).
 		if readErr == io.EOF {
-			if buf.Len() == 0 && line == "" {
+			if input.empty() && line == "" {
 				fmt.Fprintln(stdoutW)
 				return 0
 			}
@@ -163,7 +163,7 @@ func runRepl(searchDirs []string) int {
 		}
 
 		// REPL directives only count on a fresh prompt (not mid-block).
-		if buf.Len() == 0 {
+		if input.empty() {
 			switch strings.TrimSpace(line) {
 			case ":quit", ":exit":
 				return 0
@@ -178,35 +178,33 @@ func runRepl(searchDirs []string) int {
 			}
 		}
 
-		buf.WriteString(line)
-
-		// Try to lex what we have. A string or block comment still open at
-		// the end reads another line; any other lex error is final - clear
-		// the buffer, and record the attempt in history so the user can
-		// up-arrow to edit and retry.
-		tokens, lerr := lexer.TokenizeWithFile(buf.String(), replFileTag)
-		var le *lexer.LexError
-		if errors.As(lerr, &le) && le.AtEOF && readErr != io.EOF {
+		done, err := input.add(line, readErr == io.EOF)
+		if err != nil {
+			fmt.Fprintf(stderrW, "jennifer: %v\n", err)
+			return 1
+		}
+		if !done {
 			continue
 		}
+		src := input.text()
+		complete := input.state.complete()
+		input.reset()
+
+		// A lex error is final: the input is dropped, and recorded in history
+		// so the user can up-arrow to edit and retry.
+		tokens, lerr := lexer.TokenizeWithFile(src, replFileTag)
 		if lerr != nil {
 			fmt.Fprintf(stderrW, "%s\n", lerr.Error())
-			printErrorContextTo(stderrW, buf.String(), replFileTag, lerr)
-			history.Add(strings.TrimRight(buf.String(), "\n"))
-			buf.Reset()
+			printErrorContextTo(stderrW, src, replFileTag, lerr)
+			history.Add(strings.TrimRight(src, "\n"))
 			continue
 		}
-		if !inputComplete(tokens) {
-			if readErr == io.EOF {
-				// User ended input mid-statement.
-				fmt.Fprintln(stderrW, "jennifer: incomplete input at EOF")
-				return 1
-			}
-			continue
+		if !complete {
+			// User ended input mid-statement.
+			fmt.Fprintln(stderrW, "jennifer: incomplete input at EOF")
+			return 1
 		}
 
-		src := buf.String()
-		buf.Reset()
 		// Record every complete submission in history before evaluation
 		// so a failing preproc/parse/runtime error still leaves the input
 		// recoverable via Up-arrow. Matches the convention used by Python,
@@ -268,48 +266,6 @@ func runRepl(searchDirs []string) int {
 			return 0
 		}
 	}
-}
-
-// inputComplete reports whether the accumulated tokens form a self-contained
-// input the parser can consume. The REPL uses this to decide whether to
-// prompt for another line.
-//
-// The rules:
-//   - All `{` / `(` / `[` must be closed.
-//   - The last non-EOF token must be `;` or `}` (the two statement
-//     terminators), or there must be no real tokens at all (blank/comment-only
-//     input is "complete" - evaluating it is a no-op).
-//
-// Unbalanced *closing* delimiters are deliberately left to the parser to
-// diagnose, since they cannot be fixed by reading more input.
-func inputComplete(tokens []lexer.Token) bool {
-	depth := 0
-	lastIdx := -1
-	for i, t := range tokens {
-		switch t.Type {
-		case lexer.TOKEN_EOF,
-			lexer.TOKEN_COMMENT_LINE,
-			lexer.TOKEN_COMMENT_BLOCK,
-			lexer.TOKEN_COMMENT_SHEBANG,
-			lexer.TOKEN_BLANK_LINE:
-			continue
-		}
-		lastIdx = i
-		switch t.Type {
-		case lexer.TOKEN_LBRACE, lexer.TOKEN_LPAREN, lexer.TOKEN_LBRACKET:
-			depth++
-		case lexer.TOKEN_RBRACE, lexer.TOKEN_RPAREN, lexer.TOKEN_RBRACKET:
-			depth--
-		}
-	}
-	if depth > 0 {
-		return false
-	}
-	if lastIdx < 0 {
-		return true
-	}
-	tt := tokens[lastIdx].Type
-	return tt == lexer.TOKEN_SEMI || tt == lexer.TOKEN_RBRACE
 }
 
 // printReplValue echoes the result of a REPL expression. Null is suppressed

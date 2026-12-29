@@ -6,6 +6,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -31,7 +32,7 @@ import (
 
 // profileMaxCallEvents bounds the method-call timeline recorded for
 // --format=trace so a long run can't exhaust memory. Beyond it, further call
-// spans are dropped (the aggregate statement/allocs profiles are unbounded and
+// spans are dropped, and their number reported (the aggregate statement/allocs profiles are unbounded and
 // unaffected).
 const profileMaxCallEvents = 2_000_000
 
@@ -60,9 +61,18 @@ func runProfile(args []string) int {
 	// The report file is checked before the run, not found unwritable after
 	// it, and never the program's own source.
 	if opts.out != "" {
-		if err := checkProfileOut(opts.out, opts.path); err != nil {
+		created, err := checkProfileOut(opts.out, opts.path)
+		if err != nil {
 			fmt.Fprintf(os.Stderr, "jennifer profile: %v\n", err)
 			return 2
+		}
+		if created {
+			// A run that ends without a report leaves no empty file.
+			defer func() {
+				if fi, err := os.Stat(opts.out); err == nil && fi.Mode().IsRegular() && fi.Size() == 0 {
+					os.Remove(opts.out)
+				}
+			}()
 		}
 	}
 	// A program that cannot be read, lexed, spliced or parsed exits 1, as it
@@ -241,6 +251,9 @@ func (r *profileReport) final() bool {
 		return true
 	}
 	r.done = true
+	if n := r.col.DroppedCalls(); n > 0 {
+		fmt.Fprintf(os.Stderr, "jennifer profile: the trace holds the first %d calls; %d later ones are left out\n", profileMaxCallEvents, n)
+	}
 	if r.out == "" {
 		if err := r.write(stdout); err != nil {
 			fmt.Fprintf(os.Stderr, "jennifer profile: writing %s: %v\n", r.format, err)
@@ -269,20 +282,25 @@ func (r *profileReport) snapshot() {
 
 // checkProfileOut refuses an --out path that is the program's source file, or
 // one that cannot be created: it opens (and creates) it for writing up front.
-// The report replaces its content after the run.
-func checkProfileOut(out, source string) error {
+// The report replaces its content after the run. created reports whether the
+// file is new.
+func checkProfileOut(out, source string) (created bool, err error) {
 	if source != "-" {
 		if si, err := os.Stat(source); err == nil {
 			if oi, err := os.Stat(out); err == nil && os.SameFile(si, oi) {
-				return fmt.Errorf("--out %s is the program's source file", out)
+				return false, fmt.Errorf("--out %s is the program's source file", out)
 			}
 		}
 	}
-	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE, 0o644)
-	if err != nil {
-		return err
+	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	created = err == nil
+	if errors.Is(err, os.ErrExist) {
+		f, err = os.OpenFile(out, os.O_WRONLY|os.O_CREATE, 0o644)
 	}
-	return f.Close()
+	if err != nil {
+		return false, err
+	}
+	return created, f.Close()
 }
 
 // writeFile writes the report to path. The caller holds r.mu.
@@ -413,6 +431,10 @@ func parseProfileArgs(args []string) (profileOptions, bool) {
 		fmt.Fprintf(os.Stderr, "jennifer profile: unknown --format %q (want table, pprof, or trace)\n", opts.format)
 		return opts, false
 	}
+	if strings.HasSuffix(opts.out, ".j") {
+		fmt.Fprintf(os.Stderr, "jennifer profile: --out %s names a Jennifer source file, which the report would replace\n", opts.out)
+		return opts, false
+	}
 	if opts.allocs && opts.format == "trace" {
 		fmt.Fprintln(os.Stderr, "jennifer profile: --allocs --format=trace is not supported (allocation events have no timeline); use table or pprof")
 		return opts, false
@@ -495,7 +517,7 @@ func profileUsage(w io.Writer) {
 	fmt.Fprintln(w, "  --format=table human-readable (default)")
 	fmt.Fprintln(w, "  --format=pprof gzipped pprof, for `go tool pprof` / speedscope.app")
 	fmt.Fprintln(w, "  --format=trace Chrome-trace JSON of the call timeline (not with --allocs or --sample)")
-	fmt.Fprintln(w, "  --out FILE     write the report to FILE; the program keeps its stdout. SIGUSR1 also")
+	fmt.Fprintln(w, "  --out FILE     write the report to FILE (not a .j file); the program keeps its stdout. SIGUSR1 also")
 	fmt.Fprintln(w, "                 writes the profile so far to FILE.1, FILE.2, ...")
 	fmt.Fprintln(w, "  --by=function  one row per function instead of per statement (table only)")
 	fmt.Fprintln(w, "  --top N        show the first N rows of each table (table only)")

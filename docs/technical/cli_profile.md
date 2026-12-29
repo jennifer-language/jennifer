@@ -189,7 +189,12 @@ forced stop (the accept loop) are not in the report.
 **Deep stacks.** The samples are kept as a tree of stacks that share their
 outer statements, so a deep recursion sampled at every depth costs memory in
 proportion to its depth, not its square. The table reads every frame, at any
-depth.
+depth. The tree holds up to 500,000 statements (about 100 MB), which a recursion
+that branches on its data can fill. A later sample whose stack is not in the
+tree counts for the statement that ran, without the statements around it: `SELF`
+and `WAIT` stay exact, `CUM` of the outer statements misses it, and the last
+lines of the report say how many samples that were. In pprof such a stack is one
+frame under `...`.
 
 **pprof.** One sample per distinct stack, leaf first, one location per
 statement, with the sample types `samples` (running, the default) and `wait`,
@@ -214,8 +219,8 @@ clock goroutine only while the program blocks.
 | `--allocs`        | Value-semantics profile instead: where compound values are copied or rebuilt (see below).  |
 | `--format=table`  | Human-readable text (default).                                                             |
 | `--format=pprof`  | Gzipped protobuf, written with the project's own wire encoder (`internal/protowire`, shared with the `protobuf` library) to keep the zero-dependency stance; `go tool pprof` and speedscope.app read it. |
-| `--format=trace`  | Chrome-trace JSON of the function-call timeline (open in `chrome://tracing` / Perfetto).     |
-| `--out FILE`      | Write the report to `FILE` instead of stdout; the program keeps its stdout. Enables `SIGUSR1` snapshots. |
+| `--format=trace`  | Chrome-trace JSON of the function-call timeline (open in `chrome://tracing` / Perfetto). It holds the first 2,000,000 calls; the number of later ones is printed on stderr and stands in the document's `otherData.droppedCalls`. |
+| `--out FILE`      | Write the report to `FILE` instead of stdout; the program keeps its stdout. Enables `SIGUSR1` snapshots. A name ending in `.j` is refused, so the report cannot replace a source file. |
 | `--by=function`   | One row per function instead of per statement (`--by=statement`, the default). Table only; not with `--allocs`. |
 | `--top N`         | Keep the first `N` rows of each table. Table only.                                         |
 | `--focus RE`      | Keep the rows whose path or function matches `RE`. Table only.                             |
@@ -226,7 +231,7 @@ clock goroutine only while the program blocks.
 Unknown `--format` or `--by`, the unsupported `--allocs --format=trace` and
 `--sample --format=trace` combinations (neither has a timeline), `--sample
 --allocs`, a `--rate` that is not a whole number of milliseconds from 1 to 1000
-or comes without `--sample`, and the table-only flags with another format are
+or comes without `--sample`, an `--out` ending in `.j`, and the table-only flags with another format are
 rejected at argument parse, not deferred to output.
 
 The pprof form names each location's function as the table does (`<top level>`

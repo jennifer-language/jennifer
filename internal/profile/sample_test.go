@@ -328,3 +328,46 @@ func TestSampleDeepRecursionBounded(t *testing.T) {
 		t.Errorf("%d truncated stacks, want %d", cut, depth-127)
 	}
 }
+
+// Past the node cap a sample keeps its innermost statement alone: the store
+// stops growing, SELF and WAIT stay exact, and the report says so.
+func TestSampleNodeCap(t *testing.T) {
+	c := profile.NewCollector(profile.ModeSample, 0)
+	c.SetMaxSampleNodes(20)
+	frame := func(line int) profile.SampleFrame { return profile.SampleFrame{File: "d.j", Line: line, Col: 1} }
+	for i := 0; i < 1000; i++ {
+		stack := []profile.SampleFrame{frame(1)}
+		for d := 0; d < 10; d++ { // a new path for each i
+			stack = append(stack, frame(2+i>>d&1))
+		}
+		c.RecordSamples(append(stack, frame(9)), 1, i%4 == 0)
+	}
+	_, stop := c.StartSampling(profile.DefaultSampleInterval)
+	stop()
+	var b bytes.Buffer
+	c.Table(&b)
+	if !strings.Contains(b.String(), "999 samples came after the store of distinct stacks was full (20 statements)") {
+		t.Errorf("no note:\n%s", b.String())
+	}
+	for _, r := range tableRows(b.String()) {
+		if strings.HasSuffix(r[6], ":9:1") && (r[0] != "750" || r[2] != "250" || r[3] != "1000") {
+			t.Errorf("innermost statement: %v, want SELF 750, WAIT 250, CUM 1000", r)
+		}
+		if strings.Contains(strings.Join(r, " "), ":0:0") {
+			t.Errorf("a row for the cut frames: %v", r)
+		}
+	}
+	b.Reset()
+	if err := c.Pprof(&b); err != nil {
+		t.Fatal(err)
+	}
+	p := decodePprof(t, gunzip(t, b.Bytes()))
+	if len(p.samples) != 2 {
+		t.Fatalf("%d pprof samples, want the first stack and the cut one", len(p.samples))
+	}
+	for _, s := range p.samples {
+		if len(s.locs) == 2 && (p.locs[s.locs[0]].line != 9 || p.locs[s.locs[1]].fn != "...") {
+			t.Errorf("cut stack: %+v", s)
+		}
+	}
+}

@@ -73,12 +73,14 @@ explicitly - `io.printf("%v\n", $x);` (or `io.sprintf("%v", $x)` /
 displayer, so `$doc;` shows a `json.Value` as its JSON rather than
 `<json.Value>`.
 
-Multi-line input is handled by a small `inputComplete(tokens)` helper that
+Multi-line input is handled by `replInput` (`repl_input.go`), which
 balances `{` / `(` / `[` against their closers (using the lexer's tokens, so
 string and comment contents are ignored) and requires the input to end in `;`
-or `}`. Anything else triggers a `... ` continuation prompt. Unbalanced
-*closing* delimiters fall through to the parser for diagnosis, since no more
-input would fix them.
+or `}`. Anything else triggers a `... ` continuation prompt. An open string or
+block comment is only searched for its end as lines arrive, so a long one is not
+lexed again per line. A submission over the source size cap (64 MiB, 8 MiB under
+`jennifer-tiny`) ends the REPL with exit 1. Unbalanced *closing* delimiters fall
+through to the parser for diagnosis, since no more input would fix them.
 
 REPL input is tagged with the synthetic file label `<repl>`. The
 cross-file-error snippet loader in `printErrorContext` treats `<repl>` like

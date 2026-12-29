@@ -109,6 +109,7 @@ type Collector struct {
 	calls     []callEvent
 	maxCall   int          // cap on recorded call events (trace); < 0 = unlimited
 	callCount atomic.Int64 // mirror of len(calls) for a lock-free past-cap fast-drop (atomic.Int64 stays 64-bit aligned on 32-bit targets)
+	dropped   atomic.Int64 // calls past maxCall, which the timeline lacks
 	started   bool         // whether Start has fixed runStart (else it is lazily set)
 
 	depths   map[posKey]int // max call depth (RecordCallDepth) observed per call site
@@ -125,11 +126,14 @@ type Collector struct {
 
 	// Sampling profile (ModeSample, sample.go): the clock's tick counter, its
 	// interval, and the sampled stacks as a trie (sampleRoot's descendants,
-	// looked up through sampleKids).
+	// looked up through sampleKids), at most maxNodes of them; cutSamples counts
+	// the samples whose stack did not fit any more.
 	tick       atomic.Int64
 	interval   time.Duration
 	sampleRoot stackNode
 	sampleKids map[nodeKey]*stackNode
+	maxNodes   int
+	cutSamples int64
 }
 
 // View selects how Table renders: statement rows or one row per function, how
@@ -198,8 +202,20 @@ func NewCollector(mode Mode, maxCallEvents int) *Collector {
 		regions:    map[string][]funcRegion{},
 		declared:   map[posKey]bool{},
 		sampleKids: map[nodeKey]*stackNode{},
+		maxNodes:   DefaultMaxSampleNodes,
 	}
 }
+
+// SetMaxSampleNodes sets how many statements the sampled stacks may hold
+// (DefaultMaxSampleNodes otherwise).
+func (c *Collector) SetMaxSampleNodes(n int) {
+	c.mu.Lock()
+	c.maxNodes = n
+	c.mu.Unlock()
+}
+
+// DroppedCalls returns how many calls came after the call timeline was full.
+func (c *Collector) DroppedCalls() int64 { return c.dropped.Load() }
 
 // Mode reports the collector's mode.
 func (c *Collector) Mode() Mode { return c.mode }
@@ -269,11 +285,13 @@ func (c *Collector) RecordCall(name, file string, line, col int, start, end time
 	// is discarded. The atomic mirror of len(calls) makes this an int load with no
 	// mutex; the authoritative bound is re-checked under the lock.
 	if c.maxCall > 0 && c.callCount.Load() >= int64(c.maxCall) {
+		c.dropped.Add(1)
 		return
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.maxCall > 0 && len(c.calls) >= c.maxCall {
+		c.dropped.Add(1)
 		return
 	}
 	// If Start was never called, anchor runStart to the first recorded call so
@@ -435,9 +453,10 @@ func (c *Collector) depthsSorted() ([]depthSample, int) {
 	return out, overall
 }
 
-// callsSnapshot returns a copy of the call timeline taken under the lock.
+// callsSnapshot returns the call timeline so far. It is not a copy: an event
+// does not change once appended.
 func (c *Collector) callsSnapshot() []callEvent {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return append([]callEvent(nil), c.calls...)
+	return c.calls[:len(c.calls):len(c.calls)]
 }

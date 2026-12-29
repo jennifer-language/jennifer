@@ -34,7 +34,8 @@ type SampleFrame = struct {
 // samples whose innermost statement it is. Stacks share their outer frames,
 // so a sample adds a node only for a frame no stack had at that place before:
 // a deep recursion sampled at every depth stores each frame once, not once
-// per sampled stack.
+// per sampled stack. maxNodes bounds the trie for a program that takes a new
+// path on nearly every sample (a recursion that branches on its data).
 type stackNode struct {
 	pos    posKey
 	parent *stackNode
@@ -50,6 +51,10 @@ type nodeKey struct {
 	pos    posKey
 }
 
+// DefaultMaxSampleNodes is how many statements the trie holds before further
+// stacks are cut: about 200 bytes each.
+const DefaultMaxSampleNodes = 500_000
+
 // maxPprofFrames caps the stack of a pprof sample: a deeper one keeps its
 // innermost frames under a "..." frame (as Go's own profiles do), so the
 // output stays linear in the number of stacks. The table walks the trie and
@@ -59,6 +64,9 @@ const maxPprofFrames = 128
 // truncatedName is the function of the frame that stands for the frames a
 // pprof sample leaves out.
 const truncatedName = "..."
+
+// cutPos marks that frame. No statement has line 0.
+var cutPos = posKey{}
 
 // StartSampling starts the sampling clock: every interval it advances the tick
 // counter that the interpreter's tasks read (interpreter.SetSampler). It
@@ -104,12 +112,18 @@ func (c *Collector) RecordSamples(stack []SampleFrame, n int64, wait bool) {
 	defer c.mu.Unlock()
 	node := &c.sampleRoot
 	for _, f := range stack {
-		k := nodeKey{node, posKey{f.File, f.Line, f.Col}}
-		next := c.sampleKids[k]
+		pos := posKey{f.File, f.Line, f.Col}
+		next := c.sampleKids[nodeKey{node, pos}]
 		if next == nil {
-			next = &stackNode{pos: k.pos, parent: node}
-			node.kids = append(node.kids, next)
-			c.sampleKids[k] = next
+			if len(c.sampleKids) >= c.maxNodes {
+				// Full: keep the innermost statement alone, so its SELF or WAIT
+				// stays right. There are no more of these than statements.
+				leaf := stack[len(stack)-1]
+				node = c.kid(c.kid(&c.sampleRoot, cutPos), posKey{leaf.File, leaf.Line, leaf.Col})
+				c.cutSamples += n
+				break
+			}
+			next = c.kid(node, pos)
 		}
 		node = next
 	}
@@ -118,6 +132,18 @@ func (c *Collector) RecordSamples(stack []SampleFrame, n int64, wait bool) {
 	} else {
 		node.busy += n
 	}
+}
+
+// kid returns n's child at pos, adding it if needed. The caller holds c.mu.
+func (c *Collector) kid(n *stackNode, pos posKey) *stackNode {
+	k := nodeKey{n, pos}
+	next := c.sampleKids[k]
+	if next == nil {
+		next = &stackNode{pos: pos, parent: n}
+		n.kids = append(n.kids, next)
+		c.sampleKids[k] = next
+	}
+	return next
 }
 
 // sumSamples sets sub on n and every node under it and sorts each node's
@@ -178,6 +204,12 @@ func sampleRows(root *stackNode, fi funcIndex, byFunc bool) (rows []*sampleRow, 
 	onPath := map[*sampleRow]int{}
 	var visit func(n *stackNode)
 	visit = func(n *stackNode) {
+		if n.pos == cutPos {
+			for _, k := range n.kids {
+				visit(k)
+			}
+			return
+		}
 		r := get(n.pos)
 		if onPath[r] == 0 {
 			r.cum += n.sub
@@ -235,7 +267,7 @@ func (c *Collector) tableSamples(w io.Writer) {
 	c.mu.Lock()
 	sumSamples(&c.sampleRoot)
 	rows, busy, wait := sampleRows(&c.sampleRoot, fi, v.ByFunction)
-	interval := c.interval
+	interval, cut := c.interval, c.cutSamples
 	c.mu.Unlock()
 	total := busy + wait
 
@@ -284,41 +316,39 @@ func (c *Collector) tableSamples(w io.Writer) {
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "%d %s, %d samples: %d running, %d waiting (%s of task time)\n",
 		len(rows), what, total, busy, wait, dur(time.Duration(total)*interval))
+	if cut > 0 {
+		fmt.Fprintf(w, "%d samples came after the store of distinct stacks was full (%d statements): they count for\n", cut, c.maxNodes)
+		fmt.Fprintln(w, "the statement that ran, and are missing from the CUM of the statements around it")
+	}
 }
 
-// pprofStack is one sampled stack for pprof: its frames leaf first, at most
-// maxPprofFrames of them, and whether outer frames were left out.
-type pprofStack struct {
-	frames     []posKey
-	truncated  bool
-	busy, wait int64
-}
-
-// pprofStacks lists every sampled stack of the trie, outer stacks first.
-func (c *Collector) pprofStacks() ([]pprofStack, time.Duration) {
+// eachStack calls fn with every sampled stack of the trie, outer stacks first:
+// its frames leaf first, at most maxPprofFrames of them and then cutPos if
+// outer ones were left out, and its samples. fn runs under c.mu and does not
+// keep frames.
+func (c *Collector) eachStack(fn func(frames []posKey, busy, wait int64)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	sumSamples(&c.sampleRoot)
-	var out []pprofStack
+	frames := make([]posKey, 0, maxPprofFrames+1)
 	var visit func(n *stackNode)
 	visit = func(n *stackNode) {
 		if n.busy+n.wait > 0 {
-			s := pprofStack{busy: n.busy, wait: n.wait}
+			frames = frames[:0]
 			for f := n; f != &c.sampleRoot; f = f.parent {
-				if len(s.frames) == maxPprofFrames {
-					s.truncated = true
+				if len(frames) == maxPprofFrames {
+					frames = append(frames, cutPos)
 					break
 				}
-				s.frames = append(s.frames, f.pos)
+				frames = append(frames, f.pos)
 			}
-			out = append(out, s)
+			fn(frames, n.busy, n.wait)
 		}
 		for _, k := range n.kids {
 			visit(k)
 		}
 	}
 	visit(&c.sampleRoot)
-	return out, c.interval
 }
 
 // pprofSamples writes the sampling profile's sample types, samples, locations
@@ -327,20 +357,18 @@ func (c *Collector) pprofStacks() ([]pprofStack, time.Duration) {
 // deeper than maxPprofFrames keeps its innermost frames, under a location of
 // the function "...".
 func (c *Collector) pprofSamples(prof *pbuf, st *stringTable, fi funcIndex) {
-	stacks, interval := c.pprofStacks()
 	prof.msgField(1, valueType(st.intern("samples"), st.intern("count")))
 	prof.msgField(1, valueType(st.intern("wait"), st.intern("count")))
 
 	type fnKey struct{ file, name string }
 	funcIDs := map[fnKey]uint64{}
 	locIDs := map[posKey]uint64{}
-	truncated := posKey{} // no statement has line 0: the "..." frame
 	loc := func(p posKey) uint64 {
 		if id, ok := locIDs[p]; ok {
 			return id
 		}
 		name, startLine := topLevelName, 0
-		if p == truncated {
+		if p == cutPos {
 			name = truncatedName
 		} else if r, ok := fi.region(p); ok && r.name != "" {
 			name, startLine = r.name, r.line
@@ -369,21 +397,19 @@ func (c *Collector) pprofSamples(prof *pbuf, st *stringTable, fi funcIndex) {
 		prof.msgField(4, l.buf)
 		return id
 	}
-	for _, s := range stacks {
-		ids := make([]uint64, 0, len(s.frames)+1)
-		for _, f := range s.frames {
+	var ids []uint64
+	c.eachStack(func(frames []posKey, busy, wait int64) {
+		ids = ids[:0]
+		for _, f := range frames {
 			ids = append(ids, loc(f)) // leaf first
-		}
-		if s.truncated {
-			ids = append(ids, loc(truncated))
 		}
 		var sp pbuf
 		sp.packedUint64(1, ids)
-		sp.packedInt64(2, []int64{s.busy, s.wait})
+		sp.packedInt64(2, []int64{busy, wait})
 		prof.msgField(2, sp.buf)
-	}
+	})
 	c.mu.Lock()
-	start, end := c.wallStart, c.wallEnd
+	start, end, interval := c.wallStart, c.wallEnd, c.interval
 	c.mu.Unlock()
 	if !start.IsZero() {
 		if end.IsZero() {

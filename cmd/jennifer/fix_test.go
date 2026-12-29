@@ -611,3 +611,40 @@ func TestFixWebapiInstallListed(t *testing.T) {
 		})
 	}
 }
+
+// A byte order mark shifts no edit on line 1 and stays in the file.
+func TestFixByteOrderMark(t *testing.T) {
+	for _, src := range []string{
+		"use channel; def c as int init channel.len(channel.make(1));\n",
+		"import \"websocket.j\"; use net; def o as websocket.Options init websocket.Options{skipVerify: true};\n",
+		"# pragma-jennifer-version: >=0.20.0\nuse channel;\ndef c as int init channel.len(channel.make(1));\n",
+	} {
+		dir := writeTemp(t, map[string]string{"plain.j": src, "bom.j": "\uFEFF" + src})
+		want, stderr, _ := fixRun(t, false, filepath.Join(dir, "plain.j"))
+		got, bomErr, _ := fixRun(t, false, filepath.Join(dir, "bom.j"))
+		got = strings.ReplaceAll(strings.ReplaceAll(got, "\uFEFF", ""), "bom.j", "plain.j")
+		if want == "" || got != want {
+			t.Errorf("%q:\n%s%s\nwant\n%s%s", src, got, bomErr, want, stderr)
+		}
+	}
+	raised, err := fix.RaisePragma("\uFEFF# pragma-jennifer-version: >=0.20.0\n", 1, "0.29.0", "")
+	if err != nil || raised != "\uFEFF# pragma-jennifer-version: >=0.29.0\n" {
+		t.Errorf("raised pragma: %q, %v", raised, err)
+	}
+}
+
+// The search for the files that include one sees a changed file.
+func TestIncludeTargetsFollowsChanges(t *testing.T) {
+	dir := realPathT(writeTemp(t, map[string]string{"a.inc.j": "", "b.inc.j": "", "m.j": "include \"a.inc.j\";\n"}))
+	a, b := filepath.Join(dir, "a.inc.j"), filepath.Join(dir, "b.inc.j")
+	if got, _ := findIncluder(a, 0); got != filepath.Join(dir, "m.j") {
+		t.Errorf("includer of a: %q", got)
+	}
+	writeTemp2(t, dir, map[string]string{"m.j": "# changed\ninclude \"b.inc.j\";\n"})
+	if got, _ := findIncluder(a, 0); got != "" {
+		t.Errorf("includer of a after the change: %q", got)
+	}
+	if got, _ := findIncluder(b, 0); got != filepath.Join(dir, "m.j") {
+		t.Errorf("includer of b after the change: %q", got)
+	}
+}

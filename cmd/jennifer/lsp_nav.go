@@ -168,7 +168,7 @@ func (s *lspServer) resolveToken(an *lspAnalysis, toks []lexer.Token, i int) *ls
 			}
 			path = p
 		} else {
-			path = module.RealPath(filepath.Join(an.baseDir, filepath.FromSlash(tok.Lexeme)))
+			path = module.RealPath(module.Join(an.baseDir, filepath.FromSlash(tok.Lexeme)))
 		}
 		tg.kind, tg.path = tFile, path
 		return tg
@@ -296,14 +296,14 @@ func (s *lspServer) resolveToken(an *lspAnalysis, toks []lexer.Token, i int) *ls
 	}
 	if prev.Type == lexer.TOKEN_WHEN || (prev.Type == lexer.TOKEN_COMMA && inWhenList(toks, i)) {
 		for _, ed := range prog.Enums {
-			if vi := variantIndex(ed, name); vi >= 0 {
+			if vi := variantIndex(ed, name); vi >= 0 && an.armOf(tok, "", ed.Name) {
 				tg.kind, tg.ed, tg.vi = tVariant, ed, vi
 				return tg
 			}
 		}
 		for prefix, mod := range an.cfg.Modules {
 			for _, ed := range mod.Enums {
-				if vi := variantIndex(ed, name); vi >= 0 && ed.Exported {
+				if vi := variantIndex(ed, name); vi >= 0 && ed.Exported && an.armOf(tok, prefix, ed.Name) {
 					tg.kind, tg.ed, tg.vi, tg.mod, tg.prefix = tVariant, ed, vi, mod, prefix
 					return tg
 				}
@@ -321,16 +321,24 @@ func (s *lspServer) resolveToken(an *lspAnalysis, toks []lexer.Token, i int) *ls
 			return tg
 		}
 	}
-	if m := findMethod(prog, name); m != nil {
-		tg.kind, tg.m = tFunc, m
-		return tg
+	for _, ed := range prog.Enums {
+		for vi, v := range ed.Variants {
+			if v.Line == tok.Line && v.Col == tok.Col && ed.Filename() == an.real {
+				tg.kind, tg.ed, tg.vi = tVariant, ed, vi
+				return tg
+			}
+		}
 	}
-	if sd := findStruct(prog, name); sd != nil {
+	if sd := findStruct(prog, name); sd != nil && an.names().typeUse(toks, i, false) {
 		tg.kind, tg.sd = tStruct, sd
 		return tg
 	}
-	if ed := findEnum(prog, name); ed != nil {
+	if ed := findEnum(prog, name); ed != nil && an.names().typeUse(toks, i, true) {
 		tg.kind, tg.ed = tEnum, ed
+		return tg
+	}
+	if m := findMethod(prog, name); m != nil {
+		tg.kind, tg.m = tFunc, m
 		return tg
 	}
 	if b := scopeLookup(an, name, tok.Line, tok.Col); b != nil {
@@ -1073,9 +1081,10 @@ func (s *lspServer) refSites(an *lspAnalysis, tg *lspTarget) (sites []refSite, u
 	if unitToks == nil {
 		unitToks = an.code
 	}
+	var names *nameUses
 	switch tg.kind {
 	case tStruct, tEnum, tVariant:
-		unitToks = withSlotTokens(unitToks)
+		unitToks, names = withSlotTokens(unitToks), an.names()
 	}
 	switch tg.kind {
 	case tBinding:
@@ -1099,16 +1108,18 @@ func (s *lspServer) refSites(an *lspAnalysis, tg *lspTarget) (sites []refSite, u
 		for _, u := range an.index().Uses {
 			bound[u.Node] = true
 		}
+		isArm := func(file string, line, col int) bool {
+			_, ok := an.names().arms[namePos{file, line, col}]
+			return ok
+		}
 		parser.Inspect(an.prog, func(nd parser.Node) bool {
 			switch x := nd.(type) {
 			case *parser.CallExpr:
-				if x.Callee == tg.name {
-					l, c := x.Start()
+				if l, c := x.Start(); x.Callee == tg.name && !isArm(x.Filename(), l, c) {
 					add(x.Filename(), l, c, n)
 				}
 			case *parser.ConstRefExpr:
-				if x.Name == tg.name && !bound[x] {
-					l, c := x.Start()
+				if l, c := x.Start(); x.Name == tg.name && !bound[x] && !isArm(x.Filename(), l, c) {
 					add(x.Filename(), l, c, n)
 				}
 			}
@@ -1123,10 +1134,9 @@ func (s *lspServer) refSites(an *lspAnalysis, tg *lspTarget) (sites []refSite, u
 			if t.Type != lexer.TOKEN_IDENT || t.Lexeme != tg.name {
 				continue
 			}
-			if k > 0 && (unitToks[k-1].Type == lexer.TOKEN_DOT) {
-				continue
+			if names.typeUse(unitToks, k, tg.kind == tEnum) {
+				add(t.File, t.Line, t.Col, n)
 			}
-			add(t.File, t.Line, t.Col, n)
 		}
 	case tVariant:
 		for k, t := range unitToks {
@@ -1135,7 +1145,7 @@ func (s *lspServer) refSites(an *lspAnalysis, tg *lspTarget) (sites []refSite, u
 			}
 			qualified := k >= 2 && unitToks[k-1].Type == lexer.TOKEN_DOT && unitToks[k-2].Lexeme == tg.ed.Name
 			inWhen := k >= 1 && (unitToks[k-1].Type == lexer.TOKEN_WHEN || unitToks[k-1].Type == lexer.TOKEN_COMMA && inWhenList(unitToks, k))
-			if !qualified && !inWhen {
+			if !qualified && !(inWhen && an.armOf(t, tg.prefix, tg.ed.Name)) {
 				continue
 			}
 			if tg.mod != nil && qualified && !(k >= 4 && unitToks[k-3].Type == lexer.TOKEN_DOT && unitToks[k-4].Lexeme == tg.prefix) {

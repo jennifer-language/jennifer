@@ -930,12 +930,13 @@ func (s *dapServer) setBreakpoints(req *dapRequest) {
 	var ids []int
 	for _, b := range a.Breakpoints {
 		spec, err := breakSpec(b.Condition, b.HitCondition, b.LogMessage)
-		if err == nil && b.Line < 1 {
+		line := s.lineIn(b.Line)
+		if err == nil && line < 1 {
 			err = fmt.Errorf("line %d is not a line of the file", b.Line)
 		}
 		var bp *interpreter.Breakpoint
 		if err == nil {
-			bp, err = s.d.Break(path, s.lineIn(b.Line), "", s.entry)
+			bp, err = s.d.Break(path, line, "", s.entry)
 		}
 		if err != nil {
 			out = append(out, map[string]any{"verified": false, "message": err.Error(), "line": b.Line})

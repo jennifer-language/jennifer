@@ -39,6 +39,9 @@ The write is careful about what it touches:
   refuses to write if the non-trivia token stream (values *and* surface spellings)
   differs from the input - a runtime guarantee that a format only ever changes
   whitespace, never a program. The same check guards the stdout output.
+- **A newer text is kept.** If the file changes on disk after `fmt` read it (an
+  editor saved it), it is left as it is, with exit 1. `jennifer fix -w` does the
+  same.
 - **Symlinks are followed.** `fmt -w link.j` rewrites the link's target and leaves
   `link.j` a symlink (it does not replace the link with a regular file).
 - **Read-only files are left alone.** A source with no write permission (`chmod
@@ -172,7 +175,7 @@ newline-plus-indent) and then writes the token's canonical spelling
 Comments and blank lines flow through the same machine: the lexer emits them as
 trivia tokens, and `emitTrivia` writes them in place without disturbing the
 surrounding state (leading comments on their own line at the current indent,
-trailing same-line comments inline, blank-line runs collapsed to one; block
-comments may nest).
+trailing same-line comments inline, a `/* */` after a statement as a `#` one,
+blank-line runs collapsed to one; block comments may nest).
 
 Part of the [CLI reference](cli.md).

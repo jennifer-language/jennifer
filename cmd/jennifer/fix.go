@@ -220,7 +220,7 @@ func (fx *fixer) fixFile(path string) int {
 		io.WriteString(fx.out, fix.UnifiedDiff("a/"+path, "b/"+path, src, text, 0))
 		return fixExitPending
 	}
-	if err := writeFixed(path, text); err != nil {
+	if err := writeFixed(path, src, text); err != nil {
 		fx.notef("jennifer fix: writing %s: %v", path, err)
 		return fixExitFailure
 	}
@@ -260,9 +260,9 @@ func fixRaiseFloor(text string, floor fix.Floor, applied []*fix.Rule) (out, mani
 	return text, manifest, nil
 }
 
-// writeFixed writes text over path atomically, keeping its mode; a symlink
+// writeFixed writes text over path, whose text was src, atomically, keeping its mode; a symlink
 // rewrites its target.
-func writeFixed(path, text string) error {
+func writeFixed(path, src, text string) error {
 	target := path
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		target = resolved
@@ -278,7 +278,7 @@ func writeFixed(path, text string) error {
 	if n := hardLinks(info); n > 1 {
 		return fmt.Errorf("the file has %d hard links (the rename would detach them)", n)
 	}
-	return writeFileAtomic(target, []byte(text), mode)
+	return writeFileAtomic(target, src, text, mode)
 }
 
 // fixFloor is a file's floor: its version pragma and its deck's manifest.

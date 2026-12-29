@@ -6,6 +6,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -234,7 +235,7 @@ func fmtInPlace(path string) int {
 			return 1
 		}
 	}
-	if err := writeFileAtomic(target, []byte(formatted), mode); err != nil {
+	if err := writeFileAtomic(target, src, formatted, mode); err != nil {
 		fmt.Fprintf(os.Stderr, "jennifer fmt: writing %s: %v\n", path, err)
 		return 1
 	}
@@ -283,8 +284,9 @@ func codeTokens(src string) ([]lexer.Token, bool) {
 	return out, true
 }
 
-// writeFileAtomic writes data to a temp file in path's directory, fsyncs and
-// chmods it, then renames it over path. The new file keeps the old one's owner,
+// writeFileAtomic writes text to a temp file in path's directory, fsyncs and
+// chmods it, then renames it over path, which must still hold old, the text it
+// was made from. The new file keeps the old one's owner,
 // group, ACL and `user.` attributes; when it cannot, nothing is written. The rename is atomic on POSIX, so a
 // reader (or a crash) never observes a partially written source file.
 //
@@ -297,7 +299,7 @@ func codeTokens(src string) ([]lexer.Token, bool) {
 // temp and recovers the panic into an ordinary error, so one bad file reports a
 // message and lets `fmt -w` move on instead of aborting the run with a stack
 // trace and a hidden leftover.
-func writeFileAtomic(path string, data []byte, mode os.FileMode) (retErr error) {
+func writeFileAtomic(path, old, text string, mode os.FileMode) (retErr error) {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".jfmt-*.tmp")
 	if err != nil {
@@ -314,7 +316,7 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) (retErr error) 
 			_ = os.Remove(tmpName)
 		}
 	}()
-	if _, err := tmp.Write(data); err != nil {
+	if _, err := tmp.WriteString(text); err != nil {
 		return err
 	}
 	if err := tmp.Sync(); err != nil {
@@ -325,8 +327,8 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) (retErr error) 
 	}
 	// The rename gives path a new file: carry over what the old one had besides
 	// its text and mode. Before the chmod, as a chown clears mode bits.
-	if old, err := os.Stat(path); err == nil {
-		if err := copyOwner(old, tmpName); err != nil {
+	if info, err := os.Stat(path); err == nil {
+		if err := copyOwner(info, tmpName); err != nil {
 			return fmt.Errorf("cannot keep the file's owner and group: %w", err)
 		}
 		if err := copyXattrs(path, tmpName); err != nil {
@@ -335,6 +337,12 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) (retErr error) 
 	}
 	if err := os.Chmod(tmpName, mode); err != nil {
 		return err
+	}
+	// An editor may have saved the file since it was read.
+	if now, err := readSource(path); err != nil {
+		return err
+	} else if string(now) != old {
+		return errors.New("the file changed on disk meanwhile; not written")
 	}
 	if err := os.Rename(tmpName, path); err != nil {
 		return err
@@ -351,7 +359,7 @@ func formatTokens(tokens []lexer.Token) string {
 	// effectively "line start" for separator purposes. That makes
 	// a leading comment skip the spurious blank line that would
 	// otherwise appear before it.
-	f := &fmtState{indent: 0, atLineStart: true, tokens: tokens}
+	f := &fmtState{indent: 0, atLineStart: true, tokens: tokens, match: matchBrackets(tokens)}
 	for i, t := range tokens {
 		if t.Type == lexer.TOKEN_EOF {
 			break
@@ -418,6 +426,8 @@ type fmtState struct {
 	// This is what makes `printf(/* note */ $x)` come out with the
 	// expected internal space rather than `printf( /* note */$x)`.
 	pendingTriviaSpace bool
+	// triviaEndLine is the source line that comment ends on.
+	triviaEndLine int
 	// pendingStructBrace flags "the next `{` opens a struct-decl body,
 	// not a map literal". Set on emit of TOKEN_STRUCT; consumed on the
 	// next TOKEN_LBRACE. Reset defensively on `;` so a stray `struct`
@@ -436,6 +446,7 @@ type fmtState struct {
 	// container (to the matching close bracket) to decide whether it wraps.
 	tokens   []lexer.Token
 	tokenIdx int
+	match    []int // the close bracket of each open one, from matchBrackets
 	// wrapStack mirrors every open `(` / `[` / `{` so the innermost
 	// container's wrap state is known for a top-level `,` (which container
 	// does this comma separate?). `wraps` is true when the container is
@@ -588,7 +599,7 @@ func (f *fmtState) emit(t, next lexer.Token) {
 			f.wrapStack[len(f.wrapStack)-1].forHeader = true
 			// A header wider than the limit breaks at its `;`s (below) rather than
 			// at an operator inside a clause.
-			end := spanEnd(f.tokens, f.tokenIdx)
+			end := f.spanEnd(f.tokenIdx)
 			if end > f.tokenIdx+1 {
 				w := inlineContainerWidth(f.tokens, f.tokenIdx, end)
 				outer := f.wrapStack[:len(f.wrapStack)-1] // the header's own frame is pushed already
@@ -641,7 +652,7 @@ func (f *fmtState) emit(t, next lexer.Token) {
 		if next.Type == lexer.TOKEN_IDENT {
 			f.pendingFuncBody = true
 			f.pendingFuncDepth = 0
-		} else if f.hasPrev && isFuncLiteral(f.tokens, f.tokenIdx, f.prev.Type) {
+		} else if f.hasPrev && f.isFuncLiteral(f.tokenIdx, f.prev.Type) {
 			f.pendingFuncBody = true
 			f.pendingFuncDepth = f.parenDepth
 		}
@@ -805,6 +816,7 @@ func (f *fmtState) emitTrivia(t, next lexer.Token) {
 			// next token's separator logic would still see prev=`(` /
 			// `[` / `.` and skip the space.
 			f.pendingTriviaSpace = true
+			f.triviaEndLine = t.Line + strings.Count(t.Lexeme, "\n")
 		}
 	case lexer.TOKEN_BLANK_LINE:
 		// End the current line if we're mid-line, then add one blank.
@@ -839,11 +851,17 @@ func (f *fmtState) writeSeparator(t lexer.Token) {
 		f.pendingTriviaSpace = false
 		return
 	}
-	// A preceding inline block comment forces a space before this
-	// token unless the token is itself tight-on-left (`)`, `,`, `;`,
-	// `]`, `.`, `:`).
 	if f.pendingTriviaSpace {
 		f.pendingTriviaSpace = false
+		if !f.commentLeads(t) {
+			// The comment trails what stands before it: the line breaks after
+			// the comment where it would break without one.
+			n := f.out.Len()
+			if f.separate(t); f.out.Len() > n {
+				return
+			}
+		}
+		// It keeps a space after it unless the token is tight-on-left.
 		switch t.Type {
 		case lexer.TOKEN_RPAREN, lexer.TOKEN_COMMA, lexer.TOKEN_SEMI,
 			lexer.TOKEN_DOT, lexer.TOKEN_DOTDOT, lexer.TOKEN_RBRACKET, lexer.TOKEN_COLON, lexer.TOKEN_QUESTION:
@@ -852,6 +870,28 @@ func (f *fmtState) writeSeparator(t lexer.Token) {
 		f.writeByte(' ')
 		return
 	}
+	f.separate(t)
+}
+
+// commentLeads reports whether the inline block comment just written belongs
+// to t, which follows it on its line: the comment on an argument or an element
+// (`f(/* n */ $x, /* m */ $y)`), or the one an empty `{ /* none */ }` holds.
+func (f *fmtState) commentLeads(t lexer.Token) bool {
+	if t.Line != f.triviaEndLine {
+		return false
+	}
+	switch f.prev.Type {
+	case lexer.TOKEN_LPAREN, lexer.TOKEN_LBRACKET, lexer.TOKEN_COMMA:
+		return true
+	case lexer.TOKEN_LBRACE:
+		return t.Type == lexer.TOKEN_RBRACE || f.lastBraceKind == braceMap || f.lastBraceKind == braceStructLit
+	}
+	return false
+}
+
+// separate writes what goes between f.prev and t when no comment stands
+// between them.
+func (f *fmtState) separate(t lexer.Token) {
 	// Tight brace of a struct / enum literal: `Name{` (no space, so the brace
 	// reads as bound to the type name rather than a block opener).
 	if t.Type == lexer.TOKEN_LBRACE && f.currentBraceKind() == braceStructLit {
@@ -1494,35 +1534,46 @@ func (f *fmtState) curWraps() bool {
 	return f.wrapStack[len(f.wrapStack)-1].wraps
 }
 
-// spanEnd returns the index of the close bracket matching the open bracket at
-// tokens[open] (`{`->`}` or `[`->`]`), or -1 if unbalanced. Nesting of the
-// other bracket type is irrelevant: valid source is balanced, so counting one
-// type finds the match.
-func spanEnd(tokens []lexer.Token, open int) int {
-	var openT, closeT lexer.TokenType
-	switch tokens[open].Type {
-	case lexer.TOKEN_LBRACE:
-		openT, closeT = lexer.TOKEN_LBRACE, lexer.TOKEN_RBRACE
-	case lexer.TOKEN_LBRACKET:
-		openT, closeT = lexer.TOKEN_LBRACKET, lexer.TOKEN_RBRACKET
-	case lexer.TOKEN_LPAREN:
-		openT, closeT = lexer.TOKEN_LPAREN, lexer.TOKEN_RPAREN
-	default:
-		return -1
-	}
-	depth := 0
-	for i := open; i < len(tokens); i++ {
-		switch tokens[i].Type {
-		case openT:
-			depth++
-		case closeT:
-			depth--
-			if depth == 0 {
-				return i
+// matchBrackets returns, for each open bracket of tokens, the index of its
+// close bracket; -1 for one without a close of its own kind and for any other
+// token. A close bracket ends the innermost open one whatever its kind, as
+// tooDeepBracket counts, so spans nest no deeper than its limit.
+func matchBrackets(tokens []lexer.Token) []int {
+	match := make([]int, len(tokens))
+	var open []int
+	for i, t := range tokens {
+		match[i] = -1
+		var want lexer.TokenType
+		switch t.Type {
+		case lexer.TOKEN_LPAREN, lexer.TOKEN_LBRACKET, lexer.TOKEN_LBRACE:
+			open = append(open, i)
+			continue
+		case lexer.TOKEN_RPAREN:
+			want = lexer.TOKEN_LPAREN
+		case lexer.TOKEN_RBRACKET:
+			want = lexer.TOKEN_LBRACKET
+		case lexer.TOKEN_RBRACE:
+			want = lexer.TOKEN_LBRACE
+		default:
+			continue
+		}
+		if n := len(open); n > 0 {
+			if o := open[n-1]; tokens[o].Type == want {
+				match[o] = i
 			}
+			open = open[:n-1]
 		}
 	}
-	return -1
+	return match
+}
+
+// spanEnd returns the index of the close bracket matching the open bracket at
+// tokens[open], or -1 when there is none.
+func (f *fmtState) spanEnd(open int) int {
+	if open < 0 {
+		return -1
+	}
+	return f.match[open]
 }
 
 // topLevelElements counts the comma-separated elements directly inside the
@@ -1671,11 +1722,12 @@ func trailingWidth(tokens []lexer.Token, end int, outer []wrapFrame) int {
 
 // returnTypeWidth is the width of a signature's ` as T {` tail, starting at the
 // `as` token: the type's words are single-spaced, a `.` hugs both neighbours.
-// A tail that does not reach a `{` on the same declaration counts 0.
+// A tail that does not reach a `{` on the same declaration counts 0; one past
+// the line limit is not measured further.
 func returnTypeWidth(tokens []lexer.Token, as int) int {
 	w := len(" as")
 	prevDot := true // no space between `as` and the first word is counted below
-	for i := as + 1; i < len(tokens); i++ {
+	for i := as + 1; i < len(tokens) && w <= maxLineLength; i++ {
 		t := tokens[i]
 		switch t.Type {
 		case lexer.TOKEN_LBRACE:
@@ -1694,11 +1746,14 @@ func returnTypeWidth(tokens []lexer.Token, as int) int {
 		w += len([]rune(t.Lexeme))
 		prevDot = false
 	}
+	if w > maxLineLength {
+		return w
+	}
 	return 0
 }
 
 func (f *fmtState) decideWrap(open int, applyCount bool) bool {
-	end := spanEnd(f.tokens, open)
+	end := f.spanEnd(open)
 	if end < 0 || end == open+1 {
 		return false
 	}
@@ -1753,7 +1808,7 @@ func (f *fmtState) sourceBrokeAfter(i int) bool {
 // form (including the trailing ` {`) would overflow, so a one-parameter signature
 // can never be left over the limit for lint to flag.
 func (f *fmtState) decideCallWrap(open int, wrapLone bool) bool {
-	end := spanEnd(f.tokens, open)
+	end := f.spanEnd(open)
 	if end < 0 || end == open+1 {
 		return false
 	}
@@ -1770,7 +1825,7 @@ func (f *fmtState) decideCallWrap(open int, wrapLone bool) bool {
 	// A func literal as the last argument hugs the call: its body is a block,
 	// always on lines of its own, so only the head up to the body's ` {` has to
 	// fit (`web.get($app, "/x", func(ctx as web.Context) {` ... `});`).
-	body := lastArgFuncBody(f.tokens, open, end)
+	body := f.lastArgFuncBody(open, end)
 	scanEnd := end
 	if body > 0 {
 		scanEnd = body
@@ -1794,7 +1849,8 @@ func (f *fmtState) decideCallWrap(open int, wrapLone bool) bool {
 
 // lastArgFuncBody returns the index of the body `{` of a func literal that is
 // the whole last argument of the call tokens[open..end], else -1.
-func lastArgFuncBody(tokens []lexer.Token, open, end int) int {
+func (f *fmtState) lastArgFuncBody(open, end int) int {
+	tokens := f.tokens
 	start := open
 	depth := 0
 	for i := open; i < end; i++ {
@@ -1810,18 +1866,18 @@ func lastArgFuncBody(tokens []lexer.Token, open, end int) int {
 		}
 	}
 	s := nextReal(tokens, start)
-	if s < 0 || s >= end || tokens[s].Type != lexer.TOKEN_FUNC || !isFuncLiteral(tokens, s, tokens[start].Type) {
+	if s < 0 || s >= end || tokens[s].Type != lexer.TOKEN_FUNC || !f.isFuncLiteral(s, tokens[start].Type) {
 		return -1
 	}
 	params := nextReal(tokens, s)
-	close := spanEnd(tokens, params)
+	close := f.spanEnd(params)
 	if close < 0 {
 		return -1
 	}
 	for i := close + 1; i < end; i++ {
 		switch tokens[i].Type {
 		case lexer.TOKEN_LBRACE:
-			if spanEnd(tokens, i) == end-1 || nextReal(tokens, spanEnd(tokens, i)) == end {
+			if f.spanEnd(i) == end-1 || nextReal(tokens, f.spanEnd(i)) == end {
 				return i
 			}
 			return -1
@@ -1902,7 +1958,7 @@ func (f *fmtState) startsFreshLine() bool {
 // column limit stays inline (`when V { stmt; }`); anything else (multiple
 // statements, an embedded comment, or an overflowing line) expands like a block.
 func (f *fmtState) decideArmWrap(open int) bool {
-	end := spanEnd(f.tokens, open)
+	end := f.spanEnd(open)
 	if end < 0 {
 		return true
 	}
@@ -1935,12 +1991,17 @@ func (f *fmtState) decideArmWrap(open int) bool {
 	return f.effectiveStartCol()+w > maxLineLength
 }
 
+// maxTypeTokens bounds the lookahead over a func literal's result type: code
+// that does not parse may have no end of one.
+const maxTypeTokens = 4000
+
 // isFuncLiteral reports whether the `func` at tokens[i] starts a func literal
 // (M32.4) rather than a `func(...)` type: a type follows `as`, `of` or `to`,
 // or sits in another signature, and is never followed by a body. A literal's
 // `)` is followed by its `{` body, directly or after `as T`. prev is the token
 // before the `func`.
-func isFuncLiteral(tokens []lexer.Token, i int, prev lexer.TokenType) bool {
+func (f *fmtState) isFuncLiteral(i int, prev lexer.TokenType) bool {
+	tokens := f.tokens
 	switch prev {
 	case lexer.TOKEN_AS, lexer.TOKEN_OF, lexer.TOKEN_TO:
 		return false
@@ -1949,7 +2010,7 @@ func isFuncLiteral(tokens []lexer.Token, i int, prev lexer.TokenType) bool {
 	if j < 0 || tokens[j].Type != lexer.TOKEN_LPAREN {
 		return false
 	}
-	end := spanEnd(tokens, j)
+	end := f.spanEnd(j)
 	if end < 0 {
 		return false
 	}
@@ -1957,8 +2018,8 @@ func isFuncLiteral(tokens []lexer.Token, i int, prev lexer.TokenType) bool {
 	if k >= 0 && tokens[k].Type == lexer.TOKEN_AS {
 		// Skip the result type: up to the first token that cannot be part of
 		// one at this depth, balancing a signature's own parentheses.
-		depth := 0
-		for k = nextReal(tokens, k); k >= 0; k = nextReal(tokens, k) {
+		depth, last := 0, k+maxTypeTokens
+		for k = nextReal(tokens, k); k >= 0 && k < last; k = nextReal(tokens, k) {
 			switch tokens[k].Type {
 			case lexer.TOKEN_LPAREN:
 				depth++

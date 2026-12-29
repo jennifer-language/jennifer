@@ -58,3 +58,40 @@ f(5);
 		t.Errorf("tracks %v", tids)
 	}
 }
+
+// --out never names a source file, and a run that ends before its first
+// statement leaves no empty report behind.
+func TestProfileOutGuards(t *testing.T) {
+	dir := t.TempDir()
+	mod, src := filepath.Join(dir, "m.j"), filepath.Join(dir, "a.j")
+	const modText = "export func f() as int { return 1; }\n"
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(mod, modText)
+	write(src, "import \"./m.j\" as m;\ndef x as int init m.f();\n")
+	if code := runProfile([]string{"--out", mod, src}); code != 2 {
+		t.Errorf("--out on a module: exit %d, want 2", code)
+	}
+	if raw, _ := os.ReadFile(mod); string(raw) != modText {
+		t.Errorf("the module now holds %q", raw)
+	}
+	out := filepath.Join(dir, "p.txt")
+	for _, bad := range []string{"def x as int init ;\n", "import \"./none.j\" as n;\n"} {
+		write(src, bad)
+		if code := runProfile([]string{"--out", out, src}); code != 1 {
+			t.Errorf("%q: exit %d, want 1", bad, code)
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Errorf("%q left %s behind (%v)", bad, out, err)
+		}
+	}
+	write(out, "")
+	runProfile([]string{"--out", out, src})
+	if _, err := os.Stat(out); err != nil {
+		t.Errorf("a file that was there is gone: %v", err)
+	}
+}

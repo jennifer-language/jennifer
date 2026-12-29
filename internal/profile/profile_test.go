@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"io"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -223,8 +225,16 @@ func TestCallCapDropsExcess(t *testing.T) {
 	}
 	var doc struct {
 		TraceEvents []json.RawMessage `json:"traceEvents"`
+		OtherData   struct {
+			DroppedCalls int64 `json:"droppedCalls"`
+		} `json:"otherData"`
 	}
-	json.Unmarshal(buf.Bytes(), &doc)
+	if err := json.Unmarshal(buf.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if c.DroppedCalls() != 3 || doc.OtherData.DroppedCalls != 3 {
+		t.Errorf("dropped calls %d, in the trace %d, want 3", c.DroppedCalls(), doc.OtherData.DroppedCalls)
+	}
 	if len(doc.TraceEvents) != 2 {
 		t.Fatalf("expected cap of 2 call events, got %d", len(doc.TraceEvents))
 	}
@@ -293,3 +303,42 @@ func TestAllocsPprofUsesAllocObjects(t *testing.T) {
 		}
 	}
 }
+
+// The trace is written as it goes: a long timeline needs no second copy.
+func TestTraceStreams(t *testing.T) {
+	const calls = 100_000
+	c := profile.NewCollector(profile.ModeStatement, -1)
+	base := time.Time{}
+	c.Start(base)
+	for k := 0; k < calls; k++ {
+		c.RecordCall("f", "a.j", 1, 1, base, base.Add(time.Millisecond), 0)
+	}
+	w := &countWriter{}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	if err := c.Trace(w); err != nil {
+		t.Fatal(err)
+	}
+	runtime.ReadMemStats(&after)
+	if w.largest > 1<<16 {
+		t.Errorf("one write of %d bytes", w.largest)
+	}
+	if perCall := (after.TotalAlloc - before.TotalAlloc) / calls; perCall > 400 {
+		t.Errorf("%d bytes allocated per call", perCall)
+	}
+	c = profile.NewCollector(profile.ModeStatement, 0)
+	if err := c.Trace(failWriter{}); err == nil {
+		t.Error("a failed write is not reported")
+	}
+}
+
+type countWriter struct{ largest int }
+
+func (w *countWriter) Write(p []byte) (int, error) {
+	w.largest = max(w.largest, len(p))
+	return len(p), nil
+}
+
+type failWriter struct{}
+
+func (failWriter) Write(p []byte) (int, error) { return 0, errors.New("disk full") }

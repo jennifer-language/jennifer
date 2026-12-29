@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -80,6 +81,11 @@ type lspServer struct {
 	shutdown    bool
 	docs        map[string]*lspDoc // by URI
 	dirty       map[string]bool    // URIs whose diagnostics are due
+}
+
+// printLSPUsage is the lsp line of the development usage text.
+func printLSPUsage(w io.Writer) {
+	fmt.Fprintln(w, "  jennifer lsp             language server on stdin / stdout, for editors")
 }
 
 // runLSP implements `jennifer lsp [--stdio] [--sysmoddir DIR] [-I DIR]...
@@ -583,12 +589,13 @@ type lspDoc struct {
 	version   int
 	text      string
 	lines     []int // byte offset of each line's start (after a BOM on line 1)
+	marks     lineMarks
 	an        *lspAnalysis
 }
 
 func (d *lspDoc) setText(text string) {
 	d.text = text
-	d.lines = lineStarts(text)
+	d.lines, d.marks = lineStarts(text), lineMarks{}
 	d.an = nil
 }
 
@@ -629,11 +636,51 @@ type lspLocation struct {
 type textIndex struct {
 	text  string
 	lines []int
+	marks lineMarks // nil: every conversion walks its line from the start
 	utf8  bool
 }
 
+// lineMarks holds, per line number, the marks of a long line, made on first
+// use: a conversion walks on from the nearest one, so converting every token
+// of a line costs one walk over it.
+type lineMarks map[int][]lineMark
+
+// lineMark is a position inside a line, counted from its start: in bytes,
+// runes and UTF-16 units.
+type lineMark struct{ off, runes, units int }
+
+// markEvery is the distance between marks in bytes; a line under four times
+// that is walked whole.
+const markEvery = 256
+
+// markBefore is the last mark of line ln for which before holds, or the
+// line's start. before must hold for a prefix of the marks.
+func (ix textIndex) markBefore(ln int, text string, before func(lineMark) bool) lineMark {
+	if ix.marks == nil || len(text) < 4*markEvery {
+		return lineMark{}
+	}
+	marks, ok := ix.marks[ln]
+	if !ok {
+		marks = append(marks, lineMark{})
+		runes, units, next := 0, 0, markEvery
+		for i, r := range text {
+			if i >= next {
+				marks, next = append(marks, lineMark{i, runes, units}), i+markEvery
+			}
+			runes++
+			units += utf16.RuneLen(r)
+		}
+		ix.marks[ln] = marks
+	}
+	k := sort.Search(len(marks), func(i int) bool { return !before(marks[i]) })
+	if k == 0 {
+		return lineMark{}
+	}
+	return marks[k-1]
+}
+
 func (s *lspServer) index(d *lspDoc) textIndex {
-	return textIndex{text: d.text, lines: d.lines, utf8: s.utf8}
+	return textIndex{text: d.text, lines: d.lines, marks: d.marks, utf8: s.utf8}
 }
 
 // lineText is line ln's text (1-based), without its line ending.
@@ -663,14 +710,24 @@ func (ix textIndex) toLSP(line, col int) lspPosition {
 		return lspPosition{Line: last - 1, Character: ix.units(ix.lineText(last))}
 	}
 	text := ix.lineText(line)
-	n := 0
-	for i := range text {
-		if n == col-1 {
-			return lspPosition{Line: line - 1, Character: ix.units(text[:i])}
-		}
-		n++
+	m := ix.markBefore(line, text, func(m lineMark) bool { return m.runes < col })
+	end := m.off + runeOffset(text[m.off:], col-1-m.runes)
+	if ix.utf8 {
+		return lspPosition{Line: line - 1, Character: end}
 	}
-	return lspPosition{Line: line - 1, Character: ix.units(text)}
+	return lspPosition{Line: line - 1, Character: m.units + ix.units(text[m.off:end])}
+}
+
+// runeOffset is the byte offset of s's n-th rune, or len(s) when it has no
+// such rune.
+func runeOffset(s string, n int) int {
+	for i := range s {
+		if n == 0 {
+			return i
+		}
+		n--
+	}
+	return len(s)
 }
 
 // units counts s in the negotiated unit.
@@ -698,8 +755,17 @@ func (ix textIndex) fromLSP(p lspPosition) (line, col int) {
 		return last, utf8.RuneCountInString(ix.lineText(last)) + 1
 	}
 	text := ix.lineText(p.Line + 1)
-	units, col := 0, 1
-	for _, r := range text {
+	m := ix.markBefore(p.Line+1, text, func(m lineMark) bool {
+		if ix.utf8 {
+			return m.off <= p.Character
+		}
+		return m.units <= p.Character
+	})
+	units, col := m.units, m.runes+1
+	if ix.utf8 {
+		units = m.off
+	}
+	for _, r := range text[m.off:] {
 		w := utf16.RuneLen(r)
 		if ix.utf8 {
 			w = utf8.RuneLen(r)
@@ -721,16 +787,9 @@ func (ix textIndex) offset(line, col int) int {
 	if line > len(ix.lines) {
 		return len(ix.text)
 	}
-	start := ix.lines[line-1]
 	text := ix.lineText(line)
-	n := 1
-	for i := range text {
-		if n == col {
-			return start + i
-		}
-		n++
-	}
-	return start + len(text)
+	m := ix.markBefore(line, text, func(m lineMark) bool { return m.runes < col })
+	return ix.lines[line-1] + m.off + runeOffset(text[m.off:], col-1-m.runes)
 }
 
 // posAt is the parser position of a byte offset.
@@ -748,7 +807,8 @@ func (ix textIndex) posAt(off int) (line, col int) {
 	if off < start {
 		off = start
 	}
-	return lo + 1, utf8.RuneCountInString(ix.text[start:off]) + 1
+	m := ix.markBefore(lo+1, ix.lineText(lo+1), func(m lineMark) bool { return m.off <= off-start })
+	return lo + 1, m.runes + utf8.RuneCountInString(ix.text[start+m.off:off]) + 1
 }
 
 // rangeOf converts a parser range [start, end).

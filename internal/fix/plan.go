@@ -83,15 +83,22 @@ type Edit struct {
 }
 
 // Source is a file's text with its line index; positions are 1-based lines
-// and 1-based columns in runes, as the parser records them.
+// and 1-based columns in runes, as the parser records them. Line 1 starts after
+// a leading BOM, which the lexer drops.
 type Source struct {
 	Text  string
 	lines []int // byte offset of each line's start
 }
 
+// bom is the byte order mark a UTF-8 file may start with.
+const bom = "\uFEFF"
+
 // NewSource indexes text.
 func NewSource(text string) *Source {
 	s := &Source{Text: text, lines: []int{0}}
+	if strings.HasPrefix(text, bom) {
+		s.lines[0] = len(bom)
+	}
 	for i := 0; i < len(text); i++ {
 		if text[i] == '\n' {
 			s.lines = append(s.lines, i+1)
@@ -790,6 +797,9 @@ func planTLSField(c *planCtx) ([]Edit, error) {
 		na, err := c.src.Offset(f.Line, f.Col)
 		if err != nil {
 			return nil, err
+		}
+		if !strings.HasPrefix(c.src.Text[na:], f.Name) {
+			return nil, unplaceable("the field is not written `%s` at its position", f.Name)
 		}
 		_, eb, err := c.src.span(f.Expr)
 		if err != nil {

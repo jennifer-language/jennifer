@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lexer"
@@ -1405,5 +1406,68 @@ func TestFmtVariadic(t *testing.T) {
 	}
 	if again := fmtSource(t, want); again != want {
 		t.Errorf("not stable:\n%s", again)
+	}
+}
+
+// A block comment after a statement or a block ends its line as a `#` comment
+// does; one on an argument or an element stays with it.
+func TestFmtTrailingBlockComment(t *testing.T) {
+	for _, tc := range []struct{ src, want string }{
+		{"$a = 1; /* c */\n$b = 2;\n", "$a = 1; /* c */\n$b = 2;\n"},
+		{"func f() {\n    return 1; /* end */\n}\n", "func f() {\n    return 1; /* end */\n}\n"},
+		{"func f() { /* start */\n    return 1;\n} /* done */\nf();\n",
+			"func f() { /* start */\n    return 1;\n} /* done */\nf();\n"},
+		{"use io; /**/ use math; /* a */ /* b */ use os;\n", "use io; /**/\nuse math; /* a */ /* b */\nuse os;\n"},
+		{"if ($a) { f(); } /* no */ else { g(); }\n", "if ($a) {\n    f();\n} /* no */ else {\n    g();\n}\n"},
+		{"f(/* n */ $x, /* m */ $y);\n", "f(/* n */ $x, /* m */ $y);\n"},
+		{"func f() { /* none */ }\n", "func f() { /* none */ }\n"},
+		{"for ($i = 0; /* c */ $i < 3; $i = $i + 1) { f(); }\n", "for ($i = 0; /* c */ $i < 3; $i = $i + 1) {\n    f();\n}\n"},
+		{"def m as map of string to int init {\n    \"a\": 1 /* last */\n};\n", "def m as map of string to int init {\n    \"a\": 1 /* last */\n};\n"},
+		{"$s = \"" + strings.Repeat("a", 60) + "\" + /* one */ \"" + strings.Repeat("b", 60) + "\";\n",
+			"$s = \"" + strings.Repeat("a", 60) + "\" + /* one */\n    \"" + strings.Repeat("b", 60) + "\";\n"},
+	} {
+		got := fmtSource(t, tc.src)
+		if got != tc.want {
+			t.Errorf("fmt of\n%s\ngave\n%s\nwant\n%s", tc.src, got, tc.want)
+		}
+		if again := fmtSource(t, got); again != got {
+			t.Errorf("not stable:\n%s\nthen\n%s", got, again)
+		}
+	}
+}
+
+// Formatting code that does not parse costs no more than code that does.
+func TestFmtUnbalancedBrackets(t *testing.T) {
+	const n = 40000
+	for name, src := range map[string]string{
+		"openers": strings.Repeat("f(]\n", n), "nested": strings.Repeat("f(]\n", n/2) + strings.Repeat(")", n/2),
+		"types": strings.Repeat("func() as T\n", n/2),
+	} {
+		start := time.Now()
+		fmtSource(t, src)
+		if d := time.Since(start); d > 5*time.Second {
+			t.Errorf("%s took %v", name, d)
+		}
+	}
+}
+
+// A file saved by another program since it was read is not overwritten.
+func TestWriteFileAtomicKeepsNewerText(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.j")
+	if err := os.WriteFile(path, []byte("saved meanwhile\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(path, "as read\n", "formatted\n", 0o644); err == nil || !strings.Contains(err.Error(), "changed on disk") {
+		t.Errorf("a changed file: %v", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "saved meanwhile\n" {
+		t.Errorf("the file holds %q", b)
+	}
+	if err := writeFileAtomic(path, "saved meanwhile\n", "formatted\n", 0o644); err != nil {
+		t.Error(err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, ".jfmt-*")); len(left) > 0 {
+		t.Errorf("left behind: %q", left)
 	}
 }

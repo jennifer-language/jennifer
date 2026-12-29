@@ -38,6 +38,7 @@ type lspAnalysis struct {
 	unit []lexer.Token
 	cfg  lint.Config
 	ix   *lint.Index
+	uses *nameUses
 }
 
 // analysis returns d's analysis, making it when the text changed.
@@ -234,7 +235,7 @@ func (s *lspServer) includeRange(an *lspAnalysis, ix textIndex, file string) lsp
 			continue
 		}
 		str := an.code[i+1]
-		target := module.RealPath(filepath.Join(an.baseDir, str.Lexeme))
+		target := module.RealPath(module.Join(an.baseDir, str.Lexeme))
 		if target == file || strings.HasPrefix(file, strings.TrimSuffix(target, ".j")) {
 			return ix.rangeOf(t.Line, t.Col, str.EndLine, str.EndCol)
 		}
@@ -277,5 +278,5 @@ func (s *lspServer) file(path string) (*lspFile, bool) {
 
 // textIndexFor indexes a file's text with the session's position unit.
 func (s *lspServer) textIndexFor(text string) textIndex {
-	return textIndex{text: text, lines: lineStarts(text), utf8: s.utf8}
+	return textIndex{text: text, lines: lineStarts(text), marks: lineMarks{}, utf8: s.utf8}
 }

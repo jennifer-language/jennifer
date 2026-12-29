@@ -22,15 +22,15 @@ import (
 // text. Build-tag split (paired with the stub in devtools_tinygo.go) so the
 // constrained TinyGo build, which omits these subcommands, doesn't advertise
 // commands it will only reject. jennifer-tiny-dev (the `tinygo_devtools`
-// build) lists them, but not serve: printServeUsage comes from serve.go or
-// serve_tinygo.go.
+// build) lists them, but not lsp and serve: printLSPUsage and printServeUsage
+// come from lsp.go / serve.go or their _tinygo.go stubs.
 func printDevUsage(w io.Writer) {
 	fmt.Fprintln(w, "  jennifer tokens <file>   dump the lexer's token stream")
 	fmt.Fprintln(w, "  jennifer ast <file>      dump the parsed AST as JSON")
 	fmt.Fprintln(w, "  jennifer fmt [-w|-l] <file>...  format source (stdout; -w/--write rewrites in place; -l/--check lists unformatted files)")
 	fmt.Fprintln(w, "  jennifer lint <file>...  report compile-legal but suspect patterns")
 	fmt.Fprintln(w, "  jennifer fix [-w] <path>...  rewrite uses of deprecated APIs (diff; -w writes)")
-	fmt.Fprintln(w, "  jennifer lsp             language server on stdin / stdout, for editors")
+	printLSPUsage(w)
 	fmt.Fprintln(w, "  jennifer doc [--index FILE] <name>  print a symbol (strings.split) or a library's / module's surface (csv)")
 	fmt.Fprintln(w, "  jennifer doc --json      dump the libraries' symbols (signatures, summaries) as JSON")
 	fmt.Fprintln(w, "  jennifer profile <file>  run with the evaluator instrumented; write a profile")
