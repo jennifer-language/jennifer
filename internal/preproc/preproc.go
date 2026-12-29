@@ -27,6 +27,7 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/lexer"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/module"
 	"jennifer-lang.dev/jennifer/internal/reqcheck"
 )
 
@@ -131,17 +132,10 @@ func truncPath(p string) string {
 // its target, or two symlinks to it - dedupe: the file is read, counted against
 // the token budget, and cached once, and a self-include through an alias is still
 // caught as circular. EvalSymlinks needs the file to exist (and errors on a
-// symlink loop); when it can't resolve, fall back to the absolute lexical path so
-// the subsequent read still reports a clean "cannot read" error.
+// symlink loop); when it can't resolve, fall back to the absolute path so the
+// subsequent read still reports a clean "cannot read" error.
 func canonicalPath(p string) string {
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return p
-	}
-	if resolved, rerr := filepath.EvalSymlinks(abs); rerr == nil {
-		return resolved
-	}
-	return abs
+	return module.RealPath(p)
 }
 
 func isTrivia(t lexer.TokenType) bool {
@@ -368,7 +362,7 @@ func readInclude(path string) ([]byte, error) {
 func spliceFile(path, baseDir string, visited map[string]bool, originTok lexer.Token, ctx *expandCtx, out []lexer.Token) ([]lexer.Token, error) {
 	fullPath := path
 	if !filepath.IsAbs(fullPath) {
-		fullPath = filepath.Join(baseDir, path)
+		fullPath = module.Join(baseDir, path)
 	}
 	absPath := canonicalPath(fullPath)
 	if visited[absPath] {

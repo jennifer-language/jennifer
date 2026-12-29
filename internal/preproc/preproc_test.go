@@ -503,6 +503,37 @@ func TestIncludeThroughSymlinkUsesRealDir(t *testing.T) {
 	}
 }
 
+// `link/../x.j` is the file next to the link's target, which the OS opens, not
+// the one next to the link.
+func TestIncludeDotDotAfterSymlink(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "real", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, src := range map[string]string{"x.j": "def const WRONG as int init 1;\n", "real/x.j": "def const RIGHT as int init 2;\n"} {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join("real", "sub"), filepath.Join(dir, "link")); err != nil {
+		t.Skip("symlink:", err)
+	}
+	toks, err := lexer.Tokenize(`include "link/../x.j";`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := Process(toks, dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tok := range out {
+		if tok.Lexeme == "RIGHT" {
+			return
+		}
+	}
+	t.Error("the include took the file next to the link")
+}
+
 // A device reports size 0, so the read itself is bounded too: an include of one
 // is refused at the cap instead of filling the memory.
 func TestIncludeOfDeviceIsBounded(t *testing.T) {

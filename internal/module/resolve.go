@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 )
@@ -120,7 +121,7 @@ func Resolve(importPath, importingDir string, searchDirs []string, vendorRoot st
 	native := filepath.FromSlash(importPath)
 	switch kind {
 	case Local:
-		return canonical(filepath.Join(importingDir, native))
+		return canonical(Join(importingDir, native))
 	case Absolute:
 		return canonical(native)
 	default: // Module
@@ -197,16 +198,10 @@ func resolveVendor(importPath, vendorRoot string) (string, error) {
 // (an `@` import then errors with guidance).
 func FindVendorRoot(explicit, startDir string) string {
 	if explicit != "" {
-		if abs, err := filepath.Abs(explicit); err == nil {
-			return filepath.Clean(abs)
-		}
-		return filepath.Clean(explicit)
+		return absDir(explicit)
 	}
 	if env := os.Getenv(VendorEnv); env != "" {
-		if abs, err := filepath.Abs(env); err == nil {
-			return filepath.Clean(abs)
-		}
-		return filepath.Clean(env)
+		return absDir(env)
 	}
 	dir, err := filepath.Abs(startDir)
 	if err != nil {
@@ -233,7 +228,7 @@ func resolveModule(importPath, native string, searchDirs []string) (string, erro
 	seen := map[string]bool{}
 	var matches []string
 	for _, dir := range searchDirs {
-		cand := filepath.Join(dir, native)
+		cand := Join(dir, native)
 		fi, err := os.Stat(cand)
 		if err != nil {
 			// A genuine not-exist just means "not here" - keep searching; so does
@@ -270,26 +265,78 @@ func resolveModule(importPath, native string, searchDirs []string) (string, erro
 	}
 }
 
+// Join is filepath.Join without its Clean, which would drop `link/..` as text:
+// when link is a symlink, the OS goes to the parent of its target.
+func Join(dir, rel string) string {
+	if dir == "" {
+		return rel
+	}
+	return dir + string(filepath.Separator) + rel
+}
+
+// OSAbs makes path absolute without cleaning it (see Join). Windows drops
+// `..` as text itself, so filepath.Abs is right there.
+func OSAbs(path string) (string, error) {
+	if runtime.GOOS == "windows" {
+		return filepath.Abs(path)
+	}
+	if filepath.IsAbs(path) {
+		return path, nil
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return Join(wd, path), nil
+}
+
+// EvalPath returns the absolute, symlink-free path of the file the OS opens
+// for path. The file must exist.
+func EvalPath(path string) (string, error) {
+	abs, err := OSAbs(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
+// absDir is the absolute form of a directory given by the user; one with a
+// `..` in it is resolved, since later joins clean it.
+func absDir(path string) string {
+	if strings.Contains(path, "..") {
+		return RealPath(path)
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return filepath.Clean(path)
+}
+
 // canonical returns the cleaned absolute form of a path. It does not
 // require the path to exist (a Local / Absolute import to a missing file
 // is the loader's not-found error, positioned at the import).
 func canonical(path string) (string, error) {
-	abs, err := filepath.Abs(path)
+	abs, err := OSAbs(path)
 	if err != nil {
 		return "", fmt.Errorf("cannot resolve %q: %s", truncPath(path), errReason(err))
 	}
 	return resolveReal(abs), nil
 }
 
-// resolveReal cleans an absolute path and resolves its symlinks so one file
+// resolveReal resolves an absolute path's symlinks and cleans it, so one file
 // reached via a symlinked directory and via its real path collapse to one
 // identity (the run-once / cycle / struct-identity key). EvalSymlinks needs the
 // path to exist; a path to a missing file falls back to the cleaned absolute
-// form, and the loader raises the positioned not-found error.
+// form, and the loader raises the positioned not-found error. When the cleaned
+// form names some other file, the path stays as it is, so that the loader does
+// not find that one.
 func resolveReal(abs string) string {
-	cleaned := filepath.Clean(abs)
-	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
 		return resolved
+	}
+	cleaned := filepath.Clean(abs)
+	if _, err := os.Lstat(cleaned); err == nil {
+		return abs
 	}
 	return cleaned
 }
@@ -317,7 +364,7 @@ func InDir(path, dir string) bool {
 // working directory is unavailable, so a not-found entry still yields a sensible
 // base and the loader raises the positioned error.
 func RealPath(path string) string {
-	abs, err := filepath.Abs(path)
+	abs, err := OSAbs(path)
 	if err != nil {
 		return filepath.Clean(path)
 	}

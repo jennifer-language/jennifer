@@ -4,6 +4,7 @@
 package reqcheck
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -206,7 +207,7 @@ func TestVersionEvaluatedFirst(t *testing.T) {
 }
 
 // The directive is honored only in the leading header block (tolerant of shebang,
-// SPDX, and the docblock); one after code is not scanned.
+// SPDX, and the docblock); one after code is refused.
 func TestHeaderScanTolerance(t *testing.T) {
 	src := "#!/usr/bin/env -S jennifer run\n" +
 		"# SPDX-License-Identifier: LGPL-3.0-only\n" +
@@ -216,13 +217,6 @@ func TestHeaderScanTolerance(t *testing.T) {
 	withVersion("0.24.0", func() {
 		if err := CheckRequirements(src, "m.j"); err == nil {
 			t.Error("pragma after shebang/SPDX/docblock should still be honored")
-		}
-	})
-	// A pragma sitting after code is not in the header and is ignored.
-	after := "use io;\nio.printf(\"x\");\n# pragma-jennifer-version: >=0.99.0\n"
-	withVersion("0.24.0", func() {
-		if err := CheckRequirements(after, "m.j"); err != nil {
-			t.Errorf("a pragma after code must be ignored, got %v", err)
 		}
 	})
 }
@@ -247,17 +241,23 @@ func TestHeaderNestedBlockComments(t *testing.T) {
 	cases := []struct {
 		name string
 		src  string
-		want int // directives found
+		want int // directives found, -1 for one outside the header
 	}{
 		{"inside a nested comment", "/* a /* b */\n# pragma-jennifer-version: >=0.1.0\n*/\nuse io;\n", 0},
 		{"inside a plain comment", "/*\n# pragma-jennifer-version: >=0.1.0\n*/\nuse io;\n", 0},
 		{"after a nested comment closes", "/* a /* b */ c */\n# pragma-jennifer-version: >=0.1.0\nuse io;\n", 1},
 		{"after a multi-line nest", "/* a\n/* b\n*/\n*/\n# pragma-jennifer-version: >=0.1.0\nuse io;\n", 1},
 		{"after a comment on the same line", "/* note */ # pragma-jennifer-version: >=0.1.0\nuse io;\n", 1},
-		{"code after a comment ends the header", "/* note */ use io;\n# pragma-jennifer-version: >=0.1.0\n", 0},
+		{"code after a comment ends the header", "/* note */ use io;\n# pragma-jennifer-version: >=0.1.0\n", -1},
 	}
 	for _, c := range cases {
 		dirs, mErr := Parse(c.src)
+		if c.want < 0 {
+			if mErr == nil || mErr.Line != 2 {
+				t.Errorf("%s: error %v, want one on line 2", c.name, mErr)
+			}
+			continue
+		}
 		if mErr != nil || len(dirs) != c.want {
 			t.Errorf("%s: got %d directives (%v), want %d", c.name, len(dirs), mErr, c.want)
 		}
@@ -268,5 +268,30 @@ func TestHeaderNestedBlockComments(t *testing.T) {
 func TestDanglingUpperBoundRefused(t *testing.T) {
 	if _, _, err := ParseVersionRange(">=0.1.0 <"); err == nil {
 		t.Fatal("want an error for a dangling `<`")
+	}
+}
+
+// A directive below the first code line is an error, but the marker inside a
+// string, a block comment or a trailing comment is not one.
+func TestDirectiveOutsideHeader(t *testing.T) {
+	for src, line := range map[string]int{
+		"use io;\n# pragma-jennifer-version: >=99.0.0\n":                    2,
+		"\uFEFF# x\nuse io;\n\n   #pragma-jennifer-bogus\n":                 4,
+		"use io;\ndef s as string init 'a\nb';\n# pragma-jennifer-x: 1":     4,
+		"def s as string init '\n# pragma-jennifer-version: >=99.0.0\n';\n": 0,
+		"use io;\n/*\n# pragma-jennifer-version: >=99.0.0\n*/\n":            0,
+		"use io; # pragma-jennifer-version: >=99.0.0\n":                     0,
+		"use io;\n# see pragma-jennifer-version\n":                          0,
+	} {
+		err := CheckRequirements(src, "prog.j")
+		if line == 0 {
+			if err != nil {
+				t.Errorf("%q: %v", src, err)
+			}
+			continue
+		}
+		if want := fmt.Sprintf("prog.j:%d: `# pragma-jennifer-*` directive outside the header block", line); err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", src, err, want)
+		}
 	}
 }

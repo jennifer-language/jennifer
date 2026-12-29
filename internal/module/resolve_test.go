@@ -330,3 +330,93 @@ func TestFindVendorRoot(t *testing.T) {
 		t.Errorf("no vendor dir should give \"\", got %q", got)
 	}
 }
+
+// `link/..` in a path is the parent of the link's target, as for the OS; the
+// path that dropping it as text would give is never loaded instead.
+func TestResolveDotDotAfterSymlink(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(p string) string { return filepath.Join(base, filepath.FromSlash(p)) }
+	for _, f := range []string{
+		"real/sub/x.j", "real/m.j", "real/vendor/s/p/p.j", "work/m.j", "work/only.j", "work/vendor/s/p/p.j",
+	} {
+		if err := os.MkdirAll(filepath.Dir(at(f)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(at(f), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("../real/sub", at("work/link")); err != nil {
+		t.Skipf("no symlinks: %v", err)
+	}
+	resolve := func(path, dir string, search []string, vendor string) string {
+		t.Helper()
+		got, err := Resolve(path, dir, search, vendor)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		return got
+	}
+	for _, c := range []struct{ what, got, want string }{
+		{"local", resolve("./link/../m.j", at("work"), nil, ""), "real/m.j"},
+		{"local through a file", resolve("./link/x.j", at("work"), nil, ""), "real/sub/x.j"},
+		{"absolute", resolve(at("work")+"/link/../m.j", "", nil, ""), "real/m.j"},
+		{"search dir", resolve("m.j", "", []string{at("work") + "/link/.."}, ""), "real/m.j"},
+		{"vendor root", resolve("@s/p/", "", nil, FindVendorRoot(at("work")+"/link/../vendor", "")), "real/vendor/s/p/p.j"},
+		{"entry", RealPath(at("work") + "/link/../m.j"), "real/m.j"},
+	} {
+		if c.got != at(c.want) {
+			t.Errorf("%s: %s, want %s", c.what, c.got, at(c.want))
+		}
+	}
+	for _, p := range []string{"./link/../only.j", "./m.j/../only.j"} {
+		if got := resolve(p, at("work"), nil, ""); got == at("work/only.j") {
+			t.Errorf("%s resolves to %s, which the OS does not open for it", p, got)
+		}
+	}
+	// A missing file keeps the cleaned form for the not-found message.
+	if got := resolve("./a/../none.j", at("work"), nil, ""); got != at("work/none.j") {
+		t.Errorf("missing file: %s", got)
+	}
+}
+
+// A project reached through a symlink, with its decks in vendor/ linked in
+// from elsewhere, resolves to the real files.
+func TestResolveSymlinkedProject(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := func(p string) string { return filepath.Join(base, filepath.FromSlash(p)) }
+	for _, f := range []string{"proj/src/main.j", "proj/lib/a.j", "decks/p/p.j", "decks/p/util.j"} {
+		if err := os.MkdirAll(filepath.Dir(at(f)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(at(f), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(at("proj/vendor/s"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"alias": "proj", "main.j": "proj/src/main.j", "proj/vendor/s/p": at("decks/p")} {
+		if err := os.Symlink(target, at(link)); err != nil {
+			t.Skipf("no symlinks: %v", err)
+		}
+	}
+	for _, entry := range []string{"alias/src/main.j", "main.j", "alias/src/../src/main.j"} {
+		dir := filepath.Dir(RealPath(base + "/" + entry))
+		if dir != at("proj/src") {
+			t.Fatalf("%s: base directory %s", entry, dir)
+		}
+		vendor := FindVendorRoot("", dir)
+		for path, want := range map[string]string{"../lib/a.j": "proj/lib/a.j", "@s/p/": "decks/p/p.j", "@s/p/util.j": "decks/p/util.j"} {
+			if got, err := Resolve(path, dir, nil, vendor); err != nil || got != at(want) {
+				t.Errorf("%s from %s: %s, %v, want %s", path, entry, got, err, at(want))
+			}
+		}
+	}
+}

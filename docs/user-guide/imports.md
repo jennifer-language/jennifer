@@ -379,6 +379,7 @@ applies uniformly to a program, a module, and each `include`d file: **every file
 self-checks its own header** against the running interpreter, so `include` needs no
 merging: the effective floor is the highest and the effective capability set the
 union. A directive that opens `# pragma-jennifer-*` but does not parse, a bad version
-grammar, an unknown key, or an unknown capability name is a hard error, so a typo
-cannot disable the guard; `jennifer lint` (`L303`) reports the same problems
+grammar, an unknown key, an unknown capability name, or a directive on a line of its
+own below the first statement is a hard error, so neither a typo nor a misplaced line
+can disable the guard; `jennifer lint` (`L303`, `L304`) reports the same problems
 before you run.

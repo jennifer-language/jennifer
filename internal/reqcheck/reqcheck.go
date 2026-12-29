@@ -36,6 +36,7 @@ import (
 	"strings"
 
 	"jennifer-lang.dev/jennifer/internal/capabilities"
+	"jennifer-lang.dev/jennifer/internal/lexer"
 	"jennifer-lang.dev/jennifer/internal/version"
 )
 
@@ -180,7 +181,8 @@ func (e *MalformedError) Error() string { return e.Detail }
 
 // Parse scans the leading header block of rawSource (tolerant of the shebang, the
 // SPDX block, and a `/** */` docblock) and returns its `# pragma-jennifer-*`
-// directives in order, stopping at the first line of actual code. A `capability`
+// directives in order, stopping at the first line of actual code; one further
+// down is an error (misplaced). A `capability`
 // value that is a comma / space list is split into one Directive per name. A line
 // that opens the marker but does not parse stops the scan with a *MalformedError.
 // Parse does no validation against the running build - it is the shared front end
@@ -226,7 +228,7 @@ func Parse(rawSource string) ([]Directive, *MalformedError) {
 		case depth > 0, line == "":
 			continue
 		case !strings.HasPrefix(line, "#"):
-			return out, nil // first code line: header block is over
+			return out, misplaced(rawSource, lineNo) // first code line: header block is over
 		}
 		body := strings.TrimSpace(strings.TrimPrefix(line, "#"))
 		if !markerRe.MatchString(body) {
@@ -251,6 +253,53 @@ func Parse(rawSource string) ([]Directive, *MalformedError) {
 		out = append(out, Directive{Key: key, Val: val, Line: lineNo})
 	}
 	return out, nil
+}
+
+// misplaced returns an error for the first line past the header, which ends
+// before the 1-based line from, that is a comment opening the pragma marker: it
+// would look like a requirement and check nothing. Only the lexer can tell such
+// a comment from a line of a string or block comment, so a source that holds the
+// marker there is tokenised; one that does not lex reports that by itself.
+func misplaced(rawSource string, from int) *MalformedError {
+	candidate := false
+	lineNo := 1
+	for rest := rawSource; rest != "" && !candidate; lineNo++ {
+		// Jump to the next line holding the marker's text.
+		i := strings.Index(rest, "pragma-jennifer-")
+		if i < 0 {
+			return nil
+		}
+		lineNo += strings.Count(rest[:i], "\n")
+		start := strings.LastIndexByte(rest[:i], '\n') + 1
+		candidate = lineNo >= from && strings.HasPrefix(strings.TrimSpace(rest[start:i]), "#")
+		end := strings.IndexByte(rest[i:], '\n')
+		if end < 0 {
+			break
+		}
+		rest = rest[i+end+1:]
+	}
+	if !candidate {
+		return nil
+	}
+	toks, err := lexer.Tokenize(rawSource)
+	if err != nil {
+		return nil
+	}
+	codeLine := 0 // the line the last code token ends on
+	for k := range toks {
+		t := &toks[k]
+		switch t.Type {
+		case lexer.TOKEN_COMMENT_LINE:
+			body := strings.TrimSpace(strings.TrimPrefix(t.Lexeme, "#"))
+			if t.Line >= from && t.Line != codeLine && markerRe.MatchString(body) {
+				return &MalformedError{Line: t.Line, Detail: "`# pragma-jennifer-*` directive outside the header block; move it above the first statement"}
+			}
+		case lexer.TOKEN_COMMENT_BLOCK, lexer.TOKEN_COMMENT_SHEBANG, lexer.TOKEN_BLANK_LINE:
+		default:
+			codeLine = t.EndLine
+		}
+	}
+	return nil
 }
 
 // skipBlockComment scans s from inside a block comment nested depth deep, the
