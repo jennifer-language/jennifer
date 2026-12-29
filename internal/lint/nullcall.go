@@ -212,20 +212,12 @@ func (n *nullCall) matters(f *nfFunc, key string) bool {
 }
 
 // assign records that path dst now holds value e: it is known when e is
-// not null, and what is known through e's path is known through dst.
+// not null, and what is known through e is known through dst.
 func (n *nullCall) assign(f *nfFunc, st nfSet, dst string, e parser.Expr) {
 	if dst == "" {
 		return
 	}
-	src := pathKey(e)
-	var through []string
-	if src != "" {
-		for _, k := range st[pathRoot(src)] {
-			if under(k, src) {
-				through = append(through, dst+k[len(src):])
-			}
-		}
-	}
+	through := n.through(f, st, dst, e, nil)
 	known := e != nil && n.matters(f, dst) && !n.mayNull(f, e, st)
 	st.kill(dst)
 	if known {
@@ -234,6 +226,30 @@ func (n *nullCall) assign(f *nfFunc, st nfSet, dst string, e parser.Expr) {
 	for _, k := range through {
 		st.add(k)
 	}
+}
+
+// through appends to out the paths below dst that are known once dst holds e:
+// those known through e's own path, and the fields a struct literal sets to a
+// value that is not null. A field the literal leaves out keeps its default.
+func (n *nullCall) through(f *nfFunc, st nfSet, dst string, e parser.Expr, out []string) []string {
+	if lit, ok := e.(*parser.StructLit); ok {
+		for _, fl := range lit.Fields {
+			key := dst + "." + fl.Name
+			if n.matters(f, key) && !n.mayNull(f, fl.Expr, st) {
+				out = append(out, key)
+			}
+			out = n.through(f, st, key, fl.Expr, out)
+		}
+		return out
+	}
+	if src := pathKey(e); src != "" {
+		for _, k := range st[pathRoot(src)] {
+			if under(k, src) {
+				out = append(out, dst+k[len(src):])
+			}
+		}
+	}
+	return out
 }
 
 // nfLoop collects the states a loop's body is left with early.

@@ -47,6 +47,7 @@ complexity and style, **L3nn** API lifecycle:
 | `L119` | a docblock `@return {type}` that names another type than the function's declared return type |
 | `L120` | a statement that is only a name or a literal: `math.sqrt;` where `math.sqrt(...)` was meant, `$x;` |
 | `L121` | a declared type naming no struct or enum of the file or what it includes: `Read` where `fastq.Read` was meant |
+| `L127` | an invisible Unicode character that changes the direction text is shown in, which can make code read differently than it runs; in a string, write the escape (`"\u202E"`) |
 | `L201` | a function with too many statements (default over 60)                  |
 | `L202` | block nesting deeper than the limit (default over 4, see below)        |
 | `L203` | a source line longer than the 100-column limit                         |
@@ -55,6 +56,7 @@ complexity and style, **L3nn** API lifecycle:
 | `L301` | use of a deprecated API, with what to use instead                      |
 | `L302` | use of a removed API, with what to use instead                         |
 | `L303` | a malformed / duplicate / unknown `# pragma-jennifer-*` header line    |
+| `L304` | a `# pragma-jennifer-*` line after the first statement, where it is not read as a header |
 
 The **L0nn source errors are always on**. They report in whatever `--format`
 you ask for, so a `--format=json` pipeline gets valid output even when a file is broken.
@@ -201,7 +203,7 @@ four almost always means a missing abstraction.**
 Factor code into small, well-named helpers and build data structures the obvious
 way: the interpreter elides the copies that would make that expensive (a
 read-only parameter is bound by alias, not deep-copied). The few places where the
-*shape* of the code decides whether a loop is linear or quadratic (growing a string
-with `+` in a loop, calling a helper once per element in a hot path) are collected in [Performance](performance.md), together with how
+*shape* of the code decides whether a loop is linear or quadratic (building a string
+front to back in a loop, calling a helper once per element in a hot path) are collected in [Performance](performance.md), together with how
 to find them with `jennifer profile`. Reach for those rewrites only where a profile
 points; everywhere else, the readable version is the right version.

@@ -65,8 +65,9 @@ func DefaultConfig() Config {
 // appends its findings via report / reportAt.
 type checkCtx struct {
 	prog       *parser.Program
-	source     string // primary file's raw text, for line-oriented checks (L203)
-	sourceFile string // primary file's tag, matching node Filename()
+	source     string        // primary file's raw text, for line-oriented checks (L203)
+	sourceFile string        // primary file's tag, matching node Filename()
+	tokens     []lexer.Token // the raw stream Check received, comments included
 	cfg        Config
 	diags      []Diagnostic
 	accum      *accumUses // L205's call index, built on first use
@@ -104,12 +105,12 @@ func severityOf(id string) Severity {
 // Check runs every enabled check over a parsed program and returns the
 // findings, sorted and with suppressed diagnostics removed. tokens is the raw
 // lexer stream (including trivia) for the same source, used to read
-// `# lint-disable` directives - the parser strips comments, so suppression must
+// `# lint-disable` directives and what else stands in comments - the parser strips comments, so suppression must
 // be read off the token stream. A malformed / unknown-ID directive becomes an
 // L004 finding (continue-and-report), so there is no error return: whatever is
 // wrong shows up as a finding in the requested format.
 func Check(prog *parser.Program, tokens []lexer.Token, source, sourceFile string, enabled map[string]bool, cfg Config) []Diagnostic {
-	c := &checkCtx{prog: prog, source: source, sourceFile: sourceFile, cfg: cfg}
+	c := &checkCtx{prog: prog, source: source, sourceFile: sourceFile, tokens: tokens, cfg: cfg}
 	for _, chk := range registry {
 		if chk.run == nil || !enabled[chk.id] {
 			continue

@@ -38,6 +38,25 @@ type typer struct {
 	methods map[string]*parser.MethodDef
 	libs    map[string]string // `use` prefix (alias or name) -> canonical library
 	mods    map[string]string // module import prefix -> canonical prefix
+	// memo keeps the type of each expression typed since the last forget; nil
+	// (the language server's index) keeps none. The checks ask for every node
+	// of an expression, and a node's type needs those of its operands.
+	memo map[parser.Expr]typed
+}
+
+// typed is what exprType found for an expression.
+type typed struct {
+	ty types.Type
+	ok bool
+}
+
+// forget drops the memo: a statement may bind a name the next one reads.
+func (t *typer) forget() {
+	if len(t.memo) > 1024 || t.memo == nil {
+		t.memo = map[parser.Expr]typed{} // clearing a grown map costs its size each time
+	} else if len(t.memo) > 0 {
+		clear(t.memo)
+	}
 }
 
 func newTyper(c *checkCtx) *typer {
@@ -321,7 +340,25 @@ func (t *typer) typeOf(e parser.Expr, resolve func(string) *binding) (types.Type
 	return ty, ok && known(ty)
 }
 
+// exprType is typeOf with a type parameter or an unknown element left in.
 func (t *typer) exprType(e parser.Expr, resolve func(string) *binding) (types.Type, bool) {
+	switch e.(type) {
+	case *parser.FieldAccessExpr, *parser.IndexExpr, *parser.SliceExpr, *parser.CallExpr,
+		*parser.QualifiedCallExpr, *parser.UnaryExpr, *parser.BinaryExpr:
+		if t.memo == nil {
+			break
+		}
+		if m, ok := t.memo[e]; ok {
+			return m.ty, m.ok
+		}
+		ty, ok := t.exprTypeOf(e, resolve)
+		t.memo[e] = typed{ty, ok}
+		return ty, ok
+	}
+	return t.exprTypeOf(e, resolve)
+}
+
+func (t *typer) exprTypeOf(e parser.Expr, resolve func(string) *binding) (types.Type, bool) {
 	prim := func(k types.TypeKind) (types.Type, bool) { return types.Type{Kind: k}, true }
 	switch n := e.(type) {
 	case *parser.IntLit:

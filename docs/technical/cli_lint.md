@@ -25,7 +25,7 @@ style, **L3nn** API lifecycle.
 | `L101` | unused-local                | warning  | a local `def` binding never read (skips spawn-body declarations)   |
 | `L102` | dead-code-after-terminator  | warning  | a statement after `return`/`throw`/`exit`/`break`/`continue`       |
 | `L103` | empty-catch                 | warning  | a `catch` block with no body                                       |
-| `L104` | throw-non-error             | warning  | a `throw` whose value isn't statically Error-shaped: `Error` or a struct with `kind` and `message` string fields (of this file or a loaded imported module; a literal of an unloaded module's struct passes when it names both) - its literal, a variable / parameter of its type, a catch binding (a rethrow passes on whatever was caught), a call to a same-file function that always returns one (every `return` is one of these or such a call, and the body cannot fall off its end), or a call whose declared return type (`func f() as T`) is such a struct, a function of the file or an export of a loaded imported module (`throw s3.errorOf($r);`) |
+| `L104` | throw-non-error             | warning  | a `throw` whose value isn't statically Error-shaped: `Error` or a struct with `kind` and `message` string fields (of this file or a loaded imported module; a literal of an unloaded module's struct passes when it names both) - its literal, a variable / parameter of its type, a catch binding (a rethrow passes on whatever was caught), a call to a same-file function that always returns one (every `return` is one of these or such a call, and the body cannot fall off its end), or a call whose declared return type (`func f() as T`) is such a struct, or `Error`, a function of the file or an export of a loaded imported module (`throw s3.errorOf($r);`); a field or element whose static type is one (`throw $r.err;`). A call to a function the file does not define is not reported: L107 does that, or the file is a fragment whose including file defines it |
 | `L105` | constant-condition          | warning  | `if (true)`, `while (true)` with no escape, `if ($x == $x)`, ...   |
 | `L106` | unused-import               | warning  | a `use` / `import` whose namespace is never referenced (call, constant, value, or type; a type may name a module by its file stem under another alias) |
 | `L107` | undefined-call              | warning  | an unqualified `foo(...)` whose name is not a defined function (the call analogue of L002; namespaced / `$f()` calls excluded) |
@@ -48,6 +48,7 @@ style, **L3nn** API lifecycle.
 | `L124` | insecure-opt-out            | info     | an `allowInsecure...` option or `skipVerify` set to a literal `true`, in a struct literal or by assignment, so a review sees each security check a program turns off; a value computed at run time is not reported. `# lint-disable: L124` on the line records a deliberate one (a loopback demo server) |
 | `L125` | null-call                   | warning  | a call `$f(...)` or `$x.cb(...)` through a func that may be null and that no guard on its path covers; `run` throws `"runtime"` there. See [Null calls (L125)](#null-calls-l125) |
 | `L126` | generic-use                 | error    | a [generic function](../user-guide/functions.md#generic-functions) whose body does with a value of a type parameter what its constraint does not allow (`<` without `ordered`), whose type parameter has a type's name, or a call that names type arguments it does not take or need. `run` refuses the program at load with the same message |
+| `L127` | bidi-control                | warning  | a Unicode bidirectional control character (U+202A to U+202E, U+2066 to U+2069, U+200E, U+200F, U+061C) anywhere in the source or a file it includes, comments and strings too: it is invisible and can make a line display in another order than it runs in. One finding per line; a string that needs one writes the escape (`"\u202E"`) |
 | `L201` | function-too-long           | info     | function body over the statement threshold (default 60)              |
 | `L202` | nesting-too-deep            | info     | block nesting over the depth threshold (default 4)                 |
 | `L203` | line-too-long               | info     | a source line over the column limit (default 100), in the linted file and in every file it includes, each reported once per run; a comment line that cannot wrap (a Markdown table row, or overflow that is one URL / code span too long for a line of its own) is exempt |
@@ -56,6 +57,7 @@ style, **L3nn** API lifecycle.
 | `L301` | deprecation                 | info     | a call to a deprecated builtin (the table in `internal/libsig`), to a module function whose docblock carries `@deprecated` (or either named as a value: `def f as func init m.old;`), or a use of a field of a bundled module's struct or a call shape that the rule table [`jennifer fix`](cli_fix.md) rewrites and marks deprecated, with what to use instead and the removing release; info until the removal, so gates keep passing while code migrates |
 | `L302` | removed-api                 | warning  | a call to a removed builtin (the table in `internal/libsig`, with what to use instead), an import of a module removed from the bundle that resolves to nothing (with the deck that replaced it), a call to a removed function of a bundled module, either function named as a value, or a removed call shape: `io.printf` / `sprintf` / `eprintf` with one non-string value, `lists.range(a, b)`, `convert.toString(n, radix)`, and from 0.29.0 the trailing timeouts of `net`, the positional `fs.watch` interval and `os.spawn` options map, positional caps of `compress.unpack` / `images.decode`, the two-argument `xml.decode`, a literal `"tgz"` / `"rsa-sha*"` / `sql` driver alias, a `string` password, the pin-only `gpio` calls, chained `ml` hyper-parameters, `convert.toInt` on a float, and from 0.30.0 every form of the [`jennifer fix`](cli_fix.md) rule table (module functions, struct fields, `channel.len`, the trailing tuning arguments of `net.readAll`, `compress`, `images`, `decimal`), and from 0.32.0 the `xWith` names, the second names and the unit-less duration fields 0.31.0 deprecated, and a function parameter that shares a global's name. The unknown-member (L114), struct-field (L113), arity (L109) and argument-type (L110) checks leave these to it |
 | `L303` | invalid-requirement-header  | warning  | a malformed / duplicate / unknown `# pragma-jennifer-*` directive    |
+| `L304` | misplaced-requirement-header | error   | a `# pragma-jennifer-*` line after the first statement of the file or of a file it includes: it is no part of the header, and `run` refuses the file at load |
 
 The **L0nn source errors are always on and not user-selectable**: they
 are produced by the pipeline (lex / preprocess / parse) or the
@@ -86,6 +88,12 @@ first (`lintComputeDiags`), so an undefined name, a shadowing, or an enum
 rather than a clean lint. L202 and L205 walk statements with their own
 small recursions (nesting depth, accumulator scan) instead of either
 traversal.
+
+L127 and L304 (`sourcetext.go`) read what the parser drops: the source text and
+the comment tokens.
+
+The typer keeps the type of each expression while one statement is checked, so
+a deeply nested expression is typed once, not once per level.
 
 ## Format-honest errors
 
@@ -234,6 +242,7 @@ through anything else is not checked.
 | a func field set to a literal `null` in the file (`$x.cb = null`, `T{cb: null}`; matched by field name) | a func field without `init`: every literal of a user struct names it, and the modules that keep one guard it with a flag of their own (`hasLimiter`) |
 | a func `def` with no or a `null` initializer | a parameter, unless the function assigns it a value that may be null |
 | a variable given `null`, or a field or variable that may be null | a for-each or match binding |
+| a field that a struct literal leaves out (it keeps its default) | a field that the literal in the same function sets to a value that is not null (`def x as S init S{cb: f};`), nested literals included |
 | a global of that kind, or one set to `null` in any function or func literal, in every function | |
 
 | Guard | Effect |

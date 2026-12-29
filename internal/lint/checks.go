@@ -5,6 +5,7 @@ package lint
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -13,6 +14,7 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/capabilities"
 	"jennifer-lang.dev/jennifer/internal/fix"
+	"jennifer-lang.dev/jennifer/internal/lexer"
 	"jennifer-lang.dev/jennifer/internal/libsig"
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/reqcheck"
@@ -265,26 +267,27 @@ func checkEmptyCatch(c *checkCtx) {
 // user code throws `Error` or a struct of its own that has both as `string`
 // fields (an error carrying more, such as an HTTP status: `throw
 // HttpError{kind: "api", message: "...", status: 404}`); a bare value (`throw
-// "boom"`) breaks that contract. Only shapes the linter can decide without
-// type inference are judged: a literal or a `$var` of such a struct passes, a
-// call to a function that always returns one passes (errorReturningFuncs),
-// everything else is flagged.
+// "boom"`) breaks that contract. A literal or a `$var` of such a struct passes, a
+// call to a function that always returns one passes (errorReturningFuncs), as
+// does any expression the typer types as one; everything else is flagged.
 func checkThrowNonError(c *checkCtx) {
 	shaped := errorShapedIn(c)
 	errFns := errorReturningFuncs(c.prog, shaped)
-	s := &scoped{}
-	s.onThrow = func(t *parser.ThrowStmt, resolve func(string) *binding) {
-		if throwsError(t.Value, resolve, errFns, shaped) || callDeclaresError(c, t.Value, shaped) {
+	typedWalk(c, func(t *typer, st parser.Stmt, resolve func(string) *binding) {
+		th, ok := st.(*parser.ThrowStmt)
+		if !ok || throwsError(th.Value, resolve, errFns, shaped) || callDeclaresError(c, th.Value, shaped) {
 			return
 		}
-		anchor := parser.Node(t)
-		if t.Value != nil {
-			anchor = t.Value
+		anchor := parser.Node(th)
+		if th.Value != nil {
+			anchor = th.Value
+			if ty, ok := t.typeOf(th.Value, resolve); ok && ty.Kind == types.TypeStruct && shaped(ty.StructNS, ty.StructName, nil) {
+				return
+			}
 		}
 		c.report("L104", anchor,
 			"throw of a non-Error value; throw an `Error` (or a struct with `kind` and `message` string fields) so catch handlers can rely on them")
-	}
-	s.program(c.prog)
+	}, nil)
 }
 
 // callDeclaresError reports whether e is a call to a function whose declared
@@ -292,7 +295,9 @@ func checkThrowNonError(c *checkCtx) {
 // an Error-shaped struct: a function of this file, or an exported function of a
 // loaded imported module (`throw s3.errorOf($r);`). A module's own struct type
 // is judged as that module's export; a type the module names through its own
-// imports cannot be resolved here and does not pass.
+// imports cannot be resolved here and does not pass. A function this file does
+// not define passes: L107 reports the call, or, in an include fragment, the
+// file that includes it judges the throw.
 func callDeclaresError(c *checkCtx, e parser.Expr, shaped errorShape) bool {
 	switch n := e.(type) {
 	case *parser.CallExpr:
@@ -305,6 +310,7 @@ func callDeclaresError(c *checkCtx, e parser.Expr, shaped errorShape) bool {
 				return rt != nil && rt.Kind == types.TypeStruct && shaped(rt.StructNS, rt.StructName, nil)
 			}
 		}
+		return true
 	case *parser.QualifiedCallExpr:
 		mod := c.cfg.Modules[n.Prefix]
 		if mod == nil {
@@ -316,6 +322,9 @@ func callDeclaresError(c *checkCtx, e parser.Expr, shaped errorShape) bool {
 		}
 		if m.ReturnType.StructNS != "" {
 			return false
+		}
+		if m.ReturnType.StructName == "Error" {
+			return true // the built-in struct, which no module declares
 		}
 		return shaped(n.Prefix, m.ReturnType.StructName, nil)
 	}
@@ -1054,7 +1063,7 @@ func checkRequirementHeader(c *checkCtx) {
 		return
 	}
 	dirs, mErr := reqcheck.Parse(c.source)
-	if mErr != nil {
+	if mErr != nil && !misplacedAt(c, mErr.Line) {
 		c.reportAt("L303", c.sourceFile, mErr.Line, 1, mErr.Detail)
 		return
 	}
@@ -1081,6 +1090,14 @@ func checkRequirementHeader(c *checkCtx) {
 	}
 }
 
+// misplacedAt reports whether L304 reports the directive on this line of the
+// linted file.
+func misplacedAt(c *checkCtx, line int) bool {
+	return slices.ContainsFunc(c.misplacedPragmas(), func(t lexer.Token) bool {
+		return t.File == c.sourceFile && t.Line == line
+	})
+}
+
 // checkLineTooLong (L203) flags a source line longer than the column limit
 // (the style guide's 100-column recommendation). Columns are counted in runes
 // to match the lexer, and the finding is anchored at the first column past the
@@ -1090,17 +1107,7 @@ func checkLineTooLong(c *checkCtx) {
 	if c.cfg.MaxLineLength <= 0 {
 		return
 	}
-	linesTooLong(c, c.sourceFile, c.source)
-	files := make([]string, 0, len(c.cfg.Included))
-	for f := range c.cfg.Included {
-		if f != c.sourceFile {
-			files = append(files, f)
-		}
-	}
-	sort.Strings(files)
-	for _, f := range files {
-		linesTooLong(c, f, c.cfg.Included[f])
-	}
+	c.eachSource(func(file, text string) { linesTooLong(c, file, text) })
 }
 
 // linesTooLong reports L203 for each over-long line of one file's text.

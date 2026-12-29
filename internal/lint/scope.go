@@ -54,8 +54,6 @@ type scoped struct {
 	// onRef marks a read of a binding (used by L101). Fires only when the
 	// name resolves to a binding in scope.
 	onRef func(b *binding)
-	// onThrow inspects a throw with a resolver for the current scope (L104).
-	onThrow func(t *parser.ThrowStmt, resolve func(string) *binding)
 	// onPush fires as a frame enters scope (ide.go's index).
 	onPush func(f *sframe)
 	// onPop fires as a frame leaves scope, after its subtree is walked, so a
@@ -288,9 +286,6 @@ func (s *scoped) doStmt(st parser.Stmt) {
 	case *parser.ExitStmt:
 		s.doExpr(n.Code)
 	case *parser.ThrowStmt:
-		if s.onThrow != nil {
-			s.onThrow(n, s.resolve)
-		}
 		s.doExpr(n.Value)
 	case *parser.DeferStmt:
 		// The deferred call's arguments are evaluated at the defer site, so a

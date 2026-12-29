@@ -50,14 +50,19 @@ func returnTag(src []string, line int) (string, bool) {
 	if end < 0 || end >= len(src) || strings.TrimSpace(src[end]) != "*/" {
 		return "", false
 	}
+	tag, found := "", false
 	for k := end - 1; k >= 0; k-- {
 		l := strings.TrimSpace(src[k])
 		if strings.HasPrefix(l, "/**") {
-			return "", false
+			return tag, found
+		}
+		opens, closes := strings.Contains(l, "/*"), strings.Contains(l, "*/")
+		if opens && !strings.HasPrefix(l, "*") || closes && !opens {
+			return "", false // a plain comment, which has no tags
 		}
 		body := strings.TrimSpace(strings.TrimPrefix(l, "*"))
-		if m := returnTagRE.FindStringSubmatch(body); m != nil {
-			return strings.TrimSpace(m[1]), true
+		if m := returnTagRE.FindStringSubmatch(body); m != nil && !found {
+			tag, found = strings.TrimSpace(m[1]), true
 		}
 	}
 	return "", false

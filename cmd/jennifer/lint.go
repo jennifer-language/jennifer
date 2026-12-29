@@ -12,9 +12,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lexer"
@@ -350,20 +352,45 @@ func eachIncluder(absPath string, levels int, visit func(cand, dir string) bool)
 			if cand == absPath {
 				continue
 			}
-			src, err := readSourceBeside(cand)
-			if err != nil {
-				continue
-			}
-			for _, m := range includeDirectiveRE.FindAllStringSubmatch(string(src), -1) {
-				if filepath.Clean(filepath.Join(d, m[1])) == absPath {
-					if !visit(cand, d) {
-						return
-					}
-					break
-				}
+			if slices.Contains(includeTargets(cand), absPath) && !visit(cand, d) {
+				return
 			}
 		}
 	}
+}
+
+// fileIncludes is what includeTargets read from one file, good while the file
+// keeps its size and modification time.
+type fileIncludes struct {
+	size    int64
+	mtime   time.Time
+	targets []string
+}
+
+// includeTargetCache keeps includeTargets' answers for the process: each file
+// linted or fixed looks at every `.j` file around it.
+var includeTargetCache = map[string]fileIncludes{}
+
+// includeTargets returns the paths the file at path `include`s, none when it
+// cannot be read.
+func includeTargets(path string) []string {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil
+	}
+	if c, ok := includeTargetCache[path]; ok && c.size == info.Size() && c.mtime.Equal(info.ModTime()) {
+		return c.targets
+	}
+	src, err := readSourceBeside(path)
+	if err != nil {
+		return nil
+	}
+	c := fileIncludes{size: info.Size(), mtime: info.ModTime()}
+	for _, m := range includeDirectiveRE.FindAllStringSubmatch(string(src), -1) {
+		c.targets = append(c.targets, filepath.Clean(filepath.Join(filepath.Dir(path), m[1])))
+	}
+	includeTargetCache[path] = c
+	return c.targets
 }
 
 // includerProgram parses the unit that includes absPath (see findIncluder)

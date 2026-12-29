@@ -147,7 +147,19 @@ func f() { throw wrap(); }`, 1},
     return Error{kind: "x", message: "m"};
 }
 func f() { throw wrap(); }`, 0},
-		{"unknown function", `func f() { throw nowhere(); }`, 1},
+		// L107 reports it, or the file that includes a fragment defines it.
+		{"unknown function", `func f() { throw nowhere(); }`, 0},
+		{"field and element typed Error", `def struct Res { ok as bool, err as Error, errs as map of string to Error };
+func f(r as Res, es as list of Error) {
+    if (not $r.ok) { throw $r.err; }
+    if (len($es) > 0) { throw $es[0]; }
+    for (def e in $es) { throw $e; }
+    throw $r.errs["a"];
+}`, 0},
+		{"field and element of another type", `def struct Res { msg as string, n as list of int };
+func f(r as Res) { if (len($r.n) > 0) { throw $r.n[0]; } throw $r.msg; }`, 2},
+		{"generic function returning its argument", `func same[T](x as T) as T { return $x; }
+func f(e as Error) { throw same($e); }`, 0},
 		{"error-shaped struct literal", `def struct HttpError { kind as string, message as string, status as int };
 func f() { throw HttpError{kind: "api", message: "m", status: 404}; }`, 0},
 		{"error-shaped struct variable", `def struct HttpError { kind as string, message as string, status as int };
@@ -189,6 +201,8 @@ func TestThrowNonErrorDeclaredReturn(t *testing.T) {
 	mod, err := parser.Parse(`export def struct S3Error { kind as string, message as string, status as int };
 export def struct Plain { name as string };
 export func errorOf(s as int) as S3Error { return S3Error{kind: "s3", message: "m", status: $s}; }
+export func fail(m as string) as Error { return Error{kind: "s3", message: $m}; }
+export def struct Outcome { ok as bool, err as Error, s3 as S3Error, why as string };
 export func plainOf() as Plain { return Plain{name: "x"}; }
 export func untyped(s as int) { return $s; }`)
 	if err != nil {
@@ -203,6 +217,12 @@ export func untyped(s as int) { return $s; }`)
 	}{
 		{"module function declared as its error struct", `import "./s3.j" as s3;
 func f() { throw s3.errorOf(404); }`, 0},
+		{"module function declared as Error", `import "./s3.j" as s3;
+func f() { throw s3.fail("x"); }`, 0},
+		{"fields of a module struct", `import "./s3.j" as s3;
+func f(o as s3.Outcome) { if ($o.ok) { throw $o.s3; } throw $o.err; }`, 0},
+		{"string field of a module struct", `import "./s3.j" as s3;
+func f(o as s3.Outcome) { throw $o.why; }`, 1},
 		{"module function declared as another struct", `import "./s3.j" as s3;
 func f() { throw s3.plainOf(); }`, 1},
 		{"module function without a declared type", `import "./s3.j" as s3;
@@ -598,11 +618,11 @@ func TestUnusedImport(t *testing.T) {
 }
 
 func TestKnownIDs(t *testing.T) {
-	if n := len(lint.KnownIDs()); n != 38 {
-		t.Fatalf("expected 38 known IDs (4 source + 34 checks), got %d", n)
+	if n := len(lint.KnownIDs()); n != 40 {
+		t.Fatalf("expected 40 known IDs (4 source + 36 checks), got %d", n)
 	}
-	if len(lint.Catalog()) != 38 {
-		t.Fatalf("catalog should list all 37 IDs")
+	if len(lint.Catalog()) != 40 {
+		t.Fatalf("catalog should list all 40 IDs")
 	}
 }
 
@@ -1607,6 +1627,9 @@ func TestReturnTypes(t *testing.T) {
 		{"private untyped", "L118", "func f() { return 1; }", 0},
 		{"tag disagrees", "L119", "/**\n * F.\n * @return {string} text\n */\nfunc f() as int { return 1; }", 1},
 		{"tag agrees", "L119", "/**\n * F.\n * @return {list of int} xs\n */\nfunc f() as list of int { return [1]; }", 0},
+		{"tag of an earlier docblock", "L119", "/**\n * F.\n * @return {string} text\n */\nfunc f() as string { return \"\"; }\n/*\n * Plain.\n */\nfunc g() as int { return 1; }", 0},
+		{"plain comment with a tag", "L119", "/*\n * @return {string} text\n */\nfunc g() as int { return 1; }", 0},
+		{"docblock naming a comment", "L119", "/**\n * @return {string} text\n * as in /* x */ here\n */\nfunc g() as int { return 1; }", 1},
 		{"no tag", "L119", "func f() as int { return 1; }", 0},
 		{"untyped with tag", "L119", "/**\n * F.\n * @return {string} text\n */\nfunc f() { return 1; }", 0},
 		{"library function as a statement", "L120", "use math;\nmath.sqrt;", 1},

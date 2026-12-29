@@ -47,8 +47,12 @@ func typedWalk(c *checkCtx, onStmt func(*typer, parser.Stmt, func(string) *bindi
 			return types.Type{}
 		},
 	}
-	if onStmt != nil {
-		s.onStmt = func(st parser.Stmt, resolve func(string) *binding) { onStmt(t, st, resolve) }
+	t.forget()
+	s.onStmt = func(st parser.Stmt, resolve func(string) *binding) {
+		t.forget()
+		if onStmt != nil {
+			onStmt(t, st, resolve)
+		}
 	}
 	if onExpr != nil {
 		s.onExpr = func(e parser.Expr, resolve func(string) *binding) {

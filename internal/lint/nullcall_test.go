@@ -14,6 +14,7 @@ import (
 // guard on its path covers it.
 func TestNullCall(t *testing.T) {
 	const s = "def struct S { cb as func(int) init null, n as int init 0 };\n"
+	const outer = s + "def struct O { s as S, n as int init 0 };\n"
 	const named = "func noop(x as int) {}\ndef struct N { cb as func(int) init noop };\n"
 	bad := []struct{ src, want string }{
 		{s + "func f(x as S) { $x.cb(1); }", "`$x.cb` may be null"},
@@ -23,6 +24,12 @@ func TestNullCall(t *testing.T) {
 		{s + "func f(x as S) { if ($x.cb != null or $x.n > 0) { $x.cb(1); } }", "`$x.cb`"},
 		{s + "func f(x as S) { def g as func(int) init $x.cb; $g(1); }", "`$g` may be null"},
 		{s + "func f(xs as list of S) { $xs[0].cb(1); }", "`$xs[0].cb`"},
+		// A literal that leaves the field out, sets it to null, or to what may be null.
+		{s + "func f() { def x as S init S{n: 1}; $x.cb(1); }", "`$x.cb`"},
+		{s + "func f() { def x as S init S{cb: null}; $x.cb(1); }", "`$x.cb`"},
+		{s + "func f(y as S) { def x as S init S{cb: $y.cb}; $x.cb(1); }", "`$x.cb`"},
+		{s + "func f() { def x as S init S{cb: noop}; $x = S{}; $x.cb(1); }\nfunc noop(v as int) {}", "`$x.cb`"},
+		{outer + "func f() { def x as O init O{s: S{}}; $x.s.cb(1); }", "`$x.s.cb`"},
 		{s + "func f(x as S) { for (def i in 0..3) { if ($x.cb != null) { $x.cb(1); } $x.cb(2); } }", "`$x.cb`"},
 		{s + "func f(x as S) { while ($x.n < 3) { $x.cb(1); $x.n = $x.n + 1; } }", "`$x.cb`"},
 		{s + "func f(x as S) { def h as func init func() { $x.cb(1); }; $h(); }", "`$x.cb`"},
@@ -45,6 +52,11 @@ func TestNullCall(t *testing.T) {
 		}
 	}
 	good := []string{
+		s + "func noop(x as int) {}\nfunc f() { def x as S init S{cb: noop}; $x.cb(1); }",
+		s + "func f() { def x as S init S{}; $x = S{cb: func(v as int) {}}; $x.cb(1); }",
+		s + "func f(y as S) { if ($y.cb != null) { def x as S init S{cb: $y.cb}; $x.cb(1); } }",
+		outer + "func noop(x as int) {}\nfunc f() { def x as O init O{s: S{cb: noop}}; $x.s.cb(1); }",
+		outer + "func f(y as S) { if ($y.cb != null) { def x as O init O{s: $y}; $x.s.cb(1); } }",
 		s + "func f(x as S) { if ($x.cb != null) { $x.cb(1); } }",
 		s + "func f(x as S) { if (null != $x.cb) { $x.cb(1); } }",
 		s + "func f(x as S) { if (not ($x.cb == null)) { $x.cb(1); } }",
