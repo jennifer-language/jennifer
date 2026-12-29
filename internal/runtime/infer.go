@@ -3,7 +3,11 @@
 
 package runtime
 
-import "jennifer-lang.dev/jennifer/internal/types"
+import (
+	"unsafe"
+
+	"jennifer-lang.dev/jennifer/internal/types"
+)
 
 // InferTypes binds the type parameters the declared type param mentions to the
 // types v has in their place (M33.1). A collection says what it holds by its
@@ -59,6 +63,33 @@ func InferTypes(b *types.Binding, param types.Type, v Value) {
 			inferFunc(b, param.Sig, v)
 		}
 	}
+}
+
+// TypeKey identifies the type of a value that records it, without the type: two
+// values with equal keys have the same type and fit the same declared types.
+type TypeKey struct {
+	kind ValueKind
+	a, b unsafe.Pointer // the recorded types or identity; shared, never written
+}
+
+// TypeKey returns v's key. ok is false for a value whose type takes a look at
+// its elements (a fresh literal) or at shared state (a task, a channel, a func).
+func (v *Value) TypeKey() (k TypeKey, ok bool) {
+	k.kind = v.Kind
+	switch v.Kind {
+	case KindInt, KindFloat, KindString, KindBool, KindBytes:
+		return k, true
+	case KindList:
+		k.a = unsafe.Pointer(v.ElemTyp())
+		return k, k.a != nil
+	case KindMap:
+		k.a, k.b = unsafe.Pointer(v.KeyTyp()), unsafe.Pointer(v.ValTyp())
+		return k, k.a != nil && k.b != nil
+	case KindStruct, KindEnum, KindObject:
+		k.a = unsafe.Pointer(v.Identity())
+		return k, k.a != nil
+	}
+	return k, false
 }
 
 // openIn reports whether t mentions a type parameter b has not bound.

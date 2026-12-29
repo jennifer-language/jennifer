@@ -803,6 +803,33 @@ everything. The rule is in [conventions.md](conventions.md#arguments-and-values)
 | A stream is the program's | `httpd.setIdleTimeout` and `setWriteDeadline` take "none" on one `httpd.Stream`: it starts bounded by `writeTimeoutMs`, holds no in-flight slot and counts against `maxStreams`, so lifting its limit cannot stall the server. |
 | Refused, not clamped | An explicit `math.MAX_INT` asks for something the server will not do; clamping it to a large bound would hide that. |
 
+## A server's queue and connections are bounded
+
+A request that finds every in-flight slot busy waits; `maxQueued` caps how many
+do, and `maxConnections` the open connections.
+
+| Choice | Why |
+| --- | --- |
+| A full queue answers `503` with `Retry-After` at once | The wait has no deadline of its own, so an unbounded queue of a stalled program grows until descriptors or memory run out, and the last client waits for minutes. |
+| No timeout on the wait | With the queue bounded, the slots and the respond timeout bound it: at most `maxQueued / maxInFlight` rounds. |
+| `maxQueued` is at least 1024 by default | One page of a browser is a burst of dozens of requests; a server with `maxInFlight: 1` must still serve it. |
+| At `maxConnections` the server stops accepting | The client waits in the system's queue and is served once a connection closes (an idle one after 2 minutes). Accepting it only to close it would turn a burst into errors. |
+| The default is high, 10000 | Idle keep-alive connections of ordinary visitors count; the cap is there against exhaustion, not as a policy. |
+| Both can be lifted (`math.MAX_INT`) | They are caps, not server timeouts. |
+
+## A request with two body lengths is refused
+
+`net/http` reads a request with both `Transfer-Encoding` and `Content-Length` as
+chunked, drops the evidence and goes on with the connection. A front proxy that
+took the other length sees the rest as a request of its own (request smuggling),
+so the engine scans each HTTP/1 request head on its way to `net/http` and
+answers `400`.
+
+| Option not taken | Why |
+| --- | --- |
+| Closing the connection after every chunked request, nothing more | RFC 9112 6.1 allows it, but the request itself would be processed, whichever length was meant. The engine does close, so that its scan need not follow chunk framing. |
+| Leaving it to the front end | An app may be exposed without one, and the front end is the party being deceived. |
+
 ## No shadowing, without exception (M32.25)
 
 Stance 6 had one exception: a named function's parameter could share a

@@ -420,3 +420,45 @@ func TestAllocBudgetCountsChannelSend(t *testing.T) {
 		t.Fatalf("got %q, want %q", out, want)
 	}
 }
+
+// A builtin that grows its argument in place (`$v = lib.f($v, ...)`) is charged
+// for the growth, with the size of what it adds.
+func TestAllocBudgetCountsInPlaceGrowth(t *testing.T) {
+	const decls = `
+		use io; use task; use lists; use binary; use maps;
+		func run(kind as string, n as int) as int {
+			def xs as list of int; def ys as list of list of int; def b as bytes;
+			def m as map of int to int init {1: 1, 2: 2};
+			def chunk as bytes init binary.make(1024);
+			def row as list of int init 0..100;
+			for (def i in 0..$n) {
+				if ($kind == "push") { $xs = lists.push($xs, $i); }
+				if ($kind == "rows") { $ys = lists.push($ys, $row); }
+				if ($kind == "concat") { $b = binary.concat($b, $chunk); }
+				if ($kind == "delete") { $m[$i + 3] = 0; $m = maps.delete($m, $i + 3); }
+			}
+			return len($xs) + len($ys) + len($b);
+		}
+		func budget(kind as string, n as int, limit as int) as string {
+			def t as task of string init spawn {
+				task.setAllocBudget($limit);
+				try { return "{run($kind, $n)}"; } catch (e) { return $e.kind; }
+			};
+			return task.wait($t);
+		}
+	`
+	for _, c := range []struct{ call, want string }{
+		// Over the budget on 32-bit too, where a value takes less memory.
+		{`budget("push", 15000, 1000000)`, "15000"},
+		{`budget("push", 60000, 1000000)`, "limit"},
+		{`budget("rows", 150, 1000000)`, "150"},
+		{`budget("rows", 600, 1000000)`, "limit"},
+		{`budget("concat", 900, 1000000)`, "921600"},
+		{`budget("concat", 1000, 1000000)`, "limit"},
+		{`budget("delete", 3000, 1000000)`, "0"},
+	} {
+		if out := runBudget(t, decls+`io.printf("%s", `+c.call+`);`); out != c.want {
+			t.Errorf("%s = %q, want %q", c.call, out, c.want)
+		}
+	}
+}

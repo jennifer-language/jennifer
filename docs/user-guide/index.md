@@ -42,8 +42,8 @@ topical chapters.
 - [Best practices](best-practices.md): `jennifer lint`, doc comments,
   and code-smell heuristics with the reasoning behind each.
 - [Performance](performance.md): the few patterns that turn a
-  quadratic hot path into a linear one (append-and-join over `+` in a
-  loop, moving per-element calls out of hot loops), and what the
+  quadratic hot path into a linear one (appending instead of
+  re-concatenating, moving per-element calls out of hot loops), and what the
   interpreter already optimizes for you.
 
 ## Related

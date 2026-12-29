@@ -60,35 +60,87 @@ func (i *Interpreter) genericCallee(prefix, name string) (m *parser.MethodDef, l
 	return nil, library
 }
 
-// evalGenericArgs evaluates a generic call's arguments and returns them with
-// the expressions that carry them on. i is the caller.
-func (i *Interpreter) evalGenericArgs(args []parser.Expr, snap []bool, env *Environment) ([]runtime.Value, []parser.Expr, error) {
+// evalGenericArgs evaluates a generic call's arguments; the call binds these
+// values instead of evaluating its arguments. i is the caller.
+func (i *Interpreter) evalGenericArgs(args []parser.Expr, snap []bool, env *Environment) ([]runtime.Value, error) {
 	vals := make([]runtime.Value, len(args))
-	exprs := make([]parser.Expr, len(args))
 	for idx, a := range args {
 		env.depth.n++
 		v, err := i.evalExpr(a, env)
 		env.depth.n--
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		v = snapArg(v, snap, idx)
 		if i.mayCarryHostValue(a) {
-			// The value may alias a host global, which a PreEval does not say.
+			// The value may alias a host global.
 			v = v.Copy()
 		}
-		file, line, col := posFor(a)
-		vals[idx], exprs[idx] = v, parser.NewPreEval(v, file, line, col)
+		vals[idx] = v
 	}
-	return vals, exprs, nil
+	return vals, nil
+}
+
+// genericHit remembers the instance a call took for arguments of these types.
+type genericHit struct {
+	keys   []runtime.TypeKey
+	spread bool
+	inst   *parser.MethodDef
+}
+
+// maxGenericHits bounds the hits kept per function; the calls past it look
+// their instance up.
+const maxGenericHits = 16
+
+// rememberedInstance returns the instance an earlier call of m with arguments
+// of the same types took, nil when there is none. Only values that record
+// their type can be remembered (runtime.TypeKey).
+func rememberedInstance(m *parser.MethodDef, args []runtime.Value, spread bool) *parser.MethodDef {
+	hits, _ := m.InstanceMemo().Load().([]genericHit)
+next:
+	for h := range hits {
+		if len(hits[h].keys) != len(args) || hits[h].spread != spread {
+			continue
+		}
+		for idx := range args {
+			if k, ok := args[idx].TypeKey(); !ok || k != hits[h].keys[idx] {
+				continue next
+			}
+		}
+		return hits[h].inst
+	}
+	return nil
+}
+
+// rememberInstance records that m's instance inst takes args. Tasks may race
+// here; a hit lost to another's is recorded by a later call.
+func rememberInstance(m *parser.MethodDef, args []runtime.Value, spread bool, inst *parser.MethodDef) {
+	hits, _ := m.InstanceMemo().Load().([]genericHit)
+	if len(hits) >= maxGenericHits {
+		return
+	}
+	keys := make([]runtime.TypeKey, len(args))
+	for idx := range args {
+		k, ok := args[idx].TypeKey()
+		if !ok {
+			return
+		}
+		keys[idx] = k
+	}
+	m.InstanceMemo().Store(append(hits[:len(hits):len(hits)], genericHit{keys: keys, spread: spread, inst: inst}))
 }
 
 // bindNamedCall prepares a named call of the generic function m: the instance
-// to run, and the call with its arguments evaluated.
-func (i *Interpreter) bindNamedCall(m *parser.MethodDef, c *parser.CallExpr, env *Environment) (*parser.MethodDef, *parser.CallExpr, error) {
-	vals, exprs, err := i.evalGenericArgs(c.Args, c.ArgSnap, env)
+// to run, and the evaluated arguments.
+func (i *Interpreter) bindNamedCall(m *parser.MethodDef, c *parser.CallExpr, env *Environment) (*parser.MethodDef, []runtime.Value, error) {
+	vals, err := i.evalGenericArgs(c.Args, c.ArgSnap, env)
 	if err != nil {
 		return nil, nil, err
+	}
+	if len(c.TypeArgs) == 0 {
+		if inst := rememberedInstance(m, vals, c.Spread); inst != nil {
+			return inst, vals, nil
+		}
 	}
 	inst, err := i.instanceFor(m, vals, genericCall{
 		name: c.Callee, named: c.TypeArgs, byName: true, spread: c.Spread, at: c,
@@ -97,16 +149,19 @@ func (i *Interpreter) bindNamedCall(m *parser.MethodDef, c *parser.CallExpr, env
 	if err != nil {
 		return nil, nil, err
 	}
-	call := *c
-	call.Args, call.ArgSnap = exprs, nil
-	return inst, &call, nil
+	return inst, vals, nil
 }
 
 // bindModuleCall is bindNamedCall for `alias.name(...)`; m belongs to callee.
-func (i *Interpreter) bindModuleCall(callee *Interpreter, m *parser.MethodDef, c *parser.QualifiedCallExpr, env *Environment) (*parser.MethodDef, *parser.QualifiedCallExpr, error) {
-	vals, exprs, err := i.evalGenericArgs(c.Args, c.ArgSnap, env)
+func (i *Interpreter) bindModuleCall(callee *Interpreter, m *parser.MethodDef, c *parser.QualifiedCallExpr, env *Environment) (*parser.MethodDef, []runtime.Value, error) {
+	vals, err := i.evalGenericArgs(c.Args, c.ArgSnap, env)
 	if err != nil {
 		return nil, nil, err
+	}
+	if len(c.TypeArgs) == 0 {
+		if inst := rememberedInstance(m, vals, c.Spread); inst != nil {
+			return inst, vals, nil
+		}
 	}
 	// The type arguments are the caller's types; stamped at load, except in
 	// the REPL.
@@ -120,9 +175,7 @@ func (i *Interpreter) bindModuleCall(callee *Interpreter, m *parser.MethodDef, c
 	if err != nil {
 		return nil, nil, err
 	}
-	call := *c
-	call.Args, call.ArgSnap = exprs, nil
-	return inst, &call, nil
+	return inst, vals, nil
 }
 
 func (i *Interpreter) resolveTypeArgs(ts []types.Type, at parser.Node) error {
@@ -202,6 +255,9 @@ func (i *Interpreter) instanceFor(m *parser.MethodDef, args []runtime.Value, c g
 			}
 		}
 		return nil, fail(c.argAt(idx), "argument %d to %q must be %s%s, got %s", idx+1, c.name, want, from, runtime.TypeLabel(v))
+	}
+	if len(c.named) == 0 {
+		rememberInstance(m, args, c.spread, inst)
 	}
 	return inst, nil
 }

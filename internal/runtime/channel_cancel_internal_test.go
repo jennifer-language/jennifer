@@ -5,9 +5,26 @@ package runtime
 
 import (
 	"errors"
+	"regexp"
+	goruntime "runtime"
 	"testing"
 	"time"
 )
+
+// parkedRecv matches a goroutine blocked in ChannelState.Recv.
+var parkedRecv = regexp.MustCompile(`\[(?:select|chan receive)[^\]]*\]:\n(?:runtime\.[^\n]*\n[^\n]*\n)*[^\n]*\(\*ChannelState\)\.Recv`)
+
+// awaitParkedRecv returns once a goroutine is blocked in ChannelState.Recv.
+func awaitParkedRecv(t *testing.T) {
+	t.Helper()
+	buf := make([]byte, 1<<20)
+	for end := time.Now().Add(time.Minute); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if parkedRecv.Match(buf[:goruntime.Stack(buf, true)]) {
+			return
+		}
+	}
+	t.Fatal("no receiver waits")
+}
 
 // A send that need not wait goes through in a cancelled task, every time.
 func TestSendWithRoomIgnoresCancel(t *testing.T) {
@@ -27,7 +44,7 @@ func TestSendWithRoomIgnoresCancel(t *testing.T) {
 		u := NewChannelState(0)
 		got := make(chan int64, 1)
 		go func() { v, _, _ := u.Recv(nil); got <- v.Int() }()
-		time.Sleep(2 * time.Millisecond)
+		awaitParkedRecv(t)
 		if err := u.Send(IntVal(int64(i)), cancelled); err != nil {
 			t.Fatalf("send %d to a waiting receiver: %v", i, err)
 		}

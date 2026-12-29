@@ -16,7 +16,6 @@ import (
 // instead of recounting; the count must still equal a fresh count, including
 // where invalid UTF-8 on both sides of a `+` joins into one rune.
 func TestDerivedStringsKeepExactRuneCounts(t *testing.T) {
-	in := New()
 	pairs := [][2]string{
 		{"abc", "def"},
 		{"grüß", "€x"},
@@ -26,10 +25,7 @@ func TestDerivedStringsKeepExactRuneCounts(t *testing.T) {
 		{"ü", ""},
 	}
 	for _, p := range pairs {
-		v, err := in.evalArithmetic(parser.OpAdd, runtime.StringVal(p[0]), runtime.StringVal(p[1]), "", 0, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
+		v := runtime.ConcatStr(runtime.StringVal(p[0]), runtime.StringVal(p[1]))
 		if got, want := v.RuneLen(), utf8.RuneCountInString(p[0]+p[1]); got != want || !v.RuneCountCached() && want != 0 {
 			t.Errorf("%q + %q: rune count %d, want %d", p[0], p[1], got, want)
 		}

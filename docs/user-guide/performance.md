@@ -55,23 +55,28 @@ the rest of the program does not repay the readability spent tuning it.
 
 ## Build strings, lists, and bytes by appending, not by re-concatenating
 
-`$s = $s + piece` copies the *entire* string accumulated so far on every step.
-Growing a string with `+` inside a loop is therefore **quadratic**: a few thousand
-appends spend most of their time copying intermediate strings.
+Growing a string is amortised **O(N)** when the assignment builds on its own
+target, read first: the pieces are written behind the text already there.
 
 ```jennifer
 def rows as list of string init ["a", "b", "c"];
 
-# O(N^2): each `+` copies the whole accumulated string
+# O(N): $out grows in place
 def out as string init "";
 for (def row in $rows) {
     $out = $out + $row + "\n";
 }
 ```
 
-Collect the pieces in a `list of string` with the `$xs[] = item;` append form,
-amortised **O(N)** because a list grows its own backing in place, and join once at
-the end:
+| Shape | Cost per step |
+|---|---|
+| `$s = $s + a + b`, `$s = "{$s}a"`, `$r.text = $r.text + a`, `$xs[$i] = $xs[$i] + a` | amortised O(added text) |
+| `$s = a + $s` (a prefix), `$t = $s + a` (another target) | O(len(s)) |
+| a second append to an older copy (`$t = $s;`, then both grow) | O(len(s)) once, then as above |
+
+The other shapes copy the whole string on every step, so a loop over them is
+**quadratic**. For those, and for pieces that need a separator, collect a `list of
+string` with the `$xs[] = item;` append form and join once at the end:
 
 ```jennifer
 def rows as list of string init ["a", "b", "c"];
@@ -91,23 +96,11 @@ updates in place ([in-place updates](#in-place-updates)):
 `$xs = lists.push($xs, item);` does, `$ys = lists.push($xs, item);` builds a
 fresh copy. In a tight loop `$xs[] = item;` is the plain choice.
 
-Use `+` only to join a small, fixed number of pieces (`$name + ": " + $value`);
-in a loop, append and join.
-
-**When you must concatenate in a loop, group the small piece.** A long
-left-associative chain re-copies the growing accumulator at every `+`:
-`$s + a + b + c + d` copies `$s` four times. Parenthesising the small part builds it
-once and touches the large accumulator a single time:
-
-```jennifer
-func addField(out as string, field as string, value as string) {
-    $out = $out + $field + ": " + $value + "\n";      # copies the growing $out at every +
-    $out = $out + ($field + ": " + $value + "\n");    # builds the chunk once, one copy of $out
-    return $out;
-}
-```
-
-Both produce the same string (concatenation is associative).
+**Where the target is not read first, group the small piece.** A left-associative
+chain copies its left side at every `+`: `$t = $s + a + b + c` copies `$s` three
+times. Parenthesising the small part builds it once and copies the large string a
+single time: `$t = $s + (a + b + c)`. The result is the same string
+(concatenation is associative).
 
 ## Push byte-buffer work into the `binary` library
 

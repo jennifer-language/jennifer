@@ -76,6 +76,25 @@ func allocEstimate(v runtime.Value) int64 {
 	return 0
 }
 
+// movedGrowth is the bytes a builtin allocated that was handed args[moved] to
+// change in place and returned v: what v holds more than the argument did,
+// and for a list or map the copies it took of the other arguments. (args still
+// holds the argument with its old length.)
+func movedGrowth(v runtime.Value, args []runtime.Value, moved int) int64 {
+	n := runtime.ShallowValueBytes(v) - runtime.ShallowValueBytes(args[moved])
+	if n <= 0 {
+		return 0
+	}
+	if v.Kind == runtime.KindList || v.Kind == runtime.KindMap {
+		for k := range args {
+			if k != moved {
+				n += copyBytes(args[k])
+			}
+		}
+	}
+	return n
+}
+
 // elemBytes is the one-level size of an element for allocEstimate: its own
 // backing, without looking inside it.
 func elemBytes(v runtime.Value, withStrings bool) int64 {

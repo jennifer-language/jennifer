@@ -240,3 +240,44 @@ io.printf("%d\n", twice(3));
 		t.Errorf("stops %q, want %q", got, want)
 	}
 }
+
+// An instance remembered for some argument types is taken for those only:
+// other types, another arity and a mismatch are looked at again.
+func TestGenericInstanceMemo(t *testing.T) {
+	const decls = `
+		use io; use convert;
+		def struct P { x as int };
+		def enum E { A, B { n as int } };
+		func same[T](a as T, b as T) as string { return convert.typeOf([$a, $b]) + "{$a}{$b}"; }
+		func rest[T](...xs as list of T) as int { return len($xs); }
+		func top[T ordered](a as T) as T { return $a; }
+		func keep[T](xs as list of T) as list of T { $xs[] = $xs[0]; return $xs; }
+		def ints as list of int init [1]; def strs as list of string init ["a"];
+		def m as map of string to int init {"k": 1};
+	`
+	out, err := runAllLibs(t, decls+`
+		for (def round in 0..3) {
+			io.printf("%s;%s;%s;", same(1, 2), same("a", "b"), same(1.5, 2.5));
+			io.printf("%s;%s;%s;", same($ints, [2]), same($strs, []), same($m, {"z": 2}));
+			io.printf("%s;%s;", same(P{x: 1}, P{x: 2}), same(E.A, E.B{n: 1}));
+			io.printf("%v;%v;%v;", rest(1), rest(1, 2), rest("a", "b", "c"));
+			io.printf("%v;%v;%v\n", keep($ints), keep($strs), $ints);
+		}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 3 || lines[0] != lines[1] || lines[1] != lines[2] ||
+		!strings.Contains(lines[0], `;1;2;3;[1, 1];["a", "a"];[1]`) {
+		t.Errorf("got\n%s", out)
+	}
+	for _, c := range [][2]string{
+		{`same(1, 2); same(1, "x");`, `argument 2 to "same" must be int (T is int from argument 1), got string`},
+		{`same($ints, $ints); same($ints, $strs);`, `argument 2 to "same" must be list of int`},
+		{`top(1); top(true);`, "ordered"},
+	} {
+		if _, err := runAllLibs(t, decls+c[0]); err == nil || !strings.Contains(err.Error(), c[1]) {
+			t.Errorf("%s: %v, want %q", c[0], err, c[1])
+		}
+	}
+}

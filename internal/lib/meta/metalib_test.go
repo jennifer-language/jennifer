@@ -133,3 +133,17 @@ func TestMetaCallMainOnEntryProgram(t *testing.T) {
 		t.Errorf("meta.callMain/definedMain = %q, want %q", got, "7 true")
 	}
 }
+
+func TestSignatureMain(t *testing.T) {
+	got := runOne(t, `use io; use meta;
+		func one(p as int) { return 1; }
+		func two(p as int) as string { return ""; }
+		func gen[T](p as T) { return $p; }
+		func many(...p as list of int) { return 1; }
+		io.printf("%s; %s; %s; %t; %t", meta.signatureMain("one"), meta.signatureMain("two"),
+			meta.signatureMain("none"), meta.signatureMain("gen") == meta.signatureMain("one"),
+			meta.signatureMain("many") == meta.signatureMain("one"));`)
+	if want := "func(int); func(int) as string; ; false; false"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

@@ -118,7 +118,6 @@ func (i *Interpreter) fieldDefault(decl parser.StructField) (runtime.Value, bool
 	}
 	env := NewEnvironment(i.global)
 	env.depth = newDepthCounter()
-	env.chainBytes = new(int64)
 	v, err := i.evalExpr(decl.Default, env)
 	if err != nil {
 		return runtime.Value{}, true, err

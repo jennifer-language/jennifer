@@ -27,7 +27,15 @@ ints:
 5 // 2         # 2   (int)
 5.0 / 2.0      # 2.5 (float)
 5.7 // 2.0     # 2.0 (float: floor of a float division)
+1.0 // 0.1     # 10.0 (see below)
 ```
+
+With a `float` operand, `a // b` is the floor of the quotient `a / b`, which is
+rounded to a `float` first. `0.1` is stored a little above one tenth, so the
+exact quotient of `1.0` and `0.1` is just under 10; `1.0 / 0.1` rounds to
+`10.0`, and `1.0 // 0.1` is `10.0` too (Python's `//` floors the exact
+quotient and gives `9.0`). For exact division of decimal fractions use
+[`decimal`](../libraries/decimal.md) or count in `int` units.
 
 So `def x as int init 5 / 2;` is rejected (right side is float). Use
 `5 // 2` for an int result, or `def x as float init 5 / 2;`.
@@ -681,7 +689,7 @@ Rules:
   }
   ```
 
-  A top-level `defer` runs at program end.
+  A top-level `defer` runs at [program end](#cleanup-at-program-end).
 - **Does not cross the function or `spawn` boundary** (like `break` / `return`): a
   function's defers run when that function returns, not in its caller.
 - A deferred call that **throws** propagates and is catchable; if the block was
@@ -757,6 +765,51 @@ Rules beyond `defer`'s:
 In the REPL, each input is its own frame (as with `defer`): an input that errors
 runs its errdefers, an input that succeeds discards them; they do not carry
 over to later inputs.
+
+## Cleanup at program end
+
+A top-level `defer` is Jennifer's shutdown handler (PHP's
+`register_shutdown_function`, Python's `atexit`): it runs however the program
+ends. A top-level `errdefer` runs only when an uncaught error ends it.
+
+```jennifer
+use fs;
+use io;
+
+def dir as string init fs.makeTempDir(".", "job-");
+defer fs.removeAll($dir);
+errdefer io.eprintf("job failed\n");
+
+fs.writeString($dir + "/part", "data");
+```
+
+| The program ends by | `defer` | `errdefer` |
+|---|---|---|
+| its last statement | runs | |
+| `exit`, also inside a function | runs, the exit code stands | |
+| an uncaught error | runs, then the error is printed, exit code 1 | runs |
+| a signal such as Ctrl-C or SIGTERM | does not run | does not run |
+| SIGKILL, a power cut | does not run | does not run |
+
+- **Register it early**, right after what it cleans up: a `defer` the program
+  did not reach does not run.
+- **A `defer` inside a function belongs to that function.** A library cannot
+  register cleanup for the end of the program; it offers a `close`, and the
+  program defers that.
+- **For a signal**, catch it and let the program end by itself, so its defers run:
+
+  ```jennifer
+  use os;
+
+  defer cleanup();
+  os.catchSignal("int");
+  os.catchSignal("term");
+  while (not os.gotSignal("int") and not os.gotSignal("term")) {
+      work();
+  }
+  ```
+
+  See [Signals](../libraries/os.md#signals).
 
 If cleanup must happen on *every* path (a temp file, a one-shot request's
 socket), use `defer`; `errdefer` is only for the acquire-or-undo shape.

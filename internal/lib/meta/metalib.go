@@ -166,6 +166,23 @@ func Install(in runtime.Registry) {
 		}
 		return runtime.BoolVal(on(ctx).HostHasMethod(args[0].Str())), nil
 	})
+
+	// meta.signatureMain lets a dispatcher that takes names from outside accept
+	// only the functions declared as handlers: callMain alone also reaches a
+	// generic or variadic function that happens to take the arguments.
+	in.RegisterNamespaced(LibraryName, "signatureMain", func(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+		if len(args) != 1 {
+			return runtime.Null(), fmt.Errorf("meta.signatureMain expects 1 argument (name), got %d", len(args))
+		}
+		if args[0].Kind != runtime.KindString {
+			return runtime.Null(), fmt.Errorf("meta.signatureMain: name must be string, got %s", args[0].Kind)
+		}
+		sig := on(ctx).HostMethodSig(args[0].Str())
+		if sig == nil {
+			return runtime.StringVal(""), nil
+		}
+		return runtime.StringVal(types.Type{Kind: types.TypeFunc, Sig: sig}.String()), nil
+	})
 }
 
 // buildTag distinguishes which Go variant compiled the interpreter.

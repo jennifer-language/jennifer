@@ -319,65 +319,16 @@ func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef
 			File: mf, Line: ml, Col: mc,
 		}
 	}
+	argSnap := c.ArgSnap
+	var vals []runtime.Value // a generic call's arguments, evaluated to find the instance
 	if len(md.TypeParams) > 0 {
 		var err error
-		if md, c, err = i.bindModuleCall(callee, md, c, env); err != nil {
+		if md, vals, err = i.bindModuleCall(callee, md, c, env); err != nil {
 			return runtime.Value{}, err
 		}
+		argSnap = nil
 	}
 	callFrame := borrowBlockEnv(effectiveGlobal(callee.global), len(md.Params))
-	// From a module the arguments are module values, which alias no host
-	// global (methodBorrowCtx); from the host they may (boundaryBorrowCtx).
-	borrowCtx := callee.boundaryBorrowCtx(md)
-	if i.isModule {
-		borrowCtx = callee.methodBorrowCtx(md)
-	}
-	callFrame.borrowDefs = borrowCtx
-	for idx, p := range md.Params {
-		if idx == len(c.Args) || (p.Variadic && !c.Spread) {
-			if err := i.bindRest(callee, md, c.Args, env, callFrame, func(k int, want types.Type, v runtime.Value) error {
-				elem := p
-				elem.Type = want
-				return moduleArgError(m, md, c, k, v, elem)
-			}); err != nil {
-				releaseBlockEnv(callFrame)
-				return runtime.Value{}, err
-			}
-			continue
-		}
-		env.depth.n++
-		v, err := i.evalExpr(c.Args[idx], env)
-		env.depth.n--
-		if err != nil {
-			releaseBlockEnv(callFrame)
-			return runtime.Value{}, err
-		}
-		v = nullToFunc(v, p.Type)
-		if !v.MatchesDeclared(p.Type) {
-			releaseBlockEnv(callFrame)
-			return runtime.Value{}, moduleArgError(m, md, c, idx, v, p)
-		}
-		var bound runtime.Value
-		if c.MoveArg == idx+1 && (!c.MoveGlobal || i.movesGlobal()) {
-			bound = stampDeclaredType(v, p.Type) // taken by move: no copy
-		} else {
-			// An argument a later one may mutate (ArgSnap) is never borrowed.
-			argBorrow := borrowCtx && (c.ArgSnap == nil || !c.ArgSnap[idx]) && !i.mayCarryHostValue(c.Args[idx])
-			var borrowed bool
-			bound, borrowed = callee.bindArg(v, p, argBorrow)
-			if !borrowed {
-				callee.accountCopy(callFrame, bound)
-				callee.recordParamCopy(v, p)
-				if b := env.allocBudget(); b != nil {
-					b.Add(copyBytes(bound))
-				}
-			}
-		}
-		if err := callFrame.DefineAt(idx, p.Name, bound, p.Type, false); err != nil {
-			releaseBlockEnv(callFrame)
-			return runtime.Value{}, &runtime.RuntimeError{Msg: err.Error(), Line: p.Line, Col: p.Col}
-		}
-	}
 	// Thread the consumer's call-depth counter across the boundary so a chain
 	// that recurses through a module call keeps accumulating on one
 	// goroutine-local counter and trips the catchable guard (rather than
@@ -391,6 +342,65 @@ func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef
 		dc = newDepthCounter()
 	}
 	callFrame.depth = dc
+	// From a module the arguments are module values, which alias no host
+	// global (methodBorrowCtx); from the host they may (boundaryBorrowCtx).
+	borrowCtx := callee.boundaryBorrowCtx(md)
+	if i.isModule {
+		borrowCtx = callee.methodBorrowCtx(md)
+	}
+	callFrame.borrowDefs = borrowCtx
+	for idx, p := range md.Params {
+		if idx == len(c.Args) || (p.Variadic && !c.Spread) {
+			if err := i.bindRest(callee, md, c.Args, vals, env, callFrame, func(k int, want types.Type, v runtime.Value) error {
+				elem := p
+				elem.Type = want
+				return moduleArgError(m, md, c, k, v, elem)
+			}); err != nil {
+				releaseBlockEnv(callFrame)
+				return runtime.Value{}, err
+			}
+			continue
+		}
+		var v runtime.Value
+		if vals != nil {
+			v = vals[idx]
+		} else {
+			var err error
+			env.depth.n++
+			v, err = i.evalExpr(c.Args[idx], env)
+			env.depth.n--
+			if err != nil {
+				releaseBlockEnv(callFrame)
+				return runtime.Value{}, err
+			}
+		}
+		v = nullToFunc(v, p.Type)
+		if !v.MatchesDeclared(p.Type) {
+			releaseBlockEnv(callFrame)
+			return runtime.Value{}, moduleArgError(m, md, c, idx, v, p)
+		}
+		var bound runtime.Value
+		if c.MoveArg == idx+1 && (!c.MoveGlobal || i.movesGlobal()) {
+			bound = stampDeclaredType(v, p.Type) // taken by move: no copy
+		} else {
+			// An argument a later one may mutate (ArgSnap) is never borrowed.
+			argBorrow := borrowCtx && (argSnap == nil || !argSnap[idx]) && (vals != nil || !i.mayCarryHostValue(c.Args[idx]))
+			var borrowed bool
+			var n int64
+			bound, n, borrowed = callee.bindArg(v, p, argBorrow)
+			if !borrowed {
+				callee.accountCopy(callFrame, bound, n)
+				callee.recordParamCopy(v, p)
+				if b := env.allocBudget(); b != nil {
+					b.Add(n)
+				}
+			}
+		}
+		if err := callFrame.DefineAt(idx, p.Name, bound, p.Type, false); err != nil {
+			releaseBlockEnv(callFrame)
+			return runtime.Value{}, &runtime.RuntimeError{Msg: err.Error(), Line: p.Line, Col: p.Col}
+		}
+	}
 	dc.n++
 	if dc.n > limits.MaxCallDepth || stackTooDeep(dc) {
 		dc.n--

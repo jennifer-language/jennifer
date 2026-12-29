@@ -23,15 +23,15 @@ const spreadLast = -1
 // bindRest binds the last parameter of m, which belongs to callee, to what a
 // call leaves to it: the struct made without fields for an optional one left out
 // (M32.13), the list of the remaining arguments for a variadic one. args are all
-// arguments of the call, evaluated in env, i's; mismatch builds the error for
+// arguments of the call, evaluated in env, i's, unless vals holds their values; mismatch builds the error for
 // argument k of another type than the list's elements.
-func (i *Interpreter) bindRest(callee *Interpreter, m *parser.MethodDef, args []parser.Expr, env, frame *Environment, mismatch func(k int, want types.Type, v runtime.Value) error) error {
+func (i *Interpreter) bindRest(callee *Interpreter, m *parser.MethodDef, args []parser.Expr, vals []runtime.Value, env, frame *Environment, mismatch func(k int, want types.Type, v runtime.Value) error) error {
 	last := len(m.Params) - 1
 	p := &m.Params[last]
 	var v runtime.Value
 	var err error
 	if p.Variadic {
-		v, err = i.collectArgs(p, args, last, env, mismatch)
+		v, err = i.collectArgs(p, args, vals, last, env, mismatch)
 	} else {
 		v, err = callee.omittedArg(m)
 	}
@@ -39,7 +39,7 @@ func (i *Interpreter) bindRest(callee *Interpreter, m *parser.MethodDef, args []
 		return err
 	}
 	if p.Variadic {
-		callee.accountCopy(frame, v)
+		callee.accountCopy(frame, v, 0)
 	}
 	if err := frame.DefineAt(last, p.Name, v, p.Type, false); err != nil {
 		return err
@@ -49,18 +49,25 @@ func (i *Interpreter) bindRest(callee *Interpreter, m *parser.MethodDef, args []
 }
 
 // collectArgs evaluates the arguments from index first on and returns the list
-// of them for the variadic parameter p.
-func (i *Interpreter) collectArgs(p *parser.Param, args []parser.Expr, first int, env *Environment, mismatch func(k int, want types.Type, v runtime.Value) error) (runtime.Value, error) {
+// of them for the variadic parameter p. vals, when not nil, holds the values of
+// all arguments.
+func (i *Interpreter) collectArgs(p *parser.Param, args []parser.Expr, vals []runtime.Value, first int, env *Environment, mismatch func(k int, want types.Type, v runtime.Value) error) (runtime.Value, error) {
 	elem := *p.Type.Element
 	args = args[first:]
 	out := make([]runtime.Value, 0, len(args))
 	h := 0
 	for k, a := range args {
-		env.depth.n++
-		v, err := i.evalExpr(a, env)
-		env.depth.n--
-		if err != nil {
-			return runtime.Value{}, err
+		var v runtime.Value
+		if vals != nil {
+			v = vals[first+k]
+		} else {
+			var err error
+			env.depth.n++
+			v, err = i.evalExpr(a, env)
+			env.depth.n--
+			if err != nil {
+				return runtime.Value{}, err
+			}
 		}
 		v = nullToFunc(v, elem)
 		if !v.MatchesDeclared(elem) {

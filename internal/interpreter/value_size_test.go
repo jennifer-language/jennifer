@@ -29,9 +29,6 @@ func TestCounterCellsFillTheirLines(t *testing.T) {
 	if s := unsafe.Sizeof(CallChain{}); s < counterLine {
 		t.Errorf("CallChain is %d bytes, want >= %d", s, counterLine)
 	}
-	if s := unsafe.Sizeof(chainCell{}); s < counterLine {
-		t.Errorf("chainCell is %d bytes, want >= %d", s, counterLine)
-	}
 	if d := newDepthCounter(); d.n != 0 || d.prof != 0 {
 		t.Errorf("fresh call chain = %+v", *d)
 	}

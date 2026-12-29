@@ -105,6 +105,10 @@ func methodOf(fn runtime.Value) *parser.MethodDef {
 // HostHasMethod reports whether the entry program defines a top-level method.
 func (i *Interpreter) HostHasMethod(name string) bool { return i.Host().HasMethod(name) }
 
+// HostMethodSig returns the declared signature of the entry program's top-level
+// method, nil when none is defined.
+func (i *Interpreter) HostMethodSig(name string) *types.FuncSig { return i.Host().MethodSig(name) }
+
 // SetAllocBudget sets the calling task's allocation budget (see
 // runtime.BuiltinCtx.SetAllocBudget).
 func (i *Interpreter) SetAllocBudget(c runtime.BuiltinCtx, limit int64) error {

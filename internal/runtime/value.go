@@ -18,16 +18,15 @@ import (
 // ValueCellBytes is the in-memory size of one Value cell. A compound's backing
 // is a slice of these (a list's elements, a map's entries, a struct's fields),
 // so the cell size dominates the heap cost of a copied collection - a `list of
-// int` is len*ValueCellBytes of slice, not len*8. Used by ShallowValueBytes for
-// the recursion memory guard.
+// int` is len*ValueCellBytes of slice, not len*8.
 const ValueCellBytes = int64(unsafe.Sizeof(Value{}))
 
-// ShallowValueBytes estimates the heap a copy of v holds in its own immediate
-// backing, without recursing into nested containers. Deliberately crude and
-// O(1): it captures the dominant cost (a big flat list / map / struct, or a long
-// string / bytes) and undercounts nested backing, which only ever makes the
-// recursion memory guard more conservative (it never over-reports, so a legal
-// program is never falsely stopped). Scalars hold no separate backing and report
+// ShallowValueBytes estimates the heap v holds in its own immediate backing,
+// without recursing into nested containers. Deliberately crude and O(1), for a
+// value taken by move, whose holder must not pay a walk: it captures the
+// dominant cost (a big flat list / map / struct, or a long string / bytes) and
+// undercounts nested backing, so the recursion memory guard never stops a legal
+// program over it. A copy is counted exactly (DeepCopyBytes). Scalars hold no separate backing and report
 // zero.
 func ShallowValueBytes(v Value) int64 {
 	switch v.Kind {
@@ -171,6 +170,8 @@ type TaskState struct {
 	cancelMu     sync.Mutex
 	cancelCh     chan struct{}
 	cancelClosed bool
+	// cancelHooks are the calls a cancel makes, see OnCancel.
+	cancelHooks []*func()
 	// ElemTyp is the task's declared element type T (in `task of T`), used by
 	// Value.MatchesDeclared. It is stamped set-once (CAS) at the first typed
 	// binding and read from any goroutine, so it is an atomic pointer: a generic
@@ -202,7 +203,41 @@ func (s *TaskState) RequestCancel() {
 		close(s.cancelCh)
 		s.cancelClosed = true
 	}
+	hooks := s.cancelHooks
+	s.cancelHooks = nil
 	s.cancelMu.Unlock()
+	for _, f := range hooks {
+		(*f)()
+	}
+}
+
+// OnCancel registers f to run once when the task is cancelled, on the
+// cancelling goroutine, or at once when it already is; f must not block. It is
+// CancelSignal for a wait that cannot select on a channel (a socket read, woken
+// by its deadline), without a goroutine per call. remove takes f off again; f
+// may still be running when it returns.
+func (s *TaskState) OnCancel(f func()) (remove func()) {
+	s.cancelMu.Lock()
+	if s.Cancelled.Load() {
+		s.cancelMu.Unlock()
+		f()
+		return func() {}
+	}
+	s.cancelHooks = append(s.cancelHooks, &f)
+	s.cancelMu.Unlock()
+	return func() {
+		s.cancelMu.Lock()
+		defer s.cancelMu.Unlock()
+		for k, h := range s.cancelHooks {
+			if h == &f {
+				last := len(s.cancelHooks) - 1
+				s.cancelHooks[k] = s.cancelHooks[last]
+				s.cancelHooks[last] = nil
+				s.cancelHooks = s.cancelHooks[:last]
+				return
+			}
+		}
+	}
 }
 
 // CancelSignal returns a channel that is closed once the task is cancelled. A
@@ -642,6 +677,14 @@ func StringValRunes(s string, n int) Value {
 	return Value{Kind: KindString, tag: sliceStr, strRunes: int32(n), sp: unsafe.Pointer(unsafe.StringData(s)), sn: len(s), sc: len(s)}
 }
 
+// setStrRunes stores the rune count n, as StringValRunes does.
+func (v *Value) setStrRunes(n int) {
+	if n > math.MaxInt32 {
+		n = 0
+	}
+	v.strRunes = int32(n)
+}
+
 // runeLen returns the rune (code-point) count of a KindString value, using the
 // strRunes cache when present and otherwise counting directly. Safe on any
 // Value: it only consults the string payload. The strRunes==0 sentinel means
@@ -946,12 +989,22 @@ func (v Value) Copy() Value {
 // engine behind Copy() (every eager copy at a binding site) and behind
 // snapshotForSpawn's value-semantics capture across goroutine boundaries.
 func (v Value) DeepCopy() Value {
-	var out Value
-	deepCopyInto(&out, &v)
+	out, _ := v.DeepCopyBytes()
 	return out
 }
 
-// deepCopyInto writes DeepCopy(*src) into *dst, which is the zero Value. It
+// DeepCopyBytes is DeepCopy that also returns the bytes the copy allocated: one
+// Value cell per list element and struct / enum field, two per map entry, and
+// each bytes buffer, at every level. Strings are shared, so they count nothing.
+func (v Value) DeepCopyBytes() (Value, int64) {
+	var out Value
+	n := int64(0)
+	deepCopyInto(&out, &v, &n)
+	return out, n
+}
+
+// deepCopyInto writes DeepCopy(*src) into *dst, which is the zero Value, and
+// adds the bytes it allocates to *n (DeepCopyBytes). It
 // recurses once per nesting level of the value, and it works through pointers,
 // setting dst's fields one by one, so its frame holds no Value temporary: under
 // TinyGo each Value literal or by-value result took its own stack slot (272
@@ -961,13 +1014,14 @@ func (v Value) DeepCopy() Value {
 // chain, overrun jennifer-tiny's fixed stack and corrupt memory.
 //
 //go:noinline
-func deepCopyInto(dst, src *Value) {
+func deepCopyInto(dst, src *Value, n *int64) {
 	switch src.Kind {
 	case KindList:
 		in := src.List()
 		out := make([]Value, len(in))
+		*n += ValueCellBytes * int64(len(in))
 		for i := range in {
-			deepCopyInto(&out[i], &in[i])
+			deepCopyInto(&out[i], &in[i], n)
 		}
 		dst.Kind = KindList
 		dst.SetList(out)
@@ -977,9 +1031,10 @@ func deepCopyInto(dst, src *Value) {
 	case KindMap:
 		in := src.Map()
 		out := make([]MapEntry, len(in))
+		*n += ValueCellBytes * 2 * int64(len(in))
 		for i := range in {
-			deepCopyInto(&out[i].Key, &in[i].Key)
-			deepCopyInto(&out[i].Value, &in[i].Value)
+			deepCopyInto(&out[i].Key, &in[i].Key, n)
+			deepCopyInto(&out[i].Value, &in[i].Value, n)
 		}
 		dst.Kind = KindMap
 		dst.SetMap(out)
@@ -1006,6 +1061,7 @@ func deepCopyInto(dst, src *Value) {
 		// underlying slice.
 		out := make([]byte, len(src.Bytes()))
 		copy(out, src.Bytes())
+		*n += int64(len(out))
 		dst.Kind = KindBytes
 		dst.SetBytes(out)
 	case KindTask:
@@ -1029,8 +1085,9 @@ func deepCopyInto(dst, src *Value) {
 		out := make([]StructField, len(src.Fields()))
 		for i := range src.Fields() {
 			out[i].Name = src.Fields()[i].Name
-			deepCopyInto(&out[i].Value, &src.Fields()[i].Value)
+			deepCopyInto(&out[i].Value, &src.Fields()[i].Value, n)
 		}
+		*n += ValueCellBytes * int64(len(out))
 		dst.Kind = src.Kind
 		dst.Nest = src.Nest
 		dst.ref = src.ref // the interned identity is shared

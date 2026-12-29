@@ -6,7 +6,6 @@ package interpreter
 import (
 	"fmt"
 	"sync"
-	"sync/atomic"
 	"unsafe"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
@@ -46,7 +45,6 @@ func borrowBlockEnv(parent *Environment, numSlots int) *Environment {
 	e.parent = parent
 	e.root = rootFor(parent, e)
 	e.depth = inheritDepth(parent)
-	e.chainBytes = inheritChainBytes(parent)
 	e.borrowDefs = parent != nil && parent.borrowDefs
 	// releaseBlockEnv zeroes every used slot before returning the env
 	// to the pool, so the backing array's [0, cap) range is Binding{}
@@ -71,12 +69,12 @@ func borrowBlockEnv(parent *Environment, numSlots int) *Environment {
 // closure form that could capture the env. Slot entries are zeroed
 // so the pool doesn't hold compound-value backings live between uses.
 func releaseBlockEnv(e *Environment) {
-	// Return this frame's recursion-memory contribution to the shared counter
-	// before the frame is recycled, so *chainBytes tracks live memory. Tied to
+	// Return this frame's recursion-memory contribution to the chain's counter
+	// before the frame is recycled, so the counter tracks live memory. Tied to
 	// the single release path, so it balances every add exactly as the pool's
 	// own borrow/release does.
-	if e.chainBytes != nil && e.frameBytes != 0 {
-		atomic.AddInt64(e.chainBytes, -e.frameBytes)
+	if e.frameBytes != 0 {
+		e.depth.liveBytes -= e.frameBytes
 	}
 	// Slot-backed bindings never write vars, so it is almost always empty; the
 	// length check skips the range, which walks every bucket on TinyGo.
@@ -92,7 +90,6 @@ func releaseBlockEnv(e *Environment) {
 	e.root = nil
 	e.depth = nil
 	e.cancel = nil
-	e.chainBytes = nil
 	e.frameBytes = 0
 	e.borrowDefs = false
 	e.gate = nil
@@ -180,19 +177,10 @@ type Environment struct {
 	// (i.global) and on pooled block frames (they read through env.root, never
 	// carry their own).
 	cancel *runtime.TaskState
-	// chainBytes points at the goroutine-local recursion memory counter: the sum
-	// of runtime.ShallowValueBytes over every value copy currently live along this call
-	// chain. Every frame in a goroutine shares one counter (a call frame parents
-	// at the goroutine root via effectiveGlobal, so the pointer is inherited
-	// transitively), and a fresh one is minted at each goroutine root (i.global, a
-	// spawn snapshot root). Accessed atomically because concurrent meta.callMain
-	// handlers re-root at the shared host global and so share its counter. The
-	// call-site guard raises a catchable "limit" when it tops MaxCopyChainBytes.
-	chainBytes *int64
-	// frameBytes is how much this frame added to *chainBytes (copying stores into
-	// its own bindings), subtracted back when the frame is released - so the
-	// counter tracks live memory, not cumulative. Frame-local (one goroutine owns
-	// its frame), so it needs no atomic.
+	// frameBytes is how much this frame added to its chain's liveBytes (copying
+	// stores into its own bindings), subtracted back when the frame is released,
+	// so the counter tracks live memory, not cumulative. depth must be final
+	// before the first add.
 	frameBytes int64
 	// borrowDefs enables local-binding borrow (DefineStmt.Borrow) for defs run
 	// in this frame. Set true on a method call frame whose borrow context holds
@@ -246,11 +234,11 @@ func rootFor(parent, self *Environment) *Environment {
 // lines, since some CPUs prefetch lines in adjacent pairs.
 const counterLine = 128
 
-// CallChain and chainCell hold one goroutine's counters alone on their cache
-// lines. The depth counter is bumped on every operand evaluated, so two
-// goroutines' counters allocated side by side (8 bytes each, the same size
-// class) would share a line, and parallel spawn workers would contend for it on
-// every expression (false sharing).
+// CallChain holds one goroutine's counters alone on its cache lines. The depth
+// counter is bumped on every operand evaluated, so two goroutines' counters
+// allocated side by side (8 bytes each, the same size class) would share a line,
+// and parallel spawn workers would contend for it on every expression (false
+// sharing).
 //
 // A CallChain is one logical call chain's state, threaded across every dispatch
 // boundary (module call, func value, callback, meta.call / callMain): n is the
@@ -272,6 +260,10 @@ type CallChain struct {
 type callChainState struct {
 	n    int
 	prof int64
+	// liveBytes is the recursion memory counter: the bytes of the value copies
+	// held by the frames now live on this chain (accountCopy). The call sites
+	// raise a catchable "limit" when it tops MaxCopyChainBytes.
+	liveBytes int64
 	// wait is the time the running statement has spent blocked in a builtin
 	// (time.sleep, channel.recv, httpd.accept, ...), kept apart from its self
 	// time; saved and reset per statement like prof.
@@ -331,11 +323,6 @@ type callChainState struct {
 	initOf *loadToken
 }
 
-type chainCell struct {
-	n int64
-	_ [counterLine - 8]byte
-}
-
 // newDepthCounter mints a fresh call-depth counter on its own cache lines.
 func newDepthCounter() *CallChain { return new(CallChain) }
 
@@ -350,16 +337,6 @@ func inheritDepth(parent *Environment) *CallChain {
 	return newDepthCounter()
 }
 
-// inheritChainBytes returns the recursion-memory counter a new frame carries:
-// the parent's (so every frame in a goroutine shares one counter) or, at a
-// goroutine root (parent == nil), a fresh one. Mirrors inheritDepth.
-func inheritChainBytes(parent *Environment) *int64 {
-	if parent != nil && parent.chainBytes != nil {
-		return parent.chainBytes
-	}
-	return &new(chainCell).n
-}
-
 func NewEnvironment(parent *Environment) *Environment {
 	env := &Environment{
 		parent: parent,
@@ -367,7 +344,6 @@ func NewEnvironment(parent *Environment) *Environment {
 	}
 	env.root = rootFor(parent, env)
 	env.depth = inheritDepth(parent)
-	env.chainBytes = inheritChainBytes(parent)
 	env.borrowDefs = parent != nil && parent.borrowDefs
 	return env
 }
@@ -383,7 +359,6 @@ func NewEnvironmentSized(parent *Environment, numSlots int) *Environment {
 	}
 	env.root = rootFor(parent, env)
 	env.depth = inheritDepth(parent)
-	env.chainBytes = inheritChainBytes(parent)
 	env.borrowDefs = parent != nil && parent.borrowDefs
 	if numSlots > 0 {
 		env.slots = make([]Binding, numSlots)

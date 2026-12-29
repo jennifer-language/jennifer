@@ -30,6 +30,8 @@ type Host interface {
 	HasMethod(name string) bool
 	// HostHasMethod reports whether the entry program defines the method.
 	HostHasMethod(name string) bool
+	// HostMethodSig is MethodSig for the entry program.
+	HostMethodSig(name string) *types.FuncSig
 	// HostSharedState returns the run-scoped state stored under key.
 	HostSharedState(key string, mk func() any) any
 	// LoadPlugin, PluginExports, PluginFunction and PluginConstant back the
@@ -113,6 +115,10 @@ type BuiltinCtx struct {
 	// cooperative cancellation at an arbitrary point (the loop-checkpoint raise
 	// stays the mechanism for stopping a loop).
 	Cancel *TaskState
+	// Deferring says that the call runs in or below a deferred call. Loops there
+	// ignore cancellation, and so does a wait for a child process. Set by the
+	// engine.
+	Deferring bool
 }
 
 // Builtin is a Go-implemented library function callable from Jennifer source.
@@ -228,6 +234,15 @@ func (c BuiltinCtx) HasMethod(name string) bool {
 // name (meta.definedMain). False with no engine bound.
 func (c BuiltinCtx) HostHasMethod(name string) bool {
 	return c.Host != nil && c.Host.HostHasMethod(name)
+}
+
+// HostMethodSig returns the declared signature of the entry program's top-level
+// method name (meta.signatureMain), nil when there is none or no engine bound.
+func (c BuiltinCtx) HostMethodSig(name string) *types.FuncSig {
+	if c.Host == nil {
+		return nil
+	}
+	return c.Host.HostMethodSig(name)
 }
 
 // HostSharedState exposes the owning interpreter's run-scoped shared state to a

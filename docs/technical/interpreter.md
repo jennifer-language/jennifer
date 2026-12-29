@@ -57,8 +57,27 @@ length, each entry holding one string's last rune-to-byte position, so
 `$s[a..b]` and `strings.indexOf(s, sub, from)` resume the walk instead of
 starting over. A set replaces its least recently used entry: a scan over a long
 string keeps its cursor while it slices substrings of it, and a string and its
-own prefix each keep theirs. Only strings of 256 bytes or more are entered; the
-table keeps at most 64 of them alive.
+own prefix each keep theirs. Only strings of 256 bytes or more are entered. An
+entry keeps its string alive, so a long one is dropped again: on the default
+build the entries of strings over 256 KiB are swept at each garbage collection
+(`cursorpin_std.go`, a finalizer that re-arms itself), on `jennifer-tiny` strings
+over 64 KiB share one set of 4 entries (`cursorpin_tiny.go`). Weak pointers do not
+fit: they abort the process on a string constant, and one per slice made a scan
+many times slower.
+
+**Strings with room to grow.** `$s = $s + x` writes `x` behind `$s` instead of
+copying it (`runtime/strtail.go`). A string built that way has a buffer larger
+than itself, and its `ref` points at a `strTail` shared by every value in that
+buffer, which says how many bytes are written. Those never change, so a copy of
+`$s`, a struct field or a value in another task may share them freely. An append
+goes into the buffer only when the value ends exactly at the written part, and
+claims its room there with a compare-and-swap before it writes; every other
+holder then finds the mark past its own end and copies. This needs no ownership
+analysis: the resolver's `Accum` mark (`markAccum`, on `+` and an interpolated
+string that build on the assignment's own target) only says that room to grow
+will be used. Strings under 256 bytes are always copied. The allocation budget
+is charged the bytes added while they fit, and the whole buffer when a new one
+is made.
 
 `ZeroFor(t types.Type)` returns the zero value for each declared type and is
 used when a `def` omits its `init` clause: `0`, `0.0`, `""`, `false`,
@@ -691,7 +710,11 @@ meets a function with type parameters (`evalCall`, `callUserMethod`,
 `dispatchModuleMethod`, `callMethodWithDepthRoot`) first evaluates the arguments,
 binds the type parameters and goes on with the function's **instance** for that
 binding, an ordinary `MethodDef`; an ordinary function pays one length check.
-Binding adds about a microsecond to a generic call.
+Binding adds a few microseconds to the first call; the instance is then
+remembered for the types of its arguments (`rememberedInstance`, up to 16 sets of
+types per function), which later calls compare by pointer. A call with a fresh
+literal for an argument is bound each time, since its elements are what says its
+type.
 
 | Step | Where |
 |---|---|

@@ -492,7 +492,7 @@ func fileMatches(registered, spec string) bool {
 		return true
 	}
 	if abs, err := filepath.Abs(spec); err == nil {
-		if registered == abs || registered == module.RealPath(abs) {
+		if registered == abs || registered == module.RealPath(spec) {
 			return true
 		}
 	}
@@ -1310,7 +1310,6 @@ func (s *Stop) EvalValue(n int, src string) (out runtime.Value, err error) {
 	}
 	evalEnv := borrowBlockEnv(e.env, 0)
 	evalEnv.depth = evalChain
-	evalEnv.chainBytes = new(int64)
 	defer releaseBlockEnv(evalEnv)
 	v, verr := e.in.evalExpr(expr, evalEnv)
 	if verr != nil {

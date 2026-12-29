@@ -24,6 +24,7 @@ import (
 //	channel         *ChannelState  shared handle
 //	object          *ObjectBox     identity plus the immutable payload
 //	func            *funcRef       the method and its home interpreter
+//	string          *strTail       the buffer it can grow in (strtail.go)
 //
 // Every read goes through a method here that checks the tag before it
 // reinterprets the untyped words, and returns the zero value of the field
@@ -49,6 +50,7 @@ const (
 	refChan
 	refObj
 	refFunc
+	refTail
 )
 
 func (v *Value) setSliceTag(t uint8) { v.tag = v.tag&0xf0 | t }
@@ -108,6 +110,8 @@ func (v *Value) SetStr(s string) {
 	v.sp, v.sn, v.sc = unsafe.Pointer(unsafe.StringData(s)), len(s), len(s)
 	v.strRunes = 0
 	v.setSliceTag(sliceStr)
+	v.ref = nil // a buffer to grow in belongs to the string it was made for
+	v.setRefTag(refNone)
 }
 
 // List returns the element slice of a list value (nil when it holds none). The

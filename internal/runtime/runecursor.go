@@ -25,7 +25,8 @@ import (
 // sets, and share one only by chance). An entry holds the string it belongs to
 // (data pointer and length compared, so it matches every copy of the same
 // string and nothing else; Go strings are immutable, so a matching entry is
-// never stale), and keeps that string alive until the entry is reused. A set
+// never stale), and keeps that string alive until the entry is reused, or for
+// a long string only a bounded while (cursorpin_std.go, cursorpin_tiny.go). A set
 // replaces its least recently used entry, so a scan over one long string
 // keeps its cursor while short-lived substrings of it come and go: up to
 // runeCursorWays strings in one set (a string and its prefix, two texts merged
@@ -60,10 +61,10 @@ type runeCursorSet struct {
 
 var runeCursors [runeCursorSets]runeCursorSet
 
-func runeCursorSetFor(s string) *runeCursorSet {
+func runeCursorHash(s string) uint64 {
 	p := uint64(uintptr(unsafe.Pointer(unsafe.StringData(s))))
 	h := (p ^ uint64(len(s))*0x9e3779b97f4a7c15) * 0xff51afd7ed558ccd
-	return &runeCursors[h>>(64-runeCursorSetBits)]
+	return h >> (64 - runeCursorSetBits)
 }
 
 // sameString reports whether a and b are the same string: the same backing
@@ -105,6 +106,7 @@ func (set *runeCursorSet) note(s string, r, b int) {
 	set.clock++
 	victim.s, victim.r, victim.b, victim.used = s, r, b, set.clock
 	set.mu.Unlock()
+	noted(s)
 }
 
 // skipRunesFwd advances n runes from byte offset off in s and returns the new

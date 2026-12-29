@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
 
@@ -885,7 +886,10 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, captured []Bi
 		}
 	}
 	if len(m.TypeParams) > 0 {
-		m, err = i.instanceFor(m, args, genericCall{name: m.Name, spread: spread, at: m, argAt: func(int) parser.Node { return m }})
+		generic := m
+		if m = rememberedInstance(generic, args, spread); m == nil {
+			m, err = i.instanceFor(generic, args, genericCall{name: generic.Name, spread: spread, at: generic, argAt: func(int) parser.Node { return generic }})
+		}
 		if err != nil {
 			return runtime.Value{}, err
 		}
@@ -929,13 +933,14 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, captured []Bi
 			bound = stampDeclaredType(args[idx], p.Type) // taken by move: no copy
 		} else {
 			var borrowed bool
-			bound, borrowed = i.bindArg(args[idx], p, borrowCtx)
+			var n int64
+			bound, n, borrowed = i.bindArg(args[idx], p, borrowCtx)
 			owned = !borrowed
 			if !borrowed {
-				i.accountCopy(callFrame, bound)
+				i.accountCopy(callFrame, bound, n)
 				i.recordParamCopy(args[idx], p)
 				if b := dc.budget; b != nil {
-					b.Add(copyBytes(bound))
+					b.Add(n)
 				}
 			}
 		}
@@ -2076,7 +2081,7 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 		// reads the parameter again, and the frame owns it (never borrowed).
 		if st.Move || rhsFreshLiteral(st.InitExpr) || ownedCallResult(st.InitExpr) {
 			val = stampDeclaredType(v, st.VarType)
-			i.accountCopy(env, val)
+			i.accountCopy(env, val, 0)
 		} else if st.Borrow && env.borrowDefs && borrowable(v, st.VarType) {
 			// Local-binding borrow: alias the initializer instead of copying it.
 			// The resolver proved the binding read-only and every root its
@@ -2087,10 +2092,12 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 			// (a nested value whose elements need stamping is copied instead).
 			val = stampTopLevel(v, st.VarType)
 		} else {
-			val = stampDeclaredType(i.eagerCopy(v, st), st.VarType)
-			i.accountCopy(env, val)
+			i.recordCopy(v, st)
+			c, n := v.DeepCopyBytes()
+			val = stampDeclaredType(c, st.VarType)
+			i.accountCopy(env, val, n)
 			if b := env.allocBudget(); b != nil {
-				if err := b.ChargeAt(copyBytes(val), st); err != nil {
+				if err := b.ChargeAt(n, st); err != nil {
 					return err
 				}
 			}
@@ -2246,28 +2253,32 @@ func stampDeclaredType(v runtime.Value, declType types.Type) runtime.Value {
 // likewise immutable (Copy shares the *MethodDef pointer), so it takes the
 // same no-copy path; it only takes the parameter's signature, or loses the
 // one it carried for a plain `func` parameter.
-func bindParamValue(v runtime.Value, declType types.Type) runtime.Value {
+//
+// The second result is the bytes the copy allocated.
+func bindParamValue(v runtime.Value, declType types.Type) (runtime.Value, int64) {
 	switch v.Kind {
 	case runtime.KindInt, runtime.KindFloat, runtime.KindBool, runtime.KindNull, runtime.KindString:
-		return v
+		return v, 0
 	case runtime.KindFunc:
-		return v.WithSig(declType.Sig)
+		return v.WithSig(declType.Sig), 0
 	}
-	return stampDeclaredType(v.Copy(), declType)
+	c, n := v.DeepCopyBytes()
+	return stampDeclaredType(c, declType), n
 }
 
 // accountCopy records that storing v into env's own binding added heap along
-// the call chain, for the recursion memory guard (MaxCopyChainBytes). Scalars
-// hold no separate backing (runtime.ShallowValueBytes 0) and are skipped, so the
-// common hot path pays nothing. Balanced by releaseBlockEnv, which returns
-// env.frameBytes to the shared counter when the frame is recycled.
-func (i *Interpreter) accountCopy(env *Environment, v runtime.Value) {
-	if env.chainBytes == nil {
-		return
+// the call chain, for the recursion memory guard (MaxCopyChainBytes): the n
+// bytes the copy allocated, or, for a value that was not copied (n is 0: a
+// fresh or moved value, a string), what its own level holds. Scalars add
+// nothing, so the common hot path is cheap. Balanced by releaseBlockEnv, which
+// takes env.frameBytes off the chain's counter when the frame is recycled.
+func (i *Interpreter) accountCopy(env *Environment, v runtime.Value, n int64) {
+	if n == 0 {
+		n = runtime.ShallowValueBytes(v)
 	}
-	if n := runtime.ShallowValueBytes(v); n != 0 {
+	if n != 0 && env.depth != nil {
 		env.frameBytes += n
-		atomic.AddInt64(env.chainBytes, n)
+		env.depth.liveBytes += n
 	}
 }
 
@@ -2298,7 +2309,7 @@ func chainBytesLimitErr(env *Environment) *runtime.RuntimeError {
 		}
 	}
 	budget := copyChainBudget.Load()
-	if env.chainBytes == nil || atomic.LoadInt64(env.chainBytes) <= budget {
+	if env.depth == nil || env.depth.liveBytes <= budget {
 		return nil
 	}
 	return &runtime.RuntimeError{
@@ -2375,15 +2386,16 @@ func hasMutableTopLevelGlobal(prog *parser.Program) bool {
 
 // bindArg binds one argument into a call frame, aliasing the argument's backing
 // when the parameter is borrowable and borrowCtx (methodBorrowCtx for the callee)
-// holds, and copying it otherwise; borrowed reports which. The callee never
-// writes a borrowed parameter, so the alias is observationally identical to a
+// holds, and copying it otherwise (n is the bytes that took); borrowed reports
+// which. The callee never writes a borrowed parameter, so the alias is observationally identical to a
 // copy. A nested collection is borrowed only when it already carries the
 // declared types throughout (borrowable).
-func (i *Interpreter) bindArg(v runtime.Value, p parser.Param, borrowCtx bool) (bound runtime.Value, borrowed bool) {
+func (i *Interpreter) bindArg(v runtime.Value, p parser.Param, borrowCtx bool) (bound runtime.Value, n int64, borrowed bool) {
 	if p.Borrow && borrowCtx && borrowable(v, p.Type) {
-		return stampTopLevel(v, p.Type), true
+		return stampTopLevel(v, p.Type), 0, true
 	}
-	return bindParamValue(v, p.Type), false
+	bound, n = bindParamValue(v, p.Type)
+	return bound, n, false
 }
 
 // borrowable reports whether a binding of type t can alias v's backing instead
@@ -3297,6 +3309,11 @@ func indexInto(parent *runtime.Value, idx runtime.Value, st positioned) (*runtim
 		n := int(idx.Int())
 		return &parent.List()[n], nil
 	case runtime.KindMap:
+		// A key of another type is a mistake, not a missing entry, and `==`
+		// would let an int find a float key.
+		if err := checkMapKey(parent, idx, st); err != nil {
+			return nil, err
+		}
 		// Fast path: a complete index plus a hashable key answers hit and
 		// miss in O(1). The index being usable means every key is hashable,
 		// so a hashable key absent from it is a genuine miss.
@@ -3354,9 +3371,8 @@ func writeIndexedSlot(parent *runtime.Value, idx runtime.Value, newVal runtime.V
 		parent.List()[n] = stored
 		return nil
 	case runtime.KindMap:
-		if parent.KeyTyp() != nil && !idx.MatchesDeclared(*parent.KeyTyp()) {
-			file, line, col := posOf(st)
-			return &runtime.RuntimeError{Msg: fmt.Sprintf("map key must be %s, got %s", parent.KeyTyp(), idx.Kind), File: file, Line: line, Col: col}
+		if err := checkMapKey(parent, idx, st); err != nil {
+			return err
 		}
 		if parent.ValTyp() != nil && !newVal.MatchesDeclared(*parent.ValTyp()) {
 			file, line, col := posOf(st)
@@ -3430,6 +3446,16 @@ func writeIndexedSlot(parent *runtime.Value, idx runtime.Value, newVal runtime.V
 	}
 	file, line, col := posOf(st)
 	return &runtime.RuntimeError{Msg: fmt.Sprintf("cannot index-assign into %s", parent.Kind), File: file, Line: line, Col: col}
+}
+
+// checkMapKey returns an error when key is not of the key type m records.
+func checkMapKey(m *runtime.Value, key runtime.Value, st positioned) error {
+	kt := m.KeyTyp()
+	if kt == nil || key.MatchesDeclared(*kt) {
+		return nil
+	}
+	file, line, col := posOf(st)
+	return &runtime.RuntimeError{Msg: fmt.Sprintf("map key must be %s, got %s", kt, key.Kind), File: file, Line: line, Col: col}
 }
 
 // execForEach runs the body once per element (lists), once per key (maps) or
@@ -4215,11 +4241,27 @@ func (i *Interpreter) evalBool(e parser.Expr, env *Environment, ctx string) (boo
 // convert.toString produces), so no `use convert` is needed and any value kind
 // interpolates. Kept out of evalExpr so its builder does not enlarge the frame
 // of every expression evaluation.
+//
+// A string that starts with its assignment's own target (Accum) is an append:
+// the target's value is kept aside and the rest built and appended to it.
 func (i *Interpreter) evalInterpString(ex *parser.InterpStringExpr, env *Environment) (runtime.Value, error) {
 	var b strings.Builder
-	for _, part := range ex.Parts {
+	var head runtime.Value // the target's string, when there is one (Accum)
+	headLen := 0
+	litBytes := 0 // literal text still to come
+	for k := range ex.Parts {
+		litBytes += len(ex.Parts[k].Lit)
+	}
+	// The rune count is the sum over the pieces, unless one starts inside a
+	// sequence that the piece before it may have begun.
+	runes, exact := 0, true
+	for k := range ex.Parts {
+		part := &ex.Parts[k]
 		if part.Expr == nil {
 			b.WriteString(part.Lit)
+			runes += utf8.RuneCountInString(part.Lit)
+			exact = exact && !runtime.JoinsRune(part.Lit)
+			litBytes -= len(part.Lit)
 			continue
 		}
 		env.depth.n++
@@ -4228,20 +4270,51 @@ func (i *Interpreter) evalInterpString(ex *parser.InterpStringExpr, env *Environ
 		if err != nil {
 			return runtime.Value{}, err
 		}
-		d := v.Display()
-		// The same cap as `+` (evalArithmetic).
-		if b.Len()+len(d) > limits.MaxStringBytes {
-			file, line, col := posFor(ex)
-			return runtime.Value{}, &runtime.RuntimeError{Kind: "limit", Msg: fmt.Sprintf("interpolated string exceeds the %d-byte limit", limits.MaxStringBytes), File: file, Line: line, Col: col}
+		if v.Kind == runtime.KindString {
+			s := v.Str()
+			if headLen+b.Len()+len(s) > limits.MaxStringBytes {
+				return runtime.Value{}, interpLimitErr(ex)
+			}
+			if k == 0 && ex.Accum {
+				head, headLen = v, len(s)
+				continue
+			}
+			b.Grow(len(s) + litBytes)
+			b.WriteString(s)
+			runes += v.RuneLen()
+			exact = exact && !runtime.JoinsRune(s)
+			continue
 		}
-		b.WriteString(d)
-	}
-	if bud := env.allocBudget(); bud != nil {
-		if err := bud.ChargeAt(int64(b.Len()), ex); err != nil {
-			return runtime.Value{}, err
+		start := b.Len()
+		v.DisplayTo(&b, false)
+		if headLen+b.Len() > limits.MaxStringBytes {
+			return runtime.Value{}, interpLimitErr(ex)
 		}
+		runes += utf8.RuneCountInString(b.String()[start:])
 	}
-	return runtime.StringVal(b.String()), nil
+	var out runtime.Value
+	if exact {
+		out = runtime.StringValRunes(b.String(), runes)
+	} else {
+		out = runtime.StringVal(b.String())
+	}
+	if head.Kind != runtime.KindString {
+		if bud := env.allocBudget(); bud != nil {
+			if err := bud.ChargeAt(int64(b.Len()), ex); err != nil {
+				return runtime.Value{}, err
+			}
+		}
+		return out, nil
+	}
+	if err := chargeConcat(env, ex, true, head, b.Len()); err != nil {
+		return runtime.Value{}, err
+	}
+	return runtime.AppendStr(head, out), nil
+}
+
+// interpLimitErr is the string cap's error for an interpolated string.
+func interpLimitErr(ex *parser.InterpStringExpr) error {
+	return &runtime.RuntimeError{Kind: "limit", Msg: fmt.Sprintf("interpolated string exceeds the %d-byte limit", limits.MaxStringBytes), File: ex.File, Line: ex.Line, Col: ex.Col}
 }
 
 func (i *Interpreter) evalExpr(e parser.Expr, env *Environment) (runtime.Value, error) {
@@ -5403,13 +5476,42 @@ func (i *Interpreter) evalBinary(b *parser.BinaryExpr, env *Environment) (runtim
 	if isBitOp(b.Op) {
 		return i.evalBitOp(b.Op, lv, rv, file, line, col)
 	}
-	if bud := env.depth.budget; bud != nil && lv.Kind == runtime.KindString && rv.Kind == runtime.KindString {
-		// A concatenation allocates the whole result.
-		if err := bud.ChargeAt(int64(len(lv.Str())+len(rv.Str())), b); err != nil {
-			return runtime.Value{}, err
-		}
+	if lv.Kind == runtime.KindString && rv.Kind == runtime.KindString && b.Op == parser.OpAdd {
+		return evalConcat(b, lv, rv, env)
 	}
 	return i.evalArithmetic(b.Op, lv, rv, file, line, col)
+}
+
+// evalConcat is `+` on two strings.
+func evalConcat(b *parser.BinaryExpr, lv, rv runtime.Value, env *Environment) (runtime.Value, error) {
+	// The cap a library-built string has (strings.replicate / join): a
+	// doubling loop ends in a catchable "limit", not Go's out-of-memory fatal.
+	r := len(rv.Str())
+	n := len(lv.Str()) + r
+	if n > limits.MaxStringBytes {
+		return runtime.Value{}, &runtime.RuntimeError{Kind: "limit", Msg: fmt.Sprintf("string concatenation of %d bytes exceeds the %d-byte limit", n, limits.MaxStringBytes), File: b.File, Line: b.Line, Col: b.Col}
+	}
+	if err := chargeConcat(env, b, b.Accum, lv, r); err != nil {
+		return runtime.Value{}, err
+	}
+	if b.Accum {
+		return runtime.AppendStr(lv, rv), nil
+	}
+	return runtime.ConcatStr(lv, rv), nil
+}
+
+// chargeConcat counts what adding r bytes to the string lv allocates against
+// the task's allocation budget: the whole result, or only what is new when the
+// result may grow lv's buffer (accum).
+func chargeConcat(env *Environment, at runtime.Positioned, accum bool, lv runtime.Value, r int) error {
+	bud := env.allocBudget()
+	if bud == nil {
+		return nil
+	}
+	if accum {
+		return bud.ChargeAt(runtime.AppendStrBytes(lv, r), at)
+	}
+	return bud.ChargeAt(int64(len(lv.Str())+r), at)
 }
 
 // isBitOp returns true for the bitwise operators. Kept separate
@@ -5688,22 +5790,6 @@ func floatSign(a, b float64) int {
 }
 
 func (i *Interpreter) evalArithmetic(op parser.BinaryOp, lv, rv runtime.Value, file string, line, col int) (runtime.Value, error) {
-	// String concatenation with `+`
-	if op == parser.OpAdd && lv.Kind == runtime.KindString && rv.Kind == runtime.KindString {
-		// The cap a library-built string has (strings.replicate / join): a
-		// doubling loop ends in a catchable "limit", not Go's out-of-memory
-		// fatal.
-		if n := len(lv.Str()) + len(rv.Str()); n > limits.MaxStringBytes {
-			return runtime.Value{}, &runtime.RuntimeError{Kind: "limit", Msg: fmt.Sprintf("string concatenation of %d bytes exceeds the %d-byte limit", n, limits.MaxStringBytes), File: file, Line: line, Col: col}
-		}
-		r := rv.Str()
-		if r != "" && r[0] >= 0x80 && r[0] < 0xC0 {
-			// A continuation byte first can complete a sequence the left side
-			// ends with, so the counts do not add up: count the result.
-			return runtime.StringVal(lv.Str() + r), nil
-		}
-		return runtime.StringValRunes(lv.Str()+r, lv.RuneLen()+rv.RuneLen()), nil
-	}
 	// Pure-int fast path keeps int results exact for +, -, *, div, %.
 	// `/` is NOT in the int fast path: per Python 3 semantics it always
 	// returns float (see the mixed/float section below).
@@ -6326,24 +6412,30 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, captured []Binding, ar
 	// call. The call frame is borrowed from the pool and pre-sized to hold the N
 	// parameter slots; its parent is globals - not the caller env - so a
 	// partially-bound frame is never visible to arg evaluation.
+	var vals []runtime.Value // a generic call's arguments, evaluated to find the instance
 	if len(m.TypeParams) > 0 {
-		vals, exprs, err := i.evalGenericArgs(argExprs, argSnap, env)
-		if err != nil {
+		var err error
+		if vals, err = i.evalGenericArgs(argExprs, argSnap, env); err != nil {
 			return runtime.Value{}, err
 		}
-		m, err = i.instanceFor(m, vals, genericCall{name: calleeName, spread: spread, at: node, argAt: func(idx int) parser.Node { return exprs[idx] }})
-		if err != nil {
-			return runtime.Value{}, err
+		generic := m
+		if m = rememberedInstance(generic, vals, spread); m == nil {
+			m, err = i.instanceFor(generic, vals, genericCall{name: calleeName, spread: spread, at: node, argAt: func(idx int) parser.Node { return argExprs[idx] }})
+			if err != nil {
+				return runtime.Value{}, err
+			}
 		}
-		argExprs, argSnap = exprs, nil
+		argSnap = nil
 	}
 	numParams := len(m.Params)
 	callFrame := borrowBlockEnv(effectiveGlobal(env), numParams+len(m.Captured))
+	dc := env.depth
+	callFrame.depth = dc
 	borrowCtx := i.methodBorrowCtx(m)
 	callFrame.borrowDefs = borrowCtx
 	for idx, p := range m.Params {
 		if idx == len(argExprs) || (p.Variadic && !spread) {
-			if err := i.bindRest(i, m, argExprs, env, callFrame, func(k int, want types.Type, v runtime.Value) error {
+			if err := i.bindRest(i, m, argExprs, vals, env, callFrame, func(k int, want types.Type, v runtime.Value) error {
 				file, line, col := posFor(argExprs[k])
 				return &runtime.RuntimeError{
 					Msg:  fmt.Sprintf("argument %d to %q must be %s, got %s", k+1, calleeName, want, mismatchLabel(v)),
@@ -6356,12 +6448,18 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, captured []Binding, ar
 			continue
 		}
 		a := argExprs[idx]
-		env.depth.n++
-		v, err := i.evalExpr(a, env)
-		env.depth.n--
-		if err != nil {
-			releaseBlockEnv(callFrame)
-			return runtime.Value{}, err
+		var v runtime.Value
+		if vals != nil {
+			v = vals[idx]
+		} else {
+			var err error
+			env.depth.n++
+			v, err = i.evalExpr(a, env)
+			env.depth.n--
+			if err != nil {
+				releaseBlockEnv(callFrame)
+				return runtime.Value{}, err
+			}
 		}
 		v = nullToFunc(v, p.Type)
 		if !v.MatchesDeclared(p.Type) {
@@ -6379,15 +6477,15 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, captured []Binding, ar
 		// for a borrowable parameter (a read-only alias - no copy happens, so no
 		// eager-copy is recorded). An argument a later one may mutate
 		// (argSnap) is never borrowed.
-		argBorrow := borrowCtx && (argSnap == nil || !argSnap[idx]) && !i.mayCarryHostValue(a)
-		bound, borrowed := i.bindArg(v, p, argBorrow)
+		argBorrow := borrowCtx && (argSnap == nil || !argSnap[idx]) && (vals != nil || !i.mayCarryHostValue(a))
+		bound, n, borrowed := i.bindArg(v, p, argBorrow)
 		if !borrowed {
-			i.accountCopy(callFrame, bound)
+			i.accountCopy(callFrame, bound, n)
 			if i.prof != nil && i.profAllocs && isCompoundCopyKind(v.Kind) {
 				i.recordEagerCopy(v, a)
 			}
 			if b := env.depth.budget; b != nil {
-				b.Add(copyBytes(bound))
+				b.Add(n)
 			}
 		}
 		if err := callFrame.DefineAt(idx, p.Name, bound, p.Type, false); err != nil {
@@ -6401,15 +6499,13 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, captured []Binding, ar
 		}
 	}
 	bindCaptured(callFrame, m, captured)
-	// Call-depth guard. The counter is threaded from the caller frame onto the
-	// callee frame (rather than read off effectiveGlobal's shared root), so a
+	// Call-depth guard. The counter was threaded from the caller frame onto the
+	// callee frame above (rather than read off effectiveGlobal's shared root), so a
 	// chain shares one counter while concurrent chains stay isolated: parallel
 	// `spawn` bodies and handlers dispatched into the shared host via
 	// meta.callMain each track their own depth without racing. Raise a
 	// positioned, catchable error before the Go goroutine stack overflows into a
 	// fatal, unrecoverable crash - the analogue of a RecursionError.
-	dc := env.depth
-	callFrame.depth = dc
 	dc.n++
 	if dc.n > limits.MaxCallDepth || stackTooDeep(dc) {
 		dc.n--
@@ -6604,19 +6700,24 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Va
 				File: file, Line: line, Col: col,
 			}
 		}
+		argSnap := c.ArgSnap
+		var vals []runtime.Value // a generic call's arguments, evaluated to find the instance
 		if len(m.TypeParams) > 0 {
 			var err error
-			if m, c, err = i.bindNamedCall(m, c, env); err != nil {
+			if m, vals, err = i.bindNamedCall(m, c, env); err != nil {
 				return runtime.Value{}, err
 			}
+			argSnap = nil
 		}
 		numParams := len(m.Params)
 		callFrame := borrowBlockEnv(effectiveGlobal(env), numParams)
+		dc := env.depth
+		callFrame.depth = dc
 		borrowCtx := i.methodBorrowCtx(m)
 		callFrame.borrowDefs = borrowCtx
 		for idx, p := range m.Params {
 			if idx == len(c.Args) || (p.Variadic && !c.Spread) {
-				if err := i.bindRest(i, m, c.Args, env, callFrame, func(k int, want types.Type, v runtime.Value) error {
+				if err := i.bindRest(i, m, c.Args, vals, env, callFrame, func(k int, want types.Type, v runtime.Value) error {
 					file, line, col := posFor(c.Args[k])
 					return &runtime.RuntimeError{
 						Msg:  fmt.Sprintf("argument %d to %q must be %s, got %s", k+1, c.Callee, want, mismatchLabel(v)),
@@ -6629,12 +6730,18 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Va
 				continue
 			}
 			a := c.Args[idx]
-			env.depth.n++
-			v, err := i.evalExpr(a, env)
-			env.depth.n--
-			if err != nil {
-				releaseBlockEnv(callFrame)
-				return runtime.Value{}, err
+			var v runtime.Value
+			if vals != nil {
+				v = vals[idx]
+			} else {
+				var err error
+				env.depth.n++
+				v, err = i.evalExpr(a, env)
+				env.depth.n--
+				if err != nil {
+					releaseBlockEnv(callFrame)
+					return runtime.Value{}, err
+				}
 			}
 			v = nullToFunc(v, p.Type)
 			if !v.MatchesDeclared(p.Type) {
@@ -6652,18 +6759,20 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Va
 				// so the parameter takes the value by move: no copy.
 				bound = stampDeclaredType(v, p.Type)
 			} else {
-				// An argument a later one may mutate (ArgSnap) is never borrowed.
-				argBorrow := borrowCtx && (c.ArgSnap == nil || !c.ArgSnap[idx]) && !i.mayCarryHostValue(a)
+				// An argument a later one may mutate (ArgSnap) is never borrowed; one
+				// in vals was copied already where it had to be.
+				argBorrow := borrowCtx && (argSnap == nil || !argSnap[idx]) && (vals != nil || !i.mayCarryHostValue(a))
 				var borrowed bool
-				bound, borrowed = i.bindArg(v, p, argBorrow)
+				var n int64
+				bound, n, borrowed = i.bindArg(v, p, argBorrow)
 				owned = !borrowed || privateValue(a)
 				if !borrowed {
-					i.accountCopy(callFrame, bound)
+					i.accountCopy(callFrame, bound, n)
 					if i.prof != nil && i.profAllocs && isCompoundCopyKind(v.Kind) {
 						i.recordEagerCopy(v, a)
 					}
 					if b := env.depth.budget; b != nil {
-						b.Add(copyBytes(bound))
+						b.Add(n)
 					}
 				}
 			}
@@ -6675,8 +6784,6 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Va
 				callFrame.markOwned(idx)
 			}
 		}
-		dc := env.depth
-		callFrame.depth = dc
 		dc.n++
 		if dc.n > limits.MaxCallDepth || stackTooDeep(dc) {
 			dc.n--
@@ -6742,7 +6849,7 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Va
 			args = append(args, v)
 		}
 		pf, pl, pc := posFor(c)
-		ctx := runtime.BuiltinCtx{Out: i.Out, Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, Host: i, Cancel: env.rootCancel(), Frame: effectiveGlobal(env)}
+		ctx := runtime.BuiltinCtx{Out: i.Out, Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, Host: i, Cancel: env.rootCancel(), Deferring: env.deferring(), Frame: effectiveGlobal(env)}
 		v, err := b.Fn(ctx, args)
 		if err != nil {
 			return runtime.Value{}, builtinError(err, pf, pl, pc)
@@ -6857,7 +6964,7 @@ func (i *Interpreter) evalQualifiedCall(c *parser.QualifiedCallExpr, env *Enviro
 		args = append(args, snapArg(v, c.ArgSnap, idx))
 	}
 	pf, pl, pc := posFor(c)
-	ctx := runtime.BuiltinCtx{Out: i.Out, Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, Host: i, Cancel: env.rootCancel(), Frame: effectiveGlobal(env), StableList: c.StableList}
+	ctx := runtime.BuiltinCtx{Out: i.Out, Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, Host: i, Cancel: env.rootCancel(), Deferring: env.deferring(), Frame: effectiveGlobal(env), StableList: c.StableList}
 	var gate *hostGate
 	if c.InPlace {
 		ctx.MovedArg, gate = i.inPlaceHandOver(c, env)
@@ -6881,10 +6988,16 @@ func (i *Interpreter) evalQualifiedCall(c *parser.QualifiedCallExpr, env *Enviro
 		return runtime.Value{}, builtinError(err, pf, pl, pc)
 	}
 	v.Nest = 0 // a library may derive its result from an argument (nesting.go)
-	if bud := env.allocBudget(); bud != nil && ctx.MovedArg == 0 {
+	if bud := env.allocBudget(); bud != nil {
 		// A builtin's result is estimated here, at the call site, so no
 		// library has to count what it allocates.
-		if err := bud.ChargeAt(allocEstimate(v), c); err != nil {
+		n := int64(0)
+		if ctx.MovedArg == 0 {
+			n = allocEstimate(v)
+		} else {
+			n = movedGrowth(v, args, ctx.MovedArg-1)
+		}
+		if err := bud.ChargeAt(n, c); err != nil {
 			return runtime.Value{}, err
 		}
 	}
@@ -7276,7 +7389,7 @@ func (i *Interpreter) callBuiltinValue(bi runtime.Builtin, c *parser.CallValueEx
 		args = append(args, snapArg(v, c.ArgSnap, idx))
 	}
 	pf, pl, pc := posFor(c)
-	ctx := runtime.BuiltinCtx{Out: i.Out, Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, Host: i, Cancel: env.rootCancel(), Frame: effectiveGlobal(env)}
+	ctx := runtime.BuiltinCtx{Out: i.Out, Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, Host: i, Cancel: env.rootCancel(), Deferring: env.deferring(), Frame: effectiveGlobal(env)}
 	v, err := bi(ctx, args)
 	if err != nil {
 		return runtime.Value{}, builtinError(err, pf, pl, pc)

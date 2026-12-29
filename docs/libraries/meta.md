@@ -98,6 +98,7 @@ top-level user function by a runtime string, the general form of what
 | `meta.defined(name)` | bool | Whether a function `name` exists. |
 | `meta.callMain(name, args...)` | the function's return value | Like `call`, but resolves against the **entry program's** functions. |
 | `meta.definedMain(name)` | bool | Like `defined`, against the entry program. |
+| `meta.signatureMain(name)` | string | The type of the entry program's function `name` as a `func` type is written, `"func(json.Value) as string"`; `""` when there is none. A dispatcher checks it before `callMain`, which also reaches a generic or variadic function that happens to take the arguments. |
 
 Names resolve in the program whose `use meta` the call goes through (in a
 module, the module), also when one of these is passed as a `func` value:

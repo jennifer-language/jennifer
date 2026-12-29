@@ -6,7 +6,7 @@ package interpreter
 import (
 	"bytes"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
@@ -120,10 +120,84 @@ func TestRecursionMemoryCounterBalances(t *testing.T) {
 	// remain live on the root; the 200 recursive frames each copied a 100-element
 	// list and all have been released. The residual must be a single list's worth,
 	// not 200 of them.
-	live := atomic.LoadInt64(in.global.chainBytes)
+	live := in.global.depth.liveBytes
 	oneList := int64(100) * runtime.ValueCellBytes
 	if live > 3*oneList {
 		t.Fatalf("counter did not balance: live=%d bytes, want <= %d (a drift of ~%d frames)",
 			live, 3*oneList, live/oneList)
+	}
+}
+
+// A copy counts everything it allocates, nested values included: 10 frames each
+// hold a copy of 100 structs of 4 fields, about 240 KB counted, of which the
+// list's own cells are 48 KB.
+func TestRecursionMemoryGuardCountsNestedValues(t *testing.T) {
+	for name, c := range map[string]struct{ typ, elem, write string }{
+		"list of structs": {"list of Tok", "Tok{kind: \"k\", text: \"t\", line: 1, col: 1}", "$held[0].line = $n;"},
+		"list of lists":   {"list of list of int", "[1, 2, 3, 4]", "$held[0][0] = $n;"},
+	} {
+		src := `
+			def struct Tok { kind as string, text as string, line as int, col as int };
+			func down(n as int, held as ` + c.typ + `) as int {
+				` + c.write + `
+				if ($n <= 0) { return 0; }
+				return down($n - 1, $held) + 1;
+			}
+			def big as ` + c.typ + ` init [];
+			for (def i in 0..100) { $big[] = ` + c.elem + `; }
+			def r as int init down(9, $big);
+		`
+		withBudget(t, 300<<10)
+		if err := runMem(t, src); err != nil {
+			t.Errorf("%s: within the limit: %v", name, err)
+		}
+		withBudget(t, 150<<10)
+		re, ok := runMem(t, src).(*runtime.RuntimeError)
+		if !ok || re.Kind != "limit" {
+			t.Errorf("%s: past the limit: %v", name, re)
+		}
+	}
+}
+
+// Each call chain has its own counter: calls that enter the program side by
+// side, as a server's handlers do through meta.callMain, do not add up.
+func TestRecursionMemoryPerChain(t *testing.T) {
+	in := New()
+	prog, err := parser.Parse(`
+		func hold(xs as list of int, inner as func) as int { $xs[0] = 1; return $inner(); }
+		def big as list of int init 0..1000;
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := in.Run(prog); err != nil {
+		t.Fatal(err)
+	}
+	withBudget(t, 100<<10) // two copies of 48 KB fit, three do not
+	big, _ := in.global.Get("big")
+	const calls = 8
+	var running, done sync.WaitGroup
+	running.Add(calls)
+	done.Add(calls)
+	errs := make([]error, calls)
+	inner := runtime.BuiltinFuncVal("test.wait", func(runtime.BuiltinCtx, []runtime.Value) (runtime.Value, error) {
+		running.Done()
+		running.Wait() // every call holds its copy now
+		return runtime.IntVal(0), nil
+	})
+	for k := range calls {
+		go func() {
+			defer done.Done()
+			_, errs[k] = in.CallMethodWith(prog.Methods[0], big, inner)
+			if errs[k] != nil {
+				running.Done()
+			}
+		}()
+	}
+	done.Wait()
+	for k, err := range errs {
+		if err != nil {
+			t.Errorf("call %d: %v", k, err)
+		}
 	}
 }
