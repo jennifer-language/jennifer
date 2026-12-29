@@ -181,6 +181,9 @@ func trainTestSplitFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value
 		return runtime.Null(), fmt.Errorf("ml.trainTestSplit: testFraction must be in (0, 1)")
 	}
 	n := len(x)
+	if n < 2 {
+		return runtime.Null(), fmt.Errorf("ml.trainTestSplit: need at least 2 rows to split, got %d", n)
+	}
 	perm := make([]int, n)
 	for i := range perm {
 		perm[i] = i

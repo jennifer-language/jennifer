@@ -27,6 +27,9 @@ func (m *knnModel) intLabels() bool  { return !m.regress }
 func (m *knnModel) predictOne(x []float64) float64 {
 	nbs := m.nearest(x)
 	kk := len(nbs)
+	if math.IsInf(nbs[kk-1].d, 1) {
+		return math.NaN() // an overflowed distance: its rank among the rows is unknown
+	}
 	if m.regress {
 		s := 0.0
 		for i := 0; i < kk; i++ {
@@ -162,6 +165,9 @@ func (m *naiveBayesModel) predictOne(x []float64) float64 {
 			bestLL, best = ll, m.classes[c]
 		}
 	}
+	if !isFinite(bestLL) {
+		return math.NaN()
+	}
 	return best
 }
 
@@ -196,15 +202,18 @@ func naiveBayesFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, 
 	if eps <= 0 {
 		eps = 1e-9
 	}
+	classOf := make(map[float64]int, len(classes))
 	for ci, c := range classes {
+		classOf[c] = ci
+	}
+	members := make([][][]float64, len(classes))
+	for i, row := range x {
+		ci := classOf[y[i]]
+		members[ci] = append(members[ci], row)
+	}
+	for ci, rows := range members {
 		if cancelled(ctx.Cancel) {
 			return runtime.Null(), runtime.ErrTaskCancelled()
-		}
-		var rows [][]float64
-		for i := range x {
-			if y[i] == c {
-				rows = append(rows, x[i])
-			}
 		}
 		m.priors[ci] = float64(len(rows)) / float64(len(x))
 		m.means[ci] = make([]float64, nf)
@@ -245,10 +254,13 @@ func (m *logisticModel) probaOne(x []float64) float64 {
 	return sigmoid(z)
 }
 func (m *logisticModel) predictOne(x []float64) float64 {
-	if m.probaOne(x) >= 0.5 {
+	switch p := m.probaOne(x); {
+	case p >= 0.5:
 		return m.classes[1]
+	case p < 0.5:
+		return m.classes[0]
 	}
-	return m.classes[0]
+	return math.NaN()
 }
 
 // logisticMultiModel is one-vs-rest multiclass logistic regression: one binary
@@ -269,6 +281,9 @@ func (m *logisticMultiModel) predictOne(x []float64) float64 {
 		z := m.b[c]
 		for i, wi := range m.w[c] {
 			z += wi * x[i]
+		}
+		if !isFinite(z) {
+			return math.NaN()
 		}
 		if z > bestScore {
 			bestScore, best = z, m.classes[c]
@@ -292,11 +307,12 @@ func fitBinaryLogistic(x [][]float64, t []float64, lr float64, epochs int, ts *r
 	w := make([]float64, nf)
 	b := 0.0
 	n := float64(len(x))
+	gw := make([]float64, nf)
 	for e := 0; e < epochs; e++ {
 		if cancelled(ts) {
 			return nil, 0, runtime.ErrTaskCancelled()
 		}
-		gw := make([]float64, nf)
+		clear(gw)
 		gb := 0.0
 		for i := range x {
 			z := b

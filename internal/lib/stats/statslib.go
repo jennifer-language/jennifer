@@ -348,27 +348,18 @@ func medianFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	if len(fs) == 0 {
 		return runtime.Null(), fmt.Errorf("stats.median: list is empty")
 	}
-	sorted := append([]float64(nil), fs...)
-	sort.Float64s(sorted)
-	n := len(sorted)
-	if n%2 == 1 {
-		return finiteResult("median", sorted[n/2])
-	}
-	return finiteResult("median", (sorted[n/2-1]+sorted[n/2])/2)
+	return finiteResult("median", medianOf(fs))
 }
 
-// modeFn returns the most frequent element (by exact equality), preserving its
-// int/float kind. On a tie the first element to reach the winning count wins.
-// modeKey returns a comparable key that distinguishes values exactly for the
-// mode counts: an int keys on its int64 (so two distinct ints above 2^53 are not
-// merged into one bucket by a shared float64), a float on its float64.
-func modeKey(e runtime.Value) any {
-	if e.Kind == runtime.KindInt {
-		return e.Int()
-	}
-	return e.Float()
+// modeKey returns the key the mode counts use, in step with `==`: an int and
+// the equal float share it, two distinct ints above 2^53 do not.
+func modeKey(e runtime.Value) runtime.MapKey {
+	k, _ := runtime.MapKeyEncode(e)
+	return k
 }
 
+// modeFn returns the most frequent element (by `==`), as it first occurs in
+// the list. On a tie the first element to reach the winning count wins.
 func modeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if err := arity1("mode", args); err != nil {
 		return runtime.Null(), err
@@ -380,14 +371,16 @@ func modeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(raw) == 0 {
 		return runtime.Null(), fmt.Errorf("stats.mode: list is empty")
 	}
-	counts := make(map[any]int, len(raw))
+	counts := make(map[runtime.MapKey]int, len(raw))
+	first := make(map[runtime.MapKey]int, len(raw))
 	bestIdx, bestCount := 0, 0
 	for i, e := range raw {
 		k := modeKey(e)
-		counts[k]++
+		if counts[k]++; counts[k] == 1 {
+			first[k] = i
+		}
 		if counts[k] > bestCount {
-			bestCount = counts[k]
-			bestIdx = i
+			bestCount, bestIdx = counts[k], first[k]
 		}
 	}
 	return raw[bestIdx].Copy(), nil
@@ -946,7 +939,7 @@ func modesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 	if len(raw) == 0 {
 		return runtime.Null(), fmt.Errorf("stats.modes: list is empty")
 	}
-	counts := make(map[any]int, len(raw))
+	counts := make(map[runtime.MapKey]int, len(raw))
 	maxCount := 0
 	for _, e := range raw {
 		k := modeKey(e)
@@ -955,7 +948,7 @@ func modesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 			maxCount = counts[k]
 		}
 	}
-	seen := make(map[any]bool, len(counts))
+	seen := make(map[runtime.MapKey]bool, len(counts))
 	out := make([]runtime.Value, 0)
 	for i, e := range raw {
 		k := modeKey(e)

@@ -26,8 +26,13 @@ def withDave as map of string to int init maps.merge($scores, {"dave": 75});
 | `maps.get(m, key, fallback)` | `<value type>`   | A copy of the value under `key`, else of `fallback`, which must be a `<value type>`. |
 | `maps.delete(m, key)`   | map                    | New map without `key`. A missing key is an error (see below).               |
 | `maps.without(m, keys)` | map                    | New map without every key in the list `keys`, one copy. Missing key errors. |
-| `maps.merge(a, b)`      | map                    | New map: `a`'s entries with `b`'s layered on top (`b` wins on collision).   |
+| `maps.merge(a, b)`      | map                    | New map: `a`'s entries with `b`'s layered on top (`b` wins on collision). `b`'s keys and values must match the types `a` was declared with. |
 | `maps.intersect(a, b)`  | map                    | New map of `a`'s entries whose key is also in `b`, with `a`'s values, in `a`'s order. |
+
+A key of another type than the map's is an error in `has`, `get`, `delete` and
+`without`, as in `$m[key]` (an `int` never finds a `float` key), and so are two
+maps of different key types in `intersect`. A map with no recorded key type (a
+`json` decode result) takes any key.
 
 ### `maps.has`
 

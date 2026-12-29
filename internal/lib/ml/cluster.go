@@ -25,6 +25,9 @@ func (m *kMeansModel) predictOne(x []float64) float64 {
 			bestD, best = d, c
 		}
 	}
+	if math.IsInf(bestD, 1) {
+		return math.NaN()
+	}
 	return float64(best)
 }
 
@@ -115,6 +118,9 @@ func kMeansFit(x [][]float64, k, maxIter int, ts *runtime.TaskState) ([][]float6
 					bestD, best = dd, c
 				}
 			}
+			if math.IsInf(bestD, 1) {
+				return nil, errOverflow
+			}
 			if best != assign[i] {
 				changed = true
 			}
@@ -151,7 +157,7 @@ func kMeansFit(x [][]float64, k, maxIter int, ts *runtime.TaskState) ([][]float6
 	for _, cen := range centroids {
 		for _, v := range cen {
 			if !isFinite(v) {
-				return nil, fmt.Errorf("input magnitudes overflow the computation")
+				return nil, errOverflow
 			}
 		}
 	}

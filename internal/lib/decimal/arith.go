@@ -6,10 +6,13 @@ package decimallib
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
 )
@@ -67,9 +70,10 @@ var (
 )
 
 var (
-	bigOne = big.NewInt(1)
-	bigTwo = big.NewInt(2)
-	bigTen = big.NewInt(10)
+	bigOne  = big.NewInt(1)
+	bigTwo  = big.NewInt(2)
+	bigFive = big.NewInt(5)
+	bigTen  = big.NewInt(10)
 	// powers caches 10^0 .. 10^63, the scales everyday money arithmetic uses.
 	powers = func() []*big.Int {
 		out := make([]*big.Int, 64)
@@ -82,12 +86,26 @@ var (
 	}()
 )
 
+// lastPower is the power of ten above the table that pow10 built last, so
+// repeated arithmetic at one scale builds it once.
+var lastPower atomic.Pointer[power]
+
+type power struct {
+	n int
+	v *big.Int
+}
+
 // pow10 returns 10^n; callers must not modify the result.
 func pow10(n int) *big.Int {
 	if n < len(powers) {
 		return powers[n]
 	}
-	return new(big.Int).Exp(bigTen, big.NewInt(int64(n)), nil)
+	if p := lastPower.Load(); p != nil && p.n == n {
+		return p.v
+	}
+	v := new(big.Int).Exp(bigTen, big.NewInt(int64(n)), nil)
+	lastPower.Store(&power{n: n, v: v})
+	return v
 }
 
 // checked refuses a result past maxDigits.
@@ -273,9 +291,57 @@ func mul(a, b dec) (dec, error) {
 	return checked(dec{coef: new(big.Int).Mul(a.coef, b.coef), scale: a.scale + b.scale})
 }
 
+// cmp compares by sign, then by magnitude, and aligns the scales only when
+// the magnitudes are too close to tell.
 func cmp(a, b dec) int {
+	sa, sb := a.coef.Sign(), b.coef.Sign()
+	if sa != sb || sa == 0 {
+		return min(max(sa-sb, -1), 1)
+	}
+	if a.scale != b.scale {
+		loA, hiA := a.magnitude()
+		loB, hiB := b.magnitude()
+		switch {
+		case loA >= hiB:
+			return sa
+		case hiA <= loB:
+			return -sa
+		}
+	}
 	x, y, _ := align(a, b)
 	return x.Cmp(y)
+}
+
+// magnitude bounds the decimal exponent of a value other than 0:
+// 10^lo <= |d| < 10^hi.
+func (d dec) magnitude() (lo, hi int) {
+	// 2^(n-1) <= |coef| < 2^n, and 0.30102 < log10(2) < 0.30103.
+	n := int64(d.coef.BitLen())
+	return int((n-1)*30102/100000) - d.scale, int(n*30103/100000) + 1 - d.scale
+}
+
+// residuePrime is the modulus of residue, a random prime of 62 bits: chosen
+// per process, so input cannot be built to collide.
+var residuePrime = sync.OnceValue(func() *big.Int {
+	for {
+		p := new(big.Int).SetUint64(rand.Uint64()>>2 | 1<<61 | 1)
+		if p.ProbablyPrime(20) {
+			return p
+		}
+	}
+})
+
+// residue is coef * 10^-scale modulo residuePrime, the same for equal values
+// at different scales.
+func (d dec) residue() uint64 {
+	p := residuePrime()
+	r := new(big.Int).Mod(d.coef, p)
+	if d.scale > 0 {
+		inv := new(big.Int).ModInverse(bigTen, p)
+		r.Mul(r, inv.Exp(inv, big.NewInt(int64(d.scale)), p))
+		r.Mod(r, p)
+	}
+	return r.Uint64()
 }
 
 // mode is a rounding rule, applied to the discarded remainder of a division.
@@ -386,34 +452,44 @@ func div(a, b dec, scale int, m mode) (dec, error) {
 	return checked(dec{coef: roundQuo(num, den, m), scale: scale})
 }
 
-// divExact divides when the quotient has a finite decimal expansion: after
-// reducing ca / cb, the denominator may hold only the primes 2 and 5.
+// divExact divides when the quotient has a finite decimal expansion: the
+// reduced denominator holds only the primes 2 and 5.
 func divExact(a, b dec) (dec, error) {
 	num, den := new(big.Int).Set(a.coef), new(big.Int).Set(b.coef)
 	if den.Sign() < 0 {
 		num.Neg(num)
 		den.Neg(den)
 	}
-	g := new(big.Int).GCD(nil, nil, new(big.Int).Abs(num), den)
-	if g.Sign() != 0 {
-		num.Quo(num, g)
-		den.Quo(den, g)
-	}
-	// den > 0 here (b != 0). Strip the 2s in one shift and the 5s by powers
-	// 5^(2^i), O(log) big divisions instead of one per factor.
-	rest := new(big.Int).Set(den)
-	twos := int(rest.TrailingZeroBits())
-	rest.Rsh(rest, uint(twos))
-	fives := removeFives(rest)
+	// den > 0 here (b != 0). den = 2^twos * 5^fives * rest, and the quotient is
+	// finite exactly when rest divides num. (A GCD would be quadratic.)
+	twos := int(den.TrailingZeroBits())
+	rest := new(big.Int).Rsh(den, uint(twos))
+	fives := removeFives(rest, math.MaxInt)
 	if rest.Cmp(bigOne) != 0 {
-		return dec{}, errInexact
+		q, r := new(big.Int).QuoRem(num, rest, new(big.Int))
+		if r.Sign() != 0 {
+			return dec{}, errInexact
+		}
+		num = q
+	}
+	// Cancel the 2s and 5s num shares, so the quotient gets no needless places.
+	if num.Sign() == 0 {
+		twos, fives = 0, 0
+	} else {
+		n := min(twos, int(num.TrailingZeroBits()))
+		num.Rsh(num, uint(n))
+		twos -= n
+		fives -= removeFives(num, fives)
 	}
 	k := max(twos, fives)
 	if k+a.scale-b.scale > maxDigits {
 		return dec{}, errLimit
 	}
-	// num / den = num * (10^k / den) / 10^k
-	coef := new(big.Int).Mul(num, new(big.Int).Quo(pow10(k), den))
+	// num / den = num * (10^k / den) / 10^k, with 10^k / den = 2^(k-twos) * 5^(k-fives)
+	coef := num.Lsh(num, uint(k-twos))
+	if k > fives {
+		coef.Mul(coef, new(big.Int).Exp(bigFive, big.NewInt(int64(k-fives)), nil))
+	}
 	scale := k + a.scale - b.scale
 	if scale < 0 {
 		coef.Mul(coef, pow10(-scale))
@@ -422,27 +498,31 @@ func divExact(a, b dec) (dec, error) {
 	return checked(dec{coef: coef, scale: scale})
 }
 
-// removeFives divides rest (> 0) by its largest power of 5 in place and
-// returns the exponent: first by 5, 25, 625, ... while each divides, then by
-// the same powers in descending order for the remainder of the exponent.
-func removeFives(rest *big.Int) int {
-	pows := []*big.Int{big.NewInt(5)}
+// removeFives divides x (not 0) in place by its largest power of 5, at most
+// 5^limit, and returns the exponent: first by 5, 25, 625, ... while each
+// divides, then by the same powers in descending order for the remainder of
+// the exponent.
+func removeFives(x *big.Int, limit int) int {
+	pows := []*big.Int{bigFive}
 	q, r := new(big.Int), new(big.Int)
 	n := 0
-	for {
-		p := pows[len(pows)-1]
-		if q.QuoRem(rest, p, r); r.Sign() != 0 {
-			break
+	take := func(i int) bool {
+		if 1<<i > limit-n {
+			return false
 		}
-		rest.Set(q)
-		n += 1 << (len(pows) - 1)
-		pows = append(pows, new(big.Int).Mul(p, p))
+		if q.QuoRem(x, pows[i], r); r.Sign() != 0 {
+			return false
+		}
+		x.Set(q)
+		n += 1 << i
+		return true
 	}
-	for i := len(pows) - 2; i >= 0; i-- {
-		if q.QuoRem(rest, pows[i], r); r.Sign() == 0 {
-			rest.Set(q)
-			n += 1 << i
-		}
+	i := 0
+	for ; take(i); i++ {
+		pows = append(pows, new(big.Int).Mul(pows[i], pows[i]))
+	}
+	for i--; i >= 0; i-- {
+		take(i)
 	}
 	return n
 }

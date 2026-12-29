@@ -217,3 +217,49 @@ func BenchmarkKNNPredict(b *testing.B) {
 		}
 	}
 }
+
+// TestPredictUndefinedScore: a row whose score overflows for every class has
+// no predicted class.
+func TestPredictUndefinedScore(t *testing.T) {
+	x := mat([]float64{0, 1}, []float64{1, 0}, []float64{5, 6}, []float64{6, 5}, []float64{9, 1}, []float64{9, 2})
+	two := intVec([]int64{0, 0, 1, 1, 1, 1})
+	far, wild := mat([]float64{1e200, 1e200}), mat([]float64{1e308, 1e308})
+	for _, c := range []struct {
+		name  string
+		model runtime.Value
+		row   runtime.Value
+	}{
+		{"naiveBayes", ok(t, naiveBayesFn, x, two), far},
+		{"kNN", ok(t, kNNFn, x, two, iv(3)), far},
+		{"kNNRegressor", ok(t, kNNRegressorFn, x, vec(1, 2, 3, 4, 5, 6), iv(3)), far},
+		{"kMeans", ok(t, kMeansFn, x, iv(2)), far},
+		{"logistic", storeModel(&logisticModel{classes: [2]float64{0, 1}, w: []float64{10, -10}, nf: 2}), wild},
+		{"logistic, 3 classes", storeModel(&logisticMultiModel{classes: []float64{0, 1, 2}, w: [][]float64{{10, -10}, {1, 1}, {0, 0}}, b: make([]float64, 3), nf: 2}), wild},
+	} {
+		if _, err := predictFn(runtime.BuiltinCtx{}, []runtime.Value{c.model, c.row}); err == nil {
+			t.Errorf("%s: no error for an overflowed score", c.name)
+		}
+		ok(t, predictFn, c.model, mat([]float64{1, 1}))
+	}
+	fails(t, kMeansFn, mat([]float64{0}, []float64{1e200}, []float64{-1e200}), iv(1))
+}
+
+// TestGiniIsReproducible: the impurity sums the classes in a fixed order.
+func TestGiniIsReproducible(t *testing.T) {
+	r := rand.New(rand.NewSource(7))
+	y := make([]float64, 300)
+	for i := range y {
+		y[i] = float64(r.Intn(13))
+	}
+	want := gini(y)
+	for range 200 {
+		if got := gini(y); got != want {
+			t.Fatalf("gini = %v, then %v", want, got)
+		}
+	}
+}
+
+// TestTrainTestSplitOneRow: one row cannot give both parts.
+func TestTrainTestSplitOneRow(t *testing.T) {
+	fails(t, trainTestSplitFn, mat([]float64{1}), vec(1), runtime.FloatVal(0.5))
+}

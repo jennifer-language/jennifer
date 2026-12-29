@@ -45,14 +45,23 @@ func (m *treeModel) numFeatures() int               { return m.nf }
 func (m *treeModel) intLabels() bool                { return !m.regress }
 func (m *treeModel) predictOne(x []float64) float64 { return m.root.predict(x) }
 
-// gini is the Gini impurity of a label multiset (classification criterion).
+// gini is the Gini impurity of a label multiset (classification criterion). It
+// sums over the classes in first-seen order: a map's order would change the
+// last bits from run to run.
 func gini(y []float64) float64 {
 	if len(y) == 0 {
 		return 0
 	}
-	counts := map[float64]int{}
+	classOf := make(map[float64]int, 8)
+	var counts []int
 	for _, v := range y {
-		counts[v]++
+		c, ok := classOf[v]
+		if !ok {
+			c = len(counts)
+			classOf[v] = c
+			counts = append(counts, 0)
+		}
+		counts[c]++
 	}
 	imp := 1.0
 	n := float64(len(y))

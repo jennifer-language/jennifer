@@ -49,7 +49,7 @@ no model, and every call refuses it.
 | `ml.lasso(X, y, alpha)` | regression | L1-regularized (coordinate descent); drives small coefficients to exactly `0`. A descent that does not converge in 100,000 sweeps is an error. |
 | `ml.kNN(X, y, k)` | classifier | k-nearest-neighbours majority vote (Euclidean). |
 | `ml.kNNRegressor(X, y, k)` | regression | k-NN averaging the `k` nearest targets. |
-| `ml.naiveBayes(X, y)` | classifier | Gaussian naive Bayes (multiclass). |
+| `ml.naiveBayes(X, y)` | classifier | Gaussian naive Bayes (multiclass). `predict` costs classes x features per row. |
 | `ml.logisticRegression(X, y, opts?)` | classifier | Binary or **multiclass** (one-vs-rest); gradient descent. Only the binary case has `predictProba`. |
 | `ml.decisionTree(X, y, opts?)` | classifier | CART with Gini impurity. An impure node is split also where no split lowers the impurity (XOR), down to `maxDepth`. |
 | `ml.decisionTreeRegressor(X, y, opts?)` | regression | CART with variance-reduction splits, leaf = mean target. |
@@ -116,7 +116,7 @@ io.printf("y = %v . x + %v\n", ml.coefficients($m), ml.intercept($m));   # [2, 3
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `ml.predict(model, X)` | `list of int` / `list of float` | Predicted labels (classifier / cluster) or values (regressor) for each row of `X`. |
+| `ml.predict(model, X)` | `list of int` / `list of float` | Predicted labels (classifier / cluster) or values (regressor) for each row of `X`. A row whose score overflows (values around `1e154` and up) throws. |
 | `ml.transform(model, X)` | `list of list of float` | Transformed features (scalers, PCA). |
 | `ml.predictProba(model, X)` | `list of float` | Positive-class probability, for `logisticRegression`. |
 
@@ -169,7 +169,7 @@ def scaled as list of list of float init ml.transform($scaler, $data);
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `ml.trainTestSplit(X, y, testFraction)` | `ml.Split` | Shuffle and split into `{trainX, trainY, testX, testY}`; `testFraction` in `(0, 1)`. |
+| `ml.trainTestSplit(X, y, testFraction)` | `ml.Split` | Shuffle and split into `{trainX, trainY, testX, testY}`; `testFraction` in `(0, 1)`. Both parts hold at least one row, so `X` needs two. |
 | `ml.kFold(nSamples, k)` | `list of ml.Fold` | `k` contiguous folds, each `{trainIdx, testIdx}` (index lists into your data). |
 | `ml.polynomialFeatures(X, degree)` | `list of list of float` | Expand to all monomials up to `degree` (with a leading bias column); stateless, so the same call fits train and test. |
 

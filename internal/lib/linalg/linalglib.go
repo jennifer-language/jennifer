@@ -96,47 +96,59 @@ func vector(name string, args []runtime.Value, i int) ([]float64, error) {
 	return out, nil
 }
 
-// matrix validates that args[i] is a rectangular, non-empty
-// `list of list of int|float` and returns its float64 view.
+// matrix validates args[i] (checkMatrix) and returns its float64 view.
 func matrix(name string, args []runtime.Value, i int) ([][]float64, error) {
-	v := args[i]
-	if v.Kind != runtime.KindList {
-		return nil, fmt.Errorf("linalg.%s: argument must be a matrix (list of list of float), got %s", name, v.Kind)
+	rows, cols, err := checkMatrix(name, args, i)
+	if err != nil {
+		return nil, err
 	}
-	if len(v.List()) == 0 {
-		return nil, fmt.Errorf("linalg.%s: matrix has no rows", name)
-	}
-	out := make([][]float64, len(v.List()))
-	cols := -1
-	for r, rowv := range v.List() {
-		if rowv.Kind != runtime.KindList {
-			return nil, fmt.Errorf("linalg.%s: matrix row %d must be a list, got %s", name, r, rowv.Kind)
-		}
-		if cols == -1 {
-			cols = len(rowv.List())
-			if cols == 0 {
-				return nil, fmt.Errorf("linalg.%s: matrix rows are empty", name)
-			}
-			// Bound the element count once the shape is known, so an oversized
-			// input matrix is a positioned, catchable error rather than a fatal
-			// OOM when its 48-byte-per-cell Value tree is rebuilt.
-			if exceedsElementBudget(int64(len(v.List())), int64(cols)) {
-				return nil, limits.Capf("linalg.%s: matrix too large (%dx%d exceeds the %d-element limit)", name, len(v.List()), cols, limits.MaxMatrixElements)
-			}
-		} else if len(rowv.List()) != cols {
-			return nil, fmt.Errorf("linalg.%s: matrix is not rectangular (row 0 has %d columns, row %d has %d)", name, cols, r, len(rowv.List()))
-		}
+	out := make([][]float64, rows)
+	for r, rowv := range args[i].List() {
 		row := make([]float64, cols)
 		for c, e := range rowv.List() {
-			f, ok := e.AsFloat()
-			if !ok {
-				return nil, fmt.Errorf("linalg.%s: matrix element [%d][%d] must be int or float, got %s", name, r, c, e.Kind)
-			}
-			row[c] = f
+			row[c], _ = e.AsFloat()
 		}
 		out[r] = row
 	}
 	return out, nil
+}
+
+// checkMatrix requires args[i] to be a rectangular, non-empty
+// `list of list of int|float` within the element cap and returns its shape.
+func checkMatrix(name string, args []runtime.Value, i int) (rows, cols int, err error) {
+	v := args[i]
+	if v.Kind != runtime.KindList {
+		return 0, 0, fmt.Errorf("linalg.%s: argument must be a matrix (list of list of float), got %s", name, v.Kind)
+	}
+	rows = len(v.List())
+	if rows == 0 {
+		return 0, 0, fmt.Errorf("linalg.%s: matrix has no rows", name)
+	}
+	for r, rowv := range v.List() {
+		if rowv.Kind != runtime.KindList {
+			return 0, 0, fmt.Errorf("linalg.%s: matrix row %d must be a list, got %s", name, r, rowv.Kind)
+		}
+		if r == 0 {
+			cols = len(rowv.List())
+			if cols == 0 {
+				return 0, 0, fmt.Errorf("linalg.%s: matrix rows are empty", name)
+			}
+			// Bound the element count once the shape is known, so an oversized
+			// input matrix is a positioned, catchable error rather than a fatal
+			// OOM when its 48-byte-per-cell Value tree is rebuilt.
+			if exceedsElementBudget(int64(rows), int64(cols)) {
+				return 0, 0, limits.Capf("linalg.%s: matrix too large (%dx%d exceeds the %d-element limit)", name, rows, cols, limits.MaxMatrixElements)
+			}
+		} else if len(rowv.List()) != cols {
+			return 0, 0, fmt.Errorf("linalg.%s: matrix is not rectangular (row 0 has %d columns, row %d has %d)", name, cols, r, len(rowv.List()))
+		}
+		for c, e := range rowv.List() {
+			if _, ok := e.AsFloat(); !ok {
+				return 0, 0, fmt.Errorf("linalg.%s: matrix element [%d][%d] must be int or float, got %s", name, r, c, e.Kind)
+			}
+		}
+	}
+	return rows, cols, nil
 }
 
 // requireSquare returns the dimension n of a square matrix, or an error.
@@ -557,13 +569,13 @@ func shapeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 	if len(args) != 1 {
 		return runtime.Null(), fmt.Errorf("linalg.shape expects 1 argument (matrix), got %d", len(args))
 	}
-	a, err := matrix("shape", args, 0)
+	rows, cols, err := checkMatrix("shape", args, 0)
 	if err != nil {
 		return runtime.Null(), err
 	}
 	return runtime.ListVal(types.PrimitiveType(types.TypeInt), []runtime.Value{
-		runtime.IntVal(int64(len(a))),
-		runtime.IntVal(int64(len(a[0]))),
+		runtime.IntVal(int64(rows)),
+		runtime.IntVal(int64(cols)),
 	}), nil
 }
 
@@ -852,16 +864,22 @@ func inverse(a [][]float64, stop func() error) ([][]float64, error) {
 		m[i], m[p] = m[p], m[i]
 		rowScale[i], rowScale[p] = rowScale[p], rowScale[i]
 		piv := m[i][i]
-		for c := 0; c < 2*n; c++ {
-			m[i][c] /= piv
+		// The pivot row is 0 left of column i.
+		pr := m[i][i:]
+		for c := range pr {
+			pr[c] /= piv
 		}
 		for r := 0; r < n; r++ {
 			if r == i {
 				continue
 			}
-			f := m[r][i]
-			for c := 0; c < 2*n; c++ {
-				m[r][c] -= f * m[i][c]
+			row := m[r][i:]
+			f := row[0]
+			if f == 0 {
+				continue
+			}
+			for c, v := range pr {
+				row[c] -= f * v
 			}
 		}
 	}

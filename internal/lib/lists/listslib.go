@@ -283,7 +283,7 @@ func sortByFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 		idxs[i] = i
 	}
 	if err := validateSortable(keys); err != nil {
-		return runtime.Null(), fmt.Errorf("lists.sortBy: %v", err)
+		return runtime.Null(), fmt.Errorf("lists.sortBy: %v (the sort key)", err)
 	}
 	// Sort indices by their key, stably, then materialize the reordered list.
 	sort.SliceStable(idxs, func(a, b int) bool {
@@ -372,9 +372,29 @@ func requireInt(name string, v runtime.Value, argpos string) (int, error) {
 	return int(v.Int()), nil
 }
 
-// pushFn returns a new list with `item` appended. The element-type
-// check at use-site assignment will reject mismatches when the result
-// is written back to a typed binding.
+// checkElems requires each element of add to match the element type xs
+// records, as `$xs[] = v` does: the result keeps that type, and a binding
+// trusts a recorded type.
+func checkElems(name string, xs runtime.Value, add []runtime.Value) error {
+	et := xs.ElemTyp()
+	if et == nil {
+		return nil
+	}
+	for i := range add {
+		if !add[i].MatchesDeclared(*et) {
+			return fmt.Errorf("lists.%s: cannot append %s to list of declared element type %s", name, runtime.TypeLabel(add[i]), et)
+		}
+	}
+	return nil
+}
+
+// sameElemType reports whether two lists record the same element type.
+func sameElemType(a, b runtime.Value) bool {
+	x, y := a.ElemTyp(), b.ElemTyp()
+	return x == y || (x != nil && y != nil && x.Equal(*y))
+}
+
+// pushFn returns a new list with `item` appended.
 func pushFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("lists.push expects 2 arguments (list, item), got %d", len(args))
@@ -384,6 +404,9 @@ func pushFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	}
 	if len(args[0].List()) >= maxListElements {
 		return runtime.Null(), limits.Capf("lists.push: result exceeds the limit of %d elements", maxListElements)
+	}
+	if err := checkElems("push", args[0], args[1:]); err != nil {
+		return runtime.Null(), err
 	}
 	out := args[0]
 	if !ctx.Moved(0) {
@@ -458,7 +481,7 @@ func sortFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return out, nil
 	}
 	if err := validateSortable(out.List()); err != nil {
-		return runtime.Null(), err
+		return runtime.Null(), fmt.Errorf("lists.sort: %v", err)
 	}
 	sort.SliceStable(out.List(), func(i, j int) bool {
 		return less(&out.List()[i], &out.List()[j])
@@ -479,11 +502,11 @@ func validateSortable(xs []runtime.Value) error {
 		case runtime.KindString, runtime.KindBool:
 			allNumeric = false
 		default:
-			return fmt.Errorf("lists.sort: cannot sort element of kind %s", v.Kind)
+			return fmt.Errorf("cannot sort element of kind %s", v.Kind)
 		}
 		if v.Kind != firstKind {
 			if !(allNumeric && (v.Kind == runtime.KindInt || v.Kind == runtime.KindFloat)) {
-				return fmt.Errorf("lists.sort: cannot sort mixed-kind list (saw %s and %s)", firstKind, v.Kind)
+				return fmt.Errorf("cannot sort mixed-kind list (saw %s and %s)", firstKind, v.Kind)
 			}
 		}
 	}
@@ -595,8 +618,7 @@ func mismatchFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 var maxListElements = limits.MaxRangeElements
 
 // concatFn returns a new list with `a`'s elements followed by `b`'s.
-// The resulting element-type comes from `a` (the assignment at the
-// call site will type-check it against the destination binding).
+// The resulting element type comes from `a`, so `b`'s elements must match it.
 func concatFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("lists.concat expects 2 arguments, got %d", len(args))
@@ -609,6 +631,11 @@ func concatFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	}
 	if n := len(args[0].List()) + len(args[1].List()); n > maxListElements {
 		return runtime.Null(), limits.Capf("lists.concat: %d elements exceed the limit of %d", n, maxListElements)
+	}
+	if !sameElemType(args[0], args[1]) {
+		if err := checkElems("concat", args[0], args[1].List()); err != nil {
+			return runtime.Null(), err
+		}
 	}
 	out := args[0] // shallow; List rebuilt below (skip the wasted deep copy)
 	out.SetList(make([]runtime.Value, 0, len(args[0].List())+len(args[1].List())))
@@ -760,8 +787,8 @@ func rangeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 // first occurrence of each value stays, in its place. Equality is `==`
 // (an int and an equal float are one value). Scalars go through a hash set
 // keyed by runtime.MapKeyEncode, which mirrors Value.Equal, so a list of
-// them is O(n); a compound element (list, map, struct, ...) can only equal
-// another compound one and is compared with the compounds kept so far.
+// them is O(n); a compound element (list, map, struct, ...) is compared with
+// the kept ones of the same structural hash (runtime.HashInto).
 func uniqueFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
 		return runtime.Null(), fmt.Errorf("lists.unique expects 1 argument, got %d", len(args))
@@ -771,7 +798,9 @@ func uniqueFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	}
 	src := args[0].List()
 	seen := runtime.NewMapIndex(len(src))
-	var compounds []int // indexes into kept of the elements MapKeyEncode refuses
+	// The elements MapKeyEncode refuses: hash -> indexes into kept.
+	compounds := map[uint64][]int{}
+	hasher := runtime.NewHasher()
 	kept := make([]runtime.Value, 0, len(src))
 	for i := range src {
 		if enc, ok := runtime.MapKeyEncode(src[i]); ok {
@@ -780,8 +809,10 @@ func uniqueFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 			}
 			seen.Set(enc, 0)
 		} else {
+			h := hasher
+			runtime.HashInto(&h, src[i])
 			dup := false
-			for _, k := range compounds {
+			for _, k := range compounds[h.Sum()] {
 				if kept[k].Equal(src[i]) {
 					dup = true
 					break
@@ -790,7 +821,7 @@ func uniqueFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 			if dup {
 				continue
 			}
-			compounds = append(compounds, len(kept))
+			compounds[h.Sum()] = append(compounds[h.Sum()], len(kept))
 		}
 		kept = append(kept, src[i].Copy())
 	}

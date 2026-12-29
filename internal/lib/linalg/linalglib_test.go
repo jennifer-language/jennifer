@@ -416,3 +416,27 @@ func TestDeterminantIntermediateRange(t *testing.T) {
 		}
 	}
 }
+
+// TestInversePermuted: rows that need swaps and hold zeros invert exactly.
+func TestInversePermuted(t *testing.T) {
+	a := [][]float64{{0, 2, 0, 1}, {4, 0, 0, 0}, {0, 0, 0, 8}, {1, 0, 2, 0}}
+	inv, err := inverse(a, func() error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range a {
+		for j := range a {
+			s := 0.0
+			for k := range a {
+				s += a[i][k] * inv[k][j]
+			}
+			want := 0.0
+			if i == j {
+				want = 1
+			}
+			if !approxEq(s, want) {
+				t.Errorf("(a * inv)[%d][%d] = %v", i, j, s)
+			}
+		}
+	}
+}

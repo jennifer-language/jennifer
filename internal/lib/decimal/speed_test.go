@@ -4,6 +4,7 @@
 package decimallib
 
 import (
+	"math"
 	"math/big"
 	"math/bits"
 	"testing"
@@ -59,7 +60,7 @@ func TestDivExactLargePowers(t *testing.T) {
 	}
 	for _, e := range []int{0, 1, 2, 3, 7, 8, 63, 64, 65, 1000} {
 		r := new(big.Int).Mul(big.NewInt(3), new(big.Int).Exp(big.NewInt(5), big.NewInt(int64(e)), nil))
-		if n := removeFives(r); n != e || r.Cmp(big.NewInt(3)) != 0 {
+		if n := removeFives(r, math.MaxInt); n != e || r.Cmp(big.NewInt(3)) != 0 {
 			t.Errorf("removeFives(3*5^%d) = %d, rest %v", e, n, r)
 		}
 	}

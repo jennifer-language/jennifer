@@ -89,7 +89,7 @@ func TestOwnedResults(t *testing.T) {
 		{"sort one", sortFn, []runtime.Value{intList(1)}},
 		{"concat", concatFn, []runtime.Value{xs, xs}},
 		{"concat empty", concatFn, []runtime.Value{xs, empty}},
-		{"concat nested", concatFn, []runtime.Value{empty, nested}},
+		{"concat nested", concatFn, []runtime.Value{runtime.GenericListVal(nil), nested}},
 		{"replicate", replicateFn, []runtime.Value{nested, runtime.IntVal(3)}},
 		{"replicate once", replicateFn, []runtime.Value{xs, runtime.IntVal(1)}},
 		{"shuffle", shuffleFn, []runtime.Value{nested}},

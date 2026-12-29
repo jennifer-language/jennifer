@@ -86,7 +86,7 @@ func installElementary(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "log2", oneFloat("math.log2", math.Log2))
 	in.RegisterNamespaced(LibraryName, "log1p", oneFloat("math.log1p", math.Log1p))
 	// log(x, base): arbitrary base. A non-positive x, a non-positive base, or
-	// base 1 all yield a non-finite ln-ratio and so error via the strict check.
+	// base 1 all yield a non-finite result and so error via the strict check.
 	in.RegisterNamespaced(LibraryName, "log", twoFloat("math.log", logBase))
 
 	// Roots / magnitude. cbrt is total (handles negatives); hypot(x, y) is the
@@ -315,10 +315,14 @@ func lcmFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 // logBase returns log_base(x). ln(x) / ln(base) misses exact powers by an ulp
 // (log(1000, 10) was 2.9999999999999996, so floor() undercounted digits): a
 // result within 1e-9 of an integer k is snapped to k when base^k == x exactly.
-// Base 2 uses Log2, exact at powers of 2.
+// Base 2 uses Log2, exact at powers of 2. A base of 0 or less gives NaN (the
+// ratio would be a finite 0 for base 0, whose logarithm is -Inf).
 func logBase(x, base float64) float64 {
 	if base == 2 {
 		return math.Log2(x)
+	}
+	if base <= 0 {
+		return math.NaN()
 	}
 	r := ln(x) / ln(base)
 	k := math.Round(r)

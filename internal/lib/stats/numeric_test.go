@@ -287,3 +287,27 @@ func TestSubnormalArguments(t *testing.T) {
 		checkAt(t, "normalQuantile", normalQuantileFn, c[1], tol, sf(c[0]), sf(0), sf(1))
 	}
 }
+
+// TestModeMixedNumbers: an int and the equal float count as one value; the
+// first occurrence is returned.
+func TestModeMixedNumbers(t *testing.T) {
+	xs := runtime.GenericListVal([]runtime.Value{runtime.FloatVal(2.5), runtime.IntVal(1), runtime.FloatVal(1), runtime.FloatVal(2.5), runtime.FloatVal(1)})
+	if got := call(t, modeFn, xs).Display(); got != "1" {
+		t.Errorf("mode = %s, want 1", got)
+	}
+	if got := call(t, modesFn, xs).Display(); got != "[1]" {
+		t.Errorf("modes = %s, want [1]", got)
+	}
+	big := intList(1<<53, 1<<53+1, 1<<53+1)
+	if got := call(t, modeFn, big).Int(); got != 1<<53+1 {
+		t.Errorf("mode of ints above 2^53 = %d", got)
+	}
+}
+
+// TestMedianNoOverflow: the median of two huge values is representable.
+func TestMedianNoOverflow(t *testing.T) {
+	if got := call(t, medianFn, floatList(1.7e308, 1.7e308)).Float(); got != 1.7e308 {
+		t.Errorf("median = %v", got)
+	}
+	wantFloat(t, call(t, medianFn, floatList(4, 1, 3, 2)), 2.5)
+}

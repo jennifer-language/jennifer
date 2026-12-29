@@ -50,6 +50,9 @@ func hasFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if err := requireMap("has", args[0], "first argument"); err != nil {
 		return runtime.Null(), err
 	}
+	if err := requireKey("has", args[0], args[1]); err != nil {
+		return runtime.Null(), err
+	}
 	// Index-aware: O(1) when the map's hash index is usable, O(n) fallback
 	// otherwise (so a has() in a loop is O(n), not O(n^2)).
 	return runtime.BoolVal(args[0].LookupKey(args[1]) >= 0), nil
@@ -68,6 +71,9 @@ func getFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if err := requireMap("get", args[0], "first argument"); err != nil {
 		return runtime.Null(), err
 	}
+	if err := requireKey("get", args[0], args[1]); err != nil {
+		return runtime.Null(), err
+	}
 	if vt := args[0].ValTyp(); vt != nil && !args[2].MatchesDeclared(*vt) {
 		return runtime.Null(), fmt.Errorf("maps.get: fallback must be %s, the map's value type, got %s", vt, runtime.ShallowType(args[2]))
 	}
@@ -80,6 +86,15 @@ func getFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 func requireMap(name string, v runtime.Value, argpos string) error {
 	if v.Kind != runtime.KindMap {
 		return fmt.Errorf("maps.%s: %s must be a map, got %s", name, argpos, v.Kind)
+	}
+	return nil
+}
+
+// requireKey refuses a key that is not of the map's recorded key type, as
+// `$m[key]` does (a generic map records none, so takes any key).
+func requireKey(name string, m, key runtime.Value) error {
+	if kt := m.KeyTyp(); kt != nil && !key.MatchesDeclared(*kt) {
+		return fmt.Errorf("maps.%s: key must be %s, the map's key type, got %s", name, kt, runtime.ShallowType(key))
 	}
 	return nil
 }
@@ -123,6 +138,9 @@ func deleteFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 		return runtime.Null(), fmt.Errorf("maps.delete expects 2 arguments (map, key), got %d", len(args))
 	}
 	if err := requireMap("delete", args[0], "first argument"); err != nil {
+		return runtime.Null(), err
+	}
+	if err := requireKey("delete", args[0], args[1]); err != nil {
 		return runtime.Null(), err
 	}
 	// Index-aware lookup, then one pass that deep-copies every other entry
@@ -174,6 +192,9 @@ func withoutFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error
 	drop := make([]bool, len(src))
 	n := 0
 	for _, k := range args[1].List() {
+		if err := requireKey("without", args[0], k); err != nil {
+			return runtime.Null(), err
+		}
 		i := args[0].LookupKey(k)
 		if i < 0 {
 			return runtime.Null(), fmt.Errorf("maps.without: map has no entry for key %s", k.Display())
@@ -196,7 +217,8 @@ func withoutFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error
 
 // mergeFn returns a new map with `b`'s entries layered on top of
 // `a`'s. Existing `a` keys are overwritten by `b`; new `b` keys are
-// appended in `b`'s insertion order.
+// appended in `b`'s insertion order. The result keeps the types `a` records,
+// so `b`'s keys and values must match them.
 func mergeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("maps.merge expects 2 arguments, got %d", len(args))
@@ -207,6 +229,9 @@ func mergeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 	if err := requireMap("merge", args[1], "second argument"); err != nil {
 		return runtime.Null(), err
 	}
+	if err := checkMergeTypes(args[0], args[1]); err != nil {
+		return runtime.Null(), err
+	}
 	out := args[0].Copy()
 	// Index-aware upsert keeps merge O(A+B) instead of O(A*B) (a linear scan
 	// of `out` per entry of `b`).
@@ -214,6 +239,26 @@ func mergeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 		out.UpsertKey(be.Key.Copy(), be.Value.Copy())
 	}
 	return out, nil
+}
+
+// checkMergeTypes requires b's keys and values to match the key and value
+// types a records, as `$a[k] = v` does. Equal recorded types need no walk.
+func checkMergeTypes(a, b runtime.Value) error {
+	kt, vt := a.KeyTyp(), a.ValTyp()
+	checkKeys := kt != nil && (b.KeyTyp() == nil || !kt.Equal(*b.KeyTyp()))
+	checkVals := vt != nil && (b.ValTyp() == nil || !vt.Equal(*b.ValTyp()))
+	if !checkKeys && !checkVals {
+		return nil
+	}
+	for _, e := range b.Map() {
+		if checkKeys && !e.Key.MatchesDeclared(*kt) {
+			return fmt.Errorf("maps.merge: map key must be %s, got %s", kt, runtime.TypeLabel(e.Key))
+		}
+		if checkVals && !e.Value.MatchesDeclared(*vt) {
+			return fmt.Errorf("maps.merge: cannot assign %s to map value of declared type %s", runtime.TypeLabel(e.Value), vt)
+		}
+	}
+	return nil
 }
 
 // intersectFn: maps.intersect(a, b) -> a new map of a's entries whose key is
@@ -229,6 +274,9 @@ func intersectFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, err
 	}
 	if err := requireMap("intersect", args[1], "second argument"); err != nil {
 		return runtime.Null(), err
+	}
+	if a, b := args[0].KeyTyp(), args[1].KeyTyp(); a != nil && b != nil && !a.Equal(*b) {
+		return runtime.Null(), fmt.Errorf("maps.intersect: the maps must have the same key type, got %s and %s", a, b)
 	}
 	src := args[0].Map()
 	entries := make([]runtime.MapEntry, 0, min(len(src), len(args[1].Map())))

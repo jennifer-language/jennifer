@@ -285,3 +285,15 @@ func TestRegGammaQSmallTail(t *testing.T) {
 		t.Errorf("regGammaQ(1,50) = %v, want %v", q.Float(), want)
 	}
 }
+
+// TestLogDomain: every base outside the domain throws, base 0 included, whose
+// ln ratio is a finite 0.
+func TestLogDomain(t *testing.T) {
+	log := twoFloat("math.log", logBase)
+	for _, c := range [][2]float64{{5, 0}, {0.5, 0}, {1, 0}, {5, -2}, {5, 1}, {1, 1}, {0, 10}, {-1, 10}, {0, 2}} {
+		callErr(t, log, f(c[0]), f(c[1]))
+	}
+	if got := callOK(t, log, f(8), f(0.5)); got.Float() != -3 {
+		t.Errorf("log(8, 0.5) = %v, want -3", got.Float())
+	}
+}

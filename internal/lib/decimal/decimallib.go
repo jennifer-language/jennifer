@@ -33,6 +33,9 @@ func (v *decValue) EqualNative(other runtime.NativeObject) bool {
 	return ok && cmp(v.d, o.d) == 0
 }
 
+// HashNative implements runtime.NativeHasher.
+func (v *decValue) HashNative(h *runtime.Hasher) { h.Word(v.d.residue()) }
+
 // AllocBytes implements runtime.AllocSizer: the coefficient's words, which
 // every operation but a few builds anew.
 func (v *decValue) AllocBytes() int64 { return int64(v.d.coef.BitLen()+7) / 8 }
@@ -132,12 +135,15 @@ func modeArg(fn string, v Value) (mode, error) {
 	return m, nil
 }
 
-func scaleArg(fn string, v Value) (int, error) {
+func scaleArg(ctx runtime.BuiltinCtx, fn string, v Value) (int, error) {
 	if v.Kind != runtime.KindInt {
 		return 0, fmt.Errorf("decimal.%s: scale must be int, got %s", fn, describe(v))
 	}
-	if v.Int() < 0 || v.Int() > maxDigits {
+	if v.Int() < 0 {
 		return 0, fmt.Errorf("decimal.%s: scale must be in 0..%d, got %d", fn, maxDigits, v.Int())
+	}
+	if v.Int() > maxDigits {
+		return 0, raise(ctx, fn, errLimit)
 	}
 	return int(v.Int()), nil
 }
@@ -263,7 +269,7 @@ func roundFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return runtime.Null(), err
 	}
-	scale, err := scaleArg("round", args[1])
+	scale, err := scaleArg(ctx, "round", args[1])
 	if err != nil {
 		return runtime.Null(), err
 	}
@@ -298,7 +304,7 @@ func roundOptsFn(ctx runtime.BuiltinCtx, fn string, args []Value) (Value, error)
 	if err != nil {
 		return runtime.Null(), err
 	}
-	scale, err := scaleArg(fn, args[1])
+	scale, err := scaleArg(ctx, fn, args[1])
 	if err != nil {
 		return runtime.Null(), err
 	}
@@ -349,7 +355,7 @@ func divAtScale(ctx runtime.BuiltinCtx, fn string, args []Value, m mode) (Value,
 	if err != nil {
 		return runtime.Null(), err
 	}
-	scale, err := scaleArg(fn, args[2])
+	scale, err := scaleArg(ctx, fn, args[2])
 	if err != nil {
 		return runtime.Null(), err
 	}

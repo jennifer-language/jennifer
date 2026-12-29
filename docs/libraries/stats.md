@@ -23,7 +23,7 @@ stats.percentile($xs, 90);    # 7.6
 | ---- | ------- | ----- |
 | `stats.mean(xs)`             | `float`        | Arithmetic mean. Empty list errors.                                            |
 | `stats.median(xs)`          | `float`        | Middle value (mean of the two middles for an even count). Empty errors.         |
-| `stats.mode(xs)`            | element kind   | Most frequent element; on a tie, the one that reached the top count first. Empty errors. |
+| `stats.mode(xs)`            | element kind   | Most frequent element, as it first occurs (`1` and `1.0` are one value, as with `==`); on a tie, the one that reached the top count first. Empty errors. |
 | `stats.variance(xs)`        | `float`        | **Population** variance σ² (Σ(x - μ)² / n). Empty errors.                       |
 | `stats.stddev(xs)`          | `float`        | Population standard deviation σ = √variance. Empty errors.                       |
 | `stats.sampleVariance(xs)`  | `float`        | **Sample** variance s² (÷ n-1, Bessel-corrected). Needs >= 2 elements.          |
