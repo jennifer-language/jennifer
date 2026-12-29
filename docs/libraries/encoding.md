@@ -54,7 +54,7 @@ see [`compress`](compress.md)).
 | `"base32-hex"`       | RFC 4648 §7   | Extended-hex alphabet (`0`-`9` `A`-`V`), `=` padding. Canonical only (see below).|
 | `"base64"`           | RFC 4648 §4   | Standard alphabet (`+` `/`, `=` padding). Canonical only (see below).          |
 | `"base64-url"`       | RFC 4648 §5   | URL / filename-safe alphabet (`-` `_`). Canonical only (see below).            |
-| `"ascii85"`          | Adobe / btoa  | Base-85, the `!`..`u` alphabet, with `z` for an all-zero group. A group past 2^32-1 (`s8W-"` and up) is an error. |
+| `"ascii85"`          | Adobe / btoa  | Base-85, the `!`..`u` alphabet, with `z` for an all-zero group. Canonical only (see below), so a group past 2^32-1 (`s8W-"` and up) is an error. |
 | `"z85"`              | ZeroMQ RFC 32 | Base-85, a source-safe alphabet, no padding. Input must be a multiple of 4 bytes (decode input a multiple of 5 chars). |
 | `"quoted-printable"` | RFC 2045      | MIME transfer encoding (see below).                                           |
 | `"uri-percent"`      | RFC 3986      | RFC 3986 percent-encoding (see below). Space is `%20`.                         |
@@ -64,9 +64,10 @@ see [`compress`](compress.md)).
 (MAC addresses, digests, RFC 4648's base16 alphabet), and case carries no
 bits, unlike base64's padding bits, so it opens no second meaning.
 
-**base32 / base64 decode accepts only the canonical spelling**: the text
-`toText` would produce for those bytes. A line break anywhere, missing or
-extra `=` padding, and unused bits set in the last character are errors, so
+**base32 / base64 / ascii85 decode accepts only the canonical spelling**: the
+text `toText` would produce for those bytes. White space anywhere, missing or
+extra `=` padding, unused bits set in the last character, and `!!!!!` for
+ascii85's `z` are errors, so
 one byte string has exactly one accepted text and a token cannot be respelled
 past a check that compares text. Line-wrapped input (a MIME body, a PEM block)
 is unwrapped first, as the [`mime`](../modules/mime.md) module does:

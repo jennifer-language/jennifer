@@ -117,7 +117,9 @@ def third as bytes init $page[2 * $rowBytes..3 * $rowBytes];
   the end-of-block code.
 - With `rows`, the end-of-block code after the last row may be missing. Any byte
   after the end is kind `"compress"`.
-- The output cap counts the packed rows: a blank row is a single bit of input.
+- The output cap counts the packed rows: a blank row is a single bit of input. A
+  row that would pass it is refused before it is read, so `maxBytes` bounds the
+  working memory too.
 - Data coded lowest bit first (TIFF's `FillOrder` 2) goes through
   [`binary.reverseBits`](binary.md) first.
 - A TIFF file codes each strip on its own; unpack them one by one.

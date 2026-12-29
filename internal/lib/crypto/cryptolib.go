@@ -145,7 +145,9 @@ func Install(in runtime.Registry) {
 // ----- random source -------------------------------------------------------
 
 var (
-	randMu  sync.Mutex
+	randMu sync.Mutex
+	// randBuf holds random bytes not handed out yet. A served one is zeroed: it
+	// may be a private key by now, which nothing else should keep.
 	randBuf [512]byte
 	randPos = len(randBuf) // past the end: force a refill on the first draw
 	// randRead is the OS source; a variable so a test can make it fail.
@@ -164,6 +166,7 @@ func RandByte() (byte, error) {
 		randPos = 0
 	}
 	b := randBuf[randPos]
+	randBuf[randPos] = 0
 	randPos++
 	return b, nil
 }
@@ -190,6 +193,7 @@ func RandFill(b []byte) error {
 			randPos = 0
 		}
 		n := copy(b[filled:], randBuf[randPos:])
+		clear(randBuf[randPos : randPos+n])
 		randPos += n
 		filled += n
 	}

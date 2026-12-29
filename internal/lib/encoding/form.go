@@ -80,14 +80,20 @@ func parseFormFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, err
 	if args[0].Kind != runtime.KindString {
 		return runtime.Null(), fmt.Errorf("encoding.parseForm: argument must be string, got %s", args[0].Kind)
 	}
-	v, err := parseForm(args[0].Str())
-	return v, named("encoding.parseForm", err)
+	return ParseForm("encoding.parseForm", args[0].Str())
+}
+
+// ParseForm is encoding.parseForm for another library; fn names the caller in
+// errors.
+func ParseForm(fn, text string) (runtime.Value, error) {
+	v, err := parseForm(fn, text)
+	return v, named(fn, err)
 }
 
 // parseForm splits text on `&`, skips empty pairs, splits each pair at its
 // first `=` (no `=`: the value is ""), and form-decodes both halves. A
 // repeated key keeps its first position and its last value.
-func parseForm(text string) (runtime.Value, error) {
+func parseForm(fn, text string) (runtime.Value, error) {
 	out := runtime.MapVal(stringType, stringType, nil)
 	fields := 0
 	for rest := text; ; {
@@ -99,7 +105,7 @@ func parseForm(text string) (runtime.Value, error) {
 		if pair != "" {
 			fields++
 			if fields > MaxFormFields {
-				return runtime.Null(), limits.Capf("encoding.parseForm: more than %d fields", MaxFormFields)
+				return runtime.Null(), limits.Capf("%s: more than %d fields", fn, MaxFormFields)
 			}
 			k, v := pair, ""
 			if eq := strings.IndexByte(pair, '='); eq >= 0 {

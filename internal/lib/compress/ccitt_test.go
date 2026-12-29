@@ -9,6 +9,7 @@ import (
 	"errors"
 	"math"
 	"math/rand"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
@@ -294,6 +295,24 @@ func TestCCITTCap(t *testing.T) {
 	}
 	if _, err := ccittDecode([]byte{0xFF}, ccittOptions{columns: 9, rows: 8}, 15); !errors.As(err, &ce) {
 		t.Errorf("one byte under: %v, want the cap", err)
+	}
+}
+
+// A row that cannot fit under the cap is not read: neither its columns nor
+// memory for them.
+func TestCCITTCapBeforeRow(t *testing.T) {
+	// 001, white run 1 (000111), black run 1 (010): two changes in 12 bits.
+	data := bytes.Repeat([]byte{0b00100011, 0b10100010, 0b00111010}, 1<<18)
+	var m0, m1 goruntime.MemStats
+	goruntime.ReadMemStats(&m0)
+	_, err := ccittDecode(data, ccittOptions{columns: 1 << 20}, 1000)
+	goruntime.ReadMemStats(&m1)
+	var ce *capError
+	if !errors.As(err, &ce) {
+		t.Errorf("got %v, want the cap", err)
+	}
+	if used := m1.TotalAlloc - m0.TotalAlloc; used > 1<<20 {
+		t.Errorf("%d KiB allocated for a refused row", used>>10)
 	}
 }
 

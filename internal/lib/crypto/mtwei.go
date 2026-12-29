@@ -141,19 +141,24 @@ func (c *mtweiCurve) addWithSlope(p1, p2 *ecPoint, num, den *big.Int) *ecPoint {
 	return &ecPoint{x: x3, y: y3}
 }
 
-// mul returns k*p by left-to-right double-and-add.
+// mul returns k*p by a Montgomery ladder: one addition and one doubling per bit,
+// whatever the bit. 32 times the group order, a multiple of every point's order,
+// is added to the scalar first, so all scalars up to 256 bits take 258 steps.
+// The number of operations is then the same for every secret; their duration is
+// not, as math/big is not constant-time.
 func (c *mtweiCurve) mul(p *ecPoint, k *big.Int) *ecPoint {
-	res := c.infinity()
-	if p.inf || k.Sign() == 0 {
-		return res
+	if p.inf {
+		return c.infinity()
 	}
+	k = new(big.Int).Add(k, new(big.Int).Lsh(c.order, 5))
+	r := [2]*ecPoint{c.infinity(), p}
 	for i := k.BitLen() - 1; i >= 0; i-- {
-		res = c.double(res)
-		if k.Bit(i) == 1 {
-			res = c.add(res, p)
-		}
+		bit := k.Bit(i)
+		sum := c.add(r[0], r[1])
+		r[bit] = c.double(r[bit])
+		r[1-bit] = sum
 	}
-	return res
+	return r[0]
 }
 
 // sqrtModP returns a square root of n mod p (p == 5 mod 8), or nil if none.
@@ -242,6 +247,9 @@ func (c *mtweiCurve) tangle(target *ecPoint, validator []byte, negate int) (*big
 			break
 		}
 		edpx.Add(edpx, big.NewInt(1))
+		if edpx.BitLen() > 256 {
+			edpx.SetInt64(0) // wraps, as a 32-byte counter does
+		}
 	}
 
 	res := c.add(target, mixed)

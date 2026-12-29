@@ -290,9 +290,8 @@ func TestJwkToPemRejectsOversizedModulus(t *testing.T) {
 	}
 }
 
-// TestJwkToPemCoordinates: an EC coordinate longer than the curve's size is
-// refused unless the extra bytes are leading zeros, and a coordinate past the
-// field (x = p) is not a point.
+// TestJwkToPemCoordinates: an EC coordinate not of the curve's size is refused,
+// and a coordinate past the field (x = p) is not a point.
 func TestJwkToPemCoordinates(t *testing.T) {
 	_, kv := genKeypair(t, "p256")
 	jwk, err := jwkPublicFn(noCtx, []runtime.Value{bytesArg(kv)})
@@ -307,16 +306,13 @@ func TestJwkToPemCoordinates(t *testing.T) {
 	enc := func(x []byte) string {
 		return `{"kty":"EC","crv":"P-256","x":"` + base64.RawURLEncoding.EncodeToString(x) + `","y":"` + m["y"] + `"}`
 	}
-	want, err := jwkToPemFn(noCtx, []runtime.Value{runtime.StringVal(jwk.Str())})
-	if err != nil {
+	if _, err := jwkToPemFn(noCtx, []runtime.Value{runtime.StringVal(jwk.Str())}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := jwkToPemFn(noCtx, []runtime.Value{runtime.StringVal(enc(append([]byte{0}, x...)))})
-	if err != nil || string(got.Bytes()) != string(want.Bytes()) {
-		t.Errorf("a leading zero byte: %v", err)
-	}
-	if _, err := jwkToPemFn(noCtx, []runtime.Value{runtime.StringVal(enc(append([]byte{1}, x...)))}); err == nil || !strings.Contains(err.Error(), "overflowing coordinate") {
-		t.Errorf("33-byte coordinate: %v", err)
+	for _, bad := range [][]byte{append([]byte{0}, x...), append([]byte{1}, x...), x[1:]} {
+		if _, err := jwkToPemFn(noCtx, []runtime.Value{runtime.StringVal(enc(bad))}); err == nil || !strings.Contains(err.Error(), "must be 32 bytes each") {
+			t.Errorf("%d-byte coordinate: %v", len(bad), err)
+		}
 	}
 	p := elliptic.P256().Params().P.Bytes()
 	if _, err := jwkToPemFn(noCtx, []runtime.Value{runtime.StringVal(enc(p))}); err == nil {

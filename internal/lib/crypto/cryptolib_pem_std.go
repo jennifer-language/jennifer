@@ -124,12 +124,9 @@ func privateKeyFromPemFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Va
 	if err := pemAlgo(fn, algo); err != nil {
 		return runtime.Null(), err
 	}
-	block, err := decodePEM(fn, args[1].Bytes())
+	block, err := decodePEM(fn, args[1].Bytes(), pemPKCS8)
 	if err != nil {
 		return runtime.Null(), err
-	}
-	if block.Type != "PRIVATE KEY" {
-		return runtime.Null(), dataerr.New("crypto", "crypto.%s: want a PKCS#8 \"PRIVATE KEY\" PEM block, got %q", fn, block.Type)
 	}
 	k, err := x509.ParsePKCS8PrivateKey(block.Bytes)
 	if err != nil {
@@ -166,12 +163,9 @@ func publicKeyFromPemFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Val
 	if err := pemAlgo(fn, algo); err != nil {
 		return runtime.Null(), err
 	}
-	block, err := decodePEM(fn, args[1].Bytes())
+	block, err := decodePEM(fn, args[1].Bytes(), pemPKIX)
 	if err != nil {
 		return runtime.Null(), err
-	}
-	if block.Type != "PUBLIC KEY" {
-		return runtime.Null(), dataerr.New("crypto", "crypto.%s: want a PKIX \"PUBLIC KEY\" PEM block, got %q", fn, block.Type)
 	}
 	k, err := x509.ParsePKIXPublicKey(block.Bytes)
 	if err != nil {

@@ -368,7 +368,7 @@ only):
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
 | `crypto.jwkPublic(privatePem)` | `string` | The **RFC 7638 canonical** public JWK JSON of an RSA or EC key (members sorted, no whitespace). |
-| `crypto.jwkToPem(jwkJson)` | `bytes` | The inverse: a public JWK (RSA `{kty, n, e}` or EC `{kty, crv, x, y}`) as a PKIX `PUBLIC KEY` PEM, the form `verify` takes. Resolves a JWKS entry (by `kid`) to a verification key. The numbers are unpadded base64url in its canonical form, without line breaks. Curves `P-256` / `P-384` / `P-521`; an off-curve point or malformed JWK is an error, as are a member given twice or under another case (`"KTY"`), an even or sub-3 RSA exponent, and an even or sub-1024-bit modulus. |
+| `crypto.jwkToPem(jwkJson)` | `bytes` | The inverse: a public JWK (RSA `{kty, n, e}` or EC `{kty, crv, x, y}`) as a PKIX `PUBLIC KEY` PEM, the form `verify` takes. Resolves a JWKS entry (by `kid`) to a verification key. The numbers are unpadded base64url in its canonical form, without line breaks, and have one width: `x` and `y` the curve's full size, `n` and `e` no leading zero byte (RFC 7518), so a key has one spelling. Curves `P-256` / `P-384` / `P-521`; an off-curve point or malformed JWK is an error, as are a member given twice or under another case (`"KTY"`), an even or sub-3 RSA exponent, and an even or sub-1024-bit modulus. |
 | `crypto.csr(privatePem, domains)` | `bytes` | A DER PKCS#10 certificate-signing request over a `list of string` of domains (subject-alt DNS names; the first is the common name), signed with the key: RSA, EC, Ed25519 or ML-DSA (the last two as [PEM keys](#pem-keys)). |
 
 `jwkPublic` is canonical, so its SHA-256 is the **JWK thumbprint** (RFC 7638),
@@ -386,6 +386,22 @@ def csr as bytes init crypto.csr($key.private, ["example.com", "www.example.com"
 ```
 
 ## PEM keys
+
+Every function that takes a PEM key reads exactly one block. Its type must be
+one the function takes:
+
+| Key | Block types |
+| --- | --- |
+| RSA private | `RSA PRIVATE KEY`, `PRIVATE KEY` |
+| RSA public | `PUBLIC KEY`, `RSA PUBLIC KEY` |
+| EC private | `EC PRIVATE KEY`, `PRIVATE KEY` |
+| EC public | `PUBLIC KEY` |
+| `csr`, `jwkPublic` | any private one above |
+| `privateKeyFromPem` / `publicKeyFromPem` | `PRIVATE KEY` / `PUBLIC KEY` |
+
+Text before the block is skipped, such as the "Bag Attributes" lines of
+`openssl pkcs12`. A second block (a certificate beside its key), other data after
+the block, header lines and an encrypted key are kind `"crypto"`.
 
 `keypair` returns Ed25519, X25519 and ML-DSA keys as raw bytes. Certificate
 tools, `crypto.csr` and `httpd.Options.keyPem` take PEM, so four functions
@@ -465,6 +481,12 @@ deck drives these.
 
 The password itself never crosses the wire; only the derived proof does, and a
 wrong password yields a proof the router will not match.
+
+The curve arithmetic is `math/big`, so its running time depends on the private
+key and the validator. Each login uses a new private key; the validator stays the
+same, and an attacker who can time many logins precisely on the client's side
+could learn about it. Do not run `mtweiClientKey` where others can trigger and
+time it at will.
 
 ## Key encapsulation (ML-KEM)
 
@@ -582,7 +604,7 @@ point is not on the curve is kind `"crypto"`.
 
 | Kind | Raised for |
 |---|---|
-| `"crypto"` | input data found bad: a `decrypt`, `unwrap` or `blockDecrypt` input that does not open (one message per function whatever the cause; `blockDecrypt` also unaligned ciphertext and `bad padding`, a sealed box shorter than its overhead); a PEM key that is not PEM, does not parse, or is of another type, size or curve than `algo` names; an Ed25519 private key whose public half does not match its seed; a low-order X25519 key (`agree`, sealed-box and HPKE `wrap`); an undecodable ML-KEM, hybrid KEM (MLKEM768-X25519, MLKEM1024-P384, MLKEM768-P256) or ML-DSA public key or an ML-KEM ciphertext of the wrong length; an HPKE box shorter than its overhead; a malformed JWK in `jwkToPem`; a malformed stored hash in `verifyPassword`; an EC-SRP server key off the curve or a degenerate shared point |
+| `"crypto"` | input data found bad: a `decrypt`, `unwrap` or `blockDecrypt` input that does not open (one message per function whatever the cause; `blockDecrypt` also unaligned ciphertext and `bad padding`, a sealed box shorter than its overhead); a PEM key that is not PEM, has something else around it (see [PEM keys](#pem-keys)), does not parse, or is of another type, size or curve than `algo` names; an Ed25519 private key whose public half does not match its seed; a low-order X25519 key (`agree`, sealed-box and HPKE `wrap`); an undecodable ML-KEM, hybrid KEM (MLKEM768-X25519, MLKEM1024-P384, MLKEM768-P256) or ML-DSA public key or an ML-KEM ciphertext of the wrong length; an HPKE box shorter than its overhead; a malformed JWK in `jwkToPem`; a malformed stored hash in `verifyPassword`; an EC-SRP server key off the curve or a degenerate shared point |
 | `"limit"` | a reached cap (below) |
 | `"runtime"` | misuse: a wrong argument type or count, an unknown algorithm name (the message lists the known ones), `"hkdf-md5"` / `"pbkdf2-md5"`, a negative `randBytes` length, `lo > hi`, a non-positive `iterations` or `length`, an HKDF length over 255 x the hash size (RFC 5869's maximum), a `KdfParams` field missing or not taken, a raw key, nonce or IV of the wrong size, an IV for ECB, unaligned plaintext for a `-nopad` mode, a plaintext too long for `encrypt` or `wrap`, a bcrypt password over 72 bytes in `hashPassword` |
 
@@ -600,6 +622,7 @@ The caps are kind `"limit"`:
 | scrypt | memory (128 x r x n) 1 GiB (128 MiB on `jennifer-tiny`), block (128 x r x p) 64 MiB (8 MiB), `p` 4 |
 | `verifyPassword` | a stored hash's parameters pass the same caps, but scrypt `p` up to 16 (the cap before 0.28.0, so older hashes verify); bcrypt cost 18 |
 | RSA modulus (any RSA key, `jwkToPem`) | 16384 bits |
+| a key's PEM block (any function that takes one) | 16 KiB of DER; checked before the key is parsed |
 
 The functions that draw randomness (`randBytes`, `randInt`, `keypair`, `sign`
 with ECDSA or ML-DSA, `encapsulate`, `wrap`, `hashPassword`, `mtweiKeygen`; and `uuid.v4` / `v7`, which

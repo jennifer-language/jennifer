@@ -56,8 +56,10 @@ const (
 const (
 	ccittWindow = 13 // the longest run code, in bits
 	ccittEOL    = 0x001001
-	// ccittMaxColumns bounds a row to 2 MiB, so that one row cannot pass
-	// memory when the caller lifts the output cap.
+	// ccittMaxColumns bounds a row to 2 MiB, and the two lists of colour
+	// changes a page is read with to 64 MiB each, so that one row cannot pass
+	// memory when the caller lifts the output cap. A lower cap bounds the
+	// lists too: a row that does not fit is refused before it is read.
 	ccittMaxColumns = 1 << 24
 )
 
@@ -160,17 +162,17 @@ func (r *ccittReader) align(y int64) error {
 
 // row reads row y into cur, the columns where the colour changes in strictly
 // ascending order, the first to black; above is the row before it.
-func (r *ccittReader) row(above, cur []int, width int, y int64) ([]int, error) {
+func (r *ccittReader) row(above, cur []int32, width int, y int64) ([]int32, error) {
 	at := -1 // the last change; -1 is the white pixel before the row
 	p := 0   // the first change above right of `at`
 	change := func(i int) int {
 		if i < len(above) {
-			return above[i]
+			return int(above[i])
 		}
 		return width
 	}
 	for at < width {
-		for p < len(above) && above[p] <= at {
+		for p < len(above) && int(above[p]) <= at {
 			p++
 		}
 		// b1: the first change above, right of `at`, to the other colour. An
@@ -204,10 +206,10 @@ func (r *ccittReader) row(above, cur []int, width int, y int64) ([]int, error) {
 				}
 				// An empty run inside a row is no change: the runs on
 				// either side of it are one.
-				if last := len(cur) - 1; last >= 0 && cur[last] == at {
+				if last := len(cur) - 1; last >= 0 && int(cur[last]) == at {
 					cur = cur[:last]
 				} else {
-					cur = append(cur, at)
+					cur = append(cur, int32(at))
 				}
 			}
 			continue
@@ -238,7 +240,7 @@ func (r *ccittReader) row(above, cur []int, width int, y int64) ([]int, error) {
 			return nil, r.damaged(y)
 		}
 		if next < width {
-			cur = append(cur, next)
+			cur = append(cur, int32(next))
 		}
 		at = next
 	}
@@ -255,7 +257,7 @@ func ccittDecode(data []byte, o ccittOptions, limit int64) ([]byte, error) {
 		return nil, &capError{limit}
 	}
 	var out []byte
-	var above, cur []int
+	var above, cur []int32
 	for y := int64(0); ; y++ {
 		if o.byteAlign {
 			if err := r.align(y); err != nil {
@@ -277,12 +279,12 @@ func ccittDecode(data []byte, o ccittOptions, limit int64) ([]byte, error) {
 		if r.pos >= int64(len(data))*8 {
 			return nil, dataerr.New(dataKind, "the ccittg4 data ends after %d rows without an end-of-block code", y)
 		}
+		if int64(len(out)) > limit-stride {
+			return nil, &capError{limit}
+		}
 		var err error
 		if cur, err = r.row(above, cur[:0], o.columns, y); err != nil {
 			return nil, err
-		}
-		if int64(len(out)) > limit-stride {
-			return nil, &capError{limit}
 		}
 		out = ccittDraw(out, cur, o.columns, int(stride), o.blackIs1)
 		above, cur = cur, above
@@ -295,16 +297,16 @@ func ccittDecode(data []byte, o ccittOptions, limit int64) ([]byte, error) {
 
 // ccittDraw appends one packed row to out, from the columns where its colour
 // changes.
-func ccittDraw(out []byte, row []int, width, stride int, blackIs1 bool) []byte {
+func ccittDraw(out []byte, row []int32, width, stride int, blackIs1 bool) []byte {
 	start := len(out)
 	out = append(out, make([]byte, stride)...)
 	line := out[start:]
 	for i := 0; i < len(row); i += 2 {
 		to := width
 		if i+1 < len(row) {
-			to = row[i+1]
+			to = int(row[i+1])
 		}
-		setBits(line, row[i], to)
+		setBits(line, int(row[i]), to)
 	}
 	if !blackIs1 {
 		for i := range line {

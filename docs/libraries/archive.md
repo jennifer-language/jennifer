@@ -31,7 +31,10 @@ listed [below](#errors).
 (summed across every entry, and so also each entry) is capped at 256 MiB
 (32 MiB on `jennifer-tiny`) and the member count at 65536; past either cap it
 raises a catchable `Error{kind: "limit"}` instead of expanding a small "zip
-bomb" into gigabytes of memory. Peak memory is a small multiple of the cap;
+bomb" into gigabytes of memory. Peak memory is a small multiple of the cap (for a zip, plus up to about 7 times
+the archive's size, as its directory is read whole before the members are
+counted; one with more than 2 x `maxEntries` + 1024 records, directories
+included, is refused before that);
 lower it with `unpack`'s options on constrained hosts.
 
 It also rejects member names that a naive extraction loop
@@ -44,7 +47,9 @@ outside the target directory or an overwrite of another member:
   cleaning (`a/../b`): `unpack` returns each name exactly as stored, so a caller
   that keeps only part of it (stripping a wrapper directory, or taking what
   follows `src/`) is never handed a `..`;
-- a name that is not valid UTF-8;
+- a name that is not valid UTF-8, or has a control character (a NUL, a line
+  break, an escape);
+- a name for the target directory itself (`.`, `./.`);
 - a name given twice (`a.txt` and `./a.txt` are one).
 
 `pack` refuses the same names, and one ending in `/` (a directory), so it never writes an archive `unpack` would
@@ -97,9 +102,9 @@ field is `0`, the default cap.
 
 | Kind | Raised for |
 |---|---|
-| `"archive"` | a bundle `unpack` cannot read: not the format, truncated (a tar without its end-of-archive marker included), corrupt compressed data or a checksum mismatch (a tar.gz's gzip trailer included), data after the end (anything but NUL padding after a tar's end-of-archive marker, bytes after a tar.gz's gzip member that are not another one), an absolute, drive-letter or `..` member name, a symbolic link / device / FIFO / socket member (without `skipSpecial`), a hard link to no earlier regular file |
+| `"archive"` | a bundle `unpack` cannot read: not the format, truncated (a tar without its end-of-archive marker included), corrupt compressed data or a checksum mismatch (a tar.gz's gzip trailer included), data after the end (anything but NUL padding after a tar's end-of-archive marker, bytes after a tar.gz's gzip member that are not another one), an absolute, drive-letter, `.` or `..` member name, a control character in one, a symbolic link / device / FIFO / socket member (without `skipSpecial`), a hard link to no earlier regular file |
 | `"limit"` | a reached cap: the total size, an entry's size, the member count |
-| `"runtime"` | misuse: a wrong argument, an unknown format, a negative `UnpackOptions` cap, an entry `pack` refuses (an unsafe name, a `mode` outside `0` to `0o7777`) |
+| `"runtime"` | misuse: a wrong argument, an unknown format, a negative `UnpackOptions` cap, an entry `pack` refuses (an unsafe name, a `mode` outside `0` to `0o777`) |
 
 ## `archive.Entry`
 
@@ -109,7 +114,7 @@ A struct `{ name as string, data as bytes, mode as int init 0o644, mtime as int,
 | ------- | ------- |
 | `name`  | The path within the archive (subdirectories with `/`). |
 | `data`  | The file contents. |
-| `mode`  | Unix permission bits; the default is `0o644` (a literal leaving `mode` out), and an explicit `0` is mode 0. On `unpack`, the special bits (setuid / setgid / sticky) and tar file-type bits are masked off, so an untrusted archive never yields a setuid `mode` an extraction loop would apply. `pack` refuses a `mode` outside `0` to `0o7777`: a higher bit is a file type (a zip member with the symlink bit is written as a symbolic link). |
+| `mode`  | Unix permission bits; the default is `0o644` (a literal leaving `mode` out), and an explicit `0` is mode 0. On `unpack`, the special bits (setuid / setgid / sticky) and tar file-type bits are masked off, so an untrusted archive never yields a setuid `mode` an extraction loop would apply. `pack` refuses a `mode` outside `0` to `0o777`, so an archive it writes hands no setuid bit to another tool either. |
 | `mtime` | Modification time, unix seconds. `zip` stores 0 to 4,294,967,295; `pack` refuses another value. `0` is written as no time at all (an all-zero MS-DOS date, no timestamp field) and reads back as `0`, so a reproducible archive shows no bogus date. A stored zip member keeps it in the MS-DOS field only: 0, or 1980-01-01 to 2107-12-31 rounded down to an even second. |
 | `stored` | `zip` only: write the member uncompressed. Left out or `false`, it is deflated. `unpack` sets it for a member stored in the archive; `tar` ignores it and reads back `false`. |
 

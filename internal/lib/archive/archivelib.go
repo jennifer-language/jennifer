@@ -289,8 +289,10 @@ func packFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		packed[memberKey(e.name)] = true
 		// Permission bits only: a higher bit is a file type to Go's archive
 		// writers (a zip member with the symlink bit is written as a symlink).
-		if e.mode < 0 || e.mode > 0o7777 {
-			return runtime.Null(), fmt.Errorf("archive.pack: entry %q has mode %#o; a mode holds permission bits only (0 to 0o7777)", e.name, e.mode)
+		// Setuid, setgid and sticky are refused as unpack drops them, and as
+		// fs.FileMode would lose them in a zip but not in a tar.
+		if e.mode < 0 || e.mode > 0o777 {
+			return runtime.Null(), fmt.Errorf("archive.pack: entry %q has mode %#o; a mode holds permission bits only (0 to 0o777)", e.name, e.mode)
 		}
 		entries = append(entries, e)
 	}
@@ -505,7 +507,8 @@ func hasDriveLetter(s string) bool {
 // `src/`) would otherwise turn `a/b/src/../../../x` into a write outside its
 // target. The library never touches the filesystem, but the obvious extraction
 // loop (fs.write(dir + "/" + name)) is the zip-slip hole, so it is closed at the
-// decode source.
+// decode source. A name no extraction could use, or that is unsafe to print, is
+// refused too.
 func checkEntryName(name string) error {
 	if name == "" {
 		return fmt.Errorf("archive entry has an empty name")
@@ -513,6 +516,16 @@ func checkEntryName(name string) error {
 	// Entry.name is a string, and a Jennifer string is UTF-8.
 	if off := limits.InvalidUTF8At(name); off >= 0 {
 		return fmt.Errorf("archive entry name %q is not valid UTF-8 at byte %d", name, off)
+	}
+	// No file system takes a NUL, and a line break or an escape sequence would
+	// reach the log or terminal of a program that prints the name.
+	for i := 0; i < len(name); i++ {
+		if name[i] < 0x20 || name[i] == 0x7f {
+			return fmt.Errorf("archive entry name %q has a control character at byte %d", name, i)
+		}
+	}
+	if memberKey(name) == "." {
+		return fmt.Errorf("archive entry %q names the extraction directory itself", name)
 	}
 	norm := strings.ReplaceAll(name, "\\", "/")
 	if strings.HasPrefix(norm, "/") {
@@ -855,7 +868,54 @@ func hasExtTime(extra []byte) bool {
 	return false
 }
 
+// zipRecords counts the records of a zip's central directory, up to `most` + 1,
+// by hopping from header to header. It starts at both places a reader may: the
+// directory's size before its end, and its recorded offset. 0 when there is no
+// directory to be found; zip.NewReader then reports what is wrong.
+func zipRecords(b []byte, most int) int {
+	const endLen, headLen = 22, 46
+	le := binary.LittleEndian
+	end := -1
+	for i := len(b) - endLen; i >= 0 && i >= len(b)-65*1024; i-- {
+		if le.Uint32(b[i:]) == 0x06054b50 && i+endLen+int(le.Uint16(b[i+20:])) <= len(b) {
+			end = i
+			break
+		}
+	}
+	if end < 0 {
+		return 0
+	}
+	size, offset, dirEnd := uint64(le.Uint32(b[end+12:])), uint64(le.Uint32(b[end+16:])), uint64(end)
+	// A zip64 locator before the end record names the zip64 end record.
+	if loc := end - 20; loc >= 0 && le.Uint32(b[loc:]) == 0x07064b50 {
+		if at := le.Uint64(b[loc+8:]); at <= uint64(len(b)) && uint64(len(b))-at >= 56 && le.Uint32(b[at:]) == 0x06064b50 {
+			size, offset, dirEnd = le.Uint64(b[at+40:]), le.Uint64(b[at+48:]), at
+		}
+	}
+	count := func(at uint64) int {
+		n := 0
+		for n <= most && at <= uint64(len(b)) && uint64(len(b))-at >= headLen && le.Uint32(b[at:]) == 0x02014b50 {
+			n++
+			at += headLen + uint64(le.Uint16(b[at+28:])) + uint64(le.Uint16(b[at+30:])) + uint64(le.Uint16(b[at+32:]))
+		}
+		return n
+	}
+	n := count(offset)
+	if size <= dirEnd {
+		n = max(n, count(dirEnd-size))
+	}
+	return n
+}
+
 func unpackZip(b []byte, caps unpackCaps) ([]entry, error) {
+	// zip.NewReader builds a struct for every record, directories included,
+	// before anything can be counted. Directories are not entries, so there may
+	// be more records than entries, but not without end.
+	if caps.entries > 0 && caps.entries < math.MaxInt/4 {
+		if most := 2*caps.entries + 1024; zipRecords(b, most) > most {
+			return nil, &capError{fmt.Sprintf("archive holds more than %d entries and directories (maxEntries %d)", most, caps.entries)}
+		}
+	}
 	zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
 	if err != nil {
 		return nil, err

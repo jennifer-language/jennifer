@@ -11,6 +11,7 @@
 package cryptolib
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	crand "crypto/rand"
@@ -23,6 +24,8 @@ import (
 	"fmt"
 	gohash "hash"
 	"math/big"
+	"slices"
+	"strings"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/limits"
@@ -49,13 +52,51 @@ func digestOf(algo string, msg []byte) ([]byte, crypto.Hash, error) {
 	return h.Sum(nil), id, nil
 }
 
-func decodePEM(fn string, keyPem []byte) (*pem.Block, error) {
-	block, _ := pem.Decode(keyPem)
+// maxKeyDER caps the DER in a key's PEM block. x509 checks a private RSA key's
+// numbers as it parses them, in time quadratic in their size, so the cap comes
+// before the parser. A key of maxRSABits takes about 9.5 KiB, an ML-DSA one
+// under 8 KiB.
+const maxKeyDER = 16 << 10
+
+// decodePEM returns the one PEM block of a key, whose type must be among types.
+// Text before the block is allowed, as RFC 7468 has it: `openssl pkcs12` writes
+// the bag attributes there. Anything else around the key is an error: a second
+// block (a certificate, a broken one that pem.Decode would skip), other data
+// after it, or header lines.
+func decodePEM(fn string, keyPem []byte, types ...string) (*pem.Block, error) {
+	block, rest := pem.Decode(keyPem)
 	if block == nil {
 		return nil, dataerr.New("crypto", "crypto.%s: key is not valid PEM", fn)
 	}
+	if block.Type == "ENCRYPTED PRIVATE KEY" || block.Headers["DEK-Info"] != "" {
+		return nil, dataerr.New("crypto", "crypto.%s: the key is encrypted; decrypt it first (openssl pkey -in key.pem -out plain.pem)", fn)
+	}
+	if !slices.Contains(types, block.Type) {
+		return nil, dataerr.New("crypto", "crypto.%s: want a PEM block of type %s, got %q", fn, strings.Join(types, " or "), block.Type)
+	}
+	if len(block.Headers) > 0 {
+		return nil, dataerr.New("crypto", "crypto.%s: the key's PEM block has header lines", fn)
+	}
+	if len(bytes.TrimSpace(rest)) > 0 {
+		return nil, dataerr.New("crypto", "crypto.%s: data after the key's PEM block; pass the key alone", fn)
+	}
+	if bytes.Count(keyPem, []byte("-----BEGIN ")) > 1 {
+		return nil, dataerr.New("crypto", "crypto.%s: more than one PEM block; pass the key alone", fn)
+	}
+	if len(block.Bytes) > maxKeyDER {
+		return nil, limits.Capf("crypto.%s: key too large (%d bytes; max %d)", fn, len(block.Bytes), maxKeyDER)
+	}
 	return block, nil
 }
+
+// The PEM types of a private and a public key.
+const (
+	pemPKCS8    = "PRIVATE KEY"
+	pemRSA      = "RSA PRIVATE KEY"
+	pemEC       = "EC PRIVATE KEY"
+	pemPKIX     = "PUBLIC KEY"
+	pemRSAPKCS1 = "RSA PUBLIC KEY"
+)
 
 // ----- RSA (PKCS#1 v1.5 and PSS: JOSE RS* / PS*) ---------------------------
 
@@ -74,7 +115,7 @@ func checkRSABits(fn string, n *big.Int) error {
 }
 
 func parseRSAPrivate(fn string, keyPem []byte) (*rsa.PrivateKey, error) {
-	block, err := decodePEM(fn, keyPem)
+	block, err := decodePEM(fn, keyPem, pemRSA, pemPKCS8)
 	if err != nil {
 		return nil, err
 	}
@@ -91,7 +132,7 @@ func parseRSAPrivate(fn string, keyPem []byte) (*rsa.PrivateKey, error) {
 }
 
 func parseRSAPublic(fn string, keyPem []byte) (*rsa.PublicKey, error) {
-	block, err := decodePEM(fn, keyPem)
+	block, err := decodePEM(fn, keyPem, pemPKIX, pemRSAPKCS1)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +253,7 @@ func publicPEM(fn string, pub any) ([]byte, error) {
 // ----- ECDSA (ES256 / ES384 / ES512, JOSE R||S signatures) -----------------
 
 func parseECPrivate(fn string, keyPem []byte) (*ecdsa.PrivateKey, error) {
-	block, err := decodePEM(fn, keyPem)
+	block, err := decodePEM(fn, keyPem, pemEC, pemPKCS8)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +270,7 @@ func parseECPrivate(fn string, keyPem []byte) (*ecdsa.PrivateKey, error) {
 }
 
 func parseECPublic(fn string, keyPem []byte) (*ecdsa.PublicKey, error) {
-	block, err := decodePEM(fn, keyPem)
+	block, err := decodePEM(fn, keyPem, pemPKIX)
 	if err != nil {
 		return nil, err
 	}

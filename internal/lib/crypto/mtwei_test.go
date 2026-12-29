@@ -187,3 +187,26 @@ func TestMtweiDegenerateValidator(t *testing.T) {
 		}
 	}
 }
+
+// The ladder agrees with adding the generator up one at a time, also for a
+// scalar over the group order.
+func TestMtweiLadder(t *testing.T) {
+	c := mtweiInit()
+	g := &ecPoint{x: c.gx, y: c.gy}
+	want := c.infinity()
+	for k := int64(0); k < 40; k++ {
+		for _, n := range []*big.Int{big.NewInt(k), new(big.Int).Add(c.order, big.NewInt(k))} {
+			got := c.mul(g, n)
+			if got.inf != want.inf || !got.inf && (got.x.Cmp(want.x) != 0 || got.y.Cmp(want.y) != 0) {
+				t.Fatalf("%s*G is wrong", n)
+			}
+		}
+		want = c.add(want, g)
+	}
+	// Every scalar takes the same number of steps.
+	for _, n := range []*big.Int{new(big.Int), new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1))} {
+		if l := new(big.Int).Add(n, new(big.Int).Lsh(c.order, 5)).BitLen(); l != 258 {
+			t.Errorf("%d steps for %s, want 258", l, n)
+		}
+	}
+}

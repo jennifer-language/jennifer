@@ -315,7 +315,7 @@ func TestKatECDSASignatures(t *testing.T) {
 
 func TestSignRejectsWrongKeyType(t *testing.T) {
 	msg := []byte("m")
-	opErr(t, "could not parse an RSA private key", signFn, opStr("rsa-pkcs1-sha256"), opBytes(msg), opBytes(opFile(t, "ec256.pem")))
+	opErr(t, `want a PEM block of type RSA PRIVATE KEY or PRIVATE KEY, got "EC PRIVATE KEY"`, signFn, opStr("rsa-pkcs1-sha256"), opBytes(msg), opBytes(opFile(t, "ec256.pem")))
 	opErr(t, "non-ECDSA private key", signFn, opStr("ecdsa-sha256"), opBytes(msg), opBytes(opFile(t, "rsa.pem")))
 	opErr(t, "ed25519 private key is 64 raw bytes", signFn, opStr("ed25519"), opBytes(msg), opBytes(opFile(t, "rsa.pem")))
 	opErr(t, "key is not valid PEM", signFn, opStr("rsa-pkcs1-sha256"), opBytes(msg), opBytes(make([]byte, 64)))

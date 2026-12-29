@@ -105,7 +105,7 @@ the top-level value, and a leaf extractor called on the wrong element type.
 
 | Limit | Default binary | `jennifer-tiny` | Error kind |
 | ----- | -------------- | --------------- | ---------- |
-| Nesting depth (`decode` and `encode`; `DecodeOptions.maxDepth`) | 1000 levels | 64 levels | `"limit"` |
+| Nesting depth (`decode`, `sequence`, `set`, `tagged`; `DecodeOptions.maxDepth`) | 1000 levels | 64 levels | `"limit"` |
 | Elements one `decode` materialises, about 100 bytes each (`DecodeOptions.maxNodes`) | 2,097,152 | 262,144 | `"limit"` |
 | Size of one `encode` result (e.g. a value reusing one sub-value many times) | 256 MiB | 32 MiB | `"limit"` |
 

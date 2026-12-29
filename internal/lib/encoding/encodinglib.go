@@ -137,8 +137,7 @@ func textEncode(format string, b []byte) (string, error) {
 	case "base64-url":
 		return base64.URLEncoding.EncodeToString(b), nil
 	case "ascii85":
-		dst := make([]byte, ascii85.MaxEncodedLen(len(b)))
-		return string(dst[:ascii85.Encode(dst, b)]), nil
+		return ascii85Encode(b), nil
 	case "z85":
 		return z85Encode(b)
 	case "quoted-printable":
@@ -180,15 +179,7 @@ func decodeText(format string, s string) ([]byte, error) {
 	case "base64-url":
 		return canonicalDecode(format, s, base64.URLEncoding.DecodeString, base64.URLEncoding.EncodeToString)
 	case "ascii85":
-		if err := checkASCII85Groups(s); err != nil {
-			return nil, err
-		}
-		dst := make([]byte, 4*len(s)+4)
-		ndst, _, err := ascii85.Decode(dst, []byte(s), true)
-		if err != nil {
-			return nil, err
-		}
-		return dst[:ndst], nil
+		return canonicalDecode(format, s, ascii85Decode, ascii85Encode)
 	case "z85":
 		return z85Decode(s)
 	case "quoted-printable":
@@ -286,7 +277,7 @@ func isHexDigit(c byte) bool {
 	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
 }
 
-// canonicalDecode decodes base64 / base32 text and accepts only its one
+// canonicalDecode decodes base64, base32 or ascii85 text and accepts only its one
 // canonical spelling (strict at boundaries). Go's decoders skip CR and LF
 // anywhere and ignore the unused low bits of the last character, so many
 // strings would decode to the same bytes: a token used as a replay or
@@ -301,7 +292,7 @@ func canonicalDecode(format, s string, decode func(string) ([]byte, error), enco
 		return nil, err
 	}
 	if encode(out) != s {
-		return nil, fmt.Errorf("%s text is not in canonical form (padding, or unused bits in the last character)", format)
+		return nil, fmt.Errorf("%s text is not in canonical form (what encoding.toText writes for these bytes)", format)
 	}
 	return out, nil
 }
@@ -579,46 +570,16 @@ func codecsFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	return runtime.ListVal(types.PrimitiveType(types.TypeString), out), nil
 }
 
-// checkASCII85Groups refuses a group of five characters whose value passes
-// 2^32-1 (`s8W-"` and above): ascii85.Decode accumulates it in a uint32 and
-// returns the wrapped bytes. A final short group is padded with `u` as the
-// decoder pads it. White space is skipped and `z` stands for a zero group, as
-// in the decoder; other bytes are left to the decoder's own error.
-func checkASCII85Groups(s string) error {
-	var v uint64
-	n := 0
-	check := func() error {
-		if v > 0xFFFFFFFF {
-			return fmt.Errorf("ascii85: group %d decodes past 32 bits", (n+4)/5)
-		}
-		return nil
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case c <= ' ':
-			// The decoder skips every byte up to the space, so the check
-			// does too: stopping at one would let a group after it overflow.
-			continue
-		case c == 'z' && n%5 == 0:
-			continue
-		case c < '!' || c > 'u':
-			return nil
-		}
-		v = v*85 + uint64(c-'!')
-		n++
-		if n%5 == 0 {
-			if err := check(); err != nil {
-				return err
-			}
-			v = 0
-		}
-	}
-	if r := n % 5; r > 0 {
-		for ; r < 5; r++ {
-			v = v*85 + 84
-		}
-		return check()
-	}
-	return nil
+func ascii85Encode(b []byte) string {
+	dst := make([]byte, ascii85.MaxEncodedLen(len(b)))
+	return string(dst[:ascii85.Encode(dst, b)])
+}
+
+// ascii85Decode is Go's decoder, which also skips every byte up to the space,
+// reads "!!!!!" as "z" and wraps a group past 2^32-1; canonicalDecode refuses
+// all of these.
+func ascii85Decode(s string) ([]byte, error) {
+	dst := make([]byte, 4*len(s)+4)
+	n, _, err := ascii85.Decode(dst, []byte(s), true)
+	return dst[:n], err
 }

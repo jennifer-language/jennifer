@@ -513,7 +513,11 @@ func containerFn(fnName string, tag int, args []runtime.Value) (runtime.Value, e
 	if err != nil {
 		return runtime.Null(), err
 	}
-	return wrap(makeElem(classUniversal, tag, true, nil, children)), nil
+	e, err := makeContainer(fnName, classUniversal, tag, children)
+	if err != nil {
+		return runtime.Null(), err
+	}
+	return wrap(e), nil
 }
 
 func sequenceFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
@@ -562,7 +566,11 @@ func taggedFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 			return runtime.Null(), dataerr.Wrap("asn1", err)
 		}
 	}
-	return wrap(makeElem(class, tag, true, nil, []*elem{inner})), nil
+	e, err := makeContainer("asn1.tagged", class, tag, []*elem{inner})
+	if err != nil {
+		return runtime.Null(), err
+	}
+	return wrap(e), nil
 }
 
 // retagFn replaces a value's outer tag with [class tagNumber], keeping its

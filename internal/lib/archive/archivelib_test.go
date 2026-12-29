@@ -328,14 +328,8 @@ func TestCheckEntryNameDriveLetter(t *testing.T) {
 // and type bits must be masked to plain permission bits on unpack, matching the
 // zip path, so an untrusted tar cannot yield a setuid Entry.mode.
 func TestUnpackTarMasksSpecialBits(t *testing.T) {
-	packed, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{
-		str("tar"),
-		entriesVal([]entry{{name: "suid", data: []byte("x"), mode: 0o4755, mtime: 1700000000}}),
-	})
-	if err != nil {
-		t.Fatalf("pack: %v", err)
-	}
-	entries, err := unpackTar(packed.Bytes(), defaultUnpackCaps())
+	packed := tarWith(t, []member{{tar.Header{Name: "suid", Mode: 0o4755, Typeflag: tar.TypeReg}, "x"}})
+	entries, err := unpackTar(packed, defaultUnpackCaps())
 	if err != nil {
 		t.Fatalf("unpackTar: %v", err)
 	}
@@ -439,16 +433,41 @@ func TestTarHardlinkResolves(t *testing.T) {
 }
 
 // pack refuses a mode with bits above the permission bits: Go's zip writer
-// turns the symlink bit into a real symbolic link member.
-func TestPackRefusesFileTypeModeBits(t *testing.T) {
+// turns the symlink bit into a real symbolic link member, and setuid would be
+// written to a tar but not to a zip.
+func TestPackRefusesOtherModeBits(t *testing.T) {
 	for _, format := range []string{"zip", "tar"} {
-		in := entriesVal([]entry{{name: "link", data: []byte("/etc/passwd"), mode: 1<<27 | 0o777}})
-		if _, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str(format), in}); err == nil || !strings.Contains(err.Error(), "permission bits only") {
-			t.Errorf("%s: err = %v, want a mode refusal", format, err)
+		for _, mode := range []int64{1<<27 | 0o777, 0o4755, 0o1000, -1} {
+			in := entriesVal([]entry{{name: "link", data: []byte("/etc/passwd"), mode: mode}})
+			if _, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str(format), in}); err == nil || !strings.Contains(err.Error(), "permission bits only") {
+				t.Errorf("%s, mode %#o: err = %v, want a mode refusal", format, mode, err)
+			}
+		}
+		if got := roundtrip(t, format, []entry{{name: "s", data: []byte("x"), mode: 0o777}}); len(got) != 1 || got[0].mode != 0o777 {
+			t.Errorf("%s: mode 0o777 came back as %+v", format, got)
 		}
 	}
-	if got := roundtrip(t, "zip", []entry{{name: "s", data: []byte("x"), mode: 0o4755}}); len(got) != 1 {
-		t.Errorf("a setuid permission mode should still pack: %+v", got)
+}
+
+// A name no file can have, or that would act on a terminal, is refused by pack
+// and unpack; one of dots or spaces that names a file is not.
+func TestUnusableNamesRefused(t *testing.T) {
+	for _, name := range []string{".", "./.", ".//", "a\x00b", "a\nb", "a\rb", "\x1b[2Jx", "a\x7f"} {
+		if err := checkEntryName(name); err == nil {
+			t.Errorf("%q passed", name)
+		}
+		if strings.HasSuffix(name, "/") || strings.Contains(name, "\x00") {
+			continue // no such member in a tar
+		}
+		b := tarWith(t, []member{{tar.Header{Name: name, Mode: 0o644, Typeflag: tar.TypeReg}, "x"}})
+		if _, err := unpackTar(b, defaultUnpackCaps()); err == nil {
+			t.Errorf("unpack took a member named %q", name)
+		}
+	}
+	for _, name := range []string{"...", "a. ", ".a", "\u00e9\u4e2d", "./a"} {
+		if err := checkEntryName(name); err != nil {
+			t.Errorf("%q: %v", name, err)
+		}
 	}
 }
 

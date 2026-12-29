@@ -11,7 +11,6 @@
 package cryptolib
 
 import (
-	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -83,7 +82,7 @@ func ecKeypair(fn, algo string) (pub, priv []byte, err error) {
 // parseAnyPrivate parses a PEM private key of any supported type into a
 // crypto.Signer (RSA or ECDSA), for CSR signing and public-key extraction.
 func parseAnyPrivate(fn string, keyPem []byte) (crypto.Signer, error) {
-	block, err := decodePEM(fn, keyPem)
+	block, err := decodePEM(fn, keyPem, pemPKCS8, pemRSA, pemEC)
 	if err != nil {
 		return nil, err
 	}
@@ -269,6 +268,10 @@ func jwkToPemFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 		if err != nil {
 			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: bad RSA exponent \"e\": %v", err)
 		}
+		// RFC 7518 6.3.1: the shortest form, so a key has one spelling.
+		if nb[0] == 0 || eb[0] == 0 {
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: RSA \"n\" or \"e\" has a leading zero byte")
+		}
 		n := new(big.Int).SetBytes(nb)
 		e := new(big.Int).SetBytes(eb)
 		// A public exponent must be a small positive odd int (typically 65537).
@@ -304,18 +307,14 @@ func jwkToPemFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 		if err != nil {
 			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: bad EC coordinate \"y\": %v", err)
 		}
-		// The uncompressed point 0x04 || x || y, each coordinate left-padded
-		// to the curve's size; ParseUncompressedPublicKey checks the range
-		// and that the point is on the curve.
-		size := coordBytes(curve.Params().BitSize)
-		xb, yb = bytes.TrimLeft(xb, "\x00"), bytes.TrimLeft(yb, "\x00")
-		if len(xb) > size || len(yb) > size {
-			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: overflowing coordinate")
+		// RFC 7518 6.2.1.2: a coordinate has the curve's full size, leading
+		// zeros included. The uncompressed point is 0x04 || x || y;
+		// ParseUncompressedPublicKey checks the range and that the point is on
+		// the curve.
+		if size := coordBytes(curve.Params().BitSize); len(xb) != size || len(yb) != size {
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: \"x\" and \"y\" must be %d bytes each on %s, got %d and %d", size, jwk.Crv, len(xb), len(yb))
 		}
-		point := make([]byte, 1+2*size)
-		point[0] = 4
-		copy(point[1+size-len(xb):1+size], xb)
-		copy(point[1+2*size-len(yb):], yb)
+		point := append(append([]byte{4}, xb...), yb...)
 		ecPub, err := ecdsa.ParseUncompressedPublicKey(curve, point)
 		if err != nil {
 			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: invalid public key: %v", err)

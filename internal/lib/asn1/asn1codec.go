@@ -79,10 +79,13 @@ const maxOIDArc = 1<<57 - 1
 var maxNodes = limits.MaxDecodedNodes
 
 // elem is one ASN.1 element. content is set for a primitive element, children
-// for a constructed one. An elem is never mutated after construction.
+// for a constructed one. An elem is never mutated after construction. height is
+// the depth of its deepest descendant below it; decode and the builders keep it
+// within limits.MaxNestingDepth, which bounds every walk of a tree.
 type elem struct {
 	class       uint8
 	constructed bool
+	height      uint16
 	tag         int32
 	content     []byte
 	children    []*elem
@@ -90,7 +93,21 @@ type elem struct {
 
 // makeElem builds one element.
 func makeElem(class, tag int, constructed bool, content []byte, children []*elem) *elem {
-	return &elem{class: uint8(class), constructed: constructed, tag: int32(tag), content: content, children: children}
+	e := &elem{class: uint8(class), constructed: constructed, tag: int32(tag), content: content, children: children}
+	for _, ch := range children {
+		e.height = max(e.height, ch.height+1)
+	}
+	return e
+}
+
+// makeContainer is makeElem for a builder's constructed element, which may not
+// nest deeper than encode writes and decode reads.
+func makeContainer(fn string, class, tag int, children []*elem) (*elem, error) {
+	e := makeElem(class, tag, true, nil, children)
+	if e.height > limits.MaxNestingDepth {
+		return nil, limits.Capf("%s: nesting deeper than the %d-level limit", fn, limits.MaxNestingDepth)
+	}
+	return e, nil
 }
 
 func elemClass(e *elem) int        { return int(e.class) }
@@ -103,32 +120,28 @@ func elemChildren(e *elem) []*elem { return e.children }
 // language's `==` on two asn1.Value handles).
 func (e *elem) EqualNative(other runtime.NativeObject) bool {
 	o, ok := other.(*elem)
-	return ok && elemEqual(e, o, 0)
+	return ok && elemEqual(e, o)
 }
 
-// elemEqual compares two trees; depth is bounded by the decode / build nesting
-// limit, so the recursion is too.
-func elemEqual(a, b *elem, depth int) bool {
-	return elemEqualMemo(a, b, depth, map[[2]*elem]bool{})
+// elemEqual compares two trees.
+func elemEqual(a, b *elem) bool {
+	return elemEqualMemo(a, b, map[[2]*elem]bool{})
 }
 
 // elemEqualMemo is elemEqual remembering the pairs it found equal. The builders
 // share children, so a value built as sequence([a, a]) level on level has
 // exponentially many paths over few distinct nodes; each pair is compared
 // once.
-func elemEqualMemo(a, b *elem, depth int, equal map[[2]*elem]bool) bool {
+func elemEqualMemo(a, b *elem, equal map[[2]*elem]bool) bool {
 	if a == b || equal[[2]*elem{a, b}] {
 		return true
 	}
-	if a.class != b.class || a.tag != b.tag || a.constructed != b.constructed ||
+	if a.class != b.class || a.tag != b.tag || a.constructed != b.constructed || a.height != b.height ||
 		!bytes.Equal(a.content, b.content) || len(a.children) != len(b.children) {
 		return false
 	}
-	if depth > limits.MaxNestingDepth {
-		return false
-	}
 	for i := range a.children {
-		if !elemEqualMemo(a.children[i], b.children[i], depth+1, equal) {
+		if !elemEqualMemo(a.children[i], b.children[i], equal) {
 			return false
 		}
 	}
@@ -397,7 +410,7 @@ func checkPrimitive(fn string, tag int, content []byte) error {
 // SET children are emitted in ascending order of their encodings (X.690 11.6).
 func encodeTree(e *elem) ([]byte, error) {
 	enc := encoder{seen: map[*elem]measured{}}
-	m, err := enc.measure(e, 0)
+	m, err := enc.measure(e)
 	if err != nil {
 		return nil, err
 	}
@@ -407,10 +420,9 @@ func encodeTree(e *elem) ([]byte, error) {
 	return enc.write(make([]byte, 0, m.total), e), nil
 }
 
-// measured is one element's content length, full encoded size, and height (the
-// depth of its deepest descendant below it).
+// measured is one element's content length and full encoded size.
 type measured struct {
-	content, total, height int
+	content, total int
 }
 
 // encoder memoises measure per element: builders may share one elem between
@@ -420,24 +432,19 @@ type encoder struct {
 	seen map[*elem]measured
 }
 
-// measure returns e's sizes. It rejects nesting past limits.MaxNestingDepth
-// (also for a shared element first met higher up) and size overflow.
-func (enc *encoder) measure(e *elem, depth int) (measured, error) {
+// measure returns e's sizes; it rejects a size overflow.
+func (enc *encoder) measure(e *elem) (measured, error) {
 	m, ok := enc.seen[e]
 	if !ok {
-		if depth > limits.MaxNestingDepth {
-			return m, errEncodeDepth()
-		}
 		if e.constructed {
 			for _, ch := range e.children {
-				cm, err := enc.measure(ch, depth+1)
+				cm, err := enc.measure(ch)
 				if err != nil {
 					return m, err
 				}
 				if m.content, ok = limits.AddInt(m.content, cm.total); !ok {
 					return m, limits.Capf("asn1.encode: encoding size overflows")
 				}
-				m.height = max(m.height, cm.height+1)
 			}
 		} else {
 			m.content = len(e.content)
@@ -447,14 +454,7 @@ func (enc *encoder) measure(e *elem, depth int) (measured, error) {
 		}
 		enc.seen[e] = m
 	}
-	if depth+m.height > limits.MaxNestingDepth {
-		return m, errEncodeDepth()
-	}
 	return m, nil
-}
-
-func errEncodeDepth() error {
-	return limits.Capf("asn1.encode: nesting deeper than the %d-level limit", limits.MaxNestingDepth)
 }
 
 // headerLen is the size of e's identifier and length octets for content length n.
