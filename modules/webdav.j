@@ -21,7 +21,7 @@
  * `"net"`), a reached cap kind `"limit"`, a server that stops answering
  * `"timeout"` and a reply cut short `"closed"`.
  *
- * A credential (an `Authorization` or `Cookie` header) goes only over
+ * A credential (an `Authorization`, `Proxy-Authorization` or `Cookie` header) goes only over
  * `https://`, or `http://` to a loopback host; any other `http://` URL throws
  * before the request is sent, unless the client sets `allowInsecureHttp`.
  *
@@ -48,6 +48,8 @@ use xml;
 use net;
 import "./http.j" as http;
 import "./uri.j" as uri;
+include "server_text.inc.j";
+include "credential_headers.inc.j";
 
 /** The `kind` of every error the module throws. */
 export def const ERROR_KIND as string init "webdav";
@@ -266,18 +268,6 @@ func failAt(method as string, path as string, why as string, status as int, memb
         status: $status,
         member: $member
     };
-}
-
-# plain cuts a string for an error message and replaces anything but printable
-# ASCII, so a message stays one line and carries no terminal escape.
-func plain(text as string, most as int) {
-    def cut as string init $text;
-    def more as string init "";
-    if (len($text) > $most) {
-        $cut = $text[0..$most];
-        $more = "...";
-    }
-    return regex.replace("[^ -~]", $cut, "?") + $more;
 }
 
 func shown(text as string) {
@@ -993,8 +983,8 @@ export func withTimeout(c as Client, timeoutMs as int) as Client {
 }
 
 /**
- * Refuse a request that would send a credential (an `Authorization` or
- * `Cookie` header) over plain `http://` to a non-loopback host, unless the
+ * Refuse a request that would send a credential (an `Authorization`,
+ * `Proxy-Authorization` or `Cookie` header) over plain `http://` to a non-loopback host, unless the
  * client opts in. Runs before any connection; the message leaves the URL out.
  *
  * @param c {Client} the client
@@ -1002,17 +992,8 @@ export func withTimeout(c as Client, timeoutMs as int) as Client {
  * @param path {string} the path, for the error
  */
 func checkTransport(c as Client, method as string, path as string) {
-    if ($c.allowInsecureHttp) {
-        return;
-    }
-    def credential as bool init false;
-    for (def name in maps.keys($c.headers)) {
-        def lower as string init strings.lower($name);
-        if ($lower == "authorization" or $lower == "cookie") {
-            $credential = true;
-        }
-    }
-    if ($credential and http.isCleartextRemote($c.url)) {
+    if (not $c.allowInsecureHttp and hasCredentials($c.headers) and
+        http.isCleartextRemote($c.url)) {
         failAt(
             $method,
             $path,

@@ -357,3 +357,24 @@ func testParseQueryBounded() {
     testing.assertEqual(parseQuery(strings.replicate("a=1&", 10000))["a"], "1");
     testing.assertThrows("queryTooManyPairs", "limit");
 }
+
+# SECURITY: a space, control character or backslash makes programs disagree on
+# the host (a browser reads `\` as `/` and drops a tab), so none is taken.
+func testParseRejectsAmbiguousCharacters() {
+    for (def bad in [
+        'http://evil.example\@good.example/x',
+        'http:/\evil.example',
+        '/\evil.example',
+        "http://good.example\t.evil.example/",
+        "http://a b/",
+        " http://a/",
+        "http://a/x\n",
+        "http://a/?q=a b",
+        "http://a/#\u0000",
+        "http://a/\u007f"
+    ]) {
+        testing.assertThrowsArgs("parse", [$bad], "uri");
+        testing.assertThrowsArgs("resolve", ["http://h/", $bad], "uri");
+    }
+    testing.assertEqual(parse("http://a/b%20c%5Cd?x=ü").path, "/b%20c%5Cd");
+}

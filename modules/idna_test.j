@@ -237,3 +237,25 @@ func testRejectsEmptyLabels() {
     testing.assertEqual(toAscii("münchen.de."), "xn--mnchen-3ya.de.");
     testing.assertEqual(toUnicode("xn--mnchen-3ya.de."), "münchen.de.");
 }
+
+# SECURITY: text that looks the same is one name. A label that is not NFC, that
+# starts with a combining mark or has compatibility forms is refused both ways.
+func testRejectsUnnormalizedLabels() {
+    for (def bad in [
+        "mu\u0308nchen.de",
+        "\u0308abc.de",
+        "\uFF41\uFF42\uFF43.de",
+        "\uFB01sh.de",
+        "a\u2488.ru"
+    ]) {
+        testing.assertThrowsArgs("toAscii", [$bad], "idna");
+    }
+    for (def bad in ["xn--munchen-gie.de", "xn--abc-cec.de", "xn--mi7ccd.de", "xn--a-ecp.ru"]) {
+        testing.assertThrowsArgs("toUnicode", [$bad], "idna");
+        testing.assertThrowsArgs("toAscii", [$bad], "idna");
+    }
+    testing.assertEqual(toAscii(strings.normalize("nfc", "mu\u0308nchen.de")), "xn--mnchen-3ya.de");
+    for (def good in ["日本語.jp", "नमस्ते.in", "ไทย.th", "한국.kr", "straße.de"]) {
+        testing.assertEqual(toUnicode(toAscii($good)), $good);
+    }
+}

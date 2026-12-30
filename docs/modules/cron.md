@@ -23,11 +23,11 @@ Runnable: [`examples/modules/cron_demo.j`](https://github.com/jennifer-language/
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `cron.parse(expr)` | `Schedule` | Parse a five-field expression. |
+| `cron.parse(expr)` | `Schedule` | Parse a five-field expression of at most 1024 characters (kind `"limit"`). |
 | `cron.matches(schedule, t)` | `bool` | Whether the schedule fires at `t` (minute granularity; seconds are ignored). |
 | `cron.next(schedule, after)` | `time.Time` | The next fire at or after `after`, keeping its zone offset. |
 
-`parse` returns a `Schedule`:
+`parse` returns a `Schedule`, each list ascending and without repeats:
 
 | Field | Type | Meaning |
 | ----- | ---- | ------- |

@@ -612,15 +612,6 @@ func bodyTooLarge(fn as string, message as string) {
     };
 }
 
-# parseForm parses an `application/x-www-form-urlencoded` body into a map. It
-# runs in Go (`encoding.parseForm`, strict): splitting here made a 3 MB
-# `&&&...` body cost gigabytes, before any route or login check. A malformed
-# escape or a value that is not UTF-8 throws kind "encoding"; past 10000
-# fields, kind "limit".
-func parseForm(bodytext as string) {
-    return encoding.parseForm($bodytext);
-}
-
 /**
  * Parse an `application/x-www-form-urlencoded` request body into a map of
  * decoded field names to values. Strict: a `%` without two hex digits, or a
@@ -633,7 +624,7 @@ func parseForm(bodytext as string) {
  */
 export func form(ctx as Context) as map of string to string {
     try {
-        return parseForm(encoding.decode("utf-8", httpd.body($ctx.req)));
+        return httpd.formFields($ctx.req);
     } catch (e) {
         if ($e.kind == "encoding") {
             throw badBody("web.form", $e.message);
@@ -646,7 +637,8 @@ export func form(ctx as Context) as map of string to string {
 }
 
 /**
- * Return one form field's value, or "" when absent.
+ * Return one form field's value, or "" when absent. The body is parsed once per
+ * request.
  * @param ctx {Context} the request context
  * @param name {string} the field name
  * @return {string} the field value, or "" when absent
@@ -1834,14 +1826,14 @@ func handleOne(app as App, req as httpd.Request) {
 
 /**
  * Serve on an already-listening httpd.Server, dispatching each request to its
- * matched handler. Blocks until the server is shut down (httpd.accept then
- * errors and the loop exits). Use this when you want to hold the server handle
- * yourself - e.g. to shut it down from another task, or to serve from a
+ * matched handler. Blocks until the server is shut down. Use this when you want to
+ * hold the server handle yourself - e.g. to shut it down from another task, or to serve from a
  * `spawn`. `web.run` is the listen-and-serve convenience over it.
  * @param app {App} the router
  * @param srv {httpd.Server} the already-listening server handle
  * @throws {WebError} kind "web", status 500, for a negative `allocBudget` or `cors.maxAgeSec`, or a
- *   control character in a CORS value
+ *   control character in a CORS value; any error of `httpd.accept` but the shutdown, such as kind
+ *   "cancelled" in a cancelled task
  */
 export func serveOn(app as App, srv as httpd.Server) as null {
     checkApp($app);
@@ -1853,39 +1845,62 @@ export func serveOn(app as App, srv as httpd.Server) as null {
     # engine and get its 503 instead of a worker.
     def slots as channel of bool init channel.make(httpd.maxInFlight($srv));
     while (true) {
-        # Only httpd.accept failing (the server was shut down) ends the loop.
+        channel.send($slots, true);
+        def req as httpd.Request;
         try {
-            channel.send($slots, true);
-            def req as httpd.Request init httpd.accept($srv);
-            # Handle each request in its own spawned worker so a slow handler
-            # does not block the accept loop or the requests behind it. The
-            # worker catches its own errors (answers 500), so nothing escapes as
-            # an unobserved-task error; task.discard marks the worker observed so
-            # the task registry prunes it once done - a per-request spawn must
-            # not accumulate handles for the life of the server.
-            def worker as task of null init spawn {
-                defer channel.recv($slots);
-                try {
-                    if ($app.allocBudget > 0) {
-                        task.setAllocBudget($app.allocBudget);
-                    }
-                    handleOne($app, $req);
-                } catch (reqErr) {
-                    def report as Error init Error{kind: $reqErr.kind, message: $reqErr.message};
-                    try {
-                        $report = $reqErr; # keeps the position of a plain Error
-                    } catch (notError) { # lint-disable: L103
-                        # a module's error struct: its kind and message will do
-                    }
-                    loopFailed($app, $report);
-                    ensureAnswered($req, 500, "500 internal server error\n");
-                }
-            };
-            task.discard($worker);
+            $req = httpd.accept($srv);
         } catch (acceptErr) {
-            return;
+            if ($acceptErr.kind == "closed") {
+                return; # the server was shut down
+            }
+            throw $acceptErr;
         }
+        startWorker($app, $req, $slots);
     }
+}
+
+# work handles one request in its worker. It throws nothing: an error is
+# reported and the request answered 500.
+func work(app as App, req as httpd.Request) as null {
+    try {
+        if ($app.allocBudget > 0) {
+            task.setAllocBudget($app.allocBudget);
+        }
+        handleOne($app, $req);
+    } catch (reqErr) {
+        def report as Error init Error{kind: $reqErr.kind, message: $reqErr.message};
+        try {
+            $report = $reqErr; # keeps the position of a plain Error
+        } catch (notError) { # lint-disable: L103
+            # a module's error struct: its kind and message will do
+        }
+        loopFailed($app, $report);
+        ensureAnswered($req, 500, "500 internal server error\n");
+    }
+    return;
+}
+
+# startWorker handles one request in a spawned worker of its own, so a slow
+# handler does not block the accept loop or the requests behind it. The worker
+# holds one of the `slots` and gives it back; task.discard marks the
+# worker observed so the task registry prunes it once done - a per-request spawn
+# must not accumulate handles for the life of the server. A request no worker
+# could be started for is answered 503, and the server goes on.
+func startWorker(app as App, req as httpd.Request, slots as channel of bool) as null {
+    def worker as task of null;
+    try {
+        $worker = spawn {
+            defer channel.recv($slots);
+            work($app, $req);
+        };
+    } catch (spawnErr) {
+        channel.recv($slots);
+        loopFailed($app, $spawnErr);
+        ensureAnswered($req, 503, "503 service unavailable\n");
+        return;
+    }
+    task.discard($worker);
+    return;
 }
 
 /**

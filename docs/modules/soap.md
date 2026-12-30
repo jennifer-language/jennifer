@@ -300,7 +300,7 @@ messages, so a fault reason cannot inject terminal escapes.
   for the challenge. A transport error names the endpoint without its
   query, which may carry a key.
 - A client with credentials (`withBasicAuth`, `withToken`, `withDigestAuth`,
-  an `Authorization` or `Proxy-Authorization` header from `withHeader`) throws a `SoapError` (status
+  an `Authorization`, `Proxy-Authorization` or `Cookie` header from `withHeader`) throws a `SoapError` (status
   0) before connecting when the endpoint is `http://` on a host other than
   loopback (`127.0.0.0/8`, `[::1]`, `localhost`). For plain HTTP on a trusted
   LAN, set the client's `allowInsecureHttp` field

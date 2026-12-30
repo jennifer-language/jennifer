@@ -414,14 +414,20 @@ func parseWithBase(text as string, base as map of string to string) {
                 strings.indexOf($lines[$i], $key) + 1,
                 "invalid key (letters, digits, `_` or `.`, not starting with a digit or `.`)");
         }
-        def tv as string init strings.trim($line[$eq + 1..]);
+        # the value as it stands on its line: its white space counts inside a
+        # quote that stays open, and before a `#`
+        def onLine as string init $lines[$i][strings.indexOf($lines[$i], "=") + 1..];
+        def tv as string init strings.trim($onLine);
+        if (strings.startsWith($tv, "#") and regex.matches('^\s', $onLine)) {
+            $tv = ""; # only a comment follows the `=`
+        }
         # A double-quoted value with no closing quote on this line spans further
         # physical lines: collect them (real newlines and all) until the close.
         # Each new line is scanned once, so a long value stays linear.
         if (len($tv) > 0 and strings.startsWith($tv, "\"") and closingDoubleIndex($tv) < 0) {
             def j as int init closingLine($lines, $i, $key);
             def closeAt as int init closingDoubleFrom($lines[$j], 0);
-            def parts as list of string init [$tv];
+            def parts as list of string init [strings.trimLeft($onLine)];
             for (def k in $i + 1..$j + 1) {
                 $parts[] = $lines[$k];
             }
@@ -448,10 +454,11 @@ func parseWithBase(text as string, base as map of string to string) {
 # fs.readSecretBytes unless the options opt out. readSecretBytes throws kind
 # "fs" only for a refusal, which becomes a "dotenv" error; it names the opt-out
 # only for a regular file (a permission or owner refusal), since no option reads
-# a directory or a device. A missing file, "limit" and the other kinds pass on.
+# a directory or a device. A file that is not UTF-8 is a "dotenv" error too. A
+# missing file, "limit" and the other kinds pass on.
 func readEnvFile(p as string, opts as Options) {
     if ($opts.allowInsecureFiles) {
-        return fs.readString($p);
+        return envText(fs.readBytes($p), $p);
     }
     def data as bytes;
     try {
@@ -472,7 +479,25 @@ func readEnvFile(p as string, opts as Options) {
         }
         throw $e;
     }
-    return encoding.decode("utf-8", $data);
+    return envText($data, $p);
+}
+
+# envText is the text of a file's bytes.
+func envText(data as bytes, p as string) {
+    try {
+        return encoding.decode("utf-8", $data);
+    } catch (e) {
+        if ($e.kind != "encoding") {
+            throw $e;
+        }
+        throw Error{
+            kind: "dotenv",
+            message: "dotenv: " + $p + " is not UTF-8 text",
+            file: "",
+            line: 0,
+            col: 0
+        };
+    }
 }
 
 /**
@@ -481,7 +506,7 @@ func readEnvFile(p as string, opts as Options) {
  * @param opts? {Options} `allowInsecureFiles` reads a file others could read
  * @return {map of string to string} the parsed variables
  * @throws {Error} kind "dotenv" when the file fails the checks of `fs.readSecretBytes`
- * @throws {Error} on a filesystem error, or invalid UTF-8 (kind "encoding")
+ * @throws {Error} on a filesystem error, or invalid UTF-8 (kind "dotenv")
  */
 export func read(path as string, opts? as Options) as map of string to string {
     return parse(readEnvFile($path, $opts));
@@ -656,7 +681,7 @@ export func autoload(dir as string, opts? as Options) as map of string to string
  * @return {map of string to string} the variables with each `NAME_FILE`
  *   replaced by `NAME`
  * @throws {Error} kind "dotenv" when `NAME` and `NAME_FILE` are both set, the file cannot
- *   be read, or it fails the checks of `fs.readSecretBytes`
+ *   be read or is not UTF-8, or it fails the checks of `fs.readSecretBytes`
  */
 export func resolveFiles(
     env as map of string to string,
@@ -682,10 +707,11 @@ export func resolveFiles(
         try {
             $text = readEnvFile($env[$key], $opts);
         } catch (e) {
-            if ($e.kind == "runtime") {
+            if ($e.kind == "runtime" or $e.kind == "dotenv") {
                 throw Error{
                     kind: "dotenv",
-                    message: "dotenv.resolveFiles: " + $key + ": " + $e.message,
+                    message: "dotenv.resolveFiles: " + $key + ": " +
+                        strings.trimPrefix($e.message, "dotenv: "),
                     file: "",
                     line: 0,
                     col: 0

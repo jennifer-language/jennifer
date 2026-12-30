@@ -971,57 +971,6 @@ export def enum Scope {
     Reserved
 };
 
-# inCidr tests membership in a constant CIDR (parsed fresh; the constants are
-# tiny and this keeps the classification table declarative).
-func inCidr(addr as Address, cidr as string) {
-    return contains(parse($cidr), $addr);
-}
-
-# inAnyCidr tests membership in any of a list of constant CIDRs.
-func inAnyCidr(addr as Address, cidrs as list of string) {
-    for (def c in $cidrs) {
-        if (inCidr($addr, $c)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-# The IANA IPv4 and IPv6 Special-Purpose Address Registries' blocks that are not
-# globally reachable (or, for 6to4, not said to be) and have no named Scope of
-# their own: classified Reserved.
-# 192.0.0.0/24 and 2001::/23 are IETF protocol assignments; inside them only the
-# GLOBAL_EXCEPTIONS blocks are globally reachable.
-def const RESERVED_V4 as list of string init [
-    "0.0.0.0/8", # "this network"
-    "100.64.0.0/10", # shared address space (CGNAT)
-    "192.0.0.0/24", # IETF protocol assignments
-    "192.0.2.0/24", # documentation (TEST-NET-1)
-    "192.88.99.0/24", # 6to4 relay anycast (deprecated)
-    "198.18.0.0/15", # benchmarking
-    "198.51.100.0/24", # documentation (TEST-NET-2)
-    "203.0.113.0/24", # documentation (TEST-NET-3)
-    "240.0.0.0/4" # reserved, limited broadcast included
-];
-def const RESERVED_V6 as list of string init [
-    "2001::/23", # IETF protocol assignments (Teredo, benchmarking, ORCHID)
-    "2001:db8::/32", # documentation
-    "2002::/16", # 6to4 (deprecated): embeds any IPv4 address, private ones too
-    "3fff::/20", # documentation
-    "5f00::/16" # segment routing (SRv6) SIDs
-];
-def const GLOBAL_EXCEPTIONS as list of string init [
-    "192.0.0.9/32", # port control protocol anycast
-    "192.0.0.10/32", # TURN anycast
-    "2001:1::1/128", # port control protocol anycast
-    "2001:1::2/128", # TURN anycast
-    "2001:1::3/128", # DNS-SD service registration protocol anycast
-    "2001:3::/32", # AMT
-    "2001:4:112::/48", # AS112-v6
-    "2001:20::/28", # ORCHIDv2
-    "2001:30::/28" # drone remote ID
-];
-
 # allZero: the unspecified address (0.0.0.0 or ::) has every octet zero.
 func allZero(addr as Address) {
     def i as int init 0;
@@ -1034,6 +983,61 @@ func allZero(addr as Address) {
     return true;
 }
 
+# The two reserved* functions test the blocks of the IANA IPv4 and IPv6
+# Special-Purpose Address Registries that are not globally reachable (or, for
+# 6to4, not said to be) and have no named Scope of their own. The checks compare
+# octets and groups: a server classifies an address per request.
+
+# reservedV4 reports whether an IPv4 address with the octets o is Reserved.
+func reservedV4(o as bytes) as bool {
+    def a as int init $o[0];
+    def b as int init $o[1];
+    def c as int init $o[2];
+    if ($a == 0 or $a >= 240) { # 0.0.0.0/8 "this network", 240.0.0.0/4 reserved
+        return true;
+    }
+    if ($a == 100) { # 100.64.0.0/10 shared address space (CGNAT)
+        return $b >= 64 and $b < 128;
+    }
+    if ($a == 192 and $b == 0 and $c == 0) {
+        # 192.0.0.0/24 IETF protocol assignments, of which 192.0.0.9 (port
+        # control protocol anycast) and 192.0.0.10 (TURN anycast) are global
+        return $o[3] != 9 and $o[3] != 10;
+    }
+    return ($a == 192 and $b == 0 and $c == 2) or # 192.0.2.0/24 documentation
+        ($a == 192 and $b == 88 and $c == 99) or # 192.88.99.0/24 6to4 relay (deprecated)
+        ($a == 198 and ($b == 18 or $b == 19)) or # 198.18.0.0/15 benchmarking
+        ($a == 198 and $b == 51 and $c == 100) or # 198.51.100.0/24 documentation
+        ($a == 203 and $b == 0 and $c == 113); # 203.0.113.0/24 documentation
+}
+
+# reservedV6 is reservedV4 for the octets o of an IPv6 address.
+func reservedV6(o as bytes) as bool {
+    def first as int init $o[0] * 256 + $o[1];
+    def second as int init $o[2] * 256 + $o[3];
+    if ($first == 0x2001 and $second < 0x200) {
+        # 2001::/23 IETF protocol assignments (Teredo, benchmarking, ORCHID)
+        return not assignedGlobal($o, $second);
+    }
+    return ($first == 0x2001 and $second == 0xDB8) or # 2001:db8::/32 documentation
+        $first == 0x2002 or # 2002::/16 6to4 (deprecated): embeds any IPv4 address
+        ($first == 0x3FFF and $second < 0x1000) or # 3fff::/20 documentation
+        $first == 0x5F00; # 5f00::/16 segment routing (SRv6) SIDs
+}
+
+# assignedGlobal reports whether an address of 2001::/23, with the second group
+# given, is in one of its globally reachable blocks.
+func assignedGlobal(o as bytes, second as int) as bool {
+    if ($second == 1) {
+        # 2001:1::1 port control protocol, ::2 TURN and ::3 DNS-SD anycast
+        def low as Address init Address{version: 6, octets: $o[4..15]};
+        return allZero($low) and $o[15] >= 1 and $o[15] <= 3;
+    }
+    return $second == 3 or # 2001:3::/32 AMT
+        ($second == 4 and $o[4] == 1 and $o[5] == 0x12) or # 2001:4:112::/48 AS112-v6
+        ($second >= 0x20 and $second < 0x40); # 2001:20::/28 ORCHIDv2, 2001:30::/28 drone id
+}
+
 /**
  * Classify an address into its `Scope`. A v4-mapped IPv6 address is folded to v4
  * first (via `unmap`), so `::ffff:10.0.0.1` classifies as `Private`.
@@ -1041,46 +1045,54 @@ func allZero(addr as Address) {
  * @return {Scope} the address's scope
  */
 export func scope(addr as Address) as Scope {
-    def a as Address init unmap($addr);
-    if (allZero($a)) {
+    def ip as Address init unmap($addr);
+    if (allZero($ip)) {
         return Scope.Unspecified;
     }
-    if ($a.version == 4) {
-        if (inCidr($a, "127.0.0.0/8")) {
-            return Scope.Loopback;
-        }
-        if (inCidr($a, "169.254.0.0/16")) {
-            return Scope.LinkLocal;
-        }
-        if (inCidr($a, "224.0.0.0/4")) {
-            return Scope.Multicast;
-        }
-        if (inCidr($a, "10.0.0.0/8") or inCidr($a, "172.16.0.0/12") or
-            inCidr($a, "192.168.0.0/16")) {
-            return Scope.Private;
-        }
-        if (inAnyCidr($a, RESERVED_V4) and not inAnyCidr($a, GLOBAL_EXCEPTIONS)) {
-            return Scope.Reserved;
-        }
-        return Scope.Global;
+    if ($ip.version == 4) {
+        return scopeV4($ip.octets);
     }
-    if (inCidr($a, "::1/128")) {
+    return scopeV6($ip.octets);
+}
+
+func scopeV4(o as bytes) as Scope {
+    def a as int init $o[0];
+    def b as int init $o[1];
+    if ($a == 127) { # 127.0.0.0/8
         return Scope.Loopback;
     }
-    if (inCidr($a, "fe80::/10")) {
+    if ($a == 169 and $b == 254) { # 169.254.0.0/16
         return Scope.LinkLocal;
     }
-    if (inCidr($a, "ff00::/8")) {
+    if ($a >= 224 and $a < 240) { # 224.0.0.0/4
         return Scope.Multicast;
     }
-    if (inCidr($a, "fc00::/7")) {
+    # 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16
+    if ($a == 10 or ($a == 172 and $b >= 16 and $b < 32) or ($a == 192 and $b == 168)) {
         return Scope.Private;
     }
-    if (inAnyCidr($a, RESERVED_V6) and not inAnyCidr($a, GLOBAL_EXCEPTIONS)) {
+    if (reservedV4($o)) {
         return Scope.Reserved;
     }
-    if (inCidr($a, "2000::/3")) {
+    return Scope.Global;
+}
+
+func scopeV6(o as bytes) as Scope {
+    def a as int init $o[0];
+    if ($a == 0xFF) { # ff00::/8
+        return Scope.Multicast;
+    }
+    if ($a == 0xFE and $o[1] >= 0x80 and $o[1] < 0xC0) { # fe80::/10
+        return Scope.LinkLocal;
+    }
+    if ($a == 0xFC or $a == 0xFD) { # fc00::/7
+        return Scope.Private;
+    }
+    if ($a >= 0x20 and $a < 0x40 and not reservedV6($o)) { # 2000::/3
         return Scope.Global;
+    }
+    if ($o[15] == 1 and allZero(Address{version: 6, octets: $o[..15]})) { # ::1
+        return Scope.Loopback;
     }
     return Scope.Reserved;
 }

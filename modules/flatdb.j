@@ -548,8 +548,9 @@ func removeQuietly(path as string) {
  * @param opts? {SaveOptions} how to write; left out, compact JSON, no backup
  * @return {DB} a fresh DB bound to the written file (its version is the new file's)
  * @throws {Error} kind "flatdb" if the DB is read-only, if the document changed
- *   since it was opened, if the save lock stays held past SAVE_LOCK_WAIT_MS, or
- *   on a filesystem write / rename failure
+ *   since it was opened, if the save lock stays held past SAVE_LOCK_WAIT_MS or was
+ *   lost to another writer (this save stalled for over 10 s under it), or on a
+ *   filesystem write / rename failure
  */
 export func save(db as DB, opts? as SaveOptions) as DB {
     try {
@@ -614,13 +615,37 @@ func saveChecked(db as DB, opts as SaveOptions) as DB {
         $now = fs.readString($file);
     }
     checkUnchanged($db, $nowExists, $now);
+    publish($held, $file, $tmp, $bak);
+    # The renames are durable once the directory holding the names is synced.
+    syncDirOf($file, $opts.skipDirSync);
+    return DB{path: $db.path, data: $db.data, version: tokenOf($text)};
+}
+
+# publish renames the staged store `tmp` over `file`, and the staged backup
+# `bak` ("" for none) beside it, while the save lock is still `held`. A holder
+# held up for over SAVE_STALE_SECONDS since it took the lock may have lost it to
+# another save, whose file must not be replaced.
+func publish(held as Lock, file as string, tmp as string, bak as string) {
+    if (peekHolder($held.path) != $held.holder) {
+        throw Error{
+            kind: "flatdb",
+            message: "flatdb.save: this save took over {SAVE_STALE_SECONDS} s under the save " +
+                "lock and lost it to another writer; nothing was written, re-open and retry"
+        };
+    }
     if (len($bak) > 0) {
         fs.rename($bak, $file + ".bak");
     }
     fs.rename($tmp, $file);
-    # The renames are durable once the directory holding the names is synced.
-    syncDirOf($file, $opts.skipDirSync);
-    return DB{path: $db.path, data: $db.data, version: tokenOf($text)};
+    # Held up between the check and the rename: too late to undo, not to report.
+    if (peekHolder($held.path) != $held.holder) {
+        throw Error{
+            kind: "flatdb",
+            message: "flatdb.save: the save lock was lost to another writer during the write; " +
+                "one of the two saves replaced the other, re-open and check"
+        };
+    }
+    return null;
 }
 
 # checkUnchanged throws the conflict error unless the store's text (`text`, read

@@ -314,11 +314,11 @@ func testCsrfValid() {
 }
 
 func testParseForm() {
-    def f as map of string to string init parseForm("name=Jane+Doe&city=New%20York&flag=");
+    def f as map of string to string init encoding.parseForm("name=Jane+Doe&city=New%20York&flag=");
     testing.assertEqual($f["name"], "Jane Doe");
     testing.assertEqual($f["city"], "New York");
     testing.assertEqual($f["flag"], "");
-    testing.assertEqual(len(parseForm("")), 0);
+    testing.assertEqual(len(encoding.parseForm("")), 0);
 }
 
 func testParseBasicAuth() {
@@ -531,27 +531,27 @@ func testCsrfEmptySecretRefused() {
 }
 
 func formTooManyFields() {
-    parseForm(strings.replicate("a=1&", 10001));
+    encoding.parseForm(strings.replicate("a=1&", 10001));
 }
 # M29.2: parseForm runs in Go (encoding.parseForm) with a field cap. It is
 # strict: a malformed escape or a value that is not UTF-8 throws "encoding".
 func formMalformed() {
-    parseForm("k=100%");
+    encoding.parseForm("k=100%");
 }
 
 func formNotUtf8() {
-    parseForm("k=%FF");
+    encoding.parseForm("k=%FF");
 }
 
 func testParseFormGo() {
-    testing.assertEqual(parseForm(strings.replicate("a=1&", 10000))["a"], "1");
+    testing.assertEqual(encoding.parseForm(strings.replicate("a=1&", 10000))["a"], "1");
     testing.assertThrows("formTooManyFields", "limit");
-    testing.assertEqual(len(parseForm(strings.replicate("&", 100000))), 0);
-    testing.assertEqual(parseForm("k=a%2Bb+c")["k"], "a+b c");
-    testing.assertEqual(parseForm("k=100%25")["k"], "100%");
+    testing.assertEqual(len(encoding.parseForm(strings.replicate("&", 100000))), 0);
+    testing.assertEqual(encoding.parseForm("k=a%2Bb+c")["k"], "a+b c");
+    testing.assertEqual(encoding.parseForm("k=100%25")["k"], "100%");
     testing.assertThrows("formMalformed", "encoding");
     testing.assertThrows("formNotUtf8", "encoding");
-    def f as map of string to string init parseForm("b=1&a=2&b=3");
+    def f as map of string to string init encoding.parseForm("b=1&a=2&b=3");
     testing.assertEqual(maps.keys($f), ["b", "a"]);
     testing.assertEqual($f["b"], "3");
     testing.assertEqual(parseCookie(strings.replicate(";", 65536) + "sid=x", "sid"), "x");
@@ -842,4 +842,40 @@ func testLogSafe() {
     testing.assertEqual(
         logSafe("/a\nFAKE\t" + convert.fromCodepoint(27) + "[31m\u0085é"),
         "/a?FAKE??[31m?é");
+}
+
+# serveOn returns when its server is shut down; any other end of the accept loop
+# is an error, so a program does not exit as if it had been stopped.
+func testServeOnEnds() {
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    def app as App init get(new(), "/", func(ctx as Context) {
+        text($ctx, 200, "hi");
+    });
+    def stopped as task of null init spawn {
+        serveOn($app, $srv);
+        return null;
+    };
+    def c as net.Conn init net.connect(httpd.address($srv));
+    net.setIdleTimeout($c, 3000);
+    net.writeBytes(
+        $c,
+        encoding.encode("utf-8", "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"));
+    testing.assertContains(encoding.decode("utf-8", net.readAll($c)), "200 OK");
+    net.close($c);
+    httpd.shutdown($srv);
+    task.wait($stopped);
+
+    def other as httpd.Server init httpd.listen("127.0.0.1:0");
+    defer httpd.shutdown($other);
+    def cancelled as task of null init spawn {
+        serveOn($app, $other);
+        return null;
+    };
+    task.cancel($cancelled);
+    try {
+        task.wait($cancelled);
+        throw Error{kind: "missed", message: "a cancelled server"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "cancelled");
+    }
 }

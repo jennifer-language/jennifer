@@ -63,7 +63,7 @@ Value precedence, highest first: a **pre-existing OS env var** (never overwritte
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `dotenv.resolveFiles(env, opts?)` | `map of string to string` | Each `NAME_FILE` in `env` replaced by `NAME` holding the content of the file it names (the Docker / Compose secrets convention: `DB_PASSWORD_FILE=/run/secrets/db`), one trailing newline (`\n` or `\r\n`) dropped. Other keys pass through. `NAME` and `NAME_FILE` both set, or a file that cannot be read, is a `dotenv` error. |
+| `dotenv.resolveFiles(env, opts?)` | `map of string to string` | Each `NAME_FILE` in `env` replaced by `NAME` holding the content of the file it names (the Docker / Compose secrets convention: `DB_PASSWORD_FILE=/run/secrets/db`), one trailing newline (`\n` or `\r\n`) dropped. Other keys pass through. `NAME` and `NAME_FILE` both set, or a file that cannot be read or is not UTF-8, is a `dotenv` error. |
 
 ```jennifer
 import "dotenv.j" as dotenv;
@@ -115,7 +115,7 @@ EMPTY=
 ```
 
 - **Comments**: a line starting with `#` is skipped; on an **unquoted** value a
-  ` #` (space then hash) starts an inline comment. Inside quotes, `#` is literal.
+  ` #` (space then hash) starts an inline comment. `KEY= # note` is empty. Inside quotes, `#` is literal.
 - **`export`**: a leading `export ` prefix is stripped, so a file that doubles as
   a shell script parses the same.
 - **Double quotes** expand the escapes `\n`, `\t`, `\r`, `\"` and `\\`, and

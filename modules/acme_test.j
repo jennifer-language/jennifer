@@ -21,16 +21,10 @@ use strings;
 # only touch the key).
 func client() {
     def key as bytes init crypto.keypair("p256").private;
-    return Client{
-        directory: "",
-        newNonce: "",
-        newAccount: "",
-        newOrder: "",
-        accountKey: $key,
-        alg: "ES256",
-        kid: "",
-        allowInsecureHttp: false
-    };
+    def c as Client;
+    $c.accountKey = $key;
+    $c.alg = "ES256";
+    return $c;
 }
 
 func testSignAlgo() {
@@ -564,4 +558,151 @@ func testANonUtf8AnswerKeepsItsStatus() {
     }
     task.wait($t0);
     net.close($listener);
+}
+
+# acmeCa answers `count` requests with a nonce of their own and returns
+# "METHOD path nonce" for each; the first `stale` signed ones are refused as
+# badNonce.
+func acmeCa(srv as httpd.Server, count as int, stale as int) {
+    def seen as list of string init [];
+    def refused as int init 0;
+    for (def i in 0..$count) {
+        def r as httpd.Request init httpd.accept($srv);
+        def used as string init "";
+        if (httpd.method($r) == "POST") {
+            def jws as json.Value init json.decode(encoding.decode("utf-8", httpd.body($r)));
+            def head as bytes init encoding.fromText(
+                "base64-url",
+                padded(json.asString($jws, "/protected")));
+            $used = " " + json.asString(json.decode(encoding.decode("utf-8", $head)), "/nonce");
+        }
+        $seen[] = httpd.method($r) + " " + httpd.path($r) + $used;
+        httpd.setHeader($r, "Replay-Nonce", "n{$i}");
+        if ($used != "" and $refused < $stale) {
+            $refused = $refused + 1;
+            httpd.respond($r, 400, '{"type":"' + BAD_NONCE + '"}');
+        } else {
+            httpd.respond($r, 200, '{}');
+        }
+    }
+    return $seen;
+}
+
+func padded(s as string) {
+    return $s + strings.replicate("=", (4 - len($s) % 4) % 4);
+}
+
+# Each answer's Replay-Nonce signs the next request, in every copy of the
+# client; the newNonce endpoint is asked only when there is none.
+func testNonceIsReused() {
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    defer httpd.shutdown($srv);
+    def base as string init "http://" + httpd.address($srv);
+    def server as task of list of string init spawn {
+        return acmeCa($srv, 4, 0);
+    };
+    def c as Client init registered($base);
+    $c.nonces = newNonces();
+    accept($c, $base + "/c1");
+    def copy as Client init $c;
+    accept($copy, $base + "/c2");
+    accept($c, $base + "/c3");
+    testing.assertEqual(
+        task.wait($server),
+        ["HEAD /nonce", "POST /c1 n0", "POST /c2 n1", "POST /c3 n2"]);
+    # a refused nonce is retried once, with the one that came with the refusal
+    $server = spawn {
+        return acmeCa($srv, 2, 1);
+    };
+    accept($c, $base + "/c4");
+    testing.assertEqual(task.wait($server), ["POST /c4 n3", "POST /c4 n0"]);
+    $server = spawn {
+        return acmeCa($srv, 2, 2);
+    };
+    testing.assertEqual(statusOf(func() {
+        accept($c, $base + "/c5");
+    }), 400);
+    task.wait($server);
+}
+
+func statusOf(call as func()) {
+    try {
+        $call();
+    } catch (e) {
+        def err as AcmeError init $e;
+        return $err.status;
+    }
+    return 0;
+}
+
+# plainCa answers /nonce, and any other path with `status` and `body`.
+func plainCa(srv as httpd.Server, count as int, status as int, body as string) {
+    for (def i in 0..$count) {
+        def r as httpd.Request init httpd.accept($srv);
+        if (httpd.path($r) == "/nonce") {
+            httpd.setHeader($r, "Replay-Nonce", "abc");
+            httpd.respond($r, 200, "");
+        } else {
+            httpd.setHeader($r, "Location", "http://127.0.0.1:1/other");
+            httpd.respond($r, $status, $body);
+        }
+    }
+    return null;
+}
+
+# Only the statuses RFC 8555 defines are a success: a redirect's Location is no
+# account, and a page is no certificate.
+func testUnexpectedStatusIsAnError() {
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    defer httpd.shutdown($srv);
+    def base as string init "http://" + httpd.address($srv);
+    def c as Client init registered($base);
+    $c.newAccount = $base + "/acct";
+    def o as Order init Order{
+        url: "",
+        status: "valid",
+        authorizations: [],
+        finalize: "",
+        certificate: $base + "/cert"
+    };
+    def calls as list of func() init [
+        func() {
+            register($c, "");
+        },
+        func() {
+            accept($c, $base + "/c");
+        },
+        func() {
+            downloadCertificate($c, $o);
+        }
+    ];
+    for (def status in [302, 202, 404]) {
+        def server as task of null init spawn {
+            return plainCa($srv, 6, $status, "x\u001b[2J\r\ny");
+        };
+        for (def call in $calls) {
+            testing.assertEqual(statusOf($call), $status);
+        }
+        task.wait($server);
+    }
+    def html as task of null init spawn {
+        return plainCa($srv, 2, 200, "<html>");
+    };
+    testing.assertEqual(statusOf($calls[2]), 200);
+    task.wait($html);
+    def pem as string init "-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n";
+    def good as task of null init spawn {
+        return plainCa($srv, 2, 200, $pem);
+    };
+    testing.assertEqual(downloadCertificate($c, $o), $pem);
+    task.wait($good);
+}
+
+# A CA's text is on one line of printable ASCII in a message.
+func testMessageIsPlain() {
+    testing.assertEqual(acmeError("a\u001b[2J\r\nb\u202e", 0).message, "a?[2J b?");
+    def v as json.Value init json.decode('{"error":{"detail":"x\u001by\nz"}}');
+    def err as AcmeError init settledError("m", $v, "/error");
+    testing.assertEqual($err.message, "m: x?y z");
+    testing.assertEqual($err.detail, "x\u001by\nz");
 }

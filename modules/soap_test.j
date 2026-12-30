@@ -469,7 +469,7 @@ func testCallFaultMessageIsPlain() {
         call(connect($f.url), "", addOp());
         missed();
     } catch (e) {
-        testing.assertContains(messageOf($e), "fault Server: a?[2Jb?c");
+        testing.assertContains(messageOf($e), "fault Server: a?[2Jb c");
     }
     finish($f);
 }
@@ -1100,6 +1100,7 @@ func testCredentialsNeedHttps() {
         withToken($plain, "t"),
         withHeader($plain, "authorization", "x"),
         withHeader($plain, "Proxy-Authorization", "x"),
+        withHeader($plain, "Cookie", "sid=1"),
         # Digest sends no reusable secret, but its hash can be cracked offline
         withDigestAuth($plain, "u", "p")
     ]) {

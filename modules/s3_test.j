@@ -373,6 +373,11 @@ func testErrorOfReadsTheXmlError() {
     testing.assertEqual($e.code, "NoSuchKey");
     testing.assertEqual($e.requestId, "4442587FB7D0A2F9");
     testing.assertEqual($e.message, "s3: HTTP 404: NoSuchKey: The specified key does not exist.");
+    testing.assertEqual($e.text, "The specified key does not exist.");
+    # the server's text is one plain line in the message, and whole in `text`
+    $r.body = "<Error><Code>A</Code><Message>x\u001b[2J\r\ny</Message></Error>";
+    testing.assertEqual(errorOf($r).message, "s3: HTTP 404: A: x?[2J y");
+    testing.assertEqual(errorOf($r).text, "x\u001b[2J\r\ny");
     $r.status = 403;
     $r.body = "";
     testing.assertEqual(errorOf($r).message, "s3: HTTP 403");
@@ -479,6 +484,8 @@ func testConnectValidatesEndpoint() {
     testing.assertEqual(hostOf("http://[::1]:9000"), "[::1]:9000");
     testing.assertEqual(hostOf("https://[2001:db8::1]"), "[2001:db8::1]");
     testing.assertEqual(hostOf("HTTPS://s3.example.com:443"), "s3.example.com");
+    # signed as it is sent, in lower case
+    testing.assertEqual(hostOf("https://S3.Example.COM:9000"), "s3.example.com:9000");
     for (def bad in [
         "https://s3.example.com/base",
         "https://s3.example.com//",

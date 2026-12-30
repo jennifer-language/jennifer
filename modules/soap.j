@@ -36,6 +36,8 @@ use xml;
 use net;
 use task;
 import "./http.j" as http;
+include "server_text.inc.j";
+include "credential_headers.inc.j";
 
 /** The `kind` of every error the module throws. */
 export def const ERROR_KIND as string init "soap";
@@ -284,20 +286,8 @@ func failStatus(message as string, status as int) {
     };
 }
 
-# plain cuts a string for an error message and replaces anything but printable
-# ASCII, so a message stays one line and carries no terminal escape.
-func plain(text as string) {
-    def cut as string init $text;
-    def more as string init "";
-    if (len($text) > SHOWN) {
-        $cut = $text[0..SHOWN];
-        $more = "...";
-    }
-    return regex.replace("[^ -~]", $cut, "?") + $more;
-}
-
 func shown(text as string) {
-    return "\"" + plain($text) + "\"";
+    return "\"" + plain($text, SHOWN) + "\"";
 }
 
 # xmlSafe replaces the characters XML 1.0 does not allow, for text the module
@@ -478,7 +468,7 @@ func decodeRoot(text as string) {
         if ($e.kind == "limit") {
             throw $e;
         }
-        fail("the message is not XML: " + plain($e.message));
+        fail("the message is not XML: " + plain($e.message, SHOWN));
     }
     return $root;
 }
@@ -793,7 +783,7 @@ func detailElement(ns as string, detail as string) {
         if ($e.kind == "limit") {
             throw $e;
         }
-        fail("a fault detail that starts with < is XML: " + plain($e.message));
+        fail("a fault detail that starts with < is XML: " + plain($e.message, SHOWN));
     }
     return $out;
 }
@@ -1176,7 +1166,8 @@ func responseCap(n as int) as int {
  * @throws {SoapError} kind `"soap"` on another transport error, a reply that is not an
  *   envelope (with the HTTP status when it is not 2xx), a non-fault reply in
  *   the other SOAP version, a non-2xx status without a fault, or (before
- *   connecting, status 0) credentials (an `Authorization` header or Digest)
+ *   connecting, status 0) credentials (an `Authorization`,
+ *   `Proxy-Authorization` or `Cookie` header, or Digest)
  *   for an `http://` endpoint on a non-loopback host without
  *   `allowInsecureHttp`
  */
@@ -1234,7 +1225,7 @@ export func send(c as Client, action as string, body as xml.Value) as Reply {
     if (strings.trim($r.body) == "") {
         if (not $ok) {
             failStatus(
-                "HTTP " + convert.toString($r.status) + " " + plain($r.statusText),
+                "HTTP " + convert.toString($r.status) + " " + plain($r.statusText, SHOWN),
                 $r.status);
         }
         return Reply{
@@ -1255,7 +1246,7 @@ export func send(c as Client, action as string, body as xml.Value) as Reply {
         }
         if (not $ok) {
             failStatus(
-                "HTTP " + convert.toString($r.status) + " " + plain($r.statusText) +
+                "HTTP " + convert.toString($r.status) + " " + plain($r.statusText, SHOWN) +
                     " without a SOAP reply",
                 $r.status);
         }
@@ -1276,7 +1267,8 @@ export func send(c as Client, action as string, body as xml.Value) as Reply {
     }
     if (not $ok) {
         failStatus(
-            "HTTP " + convert.toString($r.status) + " " + plain($r.statusText) + " without a fault",
+            "HTTP " + convert.toString($r.status) + " " + plain($r.statusText, SHOWN) +
+                " without a fault",
             $r.status);
     }
     return Reply{
@@ -1290,7 +1282,7 @@ export func send(c as Client, action as string, body as xml.Value) as Reply {
 # sendFailure words a transport failure: the endpoint without its query, which
 # may carry a key, and what went wrong.
 func sendFailure(endpoint as string, why as string) {
-    return "POST " + plain(strings.split($endpoint, "?")[0]) + ": " + plain($why);
+    return "POST " + plain(strings.split($endpoint, "?")[0], SHOWN) + ": " + plain($why, SHOWN);
 }
 
 # cleartextRemote is http.isCleartextRemote with a malformed endpoint URL as this
@@ -1301,18 +1293,6 @@ func cleartextRemote(endpoint as string) {
     } catch (e) {
         fail(sendFailure($endpoint, $e.message));
     }
-}
-
-# hasCredentials reports whether the headers carry an Authorization or
-# Proxy-Authorization header, in any case.
-func hasCredentials(headers as map of string to string) {
-    for (def name in $headers) {
-        def lower as string init strings.lower($name);
-        if ($lower == "authorization" or $lower == "proxy-authorization") {
-            return true;
-        }
-    }
-    return false;
 }
 
 /**
@@ -1333,7 +1313,8 @@ export func call(c as Client, action as string, body as xml.Value) as xml.Value 
     if ($r.isFault) {
         throw SoapError{
             kind: ERROR_KIND,
-            message: "soap: fault " + plain($r.fault.code) + ": " + plain($r.fault.reason),
+            message: "soap: fault " + plain($r.fault.code, SHOWN) + ": " +
+                plain($r.fault.reason, SHOWN),
             status: $r.status,
             isFault: true,
             fault: $r.fault
@@ -1371,7 +1352,7 @@ func refuseRequiredHeaders(r as Reply) {
 
 # clarkOf is a header block's Clark name for an error message.
 func clarkOf(block as xml.Value) {
-    return plain("\{" + xml.namespace($block) + "\}" + xml.localName($block));
+    return plain("\{" + xml.namespace($block) + "\}" + xml.localName($block), SHOWN);
 }
 
 # --- server ----------------------------------------------------------------
@@ -1517,7 +1498,7 @@ export func handleUnderstood(
             return faultResponse($version, "Client", $e.message);
         }
         if ($must and not lists.contains($understood, $name)) {
-            def why as string init "soap: header " + plain($name) + " not understood";
+            def why as string init "soap: header " + plain($name, SHOWN) + " not understood";
             return faultResponse($version, "MustUnderstand", $why);
         }
     }
@@ -1793,7 +1774,7 @@ func wsdlRoot(text as string) {
         if ($e.kind == "limit") {
             throw $e;
         }
-        fail("the WSDL is not XML: " + plain($e.message));
+        fail("the WSDL is not XML: " + plain($e.message, SHOWN));
     }
     return $root;
 }

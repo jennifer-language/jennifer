@@ -10,8 +10,10 @@
  * `encoding` - no networking, TinyGo-clean. This is the Punycode transformation
  * plus lowercasing, not full IDNA2008 (which layers nameprep / mapping tables
  * on top); it covers the common cases. It does reject what would make one name
- * look like or alias another: control, space and invisible characters, U-label
- * hyphen rules, and an `xn--` label that is not a canonical A-label of a
+ * look like or alias another: control, space and invisible characters, a label
+ * that is not in normalization form NFC, starts with a combining mark or has
+ * compatibility characters (`strings.normalize("nfc", s)` composes decomposed
+ * input first), U-label hyphen rules, and an `xn--` label that is not a canonical A-label of a
  * non-ASCII label. It needs `convert.toCodepoint` /
  * `convert.fromCodepoint` for the bootstring arithmetic on rune values.
  * @module idna
@@ -22,6 +24,7 @@
  * io.printf("%s\n", idna.toUnicode("xn--mnchen-3ya.de"));   # münchen.de
  */
 use strings;
+use regex;
 use convert;
 use encoding;
 use lists;
@@ -317,8 +320,11 @@ func checkAsciiLabel(label as string) {
 # 5.4): no control, space or invisible format character, its ASCII part only
 # letters, digits and hyphens, no full stop of another script (toAscii reads
 # those as label separators, so the name would change), no leading or trailing
-# hyphen, no `--` in positions 3-4, and no uppercase (a U-label is the
-# lowercased form).
+# hyphen, no `--` in positions 3-4, no uppercase (a U-label is the
+# lowercased form), no leading combining mark, and nothing Unicode normalization
+# (NFKC) would change. IDNA2008 disallows every such character, and two spellings
+# that look the same (a precomposed `ü`, or `u` and a combining mark) would be
+# two names.
 func checkULabel(cps as list of int) {
     def n as int init len($cps);
     if ($n == 0) {
@@ -346,6 +352,17 @@ func checkULabel(cps as list of int) {
     }
     if ($n >= 4 and $cps[2] == 45 and $cps[3] == 45) {
         throw Error{kind: "idna", message: "idna: U-label has hyphens in positions 3 and 4"};
+    }
+    def label as string init fromCodePoints($cps);
+    if (regex.matches('^\p{M}', $label)) {
+        throw Error{kind: "idna", message: "idna: label begins with a combining mark"};
+    }
+    if (not strings.isNormalized("nfkc", $label)) {
+        throw Error{
+            kind: "idna",
+            message: "idna: label is not in Unicode normalization form NFC, or has a " +
+                "compatibility character such as a fullwidth letter or a ligature"
+        };
     }
 }
 

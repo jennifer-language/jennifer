@@ -13,6 +13,7 @@
 # the Go suite (TestDotenv, TestDotenvCascade). dotenv.j already `use`s fs /
 # strings / os / path / regex / maps, so the overlay only adds testing.
 use testing;
+use encoding;
 use time;
 use os;
 use convert;
@@ -601,5 +602,41 @@ func testLoadSetsAllOrNothing() {
         testing.assertFalse(os.hasEnv("DOTENV_PART"));
         testing.assertThrowsArgs("loadCascade", [$dir, ""], "dotenv");
         testing.assertFalse(os.hasEnv("DOTENV_PART"));
+    }
+}
+
+# White space inside an open quote belongs to the value on every line, the first
+# one too.
+func testMultiLineKeepsTrailingSpace() {
+    testing.assertEqual(parse("K=\"abc  \ndef  \"")["K"], "abc  \ndef  ");
+    testing.assertEqual(parse("  export K =  \"  a\t\r\n\"")["K"], "  a\t\n");
+}
+
+# A comment after `=` and white space leaves the value empty; without the white
+# space the `#` is the value's.
+func testCommentAfterEmptyValue() {
+    testing.assertEqual(
+        parse("K= # none\nL=\t#x\nM=#abc\nN=a#b\nO= '#q' # c"),
+        {"K": "", "L": "", "M": "#abc", "N": "a#b", "O": "#q"});
+}
+
+# A file that is not UTF-8 is one kind however it is read, and resolveFiles
+# names the variable.
+func testInvalidUtf8IsADotenvError() {
+    def dir as string init fs.makeTempDir();
+    defer fs.removeAll($dir);
+    def p as string init path.join($dir, "secret");
+    fs.writeBytes($p, encoding.fromText("hex", "fffe"));
+    fs.chmod($p, 0o600);
+    for (def insecure in [false, true]) {
+        def opts as Options init Options{allowInsecureFiles: $insecure};
+        testing.assertThrowsArgs("read", [$p, $opts], "dotenv");
+        try {
+            resolveFiles({"TOKEN_FILE": $p}, $opts);
+            throw Error{kind: "missed", message: "a file that is not UTF-8"};
+        } catch (e) {
+            testing.assertEqual($e.kind, "dotenv");
+            testing.assertContains($e.message, "resolveFiles: TOKEN_FILE: ");
+        }
     }
 }

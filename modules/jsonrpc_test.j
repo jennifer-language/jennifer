@@ -475,6 +475,7 @@ func testCredentialsNeedHttps() {
     }
     testing.assertFalse(hasCredentials({"X-Trace": "1"}));
     testing.assertTrue(hasCredentials({"Proxy-Authorization": "x"}));
+    testing.assertTrue(hasCredentials({"COOKIE": "sid=1"}));
 }
 
 # clientWith was removed in 0.30.0: calling it is an error.
@@ -597,4 +598,68 @@ func testANonUtf8ReplyKeepsItsStatus() {
     }
     task.wait($t0);
     net.close($listener);
+}
+
+func wipe[T](x as T) {
+    return true;
+}
+func dropAll(...xs as list of json.Value) {
+    return len($xs);
+}
+
+# SECURITY: dispatch calls what its table has and nothing else, whatever
+# functions the program declares.
+func testDispatchCallsOnlyItsTable() {
+    def methods as map of string to func(json.Value) init {
+        "math.add": add,
+        "boom": boom,
+        "twice": func(params as json.Value) {
+            return 2 * json.asInt($params, "/0");
+        }
+    };
+    testing.assertEqual(
+        dispatch('{"jsonrpc":"2.0","method":"math.add","params":[2,3],"id":1}', $methods),
+        '{"jsonrpc":"2.0","result":5,"id":1}');
+    testing.assertEqual(
+        dispatch(
+            '[{"jsonrpc":"2.0","method":"twice","params":[4],"id":1},' +
+                '{"jsonrpc":"2.0","method":"twice","params":[4]}]',
+            $methods),
+        '[{"jsonrpc":"2.0","result":8,"id":1}]');
+    testing.assertContains(
+        dispatch('{"jsonrpc":"2.0","method":"boom","id":1}', $methods),
+        "-32603");
+    for (def name in ["add", "wipe", "dropAll", "greet", "io.printf", ""]) {
+        def body as string init '{"jsonrpc":"2.0","method":"' + $name + '","params":[1],"id":1}';
+        testing.assertContains(dispatch($body, $methods), "-32601");
+        testing.assertContains(dispatch($body, {}), "-32601");
+    }
+}
+
+func anything[T](x as T) {
+    return "reached";
+}
+
+func several(...xs as list of json.Value) {
+    return "reached";
+}
+
+func noParams() {
+    return "reached";
+}
+
+func typed(params as json.Value) as string {
+    return "typed";
+}
+
+# handle reaches only a function declared with one json.Value.
+func testHandleReachesOnlyHandlers() {
+    for (def name in ["anything", "several", "noParams"]) {
+        testing.assertContains(
+            handle('{"jsonrpc":"2.0","method":"' + $name + '","params":[1],"id":1}'),
+            "-32601");
+    }
+    testing.assertContains(
+        handle('{"jsonrpc":"2.0","method":"typed","params":[1],"id":1}'),
+        "typed");
 }

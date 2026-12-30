@@ -233,7 +233,9 @@ rename. No other `save` can replace the file in between, so a lost update is
 always loud, never silent. The save lock is separate from the write lock
 `lock` / `update` take, so a writer that holds the write lock can still `save`.
 A save that crashed while holding it leaves the file behind; the next save
-breaks it after 10 s and goes through. The check guards against other `save`
+breaks it after 10 s and goes through. A save that is only slow (a stopped
+process, a stalled network filesystem) checks before the rename that it still holds
+the lock, and throws kind `"flatdb"` instead of replacing the other writer's file. The check guards against other `save`
 calls only: a program that writes the file without flatdb is not seen.
 
 **`flatdb.update` makes it impossible.** It brackets the whole read-modify-write

@@ -62,7 +62,7 @@ application/json` (the GraphQL-over-HTTP media type first) unless you set your
 own with `header`. `header`, `bearer` and `basic` replace a header of the same
 name in any letter case. `Content-Type` is always `application/json`.
 
-A client carrying an `Authorization` or `Proxy-Authorization` header (from
+A client carrying an `Authorization`, `Proxy-Authorization` or `Cookie` header (from
 `bearer`, `basic` or `header`) refuses an `http://` endpoint on a host other
 than loopback (`127.0.0.0/8`, `[::1]`, `localhost`): the request raises a
 `GraphqlError` with `reason` `"insecure"` before connecting, so the credential

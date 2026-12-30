@@ -51,9 +51,11 @@
  */
 use json;
 use strings;
+use lists;
 use regex;
 import "./http.j" as http;
 import "./rest.j" as rest;
+include "credential_headers.inc.j";
 
 /**
  * A failed GraphQL operation. Every error of kind `"graphql"` is one, so its
@@ -481,8 +483,8 @@ func run(
     raiseOnErrors as bool) {
     def headers as map of string to string init $c.rest.headers;
     # Refuse to send credentials in the clear, before any connection.
-    if ((hasHeader($headers, "authorization") or hasHeader($headers, "proxy-authorization")) and
-        not $c.allowInsecureHttp and cleartextRemote($c.rest.baseUrl)) {
+    if (hasCredentials($headers) and not $c.allowInsecureHttp and
+        cleartextRemote($c.rest.baseUrl)) {
         throw failure(
             "insecure",
             "graphql: credentials need an https:// endpoint (http:// only with allowInsecureHttp)",

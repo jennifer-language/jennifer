@@ -82,12 +82,14 @@ then tell the CA it is ready with `accept`.
 2 s for a minute without it.
 
 The structs (`Client`, `Order`, `Authorization`, `Challenge`) are value-semantic.
-`Client` holds the account key and the CA endpoints. Every signed request draws a fresh anti-replay
-nonce from the CA before it is sent; a `badNonce` rejection is retried once.
+`Client` holds the account key and the CA endpoints. Every signed request uses the anti-replay
+nonce of the CA's previous answer, which all copies of a `Client` share, or asks
+the CA for one when there is none; a `badNonce` rejection is retried once.
 
 ```text
 acme.Client        { directory, newNonce, newAccount, newOrder as string, accountKey as bytes,
-                     alg, kid as string, allowInsecureHttp as bool }
+                     alg, kid as string, allowInsecureHttp as bool,
+                     nonces as channel of string }
 acme.Options       { allowInsecureHttp as bool }
 acme.PollOptions   { intervalMs as int init 2000, maxTries as int init 30 }
 acme.Order         { url, status as string, authorizations as list of string,
@@ -152,7 +154,8 @@ directory and the orders.
   a stored one is read with `fs.readSecretBytes` too.
 
 A CA's refusal, a malformed answer (not HTTP, not JSON, a required member
-missing or of the wrong type, a status RFC 8555 does not define), a malformed
+missing or of the wrong type, a status RFC 8555 does not define, an HTTP status it
+does not give the request, such as a redirect, a certificate that is not PEM), a malformed
 URL or a call with a client that is not registered is an `acme.AcmeError`
 (kind `"acme"`); a socket failure, a timeout or a reply over `http`'s cap goes on as `http` threw
 it (kind `"net"`, `"timeout"`, `"limit"`, ...). An error from the CA

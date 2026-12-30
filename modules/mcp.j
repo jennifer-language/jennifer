@@ -75,6 +75,7 @@ use math;
 use task;
 import "./http.j" as http;
 import "./jsonrpc.j" as jsonrpc;
+include "credential_headers.inc.j";
 
 /**
  * A failed exchange with a stdio MCP server, or a registration a `Server`
@@ -1365,8 +1366,7 @@ func httpHeaders(client as Client, method as string) {
 func httpCall(client as Client, method as string, params as json.Value) {
     def headers as map of string to string init httpHeaders($client, $method);
     # Refuse to send credentials in the clear, before any connection.
-    if (not $client.allowInsecureHttp and
-        (hasHeader($headers, "authorization") or hasHeader($headers, "proxy-authorization")) and
+    if (not $client.allowInsecureHttp and hasCredentials($headers) and
         cleartextRemote($client.rpc.endpoint)) {
         throw rpcFailure(
             "insecure",

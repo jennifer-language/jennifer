@@ -1273,3 +1273,26 @@ func testUnlockLeavesAnothersLockInPlace() {
     fs.remove($old.path);
     fs.remove($path + ".holder");
 }
+
+# A save that lost its lock to another writer does not replace what that one
+# wrote.
+func publishLost(held as Lock, file as string, tmp as string) {
+    publish($held, $file, $tmp, "");
+}
+func testALostSaveLockIsNoticed() {
+    def path as string init lockScratch();
+    defer fs.remove($path);
+    fs.writeString($path, '{"by":"other"}');
+    def tmp as string init stageAtomic($path, '{"by":"me"}', 0o600);
+    def held as Lock init Lock{path: $path + ".savelock", holder: holderAged(20)};
+    # taken over by another writer, or broken and released again
+    fs.writeNew($held.path, holderAged(0));
+    testing.assertThrowsArgs("publishLost", [$held, $path, $tmp], "flatdb");
+    fs.remove($held.path);
+    testing.assertThrowsArgs("publishLost", [$held, $path, $tmp], "flatdb");
+    testing.assertEqual(fs.readString($path), '{"by":"other"}');
+    fs.writeNew($held.path, $held.holder);
+    publish($held, $path, $tmp, "");
+    testing.assertEqual(fs.readString($path), '{"by":"me"}');
+    fs.remove($held.path);
+}

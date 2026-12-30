@@ -2,8 +2,8 @@
 
 Import with `import "jsonrpc.j" as jsonrpc;`. A [JSON-RPC
 2.0](https://www.jsonrpc.org/specification) client that calls remote methods
-over HTTP, and a transport-agnostic server `handle` that dispatches an
-incoming request to your program's functions by name. Built on
+over HTTP, and a transport-agnostic server `dispatch` that answers a
+request from a table of your functions. Built on
 [`json`](../libraries/json.md) for the wire format and
 [`http`](http.md) for the client transport, so it needs the default `jennifer`
 binary.
@@ -81,7 +81,7 @@ with an integer `code` and a string `message`; and the `id` must echo the
 request's (an error reply may carry `null`, which a server sends when it could
 not read the request's id). Anything else is reason `"protocol"`.
 
-A client whose headers carry `Authorization` or `Proxy-Authorization` refuses
+A client whose headers carry `Authorization`, `Proxy-Authorization` or `Cookie` refuses
 an `http://` endpoint on a host other than loopback (`127.0.0.0/8`, `[::1]`,
 `localhost`) with reason `"insecure"`, before connecting. For plain HTTP on a
 trusted LAN, set `allowInsecureHttp`:
@@ -105,30 +105,29 @@ io.printf("%d C\n", json.asInt($w, "/tempC"));
 
 ## Server
 
-`jsonrpc.handle(requestBody)` turns a raw request into a reply body. It handles
-the whole JSON-RPC protocol (single request, notification, batch, and every reserved
-error code) and leaves the transport to you: read the body off
+`jsonrpc.dispatch(requestBody, methods)` turns a raw request into a reply body. It
+handles the whole JSON-RPC protocol (single request, notification, batch, and every
+reserved error code) and leaves the transport to you: read the body off
 [`httpd`](../libraries/httpd.md) or [`net`](../libraries/net.md), pass it to
-`handle`, write the returned string back.
+`dispatch`, write the returned string back.
 
-Each request's `method` names a top-level function `func NAME(params as
-json.Value)` in the program that imported the module, dispatched by name via
-`meta.callMain` (the name arrives on the wire as a runtime string, not a `func`
-value). The handler is called with the request's params and returns a
+`methods` maps each method's name to its function. The function is called with the
+request's params, a `json.Value` (an empty list when it has none), and returns a
 `json.Value` or a scalar (int / float / string / bool / null) as its result.
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `jsonrpc.handle(requestBody)` | `string` | the reply JSON, or `""` when none is owed (a notification, or an all-notification batch) |
+| `jsonrpc.dispatch(requestBody, methods)` | `string` | the reply JSON, or `""` when none is owed (a notification, or an all-notification batch) |
+| `jsonrpc.handle(requestBody)` | `string` | `dispatch` with the entry program's top-level functions as the methods; prefer `dispatch` (below) |
 
 ```jennifer
-# in the program that serves RPC:
 func add(params as json.Value) {
     return json.asInt($params, "/0") + json.asInt($params, "/1");
 }
+def methods as map of string to func(json.Value) init {"math.add": add};
 
 # ... in your accept loop, given the request body:
-def reply as string init jsonrpc.handle($body);
+def reply as string init jsonrpc.dispatch($body, $methods);
 if (len($reply) > 0) {
     httpd.respond($req, 200, $reply);   # a notification returns "" - send 204
 }
@@ -142,20 +141,18 @@ not a JSON-RPC 2.0 request object is `-32600` (invalid request): not an
 object, a `jsonrpc` member other than `"2.0"` (or none), a `method` that is not
 a string, `params` that are neither an array nor an object, or an `id` that is
 not a string, a number or `null` (that reply's `id` is `null`). Such a request
-is answered even without an `id`. When the task that runs `handle` is
-cancelled, `handle` throws kind `"cancelled"` instead of answering. A handler must take exactly one `json.Value`
-parameter.
+is answered even without an `id`. When the task that runs `dispatch` is
+cancelled, `dispatch` throws kind `"cancelled"` instead of answering.
 
-> **Security - the whole top-level namespace is exposed.** `handle` resolves a
-> request's `method` against *every* top-level `func` in the program (via
-> `meta.callMain`); any one that takes a single `json.Value` argument is remotely
-> callable. There is no route allow-list like [`web`](web.md)'s. So:
+> **Security.**
 >
-> - Name RPC handlers distinctly (a shared prefix, or a dedicated dispatch
->   file) and do not co-locate a `handle`-served program with privileged
->   one-argument helpers.
+> - `dispatch` calls the functions of its table and no others.
+> - `handle` resolves a request's `method` against *every* top-level `func` of the
+>   program declared with exactly one parameter, a `json.Value`: every such
+>   function is remotely callable, handler or not. Any other function, a generic
+>   or variadic one too, is `-32601`. Prefer `dispatch`.
 > - Authenticate at the transport: check a header / token **before** calling
->   `handle`; the module does no authentication of its own.
+>   `dispatch`; the module does no authentication of its own.
 > - A batch is processed entry by entry and holds at most 1000 requests; a
 >   larger one is refused whole with a single `-32600` reply, before any handler
 >   runs. The transport's body cap still bounds the request size.
@@ -177,10 +174,10 @@ block.
 ## Scope
 
 - **HTTP transport.** The client speaks JSON-RPC over HTTP POST (the common
-  case); `handle` is transport-agnostic, so a raw-TCP / newline-framed server
+  case); `dispatch` is transport-agnostic, so a raw-TCP / newline-framed server
   only needs wiring to `net`.
 - **Client is single-call.** `call` / `notify` send one request; there is no
-  client-side batch builder. The server `handle` accepts a batch (a JSON array).
+  client-side batch builder. The server `dispatch` accepts a batch (a JSON array).
 - **Handler result shape.** A handler returns a `json.Value` or a scalar; a raw
   Jennifer `list` / `map` / struct is not coerced - build a `json.Value` result
   explicitly. A handler cannot choose its error code: a thrown error maps to

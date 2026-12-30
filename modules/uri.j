@@ -156,14 +156,24 @@ func checkPort(port as string) {
  * the first ":" is a scheme only when it is a valid scheme name, so
  * "user@host:22/x" is a relative path. The userinfo ends at the last "@".
  * The authority must end after the host or go on with ":" and a port of digits
- * (at most 65535); an IP literal must close its "[". Parsing does not
- * otherwise validate the host.
+ * (at most 65535); an IP literal must close its "[". A space, a control
+ * character and a backslash are refused anywhere: RFC 3986 allows them only
+ * percent-encoded, and programs differ in how they read them (a browser takes
+ * `\` for `/`), so the host checked here could be another than the one reached.
+ * Parsing does not otherwise validate the host.
  * @param raw {string} the URL text
  * @return {Uri} the parsed parts
  * @throws {Error} kind "uri" on a port that is not digits or above 65535, an
- * unclosed "[", or text between an IP literal's "]" and the ":" or the path
+ * unclosed "[", text between an IP literal's "]" and the ":" or the path, or a
+ * space, control character or backslash
  */
 export func parse(raw as string) as Uri {
+    if (regex.matches('[\x00-\x20\x7F\\]', $raw)) {
+        throw Error{
+            kind: "uri",
+            message: "uri.parse: a space, control character or backslash must be percent-encoded"
+        };
+    }
     def s as string init $raw;
     def fragment as string init "";
     def query as string init "";

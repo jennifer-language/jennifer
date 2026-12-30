@@ -238,3 +238,30 @@ func testStepOverTheMaximum() {
     testing.assertThrows("stepOverMonths", "cron");
     testing.assertEqual(parse("*/59 */23 */31 */12 */7").minutes, [0, 59]);
 }
+
+# A field holds each value once and in order, however it is written, so a
+# repeated term costs nothing in `matches` and `next`.
+func testFieldValuesAreDistinct() {
+    def s as Schedule init parse("*,5,*,5 3,1,3,2-4 1,1 2,1 0,7,3-5,SUN");
+    testing.assertEqual(len($s.minutes), 60);
+    testing.assertEqual($s.hours, [1, 2, 3, 4]);
+    testing.assertEqual($s.daysOfMonth, [1]);
+    testing.assertEqual($s.months, [1, 2]);
+    testing.assertEqual($s.weekdays, [3, 4, 5, 7]);
+    testing.assertEqual(parse("0 0 * * 0").weekdays, [7]);
+    testing.assertEqual(parse("0 0 * * *").weekdays, [1, 2, 3, 4, 5, 6, 7]);
+}
+
+# LIMIT: an expression is short; one that writes every value out still fits.
+func testExpressionCap() {
+    def every as string init "";
+    for (def top in [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]]) {
+        def field as list of string init [];
+        for (def v in $top[0]..$top[1] + 1) {
+            $field[] = convert.toString($v);
+        }
+        $every = $every + strings.join($field, ",") + " ";
+    }
+    testing.assertEqual(len(parse($every).daysOfMonth), 31);
+    testing.assertThrowsArgs("parse", [strings.replicate("*,", 600) + "* * * * *"], "limit");
+}

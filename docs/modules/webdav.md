@@ -42,7 +42,7 @@ the `with*` functions return a changed copy.
 | `webdav.withTimeout(c, timeoutMs)` | `Client` | the idle timeout; 0 for 30 s, negative throws `"webdav"` |
 
 A credential (an `Authorization` header from `withBasicAuth` or `withToken`,
-or a `Cookie` set with `withHeader`) is sent only over `https://`, or
+or a `Proxy-Authorization` or `Cookie` set with `withHeader`) is sent only over `https://`, or
 `http://` to a loopback host (`localhost`, `127.0.0.0/8`, `[::1]`). Any other
 `http://` URL makes every request throw a `WebdavError` (status 0) before it
 is sent: Basic credentials and tokens travel readable there. For a server on

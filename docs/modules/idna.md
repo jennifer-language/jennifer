@@ -60,9 +60,14 @@ Malformed labels are errors too (`kind "idna"`), on both sides:
 - An all-ASCII label is otherwise passed through lowercased: `_` (as in
   `_dmarc`), `*` or an IPv6 literal's `:` are not refused, since DNS names and
   the hosts the callers hand in are not limited to letters, digits and hyphens.
+- A U-label is in Unicode normalization form NFC, does not begin with a combining
+  mark and has no compatibility character (a fullwidth letter, a ligature, a
+  "digit full stop"), so two texts that look the same are not two names. Compose
+  decomposed input (text typed or read from a file name on macOS) first:
+  `idna.toAscii(strings.normalize("nfc", $domain))`.
 
-No UTS #46 mapping is done: a fullwidth `ｅｘａｍｐｌｅ` is encoded as it
-is, not mapped to `example`.
+No UTS #46 mapping is done: a fullwidth `ｅｘａｍｐｌｅ` is refused, not mapped to
+`example`.
 
 The bootstring arithmetic works on rune **code-point integers**, which the
 [`convert`](../libraries/convert.md) library provides via

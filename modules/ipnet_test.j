@@ -572,3 +572,83 @@ func testAggregateLargeFast() {
     testing.assertEqual(len($agg), 1);
     testing.assertEqual(networkString($agg[0]), "10.0.0.0/21");
 }
+
+# SCOPE_BLOCKS is what `scope` must say per block; the first block an address is
+# in decides, and one in no block is reserved (IPv6) or global (IPv4).
+def const SCOPE_BLOCKS as list of list of string init [
+    ["0.0.0.0/32", "unspecified"],
+    ["127.0.0.0/8", "loopback"],
+    ["169.254.0.0/16", "linklocal"],
+    ["224.0.0.0/4", "multicast"],
+    ["10.0.0.0/8", "private"],
+    ["172.16.0.0/12", "private"],
+    ["192.168.0.0/16", "private"],
+    ["192.0.0.9/32", "global"],
+    ["192.0.0.10/32", "global"],
+    ["0.0.0.0/8", "reserved"],
+    ["100.64.0.0/10", "reserved"],
+    ["192.0.0.0/24", "reserved"],
+    ["192.0.2.0/24", "reserved"],
+    ["192.88.99.0/24", "reserved"],
+    ["198.18.0.0/15", "reserved"],
+    ["198.51.100.0/24", "reserved"],
+    ["203.0.113.0/24", "reserved"],
+    ["240.0.0.0/4", "reserved"],
+    ["0.0.0.0/0", "global"],
+    ["::/128", "unspecified"],
+    ["::1/128", "loopback"],
+    ["fe80::/10", "linklocal"],
+    ["ff00::/8", "multicast"],
+    ["fc00::/7", "private"],
+    ["2001:1::1/128", "global"],
+    ["2001:1::2/128", "global"],
+    ["2001:1::3/128", "global"],
+    ["2001:3::/32", "global"],
+    ["2001:4:112::/48", "global"],
+    ["2001:20::/28", "global"],
+    ["2001:30::/28", "global"],
+    ["2001::/23", "reserved"],
+    ["2001:db8::/32", "reserved"],
+    ["2002::/16", "reserved"],
+    ["3fff::/20", "reserved"],
+    ["5f00::/16", "reserved"],
+    ["2000::/3", "global"],
+    ["::/0", "reserved"]
+];
+
+# stepped is an address `by` (1 or -1) further, wrapping at the ends.
+func stepped(addr as Address, by as int) as Address {
+    def o as bytes init $addr.octets;
+    def i as int init len($o) - 1;
+    while ($i >= 0) {
+        def v as int init $o[$i] + $by;
+        $o[$i] = ($v + 256) % 256;
+        if ($v >= 0 and $v < 256) {
+            break;
+        }
+        $i = $i - 1;
+    }
+    return Address{version: $addr.version, octets: $o};
+}
+
+# The first and last address of every block, and their neighbours outside it, are
+# classified as the blocks say.
+func testScopeAtEveryBlockEdge() {
+    def blocks as list of Network init [];
+    for (def row in SCOPE_BLOCKS) {
+        $blocks[] = parse($row[0]);
+    }
+    for (def block in $blocks) {
+        def first as Address init $block.addr;
+        def last as Address init broadcast($block);
+        for (def a in [$first, $last, stepped($first, -1), stepped($last, 1)]) {
+            def want as string init "";
+            for (def i in 0..len($blocks)) {
+                if ($want == "" and contains($blocks[$i], unmap($a))) {
+                    $want = SCOPE_BLOCKS[$i][1];
+                }
+            }
+            testing.assertEqual(toString($a) + " " + scopeName($a), toString($a) + " " + $want);
+        }
+    }
+}

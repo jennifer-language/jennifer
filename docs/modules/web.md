@@ -152,7 +152,7 @@ touches `httpd` directly:
 | `web.body($ctx)` | `bytes` | The raw request body (binary-safe). |
 | `web.bodyJson($ctx)` | `json.Value` | The request body decoded as JSON. |
 | `web.form($ctx)` | `map of string to string` | The `x-www-form-urlencoded` body, decoded. |
-| `web.formValue($ctx, name)` | `string` | One form field (`""` if absent). |
+| `web.formValue($ctx, name)` | `string` | One form field (`""` if absent). Each call parses the body: for several fields, read `web.form($ctx)` once. |
 | `web.multipartForm($ctx)` | `list of multipart.Part` | The `multipart/form-data` body (file uploads), parsed via the [`multipart`](multipart.md) module. Import `multipart.j` in the handler to name `multipart.Part` / use `multipart.isFile` / `multipart.text`. |
 | `web.remoteAddr($ctx)` | `string` | The client's `host:port`. |
 | `web.remoteHost($ctx)` | `string` | The client's host without the port (`2001:db8::1` for `[2001:db8::1]:5000`). Key per-client state on this: the port changes with every connection. Behind a reverse proxy it is the proxy. |
@@ -383,8 +383,8 @@ Browsers never send either from a UTF-8 page; a page in another charset makes
 them send it, so serve forms with `charset=utf-8` (`web.html` does).
 `web.bodyJson` (a body that is not UTF-8 or not JSON) and `web.multipartForm`
 (a missing boundary, a malformed part) throw the same 400. The split runs in
-Go (`encoding.parseForm`), so a hostile `&&&...` body costs no more than its
-size; more than 10000 fields throw a `web.WebError` of kind `"limit"`, status
+Go, once per request (`httpd.formFields`), so a hostile `&&&...` body costs no
+more than its size; more than 10000 fields throw a `web.WebError` of kind `"limit"`, status
 413, answered `413`. With `csrfCheck` as middleware the form is parsed before
 any route or login check, and a malformed form body is answered `400` there.
 `web.cookie` reads the `Cookie` header the same way (`encoding.parseCookies`).
@@ -578,7 +578,7 @@ func sendReport(ctx as web.Context) {
 | Call | |
 | ---- | - |
 | `web.run($app, addr)` | Listen on `addr` and serve forever (blocks; interrupt to stop). |
-| `web.serveOn($app, srv)` | Serve on an already-listening `httpd.Server` you hold - so you can shut it down (or serve from a `spawn`). Runs at most `httpd.maxInFlight(srv)` handlers at once; further requests wait in the engine. |
+| `web.serveOn($app, srv)` | Serve on an already-listening `httpd.Server` you hold - so you can shut it down (or serve from a `spawn`). Runs at most `httpd.maxInFlight(srv)` handlers at once; further requests wait in the engine. Returns once the server is shut down; any other error of `httpd.accept` (`"cancelled"` in a cancelled task) is thrown. A request no worker can be started for is answered `503` and logged. |
 
 `web.run` is the common path. Use `web.serveOn` when you want the server handle,
 e.g. to shut down from another task, or to open the server with

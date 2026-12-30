@@ -4,10 +4,8 @@
 
 /**
  * JSON-RPC 2.0 (https://www.jsonrpc.org/specification) over HTTP: a **client**
- * that calls remote methods, and a transport-agnostic **server** `handle` that
- * dispatches an incoming request to the entry program's functions **by name**, via
- * `meta.callMain` - the method name arrives on the wire, so it is resolved as a
- * runtime string, not a `func` value. Built on `json` for the wire format and
+ * that calls remote methods, and a transport-agnostic **server** `dispatch` that
+ * answers a request body from a table of methods. Built on `json` for the wire format and
  * `http` for the client transport, so it needs the default `jennifer` binary.
  *
  * `params` and a call's result are `json.Value`s: the caller builds params with
@@ -19,22 +17,19 @@
  * pass as they are: a socket failure (refused, reset, DNS) stays `http`'s
  * `net.NetError` (kind `"net"`), a reached cap kind `"limit"`, a deadline
  * `"timeout"`, a reply cut short `"closed"`, a cancelled task `"cancelled"`.
- * A client carrying an `Authorization` header refuses an `http://` endpoint on
- * a non-loopback host before connecting, unless its `allowInsecureHttp` field
- * is set (plain HTTP on a trusted LAN only).
+ * A client carrying an `Authorization`, `Proxy-Authorization` or `Cookie`
+ * header refuses an `http://` endpoint on a non-loopback host before
+ * connecting, unless its `allowInsecureHttp` field is set (plain HTTP on a trusted LAN only).
  *
- * **Server security.** `handle` dispatches each request's `method` to a
- * *top-level* `func` of that name in the entry program, so **every** top-level
- * function taking one `json.Value` parameter is remotely reachable - there is no
- * separate route registry. Name RPC handlers deliberately (a shared prefix, a
- * dedicated dispatch file) and do not co-locate a `handle`-served program with
- * privileged one-argument helpers. Authentication is the transport's job: gate
- * on a header / token before calling `handle`. A handler that throws yields a
- * generic `-32603` reply (the thrown message is *not* put on the wire), so raise
- * errors freely without leaking internals.
+ * **Server security.** `dispatch` calls the functions of its table and no
+ * others. Authentication is the transport's job: gate on a header / token
+ * before calling it. A handler that throws yields a generic `-32603` reply (the
+ * thrown message is *not* put on the wire), so raise errors freely without
+ * leaking internals.
  *
  * @module jsonrpc
- * @note `handle` dispatches to top-level `func NAME(params as json.Value)`.
+ * @note `dispatch` takes the methods as a `map of string to func(json.Value)`;
+ *   `handle` instead lets a client call every top-level function.
  * @example
  * use json;
  * import "jsonrpc.j" as jsonrpc;
@@ -45,9 +40,11 @@
 use json;
 use strings;
 use lists;
+use maps;
 use meta;
 use task;
 import "./http.j" as http;
+include "credential_headers.inc.j";
 
 /**
  * A failed call or notification. Every error of kind `"jsonrpc"` is one, so its
@@ -59,7 +56,7 @@ import "./http.j" as http;
  *   malformed endpoint URL or HTTP answer), `"protocol"` (an answer that is not a JSON-RPC 2.0
  *   response object: not JSON, a `jsonrpc` other than `"2.0"`, neither or both of result and error,
  *   a malformed error object, or another id), `"http"` (a notification answered with a non-2xx
- *   status) or `"insecure"` (an `Authorization` header refused over plain `http://`; nothing was
+ *   status) or `"insecure"` (a credential header refused over plain `http://`; nothing was
  *   sent)
  * @field status {int} the HTTP status of the answer; 0 for `"transport"` and `"insecure"`
  * @field code {int} the error object's `code` (such as -32601, method not found); 0 unless `reason`
@@ -319,18 +316,6 @@ func cleartextRemote(endpoint as string) {
     }
 }
 
-# hasCredentials reports whether the headers carry an Authorization or
-# Proxy-Authorization header, in any case.
-func hasCredentials(headers as map of string to string) {
-    for (def k in $headers) {
-        def lower as string init strings.lower($k);
-        if ($lower == "authorization" or $lower == "proxy-authorization") {
-            return true;
-        }
-    }
-    return false;
-}
-
 # isInt reports whether the member at `ptr` is an integer that fits an int.
 # json.typeOf says "int" for one past int64 too, which json.asInt refuses.
 func isInt(v as json.Value, ptr as string) {
@@ -448,13 +433,13 @@ export func parseReply(body as string, status as int, id as int) as json.Value {
 # --- server (exported) ---------------------------------------------
 
 /**
- * Dispatch a JSON-RPC request body and return the reply body (transport-
- * agnostic: wire it to `httpd` / `net` however you serve). Each request's
- * `method` names a top-level function `func NAME(params as json.Value)` in the
- * program that imported this module; it is called with the request's params and
- * must return a `json.Value` **or a scalar** (int / float / string / bool /
- * null) as its result. A missing function is a -32601 reply, a thrown error a
- * generic -32603 reply. A request that is not a JSON-RPC 2.0 request object
+ * Answer a JSON-RPC request body from a table of methods, and return the reply
+ * body (transport-agnostic: wire it to `httpd` / `net` however you serve). A
+ * method's function is called with the request's params and must return a
+ * `json.Value` **or a scalar** (int / float / string / bool / null) as its
+ * result. A method the table does not have is a -32601 reply, a thrown error a
+ * generic -32603 reply (its message stays on the server). A request that is not
+ * a JSON-RPC 2.0 request object
  * (not an object, a `jsonrpc` other than `"2.0"`, a `method` that is not a
  * string, `params` that are not an array or an object, an `id` that is not a
  * string, a number or null) is a -32600 reply, with a null id when the id
@@ -463,17 +448,71 @@ export func parseReply(body as string, status as int, id as int) as json.Value {
  * with the notification entries omitted (`""` when the batch is all
  * notifications). A batch of more than 1000 requests is refused with one -32600
  * reply.
+ * @param requestBody {string} the raw request JSON
+ * @param methods {map of string to func(json.Value)} the methods by name; only these are callable
+ * @return {string} the reply JSON, or `""` when no reply is owed
+ * @throws {Error} kind "cancelled" when the calling task is cancelled while a handler runs
+ * @example
+ * def reply as string init jsonrpc.dispatch($body, {
+ *     "math.add": func(params as json.Value) {
+ *         return json.asInt($params, "/0") + json.asInt($params, "/1");
+ *     }
+ * });
+ */
+export func dispatch(
+    requestBody as string,
+    methods as map of string to func(json.Value)) as string {
+    return serveBody(
+        $requestBody,
+        Methods{
+            defined: func(name as string) as bool {
+                return maps.has($methods, $name);
+            },
+            invoke: func(name as string, params as json.Value) {
+                def handler as func(json.Value) init $methods[$name];
+                return $handler($params);
+            }
+        });
+}
+
+/**
+ * Answer a JSON-RPC request body like `dispatch`, with the entry program's
+ * top-level functions as the methods, called by the name in the request.
  *
- * **Security.** Every top-level one-`json.Value`-argument function is reachable by
- * name (there is no route allow-list); the module-level doc explains how to
- * scope handlers and where authentication belongs. A thrown handler error's
- * message is *not* echoed to the client (only the generic -32603 text is), so
- * internal detail does not leak.
+ * **Security.** Every top-level function declared with exactly one parameter,
+ * a `json.Value`, is remotely reachable; any other is not, also a generic or
+ * variadic one that would take the argument. Prefer `dispatch`, whose table
+ * names the methods a client may call.
  * @param requestBody {string} the raw request JSON
  * @return {string} the reply JSON, or `""` when no reply is owed
  * @throws {Error} kind "cancelled" when the calling task is cancelled while a handler runs
  */
 export func handle(requestBody as string) as string {
+    return serveBody(
+        $requestBody,
+        Methods{
+            defined: func(name as string) as bool {
+                return strings.startsWith(meta.signatureMain($name), HANDLER_SIGNATURE);
+            },
+            invoke: func(name as string, params as json.Value) {
+                return meta.callMain($name, $params);
+            }
+        });
+}
+
+# HANDLER_SIGNATURE starts the type of a function `handle` calls; a declared
+# result may follow.
+def const HANDLER_SIGNATURE as string init "func(json.Value)";
+
+# Methods is where a server's methods come from: whether there is one of a name,
+# and the call of it.
+def struct Methods {
+    defined as func(string) as bool,
+    invoke as func(string, json.Value)
+};
+
+# serveBody answers a request body, a single request or a batch.
+func serveBody(requestBody as string, methods as Methods) as string {
     def req as json.Value;
     try {
         $req = json.decode($requestBody);
@@ -481,14 +520,14 @@ export func handle(requestBody as string) as string {
         return encodeError(NULL_VALUE, PARSE_ERROR, "Parse error");
     }
     if (json.typeOf($req, "") == "list") {
-        return handleBatch($req);
+        return handleBatch($req, $methods);
     }
-    return handleOne($req);
+    return handleOne($req, $methods);
 }
 
 # handleOne dispatches a single request object and returns its reply (or "" for
 # a notification).
-func handleOne(req as json.Value) {
+func handleOne(req as json.Value, methods as Methods) {
     if (json.typeOf($req, "") != "map") {
         return encodeError(NULL_VALUE, INVALID_REQUEST, "Invalid Request");
     }
@@ -512,14 +551,16 @@ func handleOne(req as json.Value) {
     if (json.has($req, "/params")) {
         $params = json.get($req, "/params");
     }
-    if (not meta.definedMain($method)) {
+    def defined as func(string) as bool init $methods.defined;
+    if (not $defined($method)) {
         return replyFor($hasId, $req, METHOD_NOT_FOUND, "Method not found", false);
     }
     try {
         # Invoke the handler exactly once, capturing its json.Value-or-scalar
         # return through json.set (which accepts either). A notification is fully
         # served here - it ran, and owes no reply - so return before encoding one.
-        def held as json.Value init json.set(json.map(), "/v", meta.callMain($method, $params));
+        def invoke as func(string, json.Value) init $methods.invoke;
+        def held as json.Value init json.set(json.map(), "/v", $invoke($method, $params));
         if (not $hasId) {
             return "";
         }
@@ -548,7 +589,7 @@ func stopIfCancelled() {
 
 # handleBatch dispatches an array of requests, dropping notification (empty)
 # replies and returning "" when nothing is owed.
-func handleBatch(reqs as json.Value) {
+func handleBatch(reqs as json.Value, methods as Methods) {
     def n as int init json.length($reqs, "");
     if ($n == 0) {
         return encodeError(NULL_VALUE, INVALID_REQUEST, "Invalid Request");
@@ -559,7 +600,7 @@ func handleBatch(reqs as json.Value) {
     def replies as list of string init [];
     def i as int init 0;
     while ($i < $n) {
-        def one as string init handleOne(json.get($reqs, "/{$i}"));
+        def one as string init handleOne(json.get($reqs, "/{$i}"), $methods);
         if (len($one) > 0) {
             $replies[] = $one;
         }

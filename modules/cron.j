@@ -33,6 +33,7 @@ use time;
 use strings;
 use convert;
 use lists;
+use maps;
 use regex;
 
 # The search horizon for `next`: give up after this many days rather than loop
@@ -179,11 +180,23 @@ func parseTerm(term as string, minv as int, maxv as int, field as string) {
     return $out;
 }
 
-# parseField expands a whole field (its comma-terms) into its value list.
+# parseField expands a whole field (its comma-terms) into its values, each once,
+# in ascending order.
 func parseField(spec as string, minv as int, maxv as int, field as string) {
-    def out as list of int init [];
+    def named as map of int to bool init {};
     for (def term in strings.split($spec, ",")) {
         for (def v in parseTerm($term, $minv, $maxv, $field)) {
+            $named[$v] = true;
+        }
+    }
+    return ascending($named, $minv, $maxv);
+}
+
+# ascending lists the values between minv and maxv that `named` has.
+func ascending(named as map of int to bool, minv as int, maxv as int) as list of int {
+    def out as list of int init [];
+    for (def v in $minv..$maxv + 1) {
+        if (maps.has($named, $v)) {
             $out[] = $v;
         }
     }
@@ -250,6 +263,10 @@ func parseNickname(spec as string) {
     return parse($expanded);
 }
 
+# MAX_EXPRESSION is the most characters of an expression. Every value of every
+# field written out is under 600.
+def const MAX_EXPRESSION as int init 1024;
+
 /**
  * Parse a five-field cron expression into a Schedule. The whole expression may
  * instead be a nickname macro (`@yearly` / `@annually`, `@monthly`, `@weekly`,
@@ -259,9 +276,15 @@ func parseNickname(spec as string) {
  * @param expr {string} `minute hour day-of-month month day-of-week`, or a `@macro`
  * @return {Schedule} the parsed schedule
  * @throws {Error} kind "cron" on the wrong field count, an out-of-range value or
- *   a step over the field's maximum
+ *   a step over the field's maximum; kind "limit" on an expression over 1024 characters
  */
 export func parse(expr as string) as Schedule {
+    if (len($expr) > MAX_EXPRESSION) {
+        throw Error{
+            kind: "limit",
+            message: "cron: the expression is over {MAX_EXPRESSION} characters"
+        };
+    }
     def trimmed as string init strings.trim($expr);
     if (strings.startsWith($trimmed, "@")) {
         return parseNickname($trimmed);
@@ -272,13 +295,11 @@ export func parse(expr as string) as Schedule {
         fail("expression needs 5 fields (minute hour day month weekday), got {$got}");
     }
     # day-of-week: parse 0-7, then fold 0 (cron Sunday) to ISO 7
-    def dowRaw as list of int init parseField($parts[4], 0, 7, "day-of-week");
-    def weekdays as list of int init [];
-    for (def d in $dowRaw) {
-        if ($d == 0) {
+    def weekdays as list of int init parseField($parts[4], 0, 7, "day-of-week");
+    if ($weekdays[0] == 0) {
+        $weekdays = $weekdays[1..];
+        if (not lists.contains($weekdays, 7)) {
             $weekdays[] = 7;
-        } else {
-            $weekdays[] = $d;
         }
     }
     return Schedule{

@@ -956,6 +956,9 @@ func testACredentialNeedsHttps() {
         testing.assertEqual(refusal(withBasicAuth($plain, "alice", "pw"), $op), "webdav 0");
         testing.assertEqual(refusal(withToken($plain, "tok"), $op), "webdav 0");
         testing.assertEqual(refusal(withHeader($plain, "cookie", "s=1"), $op), "webdav 0");
+        testing.assertEqual(
+            refusal(withHeader($plain, "Proxy-Authorization", "x"), $op),
+            "webdav 0");
         # No credential, or the opt-in: the request goes on to the failing dial.
         testing.assertEqual(refusal($plain, $op), "net");
         def optIn as Client init withBasicAuth($plain, "alice", "pw");

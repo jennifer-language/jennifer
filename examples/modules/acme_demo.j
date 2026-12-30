@@ -19,16 +19,9 @@ io.printf("account key (PEM, %d bytes) generated\n", len($key));
 
 # Build a client by hand to show the offline challenge math (real code uses
 # acme.connect, which fetches the CA directory over the network).
-def client as acme.Client init acme.Client{
-    directory: "",
-    newNonce: "",
-    newAccount: "",
-    newOrder: "",
-    accountKey: $key,
-    alg: "ES256",
-    kid: "",
-    allowInsecureHttp: false
-};
+def client as acme.Client;
+$client.accountKey = $key;
+$client.alg = "ES256";
 
 # For a challenge token TOKEN the CA hands you:
 def token as string init "sample-challenge-token";

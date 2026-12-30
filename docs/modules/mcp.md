@@ -212,7 +212,7 @@ def info as json.Value init mcp.initialize($c);
 $c.protocolVersion = json.asString($info, "/protocolVersion");
 ```
 
-A client whose headers carry `Authorization` or `Proxy-Authorization` refuses
+A client whose headers carry `Authorization`, `Proxy-Authorization` or `Cookie` refuses
 an `http://` endpoint on a host other than loopback (`127.0.0.0/8`, `[::1]`,
 `localhost`): the call throws a `jsonrpc.RpcError` with reason `"insecure"`
 before connecting. For plain HTTP on a trusted LAN, set `allowInsecureHttp`:

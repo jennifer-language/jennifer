@@ -73,14 +73,15 @@ def const ENDPOINT_RE as string init '^([Hh][Tt][Tt][Pp][Ss]?)://' +
 # hostOf validates an endpoint and renders the Host header the `http` module
 # will send for it: the host, plus the port only when it is not the scheme
 # default (matching http's own hostHeader, so the signed host equals the sent
-# host). The endpoint stays out of the message: it may be a private address.
+# host) and in lower case, as S3 signs it. The endpoint stays out of the
+# message: it may be a private address.
 func hostOf(endpoint as string) {
     def m as regex.Match init regex.find(ENDPOINT_RE, $endpoint);
     if ($m.start == -1) {
         throw s3Error("s3: endpoint must be http(s)://host[:port], with no path");
     }
     def scheme as string init strings.lower($m.groups[0]);
-    def host as string init $m.groups[1];
+    def host as string init strings.lower($m.groups[1]);
     if ($m.groups[2] == "") {
         return $host;
     }

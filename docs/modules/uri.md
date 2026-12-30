@@ -43,7 +43,7 @@ port" from port 0.
 
 | Call                          | Returns                    | Notes                                                              |
 | ----------------------------- | -------------------------- | ------------------------------------------------------------------ |
-| `uri.parse(raw)`              | `Uri`                      | Split a URL into its parts. Absent components are "". Throws on a malformed port or IP literal. |
+| `uri.parse(raw)`              | `Uri`                      | Split a URL into its parts. Absent components are "". Throws kind `"uri"` on a malformed port or IP literal and on a space, control character or backslash, which must be percent-encoded. |
 | `uri.build(u)`                | `string`                   | Reassemble a URL from a `Uri` (the inverse of `parse`); no re-encoding. |
 | `uri.encode(s)`               | `string`                   | RFC 3986 percent-encode (space -> `%20`). For a path segment.     |
 | `uri.decode(s)`               | `string`                   | Reverse percent-encoding; a literal "+" stays "+".                |

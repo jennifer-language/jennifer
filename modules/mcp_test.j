@@ -782,8 +782,12 @@ func testWithHeaderBeforeInitialize() {
 # A bearer token to a non-loopback http:// endpoint is refused before any
 # connection (192.0.2.1 is TEST-NET); allowInsecureHttp lets it through.
 func testCredentialsNeedHttps() {
-    def c as Client init withHeader(connect("http://192.0.2.1/mcp"), "Authorization", "Bearer t");
+    def plain as Client init connect("http://192.0.2.1/mcp");
     for (def op in ["initialize", "list"]) {
+        def c as Client init withHeader($plain, "Authorization", "Bearer t");
+        if ($op == "list") {
+            $c = withHeader($plain, "Cookie", "sid=1");
+        }
         try {
             if ($op == "initialize") {
                 initialize($c);

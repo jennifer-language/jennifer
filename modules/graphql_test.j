@@ -263,7 +263,8 @@ func testCredentialsNeedHttps() {
     for (def c in [
         bearer($plain, "t"),
         basic($plain, "u", "p"),
-        header($plain, "authorization", "x")
+        header($plain, "authorization", "x"),
+        header($plain, "Cookie", "sid=1")
     ]) {
         try {
             query($c, '{ a }', json.map());

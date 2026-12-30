@@ -48,6 +48,7 @@
  * def order as acme.Order init acme.order($client, ["example.com"]);
  */
 import "./http.j" as http;
+include "server_text.inc.j";
 use json;
 use crypto;
 use hash;
@@ -57,6 +58,7 @@ use regex;
 use strings;
 use lists;
 use time;
+use channel;
 
 # ---- data ----
 
@@ -73,6 +75,8 @@ use time;
  * for EC, by curve
  * @field kid {string} the account URL (empty until `register`)
  * @field allowInsecureHttp {bool} allow `http://` to a non-loopback host (set from `Options`)
+ * @field nonces {channel of string} the anti-replay nonce for the next request, shared by every
+ *   copy of the client (internal; set by `connect`)
  */
 export def struct Client {
     directory as string,
@@ -82,7 +86,8 @@ export def struct Client {
     accountKey as bytes,
     alg as string,
     kid as string,
-    allowInsecureHttp as bool
+    allowInsecureHttp as bool,
+    nonces as channel of string
 };
 
 /**
@@ -185,6 +190,36 @@ func jsonEsc(s as string) {
 
 # ---- JWS request signing ----
 
+# newNonces is a client's nonce cell: a one-slot channel that always holds one
+# string, "" for no nonce.
+func newNonces() {
+    def cell as channel of string init channel.make(1);
+    channel.send($cell, "");
+    return $cell;
+}
+
+# swapNonce puts a nonce into the client's cell and returns the one it held, so
+# no two requests use the same. A client built without a cell has none.
+func swapNonce(client as Client, next as string) as string {
+    if ($client.nonces == null) {
+        return "";
+    }
+    def held as string init channel.recv($client.nonces);
+    errdefer channel.send($client.nonces, "");
+    channel.send($client.nonces, $next);
+    return $held;
+}
+
+# keepNonce keeps the nonce an answer brought for the next request (RFC 8555
+# 6.5.1). One that is not a nonce is ignored.
+func keepNonce(client as Client, resp as http.Response) as null {
+    def nonce as string init http.header($resp, "Replay-Nonce");
+    if (isNonceSafe($nonce)) {
+        swapNonce($client, $nonce);
+    }
+    return;
+}
+
 # fetchNonce gets a fresh anti-replay nonce (a HEAD to the newNonce endpoint).
 func fetchNonce(client as Client) {
     def resp as http.Response init exchange(
@@ -192,7 +227,7 @@ func fetchNonce(client as Client) {
         "HEAD",
         $client.newNonce,
         "");
-    if ($resp.status >= 400) {
+    if ($resp.status != 200 and $resp.status != 204) {
         throw problemError("acme: the newNonce request failed ({$resp.status})", $resp);
     }
     def nonce as string init http.header($resp, "Replay-Nonce");
@@ -245,7 +280,10 @@ func jws(client as Client, url as string, payload as string, useJwk as bool) {
         throw acmeError("acme: the client has no account; call acme.register first", 0);
     }
     requireHttps($url, $client.allowInsecureHttp);
-    def nonce as string init fetchNonce($client);
+    def nonce as string init swapNonce($client, "");
+    if ($nonce == "") {
+        $nonce = fetchNonce($client);
+    }
     def protected as string init '{"alg":"' + $client.alg + "\",\"nonce\":\"" + jsonEsc($nonce) +
         "\",\"url\":\"" + jsonEsc($url) + "\"";
     if ($useJwk) {
@@ -260,7 +298,9 @@ func jws(client as Client, url as string, payload as string, useJwk as bool) {
     def sig as bytes init signInput($client, encoding.encode("utf-8", $signingInput));
     def jwsBody as string init '{"protected":"' + $head + "\",\"payload\":\"" + $body +
         "\",\"signature\":\"" + encodeSeg($sig) + '"}';
-    return exchange($client.allowInsecureHttp, "POST", $url, $jwsBody);
+    def resp as http.Response init exchange($client.allowInsecureHttp, "POST", $url, $jwsBody);
+    keepNonce($client, $resp);
+    return $resp;
 }
 
 # exchange sends one request to the CA, over https only (see requireHttps). A
@@ -323,11 +363,15 @@ export def struct AcmeError {
     problem as json.Value
 };
 
-# acmeError is the AcmeError of a failure without a problem document.
+# MESSAGE_MAX caps an exception's message.
+def const MESSAGE_MAX as int init 2048;
+
+# acmeError is the AcmeError of a failure without a problem document. The
+# message may quote the CA, so it is made plain.
 func acmeError(message as string, status as int) {
     return AcmeError{
         kind: "acme",
-        message: $message,
+        message: plain($message, MESSAGE_MAX),
         status: $status,
         problemType: "",
         detail: "",
@@ -375,13 +419,12 @@ func withProblem(err as AcmeError, doc as json.Value) {
 # settledError is the AcmeError of an order or authorization that settled
 # badly, with the problem document at `ptr` of its JSON when there is one.
 func settledError(message as string, v as json.Value, ptr as string) {
-    def err as AcmeError init acmeError($message, 0);
     if (json.typeOf($v, $ptr) != "map") {
-        return $err;
+        return acmeError($message, 0);
     }
-    $err = withProblem($err, json.get($v, $ptr));
+    def err as AcmeError init withProblem(acmeError($message, 0), json.get($v, $ptr));
     if ($err.detail != "") {
-        $err.message = $err.message + ": " + $err.detail;
+        $err.message = plain($message + ": " + $err.detail, MESSAGE_MAX);
     }
     return $err;
 }
@@ -454,22 +497,26 @@ func jsonQuote(s as string) {
 # BAD_NONCE is the problem type of an expired or unknown nonce.
 def const BAD_NONCE as string init "urn:ietf:params:acme:error:badNonce";
 
-# jwsOk is jws plus an error check: an ACME error response (>= 400) carries an
-# RFC 7807 problem document, which is surfaced as a catchable error. A
-# `badNonce` problem is retried once with a fresh nonce (RFC 8555 6.5): CAs
-# expire nonces at will, so a client is expected to retry it.
-func jwsOk(client as Client, url as string, payload as string, useJwk as bool) {
+# jwsOk is jws plus a check of the status against the ones RFC 8555 gives the
+# request (`created`: 201 or 200, else 200). Any other is an error: a redirect
+# is not followed, and an ACME error answer carries an RFC 7807 problem
+# document, which the error does too. A `badNonce` problem is retried once, with
+# the nonce that answer brought (RFC 8555 6.5): CAs expire nonces at will, so a
+# client is expected to retry it.
+func jwsOk(
+    client as Client,
+    url as string,
+    payload as string,
+    useJwk as bool,
+    created as bool) as http.Response {
     def resp as http.Response init jws($client, $url, $payload, $useJwk);
     if ($resp.status == 400 and strings.contains($resp.body, BAD_NONCE)) {
         $resp = jws($client, $url, $payload, $useJwk);
     }
-    if ($resp.status >= 400) {
-        def problem as string init $resp.body;
-        if (len($problem) > PROBLEM_MAX) {
-            $problem = $problem[..PROBLEM_MAX] + "...";
-        }
+    if ($resp.status != 200 and not ($created and $resp.status == 201)) {
         throw problemError(
-            "acme: request to " + $url + " failed ({$resp.status}): " + $problem,
+            "acme: request to " + $url + " failed ({$resp.status}): " +
+                plain($resp.body, PROBLEM_MAX),
             $resp);
     }
     return $resp;
@@ -538,7 +585,8 @@ export func connect(directoryUrl as string, accountKey as bytes, options? as Opt
         accountKey: $accountKey,
         alg: $alg,
         kid: "",
-        allowInsecureHttp: $options.allowInsecureHttp
+        allowInsecureHttp: $options.allowInsecureHttp,
+        nonces: newNonces()
     };
     for (def u in [$out.newNonce, $out.newAccount, $out.newOrder]) {
         requireHttps($u, $out.allowInsecureHttp);
@@ -561,7 +609,7 @@ export func register(client as Client, email as string) as Client {
         $payload = $payload + ",\"contact\":[\"mailto:" + jsonEsc($email) + "\"]";
     }
     $payload = $payload + '}';
-    def resp as http.Response init jwsOk($client, $client.newAccount, $payload, true);
+    def resp as http.Response init jwsOk($client, $client.newAccount, $payload, true, true);
     def kid as string init http.header($resp, "Location");
     if (len($kid) == 0) {
         throw acmeError("acme.register: no account Location header", 0);
@@ -619,7 +667,7 @@ export func order(client as Client, domains as list of string) as Order {
         $ids[] = '{"type":"dns","value":"' + jsonEsc($d) + '"}';
     }
     def payload as string init '{"identifiers":[' + strings.join($ids, ",") + ']}';
-    def resp as http.Response init jwsOk($client, $client.newOrder, $payload, false);
+    def resp as http.Response init jwsOk($client, $client.newOrder, $payload, false, true);
     def url as string init http.header($resp, "Location");
     if (len($url) == 0) {
         throw acmeError("acme.order: no order Location header", 0);
@@ -635,7 +683,7 @@ export func order(client as Client, domains as list of string) as Order {
  * @return {Order} the order's current state
  */
 export func fetchOrder(client as Client, orderUrl as string) as Order {
-    def resp as http.Response init jwsOk($client, $orderUrl, "", false);
+    def resp as http.Response init jwsOk($client, $orderUrl, "", false, false);
     return parseOrder($orderUrl, $resp);
 }
 
@@ -646,7 +694,7 @@ export func fetchOrder(client as Client, orderUrl as string) as Order {
  * @return {Authorization} the authorization
  */
 export func authorization(client as Client, authzUrl as string) as Authorization {
-    def resp as http.Response init jwsOk($client, $authzUrl, "", false);
+    def resp as http.Response init jwsOk($client, $authzUrl, "", false, false);
     return parseAuthorization($resp.body, $resp.status);
 }
 
@@ -777,7 +825,7 @@ export func dnsRecord(client as Client, token as string) as string {
  * @throws {AcmeError} on an accept error
  */
 export func accept(client as Client, challengeUrl as string) as null {
-    jwsOk($client, $challengeUrl, '{}', false);
+    jwsOk($client, $challengeUrl, '{}', false, false);
     return;
 }
 
@@ -821,7 +869,7 @@ export func waitAuthorization(
     opts? as PollOptions) as Authorization {
     checkPoll($opts);
     for (def i as int init 0; $i < $opts.maxTries; $i = $i + 1) {
-        def resp as http.Response init jwsOk($client, $authzUrl, "", false);
+        def resp as http.Response init jwsOk($client, $authzUrl, "", false, false);
         def a as Authorization init parseAuthorization($resp.body, $resp.status);
         if ($a.status == "valid") {
             return $a;
@@ -853,9 +901,9 @@ export func finalizeOrder(
     opts? as PollOptions) as Order {
     checkPoll($opts);
     def payload as string init '{"csr":"' + encodeSeg($csrDer) + '"}';
-    jwsOk($client, $order.finalize, $payload, false);
+    jwsOk($client, $order.finalize, $payload, false, false);
     for (def i as int init 0; $i < $opts.maxTries; $i = $i + 1) {
-        def resp as http.Response init jwsOk($client, $order.url, "", false);
+        def resp as http.Response init jwsOk($client, $order.url, "", false, false);
         def o as Order init parseOrder($order.url, $resp);
         if ($o.status == "valid") {
             return $o;
@@ -877,12 +925,18 @@ export func finalizeOrder(
  * @param client {Client} a registered client
  * @param order {Order} a `valid` order (with a `certificate` URL)
  * @return {string} the PEM certificate chain (leaf first)
- * @throws {AcmeError} when the order has no certificate yet
+ * @throws {AcmeError} when the order has no certificate yet, or the answer is not a PEM
+ *   certificate
  */
 export func downloadCertificate(client as Client, order as Order) as string {
     if (len($order.certificate) == 0) {
         throw acmeError("acme.downloadCertificate: order has no certificate URL yet", 0);
     }
-    def resp as http.Response init jwsOk($client, $order.certificate, "", false);
+    def resp as http.Response init jwsOk($client, $order.certificate, "", false, false);
+    if (not strings.startsWith($resp.body, "-----BEGIN CERTIFICATE-----")) {
+        throw acmeError(
+            "acme.downloadCertificate: the answer is not a PEM certificate chain",
+            $resp.status);
+    }
     return $resp.body;
 }

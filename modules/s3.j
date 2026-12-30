@@ -42,6 +42,7 @@ use strings;
 use lists;
 use maps;
 import "./http.j" as http;
+include "server_text.inc.j";
 
 # The default per-request idle timeout, so a hung S3 endpoint fails instead of
 # blocking forever (`Client.timeoutMs` 0 means it; `math.MAX_INT` is no deadline).
@@ -116,13 +117,16 @@ export func connect(
  * @field code {string} S3's error `Code` (`NoSuchKey`, `NoSuchBucket`, `AccessDenied`,
  *   `SignatureDoesNotMatch`, `SlowDown`, ...); "" when the body had none
  * @field requestId {string} S3's `RequestId`, for the provider's support; "" when none
+ * @field text {string} S3's `Message` as it was sent; "" when none. `message` shows its start on
+ *   one line
  */
 export def struct S3Error {
     kind as string,
     message as string,
     status as int,
     code as string,
-    requestId as string
+    requestId as string,
+    text as string init ""
 };
 
 /**
@@ -208,17 +212,18 @@ export func errorOf(resp as http.Response) as S3Error {
     def text as string init xmlField($resp.body, "Message");
     def message as string init "s3: HTTP {$resp.status}";
     if ($code != "") {
-        $message = $message + ": " + $code;
+        $message = $message + ": " + plain($code, SERVER_TEXT_MAX);
     }
     if ($text != "") {
-        $message = $message + ": " + $text;
+        $message = $message + ": " + plain($text, SERVER_TEXT_MAX);
     }
     return S3Error{
         kind: "s3",
         message: $message,
         status: $resp.status,
         code: $code,
-        requestId: xmlField($resp.body, "RequestId")
+        requestId: xmlField($resp.body, "RequestId"),
+        text: $text
     };
 }
 
