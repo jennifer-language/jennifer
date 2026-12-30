@@ -42,6 +42,7 @@ use lists;
 use maps;
 use math;
 use yaml;
+use channel;
 
 # positionsOf returns the rune index of every match of pattern in s, ascending.
 # pattern must match exactly one character: the positions are the running sum of
@@ -351,8 +352,10 @@ func alertMarker(line as string) {
 # node budget is counted while the tree grows (`addNodes`), so a document over
 # it fails before the rest of it is built.
 def const MAX_DOC_DEPTH as int init 100;
-def const MAX_DOC_NODES as int init 200000;
-def const MAX_SOURCE as int init 4194304;
+def const MAX_DOC_NODES as int init 100000;
+def const MAX_SOURCE as int init 2097152;
+# A million one-letter lines cost far more than a million letters.
+def const MAX_LINES as int init 200000;
 
 func mdFail(msg as string) {
     throw Error{kind: "markdown", message: $msg};
@@ -758,50 +761,84 @@ func decodeText(s as string, escapes as bool) {
 include "./markdown_inline.inc.j";
 include "./markdown_blocks.inc.j";
 
-# A node with its inline content parsed, and the running node count after it.
-def struct Resolved {
-    node as doctree.Node,
-    count as int
-};
+# A running count the tree walks below share: a `channel` of one value, so a
+# walk can return the node it built itself. In a struct beside the count, each
+# level's node would be copied out of it once more.
+func counter(start as int) as channel of int {
+    def c as channel of int init channel.make(1);
+    channel.send($c, $start);
+    return $c;
+}
 
-# resolveInline replaces every md_inline placeholder under a node with the
-# parsed inline nodes, now that all link reference definitions are known.
-# `count` is the document's node count so far, a placeholder counted as one.
+# takeCount adds `k` to a counter and returns its value before.
+func takeCount(c as channel of int, k as int) as int {
+    def v as int init channel.recv($c);
+    channel.send($c, $v + $k);
+    return $v;
+}
+
+# resolveKids is a node's children with every md_inline placeholder under them
+# replaced by the parsed inline nodes, now that all link reference definitions
+# are known. `total` counts the document's nodes, a placeholder as one.
+func resolveKids(
+    children as list of doctree.Node,
+    refs as map of string to list of string,
+    depth as int,
+    total as channel of int,
+    math as bool) as list of doctree.Node {
+    if ($depth > MAX_DOC_DEPTH) {
+        mdLimit("document nesting too deep (over {MAX_DOC_DEPTH} levels)");
+    }
+    if (len($children) == 1 and $children[0].kind == "md_inline") {
+        # A paragraph, heading or cell: what is read is its children as it is.
+        return resolveText($children[0], $refs, $total, $math);
+    }
+    def kids as list of doctree.Node init [];
+    for (def c in $children) {
+        if ($c.kind == "md_inline") {
+            for (def x in resolveText($c, $refs, $total, $math)) {
+                $kids[] = $x;
+            }
+        } elseif (len($c.children) == 0) {
+            $kids[] = $c;
+        } else {
+            $kids[] = resolveInline($c, $refs, $depth + 1, $total, $math);
+        }
+    }
+    return $kids;
+}
+
+# resolveText is the inline nodes of one md_inline placeholder.
+func resolveText(
+    c as doctree.Node,
+    refs as map of string to list of string,
+    total as channel of int,
+    math as bool) as list of doctree.Node {
+    def got as Inlines init parseInline(
+        $c.text,
+        $refs,
+        $c.level,
+        $math,
+        MAX_DOC_NODES - takeCount($total, 0) + 1);
+    addNodes(takeCount($total, $got.cost - 1), $got.cost - 1);
+    return $got.nodes;
+}
+
 func resolveInline(
     n as doctree.Node,
     refs as map of string to list of string,
     depth as int,
-    count as int,
-    math as bool) {
-    if ($depth > MAX_DOC_DEPTH) {
-        mdLimit("document nesting too deep (over {MAX_DOC_DEPTH} levels)");
-    }
-    if (len($n.children) == 0) {
-        return Resolved{node: $n, count: $count};
-    }
-    def total as int init $count;
-    def kids as list of doctree.Node init [];
-    for (def c in $n.children) {
-        if ($c.kind == "md_inline") {
-            def got as Inlines init parseInline(
-                $c.text,
-                $refs,
-                $c.level,
-                $math,
-                MAX_DOC_NODES - $total + 1);
-            for (def x in $got.nodes) {
-                $kids[] = $x;
-            }
-            $total = addNodes($total, $got.cost - 1);
-        } else {
-            def sub as Resolved init resolveInline($c, $refs, $depth + 1, $total, $math);
-            $total = $sub.count;
-            $kids[] = $sub.node;
-        }
-    }
-    # Built from the fields rather than copied: a copy of `n` would copy the
-    # subtree it is about to replace.
-    def node as doctree.Node init doctree.Node{
+    total as channel of int,
+    math as bool) as doctree.Node {
+    def out as doctree.Node init childless($n);
+    $out.children = resolveKids($n.children, $refs, $depth, $total, $math);
+    return $out;
+}
+
+# childless is `n` without its children, for a walk that rebuilds them: a copy
+# of `n` would copy the subtree about to be replaced.
+func childless(n as doctree.Node) as doctree.Node {
+    return doctree.Node{
         kind: $n.kind,
         level: $n.level,
         text: $n.text,
@@ -811,12 +848,11 @@ func resolveInline(
         title: $n.title,
         align: $n.align,
         attrs: $n.attrs,
-        children: $kids,
+        children: [],
         line: $n.line,
         col: $n.col,
         meta: $n.meta
     };
-    return Resolved{node: $node, count: $total};
 }
 
 # The footnote numbering pass: the number each label got (in order of its
@@ -832,7 +868,7 @@ def struct Notes {
 # numberRefs gives each footnote reference under a node its number, link and
 # id: footnotes are numbered by first reference, a second reference to the same
 # note gets an id of its own (`fnref-1-2`). Each reference's number and id are
-# appended to `refNums` / `refIds` in the order linkPass meets them.
+# appended to `refNums` / `refIds` in the order linkRefs meets them.
 func numberRefs(n as doctree.Node, nt as Notes) { # lint-disable: L205
     if (len($n.children) == 0) {
         return $nt;
@@ -862,24 +898,6 @@ func refId(num as int, k as int) {
     return "fnref-{$num}-{$k}";
 }
 
-func withKidsOf(n as doctree.Node, kids as list of doctree.Node) {
-    return doctree.Node{
-        kind: $n.kind,
-        level: $n.level,
-        text: $n.text,
-        lang: $n.lang,
-        ordered: $n.ordered,
-        url: $n.url,
-        title: $n.title,
-        align: $n.align,
-        attrs: $n.attrs,
-        children: $kids,
-        line: $n.line,
-        col: $n.col,
-        meta: $n.meta
-    };
-}
-
 # placeFootnotes numbers the footnote references (GFM: by first reference),
 # links each to its note and back, and appends the referenced notes to the
 # document in that order; a note that is never referenced is dropped. A
@@ -888,70 +906,50 @@ func placeFootnotes(
     doc as doctree.Node,
     notes as map of string to doctree.Node,
     refs as map of string to list of string,
-    count as int,
-    math as bool) {
+    total as channel of int,
+    math as bool) as doctree.Node {
     def nt as Notes;
     $nt = numberRefs($doc, $nt);
     def bodies as list of doctree.Node init [];
-    def total as int init $count;
     def k as int init 0;
     while ($k < len($nt.order)) {
-        def key as string init $nt.order[$k];
-        def res as Resolved init resolveInline($notes[$key], $refs, 1, $total, $math);
-        $total = $res.count;
-        def body as doctree.Node init $res.node;
-        $nt = numberRefs($body, $nt);
-        $bodies[] = $body;
+        $bodies[] = resolveInline($notes[$nt.order[$k]], $refs, 1, $total, $math);
+        $nt = numberRefs($bodies[$k], $nt);
         $k = $k + 1;
     }
     # Second pass: link each reference, in the order numberRefs met them.
-    def out as list of doctree.Node init [];
-    def linked as LinkPass init linkPass($doc, $nt, 0);
-    $out = $linked.node.children;
-    def at as int init $linked.at;
+    def at as channel of int init counter(0);
+    def out as doctree.Node init linkRefs($doc, $nt, $at);
     for (def j in 0..len($bodies)) {
         def num as int init $j + 1;
-        def lp as LinkPass init linkPass($bodies[$j], $nt, $at);
-        $at = $lp.at;
-        def note as doctree.Node init withKidsOf($lp.node, $lp.node.children);
+        def note as doctree.Node init linkRefs($bodies[$j], $nt, $at);
         $note.attrs = {"label": "{$num}", "id": "fn-{$num}", "backref": "fnref-{$num}"};
-        $out[] = $note;
+        $out.children[] = $note;
     }
-    return withKidsOf($doc, $out);
+    return $out;
 }
 
-# A node with its footnote references linked, and the index of the next
-# reference after it.
-def struct LinkPass {
-    node as doctree.Node,
-    at as int
-};
-
-# linkPass links the footnote references under a node: the k-th reference met
+# linkRefs links the footnote references under a node: the k-th reference met
 # takes number nt.refNums[k] and id nt.refIds[k] (numberRefs walked the same
-# order), so only an index is carried through, never the Notes maps.
-func linkPass(n as doctree.Node, nt as Notes, at as int) {
-    if (len($n.children) == 0) {
-        return LinkPass{node: $n, at: $at};
-    }
-    def cur as int init $at;
-    def kids as list of doctree.Node init [];
+# order), so only the counter `at` is carried through, never the Notes maps.
+func linkRefs(n as doctree.Node, nt as Notes, at as channel of int) as doctree.Node {
+    def out as doctree.Node init childless($n);
     for (def c in $n.children) {
         if ($c.kind == "footnote_ref") {
-            def num as int init $nt.refNums[$cur];
+            def k as int init takeCount($at, 1);
+            def num as int init $nt.refNums[$k];
             def r as doctree.Node init nodeOf("footnote_ref");
             $r.text = "{$num}";
             $r.url = "#fn-{$num}";
-            $r.attrs = {"id": $nt.refIds[$cur]};
-            $cur = $cur + 1;
-            $kids[] = $r;
+            $r.attrs = {"id": $nt.refIds[$k]};
+            $out.children[] = $r;
+        } elseif (len($c.children) == 0) {
+            $out.children[] = $c;
         } else {
-            def sub as LinkPass init linkPass($c, $nt, $cur);
-            $cur = $sub.at;
-            $kids[] = $sub.node;
+            $out.children[] = linkRefs($c, $nt, $at);
         }
     }
-    return LinkPass{node: withKidsOf($n, $kids), at: $cur};
+    return $out;
 }
 
 # countNodes sums the nodes in a subtree. The depth cap already bounds recursion
@@ -983,8 +981,8 @@ func countNodes(n as doctree.Node) {
  *   first line without a closing line is Markdown as usual.
  * @field inlineMath {bool} with `math`, read the inline maths only: a line
  *   starting with `$$` opens no block. Without `math` it does nothing.
- * @field maxNodes {int} the most nodes the document may hold, 1 to 200000;
- *   0 is 200000
+ * @field maxNodes {int} the most nodes the document may hold, 1 to 100000;
+ *   0 is 100000
  */
 export def struct ParseOptions {
     math as bool,
@@ -999,8 +997,8 @@ export def struct ParseOptions {
  * can inspect or transform a document (pull the headings for a table of contents,
  * rewrite links, convert to another format) before `render`ing it. The returned node
  * is the document root (its `typeOf` is `"document"`); its children are the top-level
- * blocks. A source over 4194304 characters, a document whose blocks or inline
- * markup nest too deep, or one that holds over 200000 nodes (counted while it
+ * blocks. A source over 2097152 characters, a document whose blocks or inline
+ * markup nest too deep, or one that holds over 100000 nodes (counted while it
  * is parsed; each 64 characters a reference link copies from its definition
  * count as one) is a catchable `"limit"` error. `ParseOptions` turns on TeX
  * maths and YAML front matter and lowers the node budget. A byte order mark at
@@ -1010,7 +1008,7 @@ export def struct ParseOptions {
  * @return {doctree.Node} the document root node
  * @throws {Error} kind "markdown" for an attribute list whose `align` is not
  *   left, right, center or justify (the message names the line), or a
- *   `maxNodes` outside 0 to 200000
+ *   `maxNodes` outside 0 to 100000
  */
 export func parse(md as string, opts? as ParseOptions) as doctree.Node {
     if (len($md) > MAX_SOURCE) {
@@ -1036,17 +1034,18 @@ export func parse(md as string, opts? as ParseOptions) as doctree.Node {
         }
     }
     def st as BP init blockParse($src, $opts.math and not $opts.inlineMath, $spent);
-    def doc as doctree.Node init nodeOf("document");
-    $doc.meta = $fmMeta;
-    $doc.children = $st.open[0].kids;
     def refs as map of string to list of string init $st.refs;
     for (def key in maps.keys($st.notes)) {
         $refs[noteKey($key)] = [$st.notes[$key].attrs["md-label"], ""];
     }
-    def res as Resolved init resolveInline($doc, $refs, 0, $st.nodes, $opts.math);
-    $doc = $res.node;
+    def total as channel of int init counter($st.nodes);
+    def doc as doctree.Node init nodeOf("document");
+    $doc.meta = $fmMeta;
+    $doc.children = resolveKids($st.open[0].kids, $refs, 0, $total, $opts.math);
+    # The unresolved tree is not needed any more.
+    $st.open = [];
     if (len($st.notes) > 0) {
-        $doc = placeFootnotes($doc, $st.notes, $refs, $res.count, $opts.math);
+        $doc = placeFootnotes($doc, $st.notes, $refs, $total, $opts.math);
     }
     addNodes($spent, countNodes($doc));
     return $doc;
@@ -1655,11 +1654,11 @@ func prettyDelim(widths as list of int, aligns as list of string, cols as int) {
     return strings.join($parts, "");
 }
 
-# tablesUnder adds the tables under a block to `out`.
+# tablesUnder adds the tables among and under `blocks` to `out`.
 func tablesUnder( # lint-disable: L205
-    n as doctree.Node,
+    blocks as list of doctree.Node,
     out as list of TableAt) as list of TableAt {
-    for (def c in $n.children) {
+    for (def c in $blocks) {
         if ($c.kind == "table") {
             def cols as list of int init [];
             for (def row in $c.children) {
@@ -1667,7 +1666,7 @@ func tablesUnder( # lint-disable: L205
             }
             $out[] = TableAt{line: $c.line, cols: $cols};
         } else {
-            $out = tablesUnder($c, $out);
+            $out = tablesUnder($c.children, $out);
         }
     }
     return $out;
@@ -1762,11 +1761,9 @@ export func tablePretty(md as string) as string {
         $ends[len($ends) - 1] = $end;
     }
     def st as BP init blockParse($src, false, 0);
-    def tables as list of TableAt init tablesUnder(
-        withKidsOf(nodeOf("document"), $st.open[0].kids),
-        []);
+    def tables as list of TableAt init tablesUnder($st.open[0].kids, []);
     for (def key in maps.keys($st.notes)) {
-        $tables = tablesUnder($st.notes[$key], $tables);
+        $tables = tablesUnder($st.notes[$key].children, $tables);
     }
     for (def t in $tables) {
         $lines = prettyTable($lines, $t);
@@ -1781,6 +1778,7 @@ export func tablePretty(md as string) as string {
 
 # --- writing a tree as Markdown (M31.5) -------------------------------
 
+include "./doc_write_shared.inc.j";
 include "./markdown_write.inc.j";
 
 # mwKc is what a writer expresses of one kind: `fields`, `attrs`, and the
@@ -1918,8 +1916,10 @@ func mwReread(src as string, math as bool, meta as bool) as doctree.Node {
  * maths and `frontMatter` when it has metadata) and must hold the whole
  * tree, less what "drop" left out (the part a loss names: a node, an
  * attribute, a field); what the reader adds of its own, such as a code
- * block's `info`, is allowed (`doctree.difference`). A tree `parse` built
- * writes back as the tree itself.
+ * block's `info` or a footnote's ids, is allowed (`doctree.difference`).
+ * "drop" keeps text where it can: a line break in a cell is a space,
+ * footnotes are renumbered in the order of their references. A tree `parse`
+ * built writes back as the tree itself.
  * @param tree {doctree.Node} the document (or block) to write
  * @param opts? {WriteOptions} the options (`WriteOptions{}` when left out)
  * @return {string} the Markdown, ending in a newline (empty for an empty

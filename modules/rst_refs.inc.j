@@ -54,7 +54,8 @@ def const FOOTNOTE_SYMBOLS as list of string init [
 def const MAX_SUBST_DEPTH as int init 8;
 def const MAX_INDIRECT as int init 20;
 # How many characters the substitutions and the target URLs written in for
-# references may add up to: each reference repeats its text or URL, so a short
+# references may add up to, and the labels of symbol footnotes: each reference
+# repeats its text or URL and a symbol label grows with its number, so a short
 # source could otherwise stand for a document of any size.
 def const MAX_EXPANDED as int init 16777216;
 
@@ -412,8 +413,11 @@ func nextFreeNumber(used as map of string to bool, from as int) {
 # its first reference, and pairs anonymous references with anonymous targets in
 # order. Call it as `$refs = finishRefs($refs);`.
 func finishRefs(refs as Refs) { # lint-disable: L205
+    # A loop over a field of `$refs` would have every call that changes `$refs`
+    # in it copy the whole value.
+    def defs as list of FootDef init $refs.footDefs;
     def used as map of string to bool init {};
-    for (def d in $refs.footDefs) {
+    for (def d in $defs) {
         if ($d.kind == "manual") {
             $used[$d.name] = true;
         }
@@ -426,12 +430,19 @@ func finishRefs(refs as Refs) { # lint-disable: L205
     def symbols as list of string init [];
     def symbolIds as list of string init [];
     def next as int init 1;
-    for (def d in $refs.footDefs) {
+    # The k-th symbol label is k // 10 + 1 characters, written on the note and
+    # on the one reference that takes it.
+    def chars as int init 0;
+    for (def d in $defs) {
         def label as string init $d.name;
         def id as string init "";
         if ($d.kind == "symbol") {
             def nth as int init len($symbols) + 1;
             $label = symbolLabel($nth - 1);
+            $chars = $chars + 2 * len($label);
+            if ($chars > MAX_EXPANDED) {
+                rstLimit("document too large (footnote symbols over {MAX_EXPANDED} characters)");
+            }
             $refs = reserveId($refs, "footnote-sym-{$nth}");
             $id = $refs.lastId;
             $symbols[] = $label;
@@ -531,7 +542,8 @@ func pairFootRefs(
             $firstRef[$noteId] = $refId;
         }
     }
-    for (def d in $refs.footDefs) {
+    def defs as list of FootDef init $refs.footDefs;
+    for (def d in $defs) {
         def id as string init $refs.noteByKey[$d.key];
         if (maps.has($firstRef, $id)) {
             $refs.backrefByKey[$d.key] = $firstRef[$id];

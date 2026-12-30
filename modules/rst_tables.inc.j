@@ -72,7 +72,7 @@ func tableFallback(lines as list of string, i as int, next as int, base as int, 
 # blocks: dedented by their common indent, blank lines around them dropped.
 # The lines start on source line `line` at source column `col` (0-based; -1
 # when the text has no source column, as a CSV cell's).
-func cellNode(text as list of string, line as int, col as int, depth as int) {
+func cellNode(text as list of string, line as int, col as int, nest as Nest) {
     def minInd as int init -1;
     def first as int init -1;
     def last as int init -1;
@@ -108,7 +108,12 @@ func cellNode(text as list of string, line as int, col as int, depth as int) {
     if ($col >= 0) {
         $bodyCol = $col + $minInd;
     }
-    $cell.children = compactCell(parseBlocks($body, $line + $first, $bodyCol, $depth + 1, false));
+    $cell.children = compactCell(parseBlocks(
+        $body,
+        $line + $first,
+        $bodyCol,
+        deeper($nest, $nest.nodes),
+        false));
     return $cell;
 }
 
@@ -167,7 +172,7 @@ func tableOf(rows as list of doctree.Node, headerRows as int) {
 # Cells are found the way docutils finds them - from each top-left corner, scan
 # right along the top edge to a `+` from which an edge runs down, then left
 # along the bottom and back up - so a cell may span rows and columns.
-func gridTable(lines as list of string, i as int, base as int, col as int, depth as int) {
+func gridTable(lines as list of string, i as int, base as int, col as int, nest as Nest) {
     def n as int init len($lines);
     def j as int init $i;
     while ($j < $n and len($lines[$j]) > 0 and
@@ -225,7 +230,7 @@ func gridTable(lines as list of string, i as int, base as int, col as int, depth
             $base,
             "Malformed table: the cells do not fit together.");
     }
-    return oneStep(gridStructure($g, $cells, $headSep, $base + $i, $col, $depth), $j);
+    return oneStep(gridStructure($g, $cells, $headSep, $base + $i, $col, $nest), $j);
 }
 
 # Grid holds a grid table's characters, one row per source line.
@@ -428,7 +433,7 @@ func gridStructure(
     headSep as int,
     line as int,
     col as int,
-    depth as int) {
+    nest as Nest) {
     def rowB as list of bool init [];
     for (def r in 0..len($g.rows)) {
         $rowB[] = false;
@@ -467,7 +472,8 @@ func gridStructure(
             $text,
             $line + $cell.top + 1,
             $col + $cell.left + 1,
-            $depth);
+            $nest);
+        $nest.nodes = addCount($nest.nodes, $node);
         $row.children[] = spanCell(
             $node,
             $colIdx[$cell.right] - $colIdx[$cell.left],
@@ -549,7 +555,7 @@ func simpleEnd(lines as list of string, i as int) {
 # Columns come from the top border's runs of `=`; text in the last column may
 # run past its border. A line whose first column is blank continues the row
 # above, and a `-` line under a row groups its columns into spanning cells.
-func simpleTable(lines as list of string, i as int, base as int, col as int, depth as int) {
+func simpleTable(lines as list of string, i as int, base as int, col as int, nest as Nest) {
     def n as int init len($lines);
     def found as SimpleEnd init simpleEnd($lines, $i);
     def end as int init $found.end;
@@ -620,7 +626,8 @@ func simpleTable(lines as list of string, i as int, base as int, col as int, dep
                 $base,
                 "Malformed table: text in a column margin.");
         }
-        $out[] = simpleRowNode($r, $cols, $base, $col, $depth);
+        $out[] = simpleRowNode($r, $cols, $base, $col, $nest);
+        $nest.nodes = addCount($nest.nodes, $out[len($out) - 1]);
         if ($headSep >= 0 and $r.first < $headSep) {
             $headerRows = $headerRows + 1;
         }
@@ -745,7 +752,7 @@ func marginText(r as SimpleRow, cols as list of Span) {
     return false;
 }
 
-func simpleRowNode(r as SimpleRow, cols as list of Span, base as int, col as int, depth as int) {
+func simpleRowNode(r as SimpleRow, cols as list of Span, base as int, col as int, nest as Nest) {
     def row as doctree.Node init mk("row");
     # A row starts at its first column.
     $row.line = $base + $r.first;
@@ -756,9 +763,10 @@ func simpleRowNode(r as SimpleRow, cols as list of Span, base as int, col as int
             $text[] = groupText($l, $cols, $gr);
         }
         $row.children[] = spanCell(
-            cellNode($text, $base + $r.first, $col + $cols[$gr.start].start, $depth),
+            cellNode($text, $base + $r.first, $col + $cols[$gr.start].start, $nest),
             $gr.stop - $gr.start,
             1);
+        $nest.nodes = addCount($nest.nodes, $row.children[len($row.children) - 1]);
     }
     return $row;
 }

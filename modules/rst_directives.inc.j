@@ -181,8 +181,13 @@ func trimmedContent(content as list of string) {
     return $content[$a..$b];
 }
 
-func contentBlocks(d as Directive, depth as int) {
-    return parseBlocks($d.content, $d.contentLine, $d.contentCol, $depth + 1, false);
+func contentBlocks(d as Directive, nest as Nest) {
+    return parseBlocks(
+        $d.content,
+        $d.contentLine,
+        $d.contentCol,
+        deeper($nest, $nest.nodes),
+        false);
 }
 
 func opt(d as Directive, name as string) {
@@ -285,7 +290,7 @@ func directiveBlock(
     blk as IndentBlock,
     m as regex.Match,
     base as int,
-    depth as int) {
+    nest as Nest) {
     def name as string init strings.lower($m.groups[0]);
     def admonition as bool init lists.contains(ADMONITIONS, $name);
     if (not $admonition and not lists.contains(DIRECTIVES, $name)) {
@@ -309,25 +314,25 @@ func directiveBlock(
         return directiveError($lines, $i, $d, "The \"" + $name + "\" directive takes no content.");
     }
     if ($admonition) {
-        return admonitionDirective($lines, $i, $d, $depth);
+        return admonitionDirective($lines, $i, $d, $nest);
     }
     match ($name) {
-        when "admonition" { return admonitionDirective($lines, $i, $d, $depth); }
+        when "admonition" { return admonitionDirective($lines, $i, $d, $nest); }
         when "code", "code-block", "sourcecode" { return codeDirective($lines, $i, $d); }
         when "math" { return mathDirective($lines, $i, $d); }
         when "image" { return imageDirective($lines, $i, $d); }
-        when "figure" { return figureDirective($lines, $i, $d, $depth); }
-        when "topic", "sidebar" { return topicDirective($lines, $i, $d, $depth); }
-        when "rubric" { return rubricDirective($lines, $i, $d); }
+        when "figure" { return figureDirective($lines, $i, $d, $nest); }
+        when "topic", "sidebar" { return topicDirective($lines, $i, $d, $nest); }
+        when "rubric" { return rubricDirective($lines, $i, $d, $nest); }
         when "epigraph", "highlights", "pull-quote" {
-            return quoteDirective($lines, $i, $d, $depth);
+            return quoteDirective($lines, $i, $d, $nest);
         }
-        when "container", "compound" { return containerDirective($lines, $i, $d, $depth); }
-        when "class" { return classDirective($lines, $i, $d, $depth); }
+        when "container", "compound" { return containerDirective($lines, $i, $d, $nest); }
+        when "class" { return classDirective($lines, $i, $d, $nest); }
         when "raw" { return rawDirective($lines, $i, $d); }
-        when "contents" { return contentsDirective($lines, $i, $d, $depth); }
-        when "list-table" { return listTableDirective($lines, $i, $d, $depth); }
-        when "csv-table" { return csvTableDirective($lines, $i, $d, $depth); }
+        when "contents" { return contentsDirective($lines, $i, $d, $nest); }
+        when "list-table" { return listTableDirective($lines, $i, $d, $nest); }
+        when "csv-table" { return csvTableDirective($lines, $i, $d, $nest); }
         else {
             return directiveError(
                 $lines,
@@ -340,7 +345,7 @@ func directiveBlock(
 
 # --- admonitions, topics, quotes, containers -----------------------------
 
-func admonitionDirective(lines as list of string, i as int, d as Directive, depth as int) {
+func admonitionDirective(lines as list of string, i as int, d as Directive, nest as Nest) {
     def node as doctree.Node init mk("admonition");
     $node.lang = $d.name;
     if ($d.name == "admonition") {
@@ -357,11 +362,11 @@ func admonitionDirective(lines as list of string, i as int, d as Directive, dept
             $d,
             "The \"" + $d.name + "\" admonition is empty; content is required.");
     }
-    $node.children = contentBlocks($d, $depth);
+    $node.children = contentBlocks($d, $nest);
     return finish($d, $node, []);
 }
 
-func topicDirective(lines as list of string, i as int, d as Directive, depth as int) {
+func topicDirective(lines as list of string, i as int, d as Directive, nest as Nest) {
     if ($d.arg == "") {
         return directiveError($lines, $i, $d, "The \"" + $d.name + "\" directive needs a title.");
     }
@@ -372,7 +377,7 @@ func topicDirective(lines as list of string, i as int, d as Directive, depth as 
             $d,
             "The \"" + $d.name + "\" directive is empty; content is required.");
     }
-    def node as doctree.Node init withChildren("topic", contentBlocks($d, $depth));
+    def node as doctree.Node init withChildren("topic", contentBlocks($d, $nest));
     $node.title = $d.arg;
     if ($d.name == "sidebar") {
         $node.attrs = {"class": "sidebar"};
@@ -380,16 +385,16 @@ func topicDirective(lines as list of string, i as int, d as Directive, depth as 
     return finish($d, $node, ["subtitle"]);
 }
 
-func rubricDirective(lines as list of string, i as int, d as Directive) {
+func rubricDirective(lines as list of string, i as int, d as Directive, nest as Nest) {
     if ($d.arg == "") {
         return directiveError($lines, $i, $d, "The \"rubric\" directive needs its text.");
     }
-    return finish($d, withChildren("rubric", inlineNodes($d.arg, $d.line)), []);
+    return finish($d, withChildren("rubric", inlineNodes($d.arg, $d.line, $nest.nodes)), []);
 }
 
 # quoteDirective is `epigraph` / `highlights` / `pull-quote`: a block quote
 # (with its attribution) carrying the directive's name as a class.
-func quoteDirective(lines as list of string, i as int, d as Directive, depth as int) {
+func quoteDirective(lines as list of string, i as int, d as Directive, nest as Nest) {
     if (not hasContent($d)) {
         return directiveError(
             $lines,
@@ -406,7 +411,7 @@ func quoteDirective(lines as list of string, i as int, d as Directive, depth as 
         }
     }
     # The two spaces added in front of each line are not in the source.
-    def q as Step init blockQuote($indented, 0, $d.contentLine, $d.contentCol - 2, $depth);
+    def q as Step init blockQuote($indented, 0, $d.contentLine, $d.contentCol - 2, $nest);
     def node as doctree.Node init withChildren("quote", []);
     for (def x in $q.nodes) {
         if ($x.kind == "quote") {
@@ -421,7 +426,7 @@ func quoteDirective(lines as list of string, i as int, d as Directive, depth as 
     return finish($d, $node, []);
 }
 
-func containerDirective(lines as list of string, i as int, d as Directive, depth as int) {
+func containerDirective(lines as list of string, i as int, d as Directive, nest as Nest) {
     if (not hasContent($d)) {
         return directiveError(
             $lines,
@@ -429,7 +434,7 @@ func containerDirective(lines as list of string, i as int, d as Directive, depth
             $d,
             "The \"" + $d.name + "\" directive is empty; content is required.");
     }
-    def node as doctree.Node init withChildren("container", contentBlocks($d, $depth));
+    def node as doctree.Node init withChildren("container", contentBlocks($d, $nest));
     if ($d.name == "compound") {
         $node.attrs = {"class": "compound"};
     } elseif ($d.arg != "") {
@@ -440,7 +445,7 @@ func containerDirective(lines as list of string, i as int, d as Directive, depth
 
 # classDirective gives its classes to each block of its content, or with no
 # content to the next element (an rst_class placeholder applyClasses resolves).
-func classDirective(lines as list of string, i as int, d as Directive, depth as int) {
+func classDirective(lines as list of string, i as int, d as Directive, nest as Nest) {
     def cls as string init classNames($d.arg);
     if ($cls == "") {
         return directiveError(
@@ -456,7 +461,7 @@ func classDirective(lines as list of string, i as int, d as Directive, depth as 
         return oneStep($p, $d.next);
     }
     def out as list of doctree.Node init [];
-    for (def b in contentBlocks($d, $depth)) {
+    for (def b in contentBlocks($d, $nest)) {
         if (isPlaceholder($b.kind) or $b.kind == "rst_diag") {
             $out[] = $b;
         } else {
@@ -683,7 +688,7 @@ func imageOptions(d as Directive) {
 # figureDirective is an image with an optional caption (the first paragraph of
 # its content) and legend (the rest). Content that starts with an empty comment
 # has a legend and no caption.
-func figureDirective(lines as list of string, i as int, d as Directive, depth as int) {
+func figureDirective(lines as list of string, i as int, d as Directive, nest as Nest) {
     if ($d.arg == "") {
         return directiveError($lines, $i, $d, "The \"figure\" directive needs a URI.");
     }
@@ -699,7 +704,7 @@ func figureDirective(lines as list of string, i as int, d as Directive, depth as
     def fig as doctree.Node init withChildren("figure", [$img]);
     def body as list of string init trimmedContent($d.content);
     def noCaption as bool init len($body) > 0 and $body[0] == "..";
-    def blocks as list of doctree.Node init contentBlocks($d, $depth);
+    def blocks as list of doctree.Node init contentBlocks($d, $nest);
     def k as int init 0;
     def lead as list of doctree.Node init [];
     while ($k < len($blocks) and
@@ -761,8 +766,8 @@ def struct TocBuild {
     next as int
 };
 
-func contentsDirective(lines as list of string, i as int, d as Directive, depth as int) {
-    if ($depth > 0) {
+func contentsDirective(lines as list of string, i as int, d as Directive, nest as Nest) {
+    if ($nest.depth > 0) {
         return directiveError(
             $lines,
             $i,
@@ -976,10 +981,10 @@ func tableProblem(d as Directive, rows as int, cols as int) as string {
 
 # listTableDirective reads a uniform two-level bullet list: each item a row,
 # each item of its sub-list a cell.
-func listTableDirective(lines as list of string, i as int, d as Directive, depth as int) {
+func listTableDirective(lines as list of string, i as int, d as Directive, nest as Nest) {
     def blocks as list of doctree.Node init [];
     def lead as list of doctree.Node init [];
-    for (def b in contentBlocks($d, $depth)) {
+    for (def b in contentBlocks($d, $nest)) {
         if ($b.kind == "rst_diag" or isPlaceholder($b.kind)) {
             $lead[] = $b;
         } else {
@@ -1079,7 +1084,7 @@ func safeCsvRows(text as string, d as Directive) {
 
 # csvTableDirective reads its inline CSV content (and the `:header:` option's
 # CSV) into a table; each field is parsed as body text. Short rows are padded.
-func csvTableDirective(lines as list of string, i as int, d as Directive, depth as int) {
+func csvTableDirective(lines as list of string, i as int, d as Directive, nest as Nest) {
     if (opt($d, "file") != "" or opt($d, "url") != "") {
         return directiveError(
             $lines,
@@ -1157,7 +1162,8 @@ func csvTableDirective(lines as list of string, i as int, d as Directive, depth 
                 $text = $r[$c];
             }
             # A CSV cell's text has no source column.
-            $row.children[] = cellNode(strings.split($text, "\n"), $d.contentLine, -1, $depth);
+            $row.children[] = cellNode(strings.split($text, "\n"), $d.contentLine, -1, $nest);
+            $nest.nodes = addCount($nest.nodes, $row.children[$c]);
         }
         $rows[] = $row;
     }

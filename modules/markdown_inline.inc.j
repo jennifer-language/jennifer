@@ -120,7 +120,7 @@ def const ASCII_PUNCT as string init '!"#$%&' + "'" + '()*+,-./:;<=>?@[\]^_`{|}~
 # real document.
 def const INLINE_MAX_DEPTH as int init 32;
 # The most tokens one paragraph may hold, checked as it is scanned.
-def const MAX_INLINE_TOKENS as int init 200000;
+def const MAX_INLINE_TOKENS as int init 100000;
 # A reference link copies its definition's URL and title: one node of the
 # budget for each this many characters.
 def const REF_COPY_CHARS as int init 64;
@@ -676,10 +676,12 @@ func parseInline(
         $special = INLINE_SPECIAL_MATH;
     }
     if (not regex.matches($special, $s)) {
-        if ($s == "") {
-            return Inlines{nodes: [], cost: 0};
+        def plain as Inlines;
+        if ($s != "") {
+            $plain.nodes[] = textNode($s);
+            $plain.cost = 1;
         }
-        return Inlines{nodes: [textNode($s)], cost: 1};
+        return $plain;
     }
     def cs as list of string init strings.chars($s);
     def n as int init len($cs);

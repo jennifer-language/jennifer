@@ -477,18 +477,22 @@ func addNode(st as BP, n as doctree.Node) { # lint-disable: L205
 
 # closeTop closes the deepest open block: it becomes doctree node(s) in its
 # parent. A block that ended on a blank line passes the blank up, so the next
-# sibling sees it.
+# sibling sees it. The nodes are built into the parent's `kids`: held in a
+# local on the way, each block would be copied once more.
 func closeTop(st as BP) { # lint-disable: L205
     def t as int init $st.depth - 1;
+    def p as int init $t - 1;
     def kind as string init $st.open[$t].kind;
     def blank as bool init $st.open[$t].blank;
     def loose as bool init $st.open[$t].loose;
+    def before as int init len($st.open[$p].kids);
     $st.depth = $t;
-    def nodes as list of doctree.Node init [];
     if ($kind == "paragraph") {
         def raw as string init strings.join($st.open[$t].lines, "\n");
         $st = takeRefs($st, $raw);
-        $nodes = paragraphNodes($raw, $st.open[$t].line, $st.open[$t].cols);
+        for (def n in paragraphNodes($raw, $st.open[$t].line, $st.open[$t].cols)) {
+            $st.open[$p].kids[] = $n;
+        }
     } elseif ($kind == "fndef") {
         def label as string init $st.open[$t].marker;
         def key as string init normLabel($label);
@@ -500,29 +504,32 @@ func closeTop(st as BP) { # lint-disable: L205
             $fn.col = $st.open[$t].col;
             $st.notes[$key] = $fn;
         }
+        # The note, kept aside.
+        $st.nodes = addNodes($st.nodes, 1);
+    } elseif ($kind == "deflist") {
+        for (def n in deflistNodes($st.open[$t])) {
+            $st.open[$p].kids[] = $n;
+        }
     } else {
-        $nodes = finishBlock($st.open[$t]);
-        if ($kind != "deflist" and $kind != "document" and len($nodes) == 1) {
-            $nodes[0].line = $st.open[$t].line;
-            $nodes[0].col = $st.open[$t].col;
+        $st.open[$p].kids[] = finishBlock($st.open[$t]);
+        $st.open[$p].kids[$before].line = $st.open[$t].line;
+        $st.open[$p].kids[$before].col = $st.open[$t].col;
+    }
+    # The slot stays on the stack: let go of what it held.
+    $st.open[$t].kids = [];
+    for (def k in $before..len($st.open[$p].kids)) {
+        $st.nodes = addNodes($st.nodes, freshNodes($kind, $st.open[$p].kids[$k]));
+        if ($kind == "paragraph" and ($st.open[$p].kind == "item" or $st.open[$p].kind == "desc")) {
+            # A tight list or a definition may unwrap it: its paragraph node is
+            # counted when the list or definition keeps it (keptParagraphs).
+            $st.nodes = $st.nodes - 1;
+        }
+        if ($kind == "list" or $kind == "desc") {
+            $st.nodes = addNodes($st.nodes, keptParagraphs($kind, $st.open[$p].kids[$k]));
         }
     }
-    $st.nodes = addNodes($st.nodes, freshNodes($kind, $nodes));
-    if ($kind == "paragraph" and $t > 0 and
-        ($st.open[$t - 1].kind == "item" or $st.open[$t - 1].kind == "desc")) {
-        # A tight list or a definition may unwrap it: its paragraph node is
-        # counted when the list or definition keeps it (keptParagraphs).
-        $st.nodes = $st.nodes - len($nodes);
-    }
-    if ($kind == "list" or $kind == "desc") {
-        $st.nodes = addNodes($st.nodes, keptParagraphs($kind, $nodes));
-    }
-    def p as int init $t - 1;
     if ($kind == "item" and $loose) {
         $st.open[$p].loose = true;
-    }
-    for (def n in $nodes) {
-        $st.open[$p].kids[] = $n;
     }
     if ($blank and $kind != "paragraph" and $kind != "quote") {
         $st.open[$p].blank = true;
@@ -533,47 +540,43 @@ func closeTop(st as BP) { # lint-disable: L205
 # keptParagraphs counts the item and definition paragraphs a closed list or
 # definition kept (a loose list keeps all, a tight one none, a definition all
 # but a lone one), which closeTop left uncounted.
-func keptParagraphs(kind as string, nodes as list of doctree.Node) {
+func keptParagraphs(kind as string, node as doctree.Node) as int {
+    if ($kind == "desc") {
+        return paragraphsIn($node);
+    }
     def n as int init 0;
-    for (def node in $nodes) {
-        def holders as list of doctree.Node init [$node];
-        if ($kind == "list") {
-            $holders = $node.children;
-        }
-        for (def h in $holders) {
-            for (def c in $h.children) {
-                if ($c.kind == "paragraph") {
-                    $n = $n + 1;
-                }
-            }
+    for (def item in $node.children) {
+        $n = $n + paragraphsIn($item);
+    }
+    return $n;
+}
+
+func paragraphsIn(holder as doctree.Node) as int {
+    def n as int init 0;
+    for (def c in $holder.children) {
+        if ($c.kind == "paragraph") {
+            $n = $n + 1;
         }
     }
     return $n;
 }
 
-# freshNodes is how many nodes closing a block of `kind` made: a paragraph's
-# or table's whole output is new, a container wraps children already counted,
-# and a footnote definition is one node kept aside.
-func freshNodes(kind as string, nodes as list of doctree.Node) {
-    if ($kind == "fndef") {
-        return 1;
-    }
+# freshNodes is how many of the nodes under `node`, which closing a block of
+# `kind` made, are new: a paragraph's or table's are, a container wraps
+# children already counted, and so does a definition list, whose other blocks
+# are its children themselves.
+func freshNodes(kind as string, node as doctree.Node) as int {
     if ($kind == "paragraph") {
-        # A paragraph node and its md_inline placeholder.
-        return 2 * len($nodes);
+        # The paragraph node and its md_inline placeholder.
+        return 2;
     }
-    if ($kind != "table" and $kind != "deflist") {
-        return len($nodes);
+    if ($kind == "table") {
+        return countNodes($node);
     }
-    def total as int init 0;
-    for (def n in $nodes) {
-        if ($kind == "table") {
-            $total = $total + countNodes($n);
-        } elseif ($n.kind == "definition_list") {
-            $total = $total + 1;
-        }
+    if ($kind == "deflist" and $node.kind != "definition_list") {
+        return 0;
     }
-    return $total;
+    return 1;
 }
 
 # closeTo closes open blocks until `keep` is the deepest one.
@@ -615,7 +618,7 @@ func inlineHolder(text as string, line as int) {
 
 func withInline(kind as string, text as string, line as int) {
     def n as doctree.Node init nodeOf($kind);
-    $n.children = [inlineHolder($text, $line)];
+    $n.children[] = inlineHolder($text, $line);
     return $n;
 }
 
@@ -638,12 +641,16 @@ func headingNode(level as int, text as string, line as int) {
 func paragraphNodes(raw as string, line as int, cols as list of int) {
     def rest as string init restAfterRefs($raw);
     def text as string init strings.trimSet($rest, " \t\n");
+    def out as list of doctree.Node init [];
     if ($text == "") {
-        return [];
+        return $out;
     }
     def skipped as int init strings.count($raw, "\n") - strings.count($rest, "\n");
     def p as doctree.Node init withInline("paragraph", $text, $line + $skipped);
-    return [placed($p, $line + $skipped, colAt($cols, $skipped))];
+    $p.line = $line + $skipped;
+    $p.col = colAt($cols, $skipped);
+    $out[] = $p;
+    return $out;
 }
 
 # placed is `n` read at `line`, `col`.
@@ -662,14 +669,15 @@ func colAt(cols as list of int, k as int) {
     return 0;
 }
 
-# finishBlock turns a closed block other than a paragraph into its nodes.
-func finishBlock(ob as OB) {
+# finishBlock turns a closed block other than a paragraph, a footnote or a
+# definition list into its node.
+func finishBlock(ob as OB) as doctree.Node {
     match ($ob.kind) {
         when "fence" {
             if ($ob.fenceChar == "$") {
                 def m as doctree.Node init nodeOf("math");
                 $m.text = strings.join($ob.lines, "\n");
-                return [$m];
+                return $m;
             }
             def n as doctree.Node init nodeOf("code");
             $n.text = strings.join($ob.lines, "\n");
@@ -678,7 +686,7 @@ func finishBlock(ob as OB) {
             if ($info != "") {
                 $n.attrs["info"] = $info;
             }
-            return [$n];
+            return $n;
         }
         when "icode" {
             def ls as list of string init $ob.lines;
@@ -688,55 +696,53 @@ func finishBlock(ob as OB) {
             }
             def n as doctree.Node init nodeOf("code");
             $n.text = strings.join($ls[..$k], "\n");
-            return [$n];
+            return $n;
         }
         when "html" {
             def text as string init strings.join($ob.lines, "\n");
             if (strings.trim($text) == "<!-- pagebreak -->") {
-                return [nodeOf("page_break")];
+                return nodeOf("page_break");
             }
             def n as doctree.Node init nodeOf("html_block");
             $n.text = $text;
-            return [$n];
+            return $n;
         }
-        when "table" { return [tableNode($ob)]; }
-        when "quote" { return [quoteNode($ob)]; }
-        when "item" { return [itemNode($ob)]; }
-        when "list" { return [listNode($ob)]; }
-        when "desc" {
-            def n as doctree.Node init nodeOf("def_desc");
-            $n.children = $ob.kids;
-            if (len($ob.kids) == 1 and $ob.kids[0].kind == "paragraph") {
-                $n.children = $ob.kids[0].children;
-            }
-            return [$n];
-        }
-        when "deflist" { return deflistNodes($ob); }
-        else { return $ob.kids; }
+        when "table" { return tableNode($ob); }
+        when "quote" { return quoteNode($ob); }
+        when "item" { return itemNode($ob); }
+        when "list" { return listNode($ob); }
     }
+    # A "desc".
+    def n as doctree.Node init nodeOf("def_desc");
+    $n.children = $ob.kids;
+    if (len($ob.kids) == 1 and $ob.kids[0].kind == "paragraph") {
+        $n.children = $ob.kids[0].children;
+    }
+    return $n;
 }
 
 func tableNode(ob as OB) {
     def n as doctree.Node init nodeOf("table");
     def cols as int init len($ob.aligns);
-    def rows as list of doctree.Node init [];
     for (def r in 0..len($ob.lines)) {
         def cells as list of string init splitCells($ob.lines[$r]);
         # Row 0 is the header; the delimiter row between it and row 1 is not kept.
         def at as int init $ob.line + $r + math.min($r, 1);
-        def row as doctree.Node init placed(nodeOf("row"), $at, colAt($ob.cols, $r));
+        def row as doctree.Node init nodeOf("row");
+        $row.line = $at;
+        $row.col = colAt($ob.cols, $r);
         for (def c in 0..$cols) {
             # A cell's column is not tracked.
-            def cell as doctree.Node init placed(nodeOf("cell"), $at, 0);
+            def cell as doctree.Node init nodeOf("cell");
+            $cell.line = $at;
             $cell.align = alignOf($ob.aligns, $c);
             if ($c < len($cells) and $cells[$c] != "") {
-                $cell.children = [inlineHolder($cells[$c], $at)];
+                $cell.children[] = inlineHolder($cells[$c], $at);
             }
             $row.children[] = $cell;
         }
-        $rows[] = $row;
+        $n.children[] = $row;
     }
-    $n.children = $rows;
     return $n;
 }
 
@@ -819,7 +825,6 @@ func listNode(ob as OB) {
         $n.children = $ob.kids;
         return $n;
     }
-    def items as list of doctree.Node init [];
     for (def item in $ob.kids) {
         def kids as list of doctree.Node init [];
         for (def c in $item.children) {
@@ -831,11 +836,14 @@ func listNode(ob as OB) {
                 $kids[] = $c;
             }
         }
-        def it as doctree.Node init $item;
+        # What itemNode and closeTop set on an item.
+        def it as doctree.Node init nodeOf("item");
+        $it.attrs = $item.attrs;
+        $it.line = $item.line;
+        $it.col = $item.col;
         $it.children = $kids;
-        $items[] = $it;
+        $n.children[] = $it;
     }
-    $n.children = $items;
     return $n;
 }
 
@@ -1000,6 +1008,9 @@ func blockParse(src as string, math as bool, spent as int) {
     def s as string init strings.replace(strings.replace($src, "\r\n", "\n"), "\r", "\n");
     $s = strings.replace($s, "\u0000", "�");
     def lines as list of string init strings.split($s, "\n");
+    if (len($lines) > MAX_LINES) {
+        mdLimit("document too large (over {MAX_LINES} lines)");
+    }
     if (len($lines) > 0 and $lines[len($lines) - 1] == "") {
         $lines = $lines[..len($lines) - 1];
     }
@@ -1247,13 +1258,15 @@ func blockLine(st as BP, line as string, source as string) { # lint-disable: L20
         }
         # The cheap shape test first: most continuation lines are prose.
         if ($paraMatched and regex.matches('^[ \t|:-]+$', $t) and isDelimiterRow($t)) {
-            def pls as list of string init $st.open[$leaf].lines;
-            def header as string init $pls[len($pls) - 1];
+            # The last line alone: the paragraph's lines are copied only for
+            # a table, as such a line may follow every line of a paragraph.
+            def nl as int init len($st.open[$leaf].lines);
+            def header as string init $st.open[$leaf].lines[$nl - 1];
             def aligns as list of string init parseAligns($t);
             if (strings.contains($header, "|") or strings.contains($t, "|")) {
                 if (len(splitCells($header)) == len($aligns)) {
-                    def hcol as int init colAt($st.open[$leaf].cols, len($pls) - 1);
-                    $st.open[$leaf].lines = $pls[..len($pls) - 1];
+                    def hcol as int init colAt($st.open[$leaf].cols, $nl - 1);
+                    $st.open[$leaf].lines = $st.open[$leaf].lines[..$nl - 1];
                     if (len($st.open[$leaf].lines) > 0) {
                         $st = closeTop($st);
                     } else {

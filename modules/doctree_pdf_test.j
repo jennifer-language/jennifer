@@ -1087,3 +1087,32 @@ func testSmallImagesHaveASize() {
         testing.assertContains(doctree.layoutPdf($t, $o).doc.pages[0].content, $want[$size]);
     }
 }
+
+# Each line of a link is an annotation that carries the Link element's
+# alternative text, so a long link's is cut at a word.
+func testTaggedLongLinkAltIsBounded() {
+    def l as doctree.Node init node(
+        "link",
+        [txt(strings.trim(strings.replicate("AB CA BC ", 1000)))]);
+    $l.url = "https://e.example/";
+    def res as doctree.PdfResult init doctree.layoutPdf(
+        tdoc([head(1, "A"), node("paragraph", [$l])]),
+        taggedOpts());
+    def alts as int init 0;
+    for (def e in $res.doc.structure) {
+        if ($e.tag == "Link") {
+            $alts = $alts + 1;
+            testing.assertTrue(len($e.alt) > 280 and len($e.alt) < 310);
+            testing.assertTrue(strings.startsWith($e.alt, "AB CA BC AB "));
+            testing.assertTrue(regex.matches('(AB|CA|BC) \x{2026}$', $e.alt));
+        }
+    }
+    testing.assertEqual($alts, 1);
+    testing.assertTrue(len(pdf.render($res.doc)) < 300000);
+}
+
+func testInlineRootIsLaidOut() {
+    def o as doctree.PdfOptions;
+    def res as doctree.PdfResult init doctree.layoutPdf(txt("hi"), $o);
+    testing.assertTrue(strings.contains($res.doc.pages[0].content, "hi"));
+}

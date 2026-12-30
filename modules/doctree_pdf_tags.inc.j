@@ -119,17 +119,29 @@ func annotKid(state as Layout, elem as int) as pdf.StructKid {
     };
 }
 
-# addAlt appends a word to the alternative text of element `elem`, still in
-# the block being laid out.
-func addAlt(state as Layout, elem as int, word as string, joined as bool) {
+# The most characters of a link's text its alternative text repeats: each of
+# its lines is an annotation that carries all of it.
+def const MAX_LINK_ALT as int init 300;
+
+# addAlt appends a word to the alternative text of the Link element `elem`,
+# still in the block being laid out. `said` is how long the words before it are;
+# past MAX_LINK_ALT the text ends in an ellipsis.
+func addAlt(state as Layout, elem as int, said as int, word as string, joined as bool) {
     def i as int init $elem - $state.elemBase;
-    if ($i < 0 or $i >= len($state.elems)) {
+    if ($i < 0 or $i >= len($state.elems) or $said > MAX_LINK_ALT) {
         return $state;
     }
-    if ($state.elems[$i].alt != "" and not $joined) {
-        $state.elems[$i].alt = $state.elems[$i].alt + " ";
+    def room as int init MAX_LINK_ALT - $said;
+    def piece as string init $word;
+    if (len($word) > $room and ($joined or $said == 0)) {
+        $piece = $word[..$room] + "\u2026";
+    } elseif (len($word) > $room) {
+        $piece = "\u2026";
     }
-    $state.elems[$i].alt = $state.elems[$i].alt + $word;
+    if ($state.elems[$i].alt != "" and not $joined) {
+        $piece = " " + $piece;
+    }
+    $state.elems[$i].alt = $state.elems[$i].alt + $piece;
     return $state;
 }
 

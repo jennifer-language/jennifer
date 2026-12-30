@@ -50,6 +50,7 @@ use convert;
 use lists;
 use maps;
 use kv;
+use channel;
 use math;
 
 /**
@@ -90,11 +91,15 @@ def const MAX_DEPTH as int init 50;
 def const MAX_TABLE_CELLS as int init 20000;
 # A source over this many characters is a kind "limit" error, checked before
 # anything is parsed (as in the markdown and rst modules).
-def const MAX_SOURCE as int init 4194304;
+def const MAX_SOURCE as int init 2097152;
+# The most characters the contents of all directives may add up to. Content is
+# parsed again at each level it is nested in (an unclosed fence takes the rest
+# of the source), so the source cap alone does not bound the work.
+def const MAX_CONTENT as int init 4194304;
 # The most nodes a whole document may have, its directives' content included
 # (markdown's own cap for one parse). A link's URL and title, and text copied
 # from a target, count a node for each COPY_CHARS characters.
-def const MAX_NODES as int init 200000;
+def const MAX_NODES as int init 100000;
 def const COPY_CHARS as int init 64;
 # The attribute holding a node's label until references are resolved: a name no
 # attribute list can spell (a reader turns U+0000 into U+FFFD).
@@ -116,8 +121,10 @@ def const RAW_HTML as list of list of string init [
 ];
 
 # What one run threads through the lowering: the options, the source lines (to
-# find the line of a role), and `state`, a counter store shared by every copy:
-# "nodes" made so far, and where the role search stands (see roleLine).
+# find the line of a role), and `state`, a store shared by every copy: "nodes"
+# made so far, "content" the characters parsed as directive content, where the
+# role search stands (see roleLine), "notes" the directives with footnotes, and
+# the labels met (see relabeled).
 def struct Ctx {
     opts as Options,
     lines as list of string,
@@ -313,17 +320,62 @@ func unified(src as string) as string {
     return strings.replace(strings.replace($s, "\r\n", "\n"), "\r", "\n");
 }
 
+func tooDeep() {
+    return Error{
+        kind: "limit",
+        message: "myst: document nests too deep (over {MAX_DEPTH} directive levels)"
+    };
+}
+
+# checkNesting throws when the admonitions in colon fences from line `from` on
+# nest more than `room` levels: each level parses all the text inside it again, so
+# finding out one level at a time costs as many parses. It counts only what is
+# certain to nest and stops at anything else (another directive, an indented
+# fence, code, HTML, math, an option block); `blocks` checks every level itself.
+func checkNesting(lines as list of string, from as int, room as int) {
+    # The colon counts of the open fences, the outermost first.
+    def open as list of int init [];
+    for (def k in $from..len($lines)) {
+        def line as string init $lines[$k];
+        if (regex.matches('^\s*(?:`{3}|~{3}|<|\$\$|---|\s+:{3,}\{)', $line)) {
+            return;
+        }
+        if (not strings.contains($line, ":::")) {
+            continue;
+        }
+        def m as regex.Match init regex.find(COLON_RE, $line);
+        if ($m.start == 0) {
+            if (not lists.contains(ADMONITIONS, $m.groups[1])) {
+                return;
+            }
+            $open[] = len($m.groups[0]);
+            if (len($open) > $room) {
+                throw tooDeep();
+            }
+            continue;
+        }
+        # A closer ends the outermost fence it is long enough for, and with it
+        # every fence inside.
+        for (def at in 0..len($open)) {
+            if (isFenceRun($line, ":", $open[$at])) {
+                $open = $open[..$at];
+                break;
+            }
+        }
+    }
+}
+
 # preprocess rewrites the MyST syntax markdown does not read into syntax it
 # does: colon fences into backtick fences, `$$` blocks into `{math}` fences; it
-# drops `%` comments and, with `front`, the front matter, and makes a `+++` a
+# drops `%` comments and the front matter, and makes a `+++` a
 # thematic break. `base` is the line number of the first line. Fenced code and
-# raw HTML stay as written.
-func preprocess(src as string, base as int, opts as Options, front as bool) {
+# raw HTML stay as written. Front matter opens the document only (`depth` 0).
+func preprocess(src as string, base as int, opts as Options, depth as int) {
     def lines as list of string init strings.split($src, "\n");
     def out as list of string init [];
     def n as int init len($lines);
     def i as int init 0;
-    if ($front) {
+    if ($depth == 0) {
         def fm as int init frontMatterEnd($lines);
         if ($fm > 0) {
             for (def k in 0..$fm + 1) {
@@ -338,6 +390,8 @@ func preprocess(src as string, base as int, opts as Options, front as bool) {
     def rawEnd as string init "";
     # Set once a `$$` block found no closer: no later one has any.
     def mathOpen as bool init false;
+    # Set once the nesting from the first colon fence on was checked.
+    def nestingChecked as bool init false;
     def listCols as list of int init [];
     def starts as list of int init [];
     def srcs as list of int init [];
@@ -409,6 +463,10 @@ func preprocess(src as string, base as int, opts as Options, front as bool) {
         }
         def cm as regex.Match init regex.find(COLON_RE, $t);
         if ($fenceable and $cm.start == 0 and not $opts.noColonFence) {
+            if (not $nestingChecked) {
+                checkNesting($lines, $i, MAX_DEPTH - $depth);
+                $nestingChecked = true;
+            }
             def want as int init len($cm.groups[0]);
             def j as int init $i + 1;
             while ($j < $n and not isFenceRun($lines[$j], ":", $want)) {
@@ -905,19 +963,47 @@ func slugOf(title as string) {
 # opens the document only (`depth` 0), never a directive's content.
 func blocks(src as string, base as int, ctx as Ctx, depth as int) {
     if ($depth > MAX_DEPTH) {
+        throw tooDeep();
+    }
+    if ($depth > 0 and kv.incr($ctx.state, "content", len($src)) > MAX_CONTENT) {
         throw Error{
             kind: "limit",
-            message: "myst: document nests too deep (over {MAX_DEPTH} directive levels)"
+            message: "myst: directives nest too much text (over {MAX_CONTENT} characters)"
         };
     }
-    def pre as Pre init preprocess($src, $base, $ctx.opts, $depth == 0);
+    def pre as Pre init preprocess($src, $base, $ctx.opts, $depth);
     def doc as doctree.Node init parseMarkdown($pre.text, not $ctx.opts.noDollarMath, $ctx);
+    if ($depth > 0 and strings.contains($src, "[^")) {
+        def nth as int init kv.incr($ctx.state, "notes", 1);
+        $doc = scopedNotes($doc, "fn-d{$nth}", "fnref-d{$nth}");
+    }
     if (lineMapped($pre)) {
         $doc = remapped($doc, $pre);
     } elseif ($base != 1) {
         $doc = shifted($doc, $base - 1, 0);
     }
     return lowerKids($doc.children, $ctx, $depth, $base);
+}
+
+# scopedNotes gives the footnotes of a directive's content and the references to
+# them ids of their own, `note` and `ref` in place of markdown's `fn` and
+# `fnref`: each content is numbered from 1.
+func scopedNotes(n as doctree.Node, note as string, ref as string) as doctree.Node {
+    def kids as list of doctree.Node init [];
+    for (def c in $n.children) {
+        if ($c.kind == "footnote_ref") {
+            $c.url = "#" + $note + $c.url[len("#fn")..];
+            $c.attrs["id"] = $ref + $c.attrs["id"][len("fnref")..];
+        } elseif ($c.kind == "footnote") {
+            $c.attrs["id"] = $note + $c.attrs["id"][len("fn")..];
+            $c.attrs["backref"] = $ref + $c.attrs["backref"][len("fnref")..];
+        }
+        if (len($c.children) > 0) {
+            $c = scopedNotes($c, $note, $ref);
+        }
+        $kids[] = $c;
+    }
+    return rebuilt($n, $n.attrs, $kids);
 }
 
 # --- references ------------------------------------------------------
@@ -927,6 +1013,58 @@ def struct Target {
     id as string,
     title as string
 };
+
+# repeatsLabel reports whether two labels under `n` have the same name or
+# give the same id; the ids go into `ctx.state`.
+func repeatsLabel(n as doctree.Node, ctx as Ctx) as bool {
+    for (def c in $n.children) {
+        if (maps.has($c.attrs, LABEL_KEY) and
+            (not kv.add($ctx.state, "id " + $c.attrs["id"], "", 0) or
+            not kv.add($ctx.state, "name " + strings.lower($c.attrs[LABEL_KEY]), "", 0))) {
+            return true;
+        }
+        if (len($c.children) > 0 and repeatsLabel($c, $ctx)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+# relabeled is `n` with each label's id its own: one that an earlier label has
+# gets the first free number from 2 on, and a warning. The first of two
+# labels with the same name is the one references find.
+func relabeled(n as doctree.Node, ctx as Ctx) as doctree.Node {
+    def none as list of doctree.Node init [];
+    def out as doctree.Node init rebuilt($n, $n.attrs, $none);
+    for (def c in $n.children) {
+        if (not maps.has($c.attrs, LABEL_KEY)) {
+            $out.children[] = relabeled($c, $ctx);
+            continue;
+        }
+        def label as string init $c.attrs[LABEL_KEY];
+        def id as string init $c.attrs["id"];
+        def free as string init $id;
+        while (not kv.add($ctx.state, "taken " + $free, "", 0)) {
+            def next as int init kv.incr($ctx.state, "next " + $id, 1) + 1;
+            $free = "{$id}-{$next}";
+        }
+        if (not kv.add($ctx.state, "first " + strings.lower($label), "", 0)) {
+            $out.children[] = diagNode(
+                "warning",
+                $c.line,
+                "Duplicate target name: \"" + $label + "\".");
+        } elseif ($free != $id) {
+            $out.children[] = diagNode(
+                "warning",
+                $c.line,
+                "Target \"" + $label + "\" has the id of an earlier one, \"" + $id +
+                    "\"; it gets \"" + $free + "\".");
+        }
+        $out.children[] = relabeled($c, $ctx);
+        $out.children[len($out.children) - 1].attrs["id"] = $free;
+    }
+    return $out;
+}
 
 func collectLabels(n as doctree.Node, into as map of string to Target) { # lint-disable: L205
     def out as map of string to Target init $into;
@@ -1116,6 +1254,9 @@ func run(src as string, opts as Options) {
     if (hasContents($doc)) {
         $doc = contentsPass($doc, $ctx);
     }
+    if (repeatsLabel($doc, $ctx)) {
+        $doc = relabeled($doc, $ctx);
+    }
     def labels as map of string to Target init {};
     $labels = collectLabels($doc, $labels);
     $doc = resolveRefs($doc, $labels, $ctx);
@@ -1153,8 +1294,8 @@ func defaultOptions() {
  * Parse MyST into a document tree: a `doctree.Node` whose `typeOf` is
  * `"document"`, walked with `doctree.findAll` / `doctree.text` and friends and
  * rendered with `doctree.render` / `doctree.renderPdf`. Problems are recovered
- * from (see `check`); a source over 4194304 characters, a document of over
- * 200000 nodes with its directives' content (each 64 characters of a URL or of
+ * from (see `check`); a source over 2097152 characters, a document of over
+ * 100000 nodes with its directives' content (each 64 characters of a URL or of
  * a title copied from a target count as one) and directives nested too deep are
  * a catchable kind `"limit"` error.
  * @param src {string} the MyST source
@@ -1231,6 +1372,7 @@ export func frontMatter(src as string) as string {
 
 # --- writing a tree as MyST (M31.5) -------------------------------------
 
+include "./doc_write_shared.inc.j";
 include "./markdown_write.inc.j";
 
 # mwKc is what the writer expresses of one kind: `fields`, `attrs`, and the
@@ -1258,8 +1400,11 @@ func mwKc(
  * cross-references. Any block writes its `id` as a `(label)=` target (an id
  * the reader would not take as it is, a slug of it, is refused). A heading's
  * `number` (`doctree.number`) is written in its attribute list, as Markdown
- * does. There is no line block, citation, cite, underline, table title or
- * header-row count, and no figure or table `number`.
+ * does. A table's title is the `{table}` directive's, raw HTML Markdown would
+ * not read as one block a `{raw}` directive's, and a contents list without a
+ * title is made again (`{contents}` with `:local:`). There is no line block,
+ * citation, cite, underline or header-row count, and no figure or table
+ * `number`.
  */
 export def const WRITE_CAPS as doctree.Caps init doctree.Caps{
     name: "myst",
@@ -1285,7 +1430,7 @@ export def const WRITE_CAPS as doctree.Caps init doctree.Caps{
         "definition_list": mwKc([], ["id"], ""),
         "def_term": mwKc([], [], ""),
         "def_desc": mwKc([], [], ""),
-        "table": mwKc([], ["id"], ""),
+        "table": mwKc(["title"], ["id"], ""),
         "row": mwKc([], [], ""),
         "cell": mwKc(["align"], [], ""),
         "quote": mwKc([], ["class", "id"], ""),

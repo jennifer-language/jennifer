@@ -71,7 +71,7 @@ plus:
 | ```` ```{name} argument ```` ... ```` ``` ```` | A directive. Options follow as `:key: value` lines, or as a `---` block of `key: value` lines; then the content. |
 | `:::{name} argument` ... `:::` | The same, in a colon fence (nest with more colons outside: `::::{note}` around `:::{tip}`). |
 | ``{name}`content` `` | A role. |
-| `(label)=` | A target: the next block (a heading, a paragraph, a figure, ...) gets the id `label`. |
+| `(label)=` | A target: the next block (a heading, a paragraph, a figure, ...) gets the id `label`. A label used twice is a warning: references find the first, and the second gets the id `label-2`, as does one whose id an earlier label has. |
 | ``{ref}`label` ``, ``{ref}`text <label>` `` | A [`ref`](doctree.md#more-kinds) to a target, showing the target's title (a heading's text, a figure's caption, a table's title, else the label) unless text is given. `{numref}` and `{eq}` are `link`s that work alike (`{eq}` shows `(label)`); `[text](#label)` works too. |
 | ``{doc}`path` `` | A link to another document, as written. |
 | `% comment` | A comment line, dropped. |
@@ -138,8 +138,12 @@ lacks. `$`, a `%` or `+++` opening a line and a colon fence are escaped.
 | Construct | Written as |
 | --------- | ---------- |
 | an `id` on a block | a `(label)=` target line before it |
-| admonition | a GitHub alert for the five alert kinds, else `{note}` and the other kinds, or `{admonition}` with the title |
-| figure, topic, sidebar, rubric, container, contents, epigraph | the directive of that name |
+| admonition | a GitHub alert for the five alert kinds (unless it holds footnotes of its own), else `{note}` and the other kinds, or `{admonition}` with the title |
+| figure (its image's link as `:target:`), topic, sidebar, rubric, container, contents, epigraph | the directive of that name |
+| a contents list `parse` made of a `:local:` `{contents}` | `{contents}` again when it has no title (the reader makes its links again), else a `{topic}` of class `contents` |
+| a table with a `title` | `{table}` around the pipe table |
+| raw HTML that Markdown would not read as one block | `{raw} html` |
+| code | `{code-block}` for a lowercase language and text it keeps, else a plain fence |
 | maths | `{math}` role and directive |
 | subscript, superscript, abbreviation, `kbd` code, `guilabel` / `menuselection` span, `ref` | `{sub}`, `{sup}`, `{abbr}`, `{kbd}`, `{guilabel}`, `{menuselection}`, `{ref}` |
 | metadata | YAML front matter |
@@ -158,22 +162,25 @@ the reader would rewrite.
 - Reading files of any kind, by design.
 - A directive's content does not see the document's link reference definitions
   or footnote definitions outside it; footnotes inside a directive are numbered
-  on their own.
+  on their own, with ids of their own (`fn-d1-1` in the first such directive).
 - `amsmath` environments outside `{math}`.
 
 ## Limits
 
 | Limit | Value |
 | ----- | ----- |
-| source size | 4,194,304 characters |
+| source size | 2,097,152 characters |
+| content of all directives together, counted again at each nesting level | 4,194,304 characters |
 | directive nesting depth | 50 levels |
 | cells in one `csv-table` (short rows count as padded to the widest) | 20,000 |
-| nodes of the whole document, directive content included; a contents entry counts 3, each 64 characters of a URL or a title copied from a target 1 | 200,000 |
-| block and inline nesting ([markdown](markdown.md#limits)) | 100 and 32 levels |
+| nodes of the whole document, directive content included; a contents entry counts 3, each 64 characters of a URL or a title copied from a target 1 | 100,000 |
+| lines, block and inline nesting ([markdown](markdown.md#limits)) | 200,000 lines, 100 and 32 levels |
 | `eval-rst` content ([rst](rst.md#limits)) | the rst limits |
 
 Past any of them is a catchable kind `"limit"` error. The limits are fixed
-safety bounds of the parser, not options.
+safety bounds of the parser, not options. An unclosed `:::{name}` takes the rest
+of the source as its content, which is read again for each directive in it.
+[markdown.md](markdown.md#limits) has measured times.
 
 ## See also
 

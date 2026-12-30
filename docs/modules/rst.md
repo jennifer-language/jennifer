@@ -203,7 +203,12 @@ a table's `headerRows`) is allowed (see
 | maths | a run of `math` nodes with the same class as one `.. math::`, a blank line between them (so a node indented past another keeps its indent) |
 | a block's `id` | `.. _id:` before it, when the reader's rule gives the id back from that name (lowercase letters, digits and hyphens, starting with a letter); a target ending a body for an empty container holding only an `id` |
 | a block's classes | the part its own markup does not write (a paragraph's, a list's, a table's, a field list's after `field-list`) as `.. class::` before it |
-| contents list | `.. contents:: Title` with its `:depth:` |
+| contents list | `.. contents:: Title` with its `:depth:`; one `parse` made of a `:local:` contents again with `:local:` when it has no title (the reader makes its links again), else a `.. topic::` of its class |
+| a table with a `title` | `.. list-table:: Title` |
+| a `span` of class `target` | an inline target, when its `id` is the one its text gives |
+| an image inside a link, alone in its paragraph, item or cell or a figure's first child | `.. image::` or `.. figure::` with `:target:` |
+| footnote | `.. [1]` with its number; `.. [*]` for a symbol label, when the symbols are in the order the reader gives them |
+| a lone paragraph of an item, a definition or a cell | its text, which is how the reader takes it: not a loss |
 
 `WRITE_CAPS` lists what `write` expresses. Refused besides what it lacks:
 inline markup holding markup (`"drop"` writes its text) or starting or ending
@@ -220,7 +225,12 @@ than 4 characters), a doctest block whose text does not start with `>>>` or
 holds a blank line, a section title or transition below the top level, a code block,
 maths or raw HTML whose lines are all indented or end in spaces, an
 enumerator reST has no form for, cell spans, an empty block (a quote, a
-paragraph, a list). A heading's, figure's or
+paragraph, a list), a term without a definition or with several, a footnote
+label that is no number or symbol, or that two notes share, a reference to no
+note. Under `"drop"` a line break becomes a space, a term without a definition
+gets an empty one, a term's definitions become one, a footnote takes the next
+free number, and an image linked inside a run of text becomes its alt text. A
+heading's, figure's or
 table's [`number`](doctree.md#numbering) is a loss: the reader has no
 `sectnum`.
 
@@ -248,10 +258,10 @@ table's [`number`](doctree.md#numbering) is a loss: the reader has no
 
 | Limit | Value |
 | ----- | ----- |
-| source size | 4,194,304 characters |
+| source size | 2,097,152 characters |
 | nesting depth | 100 levels |
-| nodes (counted while blocks are parsed; what substitutions expand to and the entries of `local` contents lists, before they are built) | 100,000 |
-| characters substitutions and the URLs of references expand to | 16,777,216 |
+| nodes, inline ones included (counted while they are parsed; what substitutions expand to and the entries of `local` contents lists, before they are built) | 100,000 |
+| characters substitutions and the URLs of references expand to; the symbols of `[*]` footnotes | 16,777,216 |
 | lines times columns of one simple table | 1,000,000 |
 | cells in one table (grid, simple or `csv-table`) | 20,000 |
 
@@ -261,6 +271,12 @@ chain and report a diagnostic, not a `"limit"` error: substitutions nested
 more than 8 deep are a circular substitution, and a chain of more than 20
 indirect targets an unknown target. The first problem under
 `Options{strict: true}` is an `"rst"` error.
+
+Time and memory grow with the source inside these limits. Measured on a desktop
+CPU: a 1 MB chapter of ordinary reST takes about 8 seconds and 250 MB; the slowest sources
+found take about 8 seconds for each 100 KB, and the limits stop them within about
+15 seconds and 400 MB of memory. A server that reads untrusted documents needs
+a smaller size limit of its own, or a task it can cancel.
 
 ## See also
 

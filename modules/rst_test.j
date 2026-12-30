@@ -12,6 +12,7 @@
 use testing;
 use meta;
 use time;
+use math;
 use os;
 
 func h(src as string) {
@@ -460,7 +461,7 @@ func testInlineAcrossLines() {
 }
 
 func testInlineNodesWhiteBox() {
-    def kids as list of doctree.Node init inlineNodes("a ``b`` c", 1);
+    def kids as list of doctree.Node init inlineNodes("a ``b`` c", 1, 0);
     testing.assertEqual(len($kids), 3);
     testing.assertEqual($kids[1].kind, "codespan");
     testing.assertEqual($kids[1].text, "b");
@@ -530,7 +531,7 @@ func testDeepNestingMessageIsNotDoubled() {
     testing.assertEqual(strings.count($message, "nests too deep"), $expected);
     $message = "";
     try {
-        parseBlocks(["x"], 1, 0, MAX_DEPTH + 1, true);
+        parseBlocks(["x"], 1, 0, Nest{depth: MAX_DEPTH + 1, nodes: 0}, true);
     } catch (e) {
         testing.assertEqual($e.kind, "limit");
         $message = $e.message;
@@ -1395,7 +1396,7 @@ func testTablesAndDirectivesRenderToAnsiAndPdf() {
 # the end of the paragraph again for each takes over a minute for 12 KB of them.
 func testManyUnmatchedStartStringsStayLinear() {
     for (def unit in ["*a ", "**a ", "``a ", "`a ", ":sub:`a ", "_`a "]) {
-        def kids as list of doctree.Node init inlineNodes(strings.replicate($unit, 4000), 1);
+        def kids as list of doctree.Node init inlineNodes(strings.replicate($unit, 4000), 1, 0);
         testing.assertTrue(len($kids) > 4000);
     }
 }
@@ -1416,26 +1417,63 @@ func overSourceCap() {
 
 # A source over MAX_SOURCE characters is refused before it is parsed.
 func testSourceCapThrows() {
-    testing.assertEqual(MAX_SOURCE, 4194304);
+    testing.assertEqual(MAX_SOURCE, 2097152);
     testing.assertThrows("overSourceCap", "limit");
 }
 
-# 50,001 paragraphs of one text node each: 100,002 nodes.
-func overBudgetParagraphs() {
-    parseBlocks(strings.split(strings.replicate("x\n\n", 50001), "\n"), 1, 0, 0, true);
+# parseNearBudget parses `src` as if `left` nodes were left of the node budget.
+func parseNearBudget(src as string, left as int) {
+    parseBlocks(normalize($src), 1, 0, Nest{depth: 0, nodes: MAX_NODES - $left}, true);
 }
 
-# One list of 34,000 items (item, paragraph, text): 102,001 nodes.
-func overBudgetList() {
-    parseBlocks(strings.split(strings.replicate("- x\n", 34000), "\n"), 1, 0, 0, true);
+# overBudget reports whether `src` is a "limit" error with 200 nodes left.
+func overBudget(src as string) as bool {
+    try {
+        parseNearBudget($src, 200);
+    } catch (e) {
+        testing.assertEqual($e.kind, "limit");
+        testing.assertContains($e.message, "nodes");
+        return true;
+    }
+    return false;
 }
 
-# The node budget is counted while blocks are parsed: both the document's
-# top-level blocks and the items of one list stop at it.
+# The node budget is counted while the tree is built, against what the document
+# already holds: every construct stops at it, in one paragraph or block too.
 func testNodeBudgetCountedWhileParsing() {
     testing.assertEqual(MAX_NODES, 100000);
-    testing.assertThrows("overBudgetParagraphs", "limit");
-    testing.assertThrows("overBudgetList", "limit");
+    def table as string init strings.replicate("== ", 10) + "\n" +
+        strings.replicate(strings.replicate("a  ", 10) + "\n", 12) + strings.replicate("== ", 10) +
+        "\n";
+    def grid as string init "+-+-+\n" + strings.replicate("|a|b|\n+-+-+\n", 60);
+    for (def src in [
+        strings.replicate("x\n\n", 120),
+        strings.replicate("- x\n", 120),
+        strings.replicate("*a* ", 100),
+        strings.replicate("http://a ", 100),
+        strings.replicate("\\a http://a ", 100),
+        "- *t*\n\n  " + strings.replicate("*a* ", 100),
+        "t" + strings.replicate(" : c", 60) + "\n  d\n",
+        strings.replicate("-a, ", 120) + "-b  text\n",
+        strings.replicate(":f: x\n", 80),
+        strings.replicate("| x\n", 120),
+        ".. rubric:: " + strings.replicate("*a* ", 100),
+        $table,
+        $grid
+    ]) {
+        testing.assertEqual([$src[..12], overBudget($src)], [$src[..12], true]);
+    }
+    testing.assertFalse(overBudget(strings.replicate("*a* ", 60)));
+}
+
+# A block nested in another counts what is around it: levels that each stay
+# under the budget do not add up past it.
+func testNodeBudgetHoldsAcrossLevels() {
+    def src as string init "";
+    for (def k in 0..5) {
+        $src = $src + strings.replicate("  ", $k) + strings.replicate("*a* ", 20) + "\n\n";
+    }
+    testing.assertTrue(overBudget($src));
 }
 
 # wideGrid is a one-row grid table of n columns.
@@ -1828,7 +1866,12 @@ def const TW_SAMPLES as list of string init [
         ".. [1] Note [1]_.\n\n.. class:: cc\n\n.. [CIT2] Cite [CIT2]_.\n\n.. _f1:\n\n" +
         ".. figure:: f.png\n\n   Cap.\n\n.. _tp1:\n\n.. topic:: T\n\n   Body.\n\n" +
         ".. _r1:\n\n.. rubric:: R\n\n.. _ct1:\n\n.. container:: k\n\n   In.\n\n" +
-        ".. _m1:\n\n.. math::\n\n   y\n\n-a  all\n-b  bold\n"
+        ".. _m1:\n\n.. math::\n\n   y\n\n-a  all\n-b  bold\n",
+    "see _`in line` now\n\n.. image:: a.png\n   :target: http://x.dev\n   :alt: z\n",
+    ".. list-table:: Cap\n   :header-rows: 1\n\n   * - a\n     - b\n   * - c\n\n       d\n     - e\n",
+    "A\n=\n\n.. contents::\n   :local:\n\nB\n-\n\nC\n~\n",
+    ".. figure:: a.png\n   :target: http://x.dev\n\n   Cap.\n",
+    "a [*]_ b [*]_ c [2]_\n\n.. [*] one\n.. [*] two\n.. [2] three\n"
 ];
 
 func twTree(src as string) as doctree.Node {
@@ -2026,7 +2069,7 @@ func testWriteRefusals() {
                 meta: TW_META
             }
         ]),
-        "a note label": twPara([
+        "a footnote has a number of its own": twPara([
             doctree.Node{
                 kind: "footnote_ref",
                 text: "a b",
@@ -2526,7 +2569,7 @@ func testWriteRefusals() {
                     meta: TW_META
                 }
             ]),
-        "rst has no span here": twPara([
+        "rst writes a span of class target": twPara([
             doctree.Node{
                 kind: "span",
                 attrs: {"class": "x"},
@@ -3706,7 +3749,7 @@ func testWriteDropKeepsNestedText() {
         twText("end")
     ]);
     testing.assertEqual(write($spaced, $drop), "some **bold** end\n");
-    testing.assertEqual(write(twTree("see _`here` now\n"), $drop), "see here now\n");
+    testing.assertEqual(write(twTree("see _`here` now\n"), $drop), "see _`here` now\n");
     testing.assertEqual(write(twTree("term : \\\n   def\n"), $drop), "term\n   def\n");
 }
 
@@ -3725,16 +3768,16 @@ func testWriteDropManyLosses() {
     def out as string init write(twPara($kids), $drop);
     testing.assertTrue(strings.startsWith($out, "w0 w1 w2 "));
     testing.assertTrue(strings.contains($out, " w399"));
-    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < 5000);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < timeBudget(5000));
 }
 
 # What the reader makes of a title does not come back after it was dropped.
 func testWriteDropEnds() {
     def drop as WriteOptions init twDefault();
     $drop.onLoss = "drop";
-    testing.assertEqual(
-        write(parse("A\n=\n\n.. contents::\n   :local:\n\nB\n-\n"), $drop),
-        "A\n====\n\nB\n====\n");
+    def t as doctree.Node init parse("A\n=\n\nx\n\nB\n-\n");
+    $t.children[1] = twNode("page_break", []);
+    testing.assertEqual(write($t, $drop), "A\n====\n\nB\n====\n");
 }
 
 func testWriteNumbersChecked() {
@@ -3763,4 +3806,61 @@ func testWriteNumbersChecked() {
 func testWriteNestedLineBlock() {
     def t as doctree.Node init twTree("| one\n|   nested\n|\n| two\n");
     testing.assertEqual(twTree(write($t, twDefault())), $t);
+}
+
+# The first line of a wrapped paragraph never becomes an adornment.
+func testWriteWrapGuardsAdornments() {
+    def o as WriteOptions init twDefault();
+    $o.width = 3;
+    testing.assertEqual(write(parse("\\\\ a b\n"), $o), "\\\\ a\nb\n");
+}
+
+# Footnotes are numbered in linear time, and the characters of symbol labels
+# are counted.
+func symbolNotes(n as int) as int {
+    def refs as Refs;
+    for (def k in 0..$n) {
+        $refs.footDefs[] = FootDef{key: "k{$k}", kind: "symbol", name: "*", line: 1};
+    }
+    return len(finishRefs($refs).noteLabelByKey);
+}
+
+func testFootnoteNumbering() {
+    def t0 as time.Time init time.now();
+    testing.assertEqual(symbolNotes(3000), 3000);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < timeBudget(5000));
+    testing.assertThrowsArgs("symbolNotes", [14000], "limit");
+}
+
+# A footnote label reST cannot give becomes the next free number under "drop".
+func testWriteRenumbersFootnotes() {
+    def t as doctree.Node init twTree("a [3]_ b [*]_\n\n.. [3] x\n.. [*] y\n");
+    $t.children[1].attrs["label"] = "n";
+    $t.children[0].children[1].text = "n";
+    testing.assertTrue(strings.contains(twRefusal($t), "a number of its own"));
+    def drop as WriteOptions init twDefault();
+    $drop.onLoss = "drop";
+    testing.assertEqual(write($t, $drop), "a [1]_ b [2]_\n\n.. [1] x\n\n.. [2] y\n");
+}
+
+# timeBudget stretches a wall-clock upper bound by $JENNIFER_TEST_SLOWDOWN (a
+# number >= 1, default 1; CI sets it on its slow jobs and the release
+# workflow's QEMU rows). Any other value fails the test. Lower bounds are never
+# stretched.
+func timeBudget(ms as int) as int {
+    def name as string init "JENNIFER_TEST_SLOWDOWN";
+    def v as string init os.getEnv($name);
+    if ($v == "") {
+        return $ms;
+    }
+    def f as float init 0.0;
+    try {
+        $f = convert.toFloat($v);
+    } catch (e) {
+        if ($e.kind != "convert") {
+            throw $e;
+        }
+    }
+    testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
+    return math.ceil($ms * $f);
 }

@@ -12,7 +12,11 @@
 # tree of every kind to HTML, read that back and render it again: the two
 # renders are equal.
 use testing;
+use convert;
+use math;
+use os;
 use strings;
+use time;
 import "./html.j" as html;
 import "./ansi.j" as ansi;
 import "./doctree.j" as doctree;
@@ -573,7 +577,7 @@ func strictMisplaced() {
 }
 
 func strictBlockInInline() {
-    readStrict("<p><div>a</div></p>");
+    readStrict("<p><b><div>a</div></b></p>");
 }
 
 func strictListContent() {
@@ -975,4 +979,198 @@ func testXhtmlLanguageIsWellFormed() {
     $o.xhtml = true;
     $o.standalone = true;
     testing.assertContains(doctree.renderHtml($t, $o), "lang=\"e\ufffdn\" xml:lang=\"e\ufffdn\"");
+}
+
+# Elements outside their parent do not run into each other.
+func testMisplacedElementsAreParagraphs() {
+    def cases as map of string to string init {
+        "<li>orphan</li><dt>t</dt><dd>d</dd>": "<p>orphan</p><p>t</p><p>d</p>",
+        "<td>y</td><th>z</th><caption>c</caption>": "<p>y</p><p>z</p><p>c</p>",
+        "a<li>b <b>c</b></li>d": "<p>a</p><p>b <strong>c</strong></p><p>d</p>",
+        "<details><summary>S</summary>x</details>": "<p>S</p><p>x</p>"
+    };
+    for (def src in $cases) {
+        testing.assertEqual(
+            doctree.render("html", doctree.fromHtml(html.parse($src))),
+            $cases[$src]);
+    }
+}
+
+# --- one format's tree written in another ------------------------------------
+
+func fmtNode(kind as string, text as string, url as string) as doctree.Node {
+    def n as doctree.Node;
+    $n.kind = $kind;
+    $n.text = $text;
+    $n.url = $url;
+    return $n;
+}
+
+func written(fmt as string, t as doctree.Node, onLoss as string) as string {
+    match ($fmt) {
+        when "markdown" {
+            def o as markdown.WriteOptions;
+            $o.onLoss = $onLoss;
+            return markdown.write($t, $o);
+        }
+        when "myst" {
+            def o as myst.WriteOptions;
+            $o.onLoss = $onLoss;
+            return myst.write($t, $o);
+        }
+    }
+    def o as rst.WriteOptions;
+    $o.onLoss = $onLoss;
+    return rst.write($t, $o);
+}
+
+func refusal(fmt as string, t as doctree.Node) as string {
+    try {
+        written($fmt, $t, "refuse");
+    } catch (e) {
+        testing.assertEqual($e.kind, "doctree");
+        return $e.message;
+    }
+    return "";
+}
+
+# reST reads a lone paragraph of an item, a definition or a cell as its text:
+# not a loss.
+func testLoneParagraphsToRst() {
+    def cases as map of string to string init {
+        "- a\n\n- b\n": "- a\n\n- b\n",
+        "1. one\n\n2. two\n": "1. one\n\n2. two\n",
+        "- a\n\n  b\n- c\n": "- a\n\n  b\n\n- c\n",
+        "- a\n\n  - b\n\n- c\n": "- a\n\n  - b\n\n- c\n"
+    };
+    for (def src in $cases) {
+        for (def mode in ["refuse", "drop"]) {
+            testing.assertEqual(written("rst", markdown.parse($src), $mode), $cases[$src]);
+        }
+    }
+    def two as doctree.Node init markdown.parse("T\n: one\n: two\n");
+    testing.assertTrue(strings.contains(refusal("rst", $two), "one definition after each term"));
+    testing.assertEqual(written("rst", $two, "drop"), "T\n   one\n\n   two\n");
+    def htmls as map of string to string init {
+        "<ul><li>a</li><li><p>b</p></li></ul>": "- a\n\n- b\n",
+        "<ul><li>a<ul><li>b</li></ul>after</li></ul>": "- a\n\n  - b\n\n  after\n",
+        "<table><tr><th><p>H</p></th></tr><tr><td><p>v</p></td></tr></table>": "+---+\n| H |\n+===+\n| v |\n+---+\n"
+    };
+    for (def src in $htmls) {
+        testing.assertEqual(
+            written("rst", doctree.fromHtml(html.parse($src)), "refuse"),
+            $htmls[$src]);
+    }
+}
+
+# A reference's url and a note's id come from the label in every reader.
+func testFootnotesBetweenFormats() {
+    def md as doctree.Node init markdown.parse("Text.[^a] B[^2]\n\n[^a]: Note.\n\n[^2]: Two.\n");
+    testing.assertEqual(
+        written("rst", $md, "refuse"),
+        "Text.\\ [1]_ B\\ [2]_\n\n.. [1] Note.\n\n.. [2] Two.\n");
+    testing.assertEqual(
+        written("myst", $md, "refuse"),
+        "Text.[^1] B[^2]\n\n[^1]: Note.\n\n[^2]: Two.\n");
+    def auto as doctree.Node init rst.parse("A [#]_ b [#n]_.\n\n.. [#] One.\n.. [#n] Two.\n");
+    for (def fmt in ["markdown", "myst"]) {
+        testing.assertEqual(
+            written($fmt, $auto, "refuse"),
+            "A [^1] b [^2].\n\n[^1]: One.\n\n[^2]: Two.\n");
+    }
+    # Markdown numbers by first reference and puts the notes last.
+    def turned as doctree.Node init rst.parse(
+        "A [2]_ b [1]_ c [*]_.\n\n.. [1] One.\n.. [2] Two.\n.. [*] Sym.\n\nEnd.\n");
+    for (def fmt in ["markdown", "myst"]) {
+        testing.assertTrue(strings.contains(refusal($fmt, $turned), "numbered by their first"));
+        testing.assertEqual(
+            written($fmt, $turned, "drop"),
+            "A [^1] b [^2] c [^3].\n\nEnd.\n\n[^1]: Two.\n\n[^2]: One.\n\n[^3]: Sym.\n");
+    }
+    # A url that is not the note's is content.
+    $md.children[0].children[1].url = "http://x.dev";
+    testing.assertTrue(strings.contains(refusal("rst", $md), "/root/children/0/children/1/url"));
+}
+
+# Under "drop" every tree is written, and keeps the text the format can hold.
+func testDropWritesEveryShape() {
+    def cases as map of string to list of string init {
+        "<dl><dt>a</dt><dd>c</dd></dl><dl><dt>x</dt><dd>y</dd></dl>": [
+            "a\n: c\n\n<!-- -->\n\nx\n: y\n",
+            "a\n   c\n\n..\n\nx\n   y\n"
+        ],
+        "<dl><dd>orphan</dd><dt>t</dt></dl>": ["t\n:\n", "t\n   ..\n"],
+        "<dl><dt>a</dt><dt>b</dt><dd>c</dd></dl>": ["a\n:\nb\n: c\n", "a\n   ..\n\nb\n   c\n"],
+        "<pre><code class=\"language-Py\">x</code></pre>": [
+            "```Py\nx\n```\n",
+            ".. code::\n\n   x\n"
+        ],
+        "<ul><li>a<ul><li>b</li></ul>after</li></ul>": [
+            "- a\n\n  - b\n\n  after\n",
+            "- a\n\n  - b\n\n  after\n"
+        ],
+        "<p>a <em>b<br></em></p>": ["a *b*\n", "a *b*\n"],
+        "<table><tr><th>N</th><th>Q</th></tr><tr><td><ul><li>x</li></ul></td><td>4</td></tr>" +
+            "<tr><td><p>one</p><p>two</p></td><td>a<br>b</td></tr></table>": [
+            "| N | Q |\n| --- | --- |\n|  | 4 |\n| one two | a b |\n",
+            "+-----+-----+\n| N   | Q   |\n+=====+=====+\n| - x | 4   |\n+-----+-----+\n" +
+                "| one | a b |\n|     |     |\n| two |     |\n+-----+-----+\n"
+        ]
+    };
+    for (def src in $cases) {
+        def t as doctree.Node init doctree.fromHtml(html.parse($src));
+        testing.assertEqual(written("markdown", $t, "drop"), $cases[$src][0]);
+        testing.assertEqual(written("myst", $t, "drop"), $cases[$src][0]);
+        testing.assertEqual(written("rst", $t, "drop"), $cases[$src][1]);
+    }
+    # A footnote without content, and references to nothing.
+    def ref as doctree.Node init fmtNode("footnote_ref", "1", "#fn-1");
+    def note as doctree.Node init fmtNode("footnote", "", "");
+    $note.attrs = {"label": "1", "id": "fn-1"};
+    def lost as doctree.Node init fmtNode("footnote_ref", "9", "");
+    def p as doctree.Node init fmtNode("paragraph", "", "");
+    $p.children = [fmtNode("text", "a", ""), $ref, $lost];
+    def doc as doctree.Node init fmtNode("document", "", "");
+    $doc.children = [$p, $note];
+    testing.assertEqual(written("markdown", $doc, "drop"), "a\n");
+    testing.assertEqual(written("rst", $doc, "drop"), "a\\ [1]_\n\n.. [1]\n");
+}
+
+# The losses of a pass are taken out together: a block with many of them is
+# written a few times, not once for each.
+func testDropManyLossesInOneBlock() {
+    def cases as list of string init [
+        "<table><tr><th>h</th></tr>" +
+            strings.replicate("<tr><td><ul><li>x</li></ul></td></tr>", 300) + "</table>",
+        "<ul>" + strings.replicate("<li>a<br></li>", 300) + "</ul>",
+        "<p>" + strings.replicate("<em>a <b>c<br></b></em> x ", 100) + "</p>"
+    ];
+    for (def src in $cases) {
+        def t as doctree.Node init doctree.fromHtml(html.parse($src));
+        def t0 as time.Time init time.now();
+        written("markdown", $t, "drop");
+        testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < timeBudget(10000));
+    }
+}
+
+# timeBudget stretches a wall-clock upper bound by $JENNIFER_TEST_SLOWDOWN (a
+# number >= 1, default 1; CI sets it on its slow jobs and the release
+# workflow's QEMU rows). Any other value fails the test. Lower bounds are never
+# stretched.
+func timeBudget(ms as int) as int {
+    def name as string init "JENNIFER_TEST_SLOWDOWN";
+    def v as string init os.getEnv($name);
+    if ($v == "") {
+        return $ms;
+    }
+    def f as float init 0.0;
+    try {
+        $f = convert.toFloat($v);
+    } catch (e) {
+        if ($e.kind != "convert") {
+            throw $e;
+        }
+    }
+    testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
+    return math.ceil($ms * $f);
 }

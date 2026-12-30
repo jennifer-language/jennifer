@@ -4,7 +4,9 @@
 #
 # rst_write.inc.j - the reStructuredText writer (`write`, M31.5). Included
 # (textual splice) into rst.j; it declares no `use` of its own and relies on
-# the includer's imports and helpers (`parse`, `slugOf`, `targetId`,
+# the includer's imports, on doc_write_shared.inc.j, which rst.j splices in too,
+# and on rst.j's helpers (`parse`, `compactItems`, `compactDescs`,
+# `compactCell`, `symbolLabel`, `slugOf`, `targetId`,
 # `classNames`, `enumText`, `rstWriteFail`, `LINK_RE`, `START_PRECEDERS`,
 # `END_FOLLOWERS`, `OPENERS`, `CLOSERS`, `ADMONITIONS`, `ADORNMENT`, `ENUM_RE`,
 # `ENUM_PARENS_RE`, `OPTION_RE`). Private to the rst module but for its
@@ -49,8 +51,6 @@ def struct RwLoss {
 };
 
 def const RW_LOSS as string init "rst-write-loss";
-# How many losses one pass collects before it stops.
-def const RW_LOSS_BATCH as int init 4096;
 
 # rwLose refuses a construct: kind "doctree" under onLoss "refuse"; under "drop"
 # it records the loss and returns, and the output is not used.
@@ -71,7 +71,7 @@ func rwLoseLevel(ctx as RwCtx, at as string, msg as string, level as int) {
         at: $at,
         level: $level
     };
-    if (channel.size($ctx.lost) >= RW_LOSS_BATCH) {
+    if (channel.size($ctx.lost) >= WD_LOSS_BATCH) {
         # Enough for one pass: `write` catches this one.
         throw $l;
     }
@@ -154,120 +154,275 @@ func rwMeta(t as doctree.Node, ctx as RwCtx) {
     }
 }
 
-# A tree less its losses; `empty` when the root itself is one.
-def struct RwDropped {
-    tree as doctree.Node,
-    empty as bool
-};
-
-# rwDropAll is the tree without what the losses of one pass name. A loss above
-# another one waits for the next pass: what is left once the lower one is gone
-# may be writable. What the reader derives from the parts dropped follows them:
-# a classifier left empty goes with its delimiter, and a document's metadata
-# read from its title and docinfo is read again.
-func rwDropAll(t as doctree.Node, losses as list of RwLoss) as RwDropped {
-    # The pointers above a loss, and per node the members lost ("" the node).
-    def above as map of string to bool init {};
-    for (def l in $losses) {
-        def cut as int init strings.lastIndexOf($l.at, "/");
-        while ($cut > 0 and not maps.has($above, $l.at[..$cut])) {
-            $above[$l.at[..$cut]] = true;
-            $cut = strings.lastIndexOf($l.at[..$cut], "/");
-        }
-    }
-    def lost as map of string to list of string init {};
+# rwDropAll is the tree without what the losses of one pass name (wdDropAll),
+# eased (rwEase). What the reader derives from the parts dropped follows them: a
+# classifier left empty goes with its delimiter, and a document's metadata read
+# from its title and docinfo is read again.
+func rwDropAll(t as doctree.Node, losses as list of RwLoss) as WdDropped {
     def derive as bool init $t.kind == "document" and $t.meta == docMeta($t);
-    def out as doctree.Node init $t;
+    def set as doctree.Node init $t;
+    def ats as list of string init [];
     for (def l in $losses) {
-        if (maps.has($above, $l.at)) {
-            continue;
-        }
-        if ($l.at == "/root") {
-            return RwDropped{tree: $t, empty: true};
-        }
         if (strings.startsWith($l.at, "/root/meta")) {
             $derive = false;
         }
         if ($l.at == "/root/level") {
-            $out.level = $l.level;
-            continue;
+            $set.level = $l.level;
+        } elseif ($l.level > 0) {
+            $set.children[convert.toInt(strings.split($l.at, "/")[3])].level = $l.level;
+        } else {
+            $ats[] = $l.at;
         }
-        if ($l.level > 0) {
-            $out.children[convert.toInt(strings.split($l.at, "/")[3])].level = $l.level;
-            continue;
-        }
-        def holder as string init rwHolder($l.at);
-        if (not maps.has($lost, $holder)) {
-            $lost[$holder] = [];
-        }
-        $lost[$holder][] = $l.at[len($holder)..];
     }
-    if (maps.has($lost, "/root")) {
-        $out = rwDropMembers($out, $lost["/root"]);
+    def out as WdDropped init wdDropAll($set, $ats);
+    if ($out.empty) {
+        return $out;
     }
-    $out = rwDropBelow($out, "/root", $lost, $above);
-    if ($out == $t) {
+    if ($out.tree == $t) {
         throw Error{kind: "doctree", message: $losses[0].message + ": nothing to leave out"};
     }
-    $out = rwPruneClassifiers(doctree.normalize($out));
+    $out.tree = rwEased($out.tree);
     if ($derive) {
-        $out.meta = docMeta($out);
+        $out.tree.meta = docMeta($out.tree);
     }
-    return RwDropped{tree: $out, empty: false};
+    return $out;
 }
 
-# rwDropMembers is a node without the members `parts` name, pointers relative to
-# it.
-func rwDropMembers(n as doctree.Node, parts as list of string) as doctree.Node {
-    for (def p in $parts) {
-        $n = doctree.dropAt($n, "/root" + $p);
+# rwEased is a tree with rwEase and rwNotes applied, spaces for its line breaks,
+# in normal form. Beside
+# extension nodes, whose hook may write notes of its own, the notes stay.
+func rwEased(t as doctree.Node) as doctree.Node {
+    $t = rwEase($t);
+    $t.children = wdSpaced($t.children);
+    if (not rwHasExtension($t)) {
+        $t = rwNotes($t);
     }
-    return $n;
+    return rwPruneClassifiers(doctree.normalize($t));
 }
 
-# rwDropBelow is the node at `at` with the losses below it taken out: a child
-# lost goes, one with a member lost stays without it, or goes too when that
-# member already was at its zero.
-func rwDropBelow(
-    n as doctree.Node,
-    at as string,
-    lost as map of string to list of string,
-    above as map of string to bool) as doctree.Node {
-    if (not maps.has($above, $at + "/children")) {
+# rwImage is the image a node is or, with the image's link in `target`, links:
+# reST writes an image as a block, its link as an option.
+def struct RwImage {
+    ok as bool,
+    img as doctree.Node,
+    target as string
+};
+
+func rwImageOf(n as doctree.Node) as RwImage {
+    if ($n.kind == "image") {
+        return RwImage{ok: true, img: $n, target: ""};
+    }
+    if ($n.kind == "link" and len($n.children) == 1 and $n.children[0].kind == "image" and
+        $n.title == "" and len($n.attrs) == 0 and not regex.matches('[\s`<>]|^$|_$', $n.url)) {
+        return RwImage{ok: true, img: $n.children[0], target: $n.url};
+    }
+    return RwImage{ok: false, img: $n, target: ""};
+}
+
+# rwPaired is a definition list's children as reST writes them, each term with
+# one definition: a term without one gets an empty one, and a second one goes
+# on in the first.
+func rwPaired(kids as list of doctree.Node) as list of doctree.Node {
+    def out as list of doctree.Node init [];
+    def prev as string init "";
+    for (def c in $kids) {
+        if ($prev == "def_term" and $c.kind == "def_term") {
+            $out[] = mk("def_desc");
+        }
+        if ($prev == "def_desc" and $c.kind == "def_desc") {
+            def at as int init len($out) - 1;
+            $out[$at].children = lists.concat(
+                wdParagraphs($out[$at].children, rwIsInline),
+                wdParagraphs($c.children, rwIsInline));
+            continue;
+        }
+        $out[] = $c;
+        $prev = $c.kind;
+    }
+    if ($prev == "def_term") {
+        $out[] = mk("def_desc");
+    }
+    return $out;
+}
+
+# rwShaped is a tree in the shape the reader gives it: the inline content of a
+# body is a paragraph, but a lone paragraph of a cell, or of each item of a
+# simple list or each definition of a list, is its bare content. Both hold the
+# same, so neither is a loss.
+func rwShaped(n as doctree.Node) as doctree.Node {
+    if (len($n.children) == 0) {
         return $n;
     }
     def kids as list of doctree.Node init [];
-    for (def k in 0..len($n.children)) {
-        def here as string init $at + "/children/{$k}";
-        def parts as list of string init maps.get($lost, $here, []);
-        if (lists.contains($parts, "")) {
-            continue;
+    for (def c in $n.children) {
+        $kids[] = rwShaped($c);
+    }
+    if (lists.contains(RW_BODIES, $n.kind)) {
+        $kids = wdParagraphs($kids, rwIsInline);
+    }
+    match ($n.kind) {
+        when "list" { $kids = compactItems($kids); }
+        when "definition_list" { $kids = compactDescs($kids); }
+        when "cell" { $kids = compactCell($kids); }
+    }
+    $n.children = $kids;
+    return $n;
+}
+
+def const RW_BODIES as list of string init [
+    "document",
+    "item",
+    "def_desc",
+    "cell",
+    "quote",
+    "admonition",
+    "footnote",
+    "citation",
+    "topic",
+    "container",
+    "legend"
+];
+
+# rwNotes is the tree with the footnote labels reST can give: a number of its
+# own, or the symbol of its turn (`[*]`: the k-th such note takes the k-th
+# symbol, and the k-th such reference is to it). A note with another label takes
+# the next free number. A reference to no note goes.
+func rwNotes(t as doctree.Node) as doctree.Node {
+    if (not wdHasNotes($t)) {
+        return $t;
+    }
+    def ns as WdNotes;
+    $ns = rwNotesOf($t, "footnote", $ns);
+    def cites as WdNotes;
+    $cites = rwNotesOf($t, "citation", $cites);
+    def refs as list of int init [];
+    $refs = rwNoteRefs($t, $ns, $refs);
+    # The notes labelled with symbols, in order, and whether they fit.
+    def symbols as list of int init [];
+    def fit as bool init true;
+    def used as map of string to bool init {};
+    for (def k in 0..len($ns.all)) {
+        def label as string init doctree.attr($ns.all[$k], "label");
+        if (not regex.matches('^[0-9]+$', $label)) {
+            $fit = $fit and $label == symbolLabel(len($symbols));
+            $symbols[] = $k;
+        } else {
+            $used[$label] = true;
         }
-        def c as doctree.Node init $n.children[$k];
-        if (len($parts) > 0) {
-            $c = rwDropMembers($c, $parts);
-            if ($c == $n.children[$k]) {
-                continue;
+    }
+    def nth as int init 0;
+    for (def k in $refs) {
+        if (lists.contains($symbols, $k)) {
+            $fit = $fit and $symbols[$nth] == $k;
+            $nth = $nth + 1;
+            if ($nth == len($symbols)) {
+                break;
             }
         }
-        $kids[] = rwDropBelow($c, $here, $lost, $above);
+    }
+    def labels as list of string init [];
+    def own as map of string to bool init {};
+    def next as int init 1;
+    for (def n in $ns.all) {
+        def label as string init doctree.attr($n, "label");
+        def number as bool init regex.matches('^[0-9]+$', $label);
+        if (maps.has($own, $label) or (not $number and not $fit)) {
+            $next = nextFreeNumber($used, $next);
+            $label = "{$next}";
+            $used[$label] = true;
+        }
+        $own[$label] = true;
+        $labels[] = $label;
+    }
+    def at as channel of int init channel.make(1);
+    channel.send($at, 0);
+    return rwRelabeled($t, $ns, $cites, $labels, $at);
+}
+
+# rwNotesOf adds the notes of `kind` under `n` to `ns`. Call it as
+# `$ns = rwNotesOf($n, $kind, $ns);`.
+func rwNotesOf(n as doctree.Node, kind as string, ns as WdNotes) as WdNotes { # lint-disable: L205
+    for (def c in $n.children) {
+        if ($c.kind == $kind) {
+            $ns = wdAddNote($ns, $c);
+        }
+        if (len($c.children) > 0) {
+            $ns = rwNotesOf($c, $kind, $ns);
+        }
+    }
+    return $ns;
+}
+
+# rwNoteRefs adds the index of the footnote each reference under `n` names to
+# `into`. Call it as `$refs = rwNoteRefs($n, $ns, $refs);`.
+func rwNoteRefs(n as doctree.Node, ns as WdNotes, into as list of int) as list of int { # lint-disable: L205
+    for (def c in $n.children) {
+        if ($c.kind == "footnote_ref") {
+            $into[] = wdNoteOf($ns, $c);
+        } elseif (len($c.children) > 0) {
+            $into = rwNoteRefs($c, $ns, $into);
+        }
+    }
+    return $into;
+}
+
+# rwRelabeled gives each footnote its label of `labels` (`at` counts them, in
+# the order of rwNotesOf) and each reference that of its note, and leaves out a
+# reference to no note.
+func rwRelabeled(
+    n as doctree.Node,
+    ns as WdNotes,
+    cites as WdNotes,
+    labels as list of string,
+    at as channel of int) as doctree.Node {
+    def kids as list of doctree.Node init [];
+    for (def c in $n.children) {
+        if ($c.kind == "footnote") {
+            def k as int init channel.recv($at);
+            channel.send($at, $k + 1);
+            $c.attrs["label"] = $labels[$k];
+        } elseif ($c.kind == "footnote_ref") {
+            def k as int init wdNoteOf($ns, $c);
+            if ($k < 0) {
+                continue;
+            }
+            $c.text = $labels[$k];
+            $c.url = "#" + doctree.attr($ns.all[$k], "id");
+        } elseif ($c.kind == "citation_ref" and wdNoteOf($cites, $c) < 0) {
+            continue;
+        }
+        if (len($c.children) > 0) {
+            $c = rwRelabeled($c, $ns, $cites, $labels, $at);
+        }
+        $kids[] = $c;
     }
     $n.children = $kids;
     return $n;
 }
 
 # rwEase rewrites what rst has no form for but whose text it can write: a span
-# but a classifier becomes its content, and the spaces at the ends of inline
-# markup move out of it.
+# but a classifier or target becomes its content, the spaces at the ends of
+# inline markup move out of it, an image linked inside a run of text becomes its
+# alt text, and a definition list pairs its terms and definitions (rwPaired).
 func rwEase(n as doctree.Node) as doctree.Node {
     def kids as list of doctree.Node init [];
     for (def c in $n.children) {
         if ($c.kind == "span" and doctree.extensionName($c) == "" and
+            attrOf($c, "class") != "target" and
             not ($n.kind == "def_term" and strings.startsWith(attrOf($c, "class"), "classifier"))) {
             for (def k in rwEase($c).children) {
                 $kids[] = $k;
             }
             continue;
+        }
+        if ($c.kind == "link" and
+            (not rwImageOf($c).ok or (len($n.children) > 1 and $n.kind != "figure"))) {
+            for (def k in 0..len($c.children)) {
+                if ($c.children[$k].kind == "image") {
+                    $c.children[$k] = textOf($c.children[$k].text);
+                }
+            }
+            $c = doctree.normalize($c);
         }
         def p as RwPlain init rwPlain($c);
         if (not $p.ok or $p.text == "" or
@@ -300,18 +455,11 @@ func rwEase(n as doctree.Node) as doctree.Node {
             $kids[] = textOf($p.text[$from + len($bare)..]);
         }
     }
+    if ($n.kind == "definition_list") {
+        $kids = rwPaired($kids);
+    }
     $n.children = $kids;
     return $n;
-}
-
-# rwHolder is the pointer of the node holding the member `at` names: `at` up
-# to its last child step ("/root" when there is none).
-func rwHolder(at as string) as string {
-    def m as list of regex.Match init regex.findAll('/children/[0-9]+', $at);
-    if (len($m) == 0) {
-        return "/root";
-    }
-    return $at[..$m[len($m) - 1].end];
 }
 
 # rwPruneClassifiers takes out every empty classifier with its delimiter and
@@ -517,7 +665,7 @@ func rwMathRoleOk(tex as string) as bool {
     if (not strings.contains($tex, "`") and not strings.endsWith($tex, "\\")) {
         return true;
     }
-    def ns as list of doctree.Node init inlineNodes(":math:`" + $tex + "`", 0);
+    def ns as list of doctree.Node init inlineNodes(":math:`" + $tex + "`", 0, 0);
     return len($ns) == 1 and $ns[0].kind == "math_inline" and $ns[0].text == $tex;
 }
 
@@ -632,14 +780,44 @@ func rwInline(
                 $next);
         }
         when "footnote_ref", "citation_ref" {
-            if (not regex.matches('^(?:[0-9]+|#|\*|#?[\pL\pN]+(?:[-._+:][\pL\pN]+)*)$', $n.text)) {
+            def label as string init rwNoteLabel($n.kind == "footnote_ref", $n.text);
+            if ($label == "") {
                 rwLose($ctx, $at, "a note label cannot be this text");
                 return "";
             }
-            return rwWrapped("[" + $n.text + "]_", $n.text, $prev, $next);
+            return rwWrapped("[" + $label + "]_", $label, $prev, $next);
+        }
+        when "span" {
+            if ($pt.ok and rwContentOk($pt.text) and attrOf($n, "class") == "target" and
+                len($n.attrs) == 2 and attrOf($n, "id") == targetId($pt.text)) {
+                return rwWrapped("_`" + rwEscape($pt.text) + "`", rwFirst($pt.text), $prev, $next);
+            }
+            rwLose(
+                $ctx,
+                $at,
+                "rst writes a span of class target whose id is that of its text only");
+            return "";
         }
     }
     rwLose($ctx, $at, "rst has no " + $n.kind + " here");
+    return "";
+}
+
+# rwNoteLabel is a note's label as reST writes it, "" when it cannot: a
+# footnote's number, or `*` for its symbol; a citation's name.
+func rwNoteLabel(footnote as bool, label as string) as string {
+    if (not $footnote) {
+        if (regex.matches('^[\pL\pN]+(?:[-._+:][\pL\pN]+)*$', $label)) {
+            return $label;
+        }
+        return "";
+    }
+    if (regex.matches('^[0-9]+$', $label)) {
+        return $label;
+    }
+    if ($label != "" and lists.contains(FOOTNOTE_SYMBOLS, $label[..1])) {
+        return "*";
+    }
     return "";
 }
 
@@ -652,7 +830,9 @@ func rwWrap(s as string, width as int) as string {
     def lines as list of string init [];
     def cur as string init $words[0];
     for (def w in $words[1..]) {
-        if (len($cur) + 1 + len($w) > $width) {
+        # A first line of one repeated punctuation character would be an
+        # adornment: it takes the next word too.
+        if (len($cur) + 1 + len($w) > $width and (len($lines) > 0 or adornChar($cur) == "")) {
             $lines[] = $cur;
             $cur = $w;
         } else {
@@ -697,6 +877,12 @@ func rwRunAt(
     at as string,
     ats as list of string,
     width as int) as string {
+    if (len($ns) == 1) {
+        def im as RwImage init rwImageOf($ns[0]);
+        if ($im.ok) {
+            return rwImage($im, $ctx, $ats[0]);
+        }
+    }
     def raw as string init rwInlinesAt($ns, $ctx, $ats, false);
     if ($raw == "") {
         return "";
@@ -756,6 +942,9 @@ func rwIndent(s as string, pad as string) as string {
 
 # rwHang puts `first` before the first line and indents the rest under it.
 func rwHang(s as string, first as string) as string {
+    if ($s == "") {
+        return strings.trimRight($first);
+    }
     def pad as string init strings.replicate(" ", len($first));
     def body as string init rwIndent($s, $pad);
     if (strings.startsWith($body, $pad)) {
@@ -1207,7 +1396,8 @@ func rwBlock(n as doctree.Node, ctx as RwCtx, at as string, width as int, top as
         when "table" { return rwTable($n, $ctx, $at); }
         when "footnote", "citation" {
             def label as string init doctree.attr($n, "label");
-            if (not regex.matches('^(?:[0-9]+|#?[\pL\pN]+(?:[-._+:][\pL\pN]+)*)$', $label)) {
+            $label = rwNoteLabel($n.kind == "footnote", $label);
+            if ($label == "") {
                 rwLose($ctx, $at + "/attrs/label", "a note label cannot be this text");
                 return "";
             }
@@ -1223,9 +1413,6 @@ func rwBlock(n as doctree.Node, ctx as RwCtx, at as string, width as int, top as
 }
 
 func rwParagraph(n as doctree.Node, ctx as RwCtx, at as string, width as int) as string {
-    if (len($n.children) == 1 and $n.children[0].kind == "image" and len($n.attrs) == 0) {
-        return rwImage($n.children[0], $ctx, $at + "/children/0");
-    }
     if (len($n.attrs) > 0) {
         rwLose($ctx, $at + "/attrs", "rst writes no attribute of this paragraph");
         return "";
@@ -1234,9 +1421,14 @@ func rwParagraph(n as doctree.Node, ctx as RwCtx, at as string, width as int) as
 }
 
 # rwImageOptions are an image's options: its alt text (when it is not the
-# URL) and size.
-func rwImageOptions(img as doctree.Node, ctx as RwCtx, at as string) as list of string {
+# URL), its size and its link. `at` is the pointer of the image or its link.
+func rwImageOptions(im as RwImage, ctx as RwCtx, at as string) as list of string {
     def out as list of string init [];
+    def img as doctree.Node init $im.img;
+    if ($im.target != "") {
+        $out[] = ":target: " + $im.target;
+        $at = $at + "/children/0";
+    }
     if (regex.matches('\s', $img.url) or $img.url == "" or $img.title != "") {
         rwLose($ctx, $at, "rst writes an image of a URL without spaces and no title");
         return ["?"];
@@ -1265,25 +1457,12 @@ func rwImageOptions(img as doctree.Node, ctx as RwCtx, at as string) as list of 
     return $out;
 }
 
-func rwImage(img as doctree.Node, ctx as RwCtx, at as string) as string {
-    def opts as list of string init rwImageOptions($img, $ctx, $at);
+func rwImage(im as RwImage, ctx as RwCtx, at as string) as string {
+    def opts as list of string init rwImageOptions($im, $ctx, $at);
     if (len($opts) == 1 and $opts[0] == "?") {
         return "";
     }
-    return rwDirective("image", $img.url, $opts, "");
-}
-
-func rwItem(item as doctree.Node, ctx as RwCtx, at as string, width as int) as string {
-    return rwBody($item.children, $ctx, $at, $width);
-}
-
-# rwBody writes a list item's or a definition's body. The reader leaves a lone
-# image there bare, as it does a lone paragraph's text.
-func rwBody(ns as list of doctree.Node, ctx as RwCtx, at as string, width as int) as string {
-    if (len($ns) == 1 and $ns[0].kind == "image") {
-        return rwImage($ns[0], $ctx, $at + "/children/0");
-    }
-    return rwBlocks($ns, $ctx, $at, $width, false);
+    return rwDirective("image", $im.img.url, $opts, "");
 }
 
 func rwList(n as doctree.Node, ctx as RwCtx, at as string, width as int) as string {
@@ -1315,18 +1494,44 @@ func rwList(n as doctree.Node, ctx as RwCtx, at as string, width as int) as stri
                 continue;
             }
         }
-        def body as string init rwItem(
-            $item,
+        def body as string init rwBlocks(
+            $item.children,
             $ctx,
             $at + "/children/{$k}",
-            rwInner($width, len($marker) + 1));
+            rwInner($width, len($marker) + 1),
+            false);
         $items[] = rwHang($body, $marker + " ");
         $k = $k + 1;
     }
     return strings.join($items, "\n\n");
 }
 
+# rwPairs checks that a definition list's terms and definitions alternate.
+func rwPairs(n as doctree.Node, ctx as RwCtx, at as string) {
+    def prev as string init "def_desc";
+    for (def k in 0..len($n.children)) {
+        def here as string init $at + "/children/{$k}";
+        def kind as string init $n.children[$k].kind;
+        if ($kind == $prev) {
+            if ($kind == "def_desc") {
+                rwLose($ctx, $here, "rst writes one definition after each term");
+            } else {
+                rwLose(
+                    $ctx,
+                    $here,
+                    "rst writes a definition after each term, this is a second term");
+            }
+        }
+        $prev = $kind;
+    }
+    if ($prev == "def_term") {
+        def last as int init len($n.children) - 1;
+        rwLose($ctx, $at + "/children/{$last}", "rst writes a definition after each term");
+    }
+}
+
 func rwDefList(n as doctree.Node, ctx as RwCtx, at as string, width as int) as string {
+    rwPairs($n, $ctx, $at);
     def cls as string init doctree.attr($n, "class");
     def field as bool init $cls == "field-list" or $cls == "docinfo";
     if ($cls == "option-list" and len($n.attrs) == 1) {
@@ -1349,7 +1554,7 @@ func rwDefList(n as doctree.Node, ctx as RwCtx, at as string, width as int) as s
             $term = rwTerm($c, $ctx, $here, $field);
             continue;
         }
-        def body as string init rwBody($c.children, $ctx, $here, 0);
+        def body as string init rwBlocks($c.children, $ctx, $here, 0, false);
         if ($field) {
             $parts[] = rwHangFree($body, ":" + $term + ": ");
         } else {
@@ -1383,7 +1588,9 @@ func rwOptionList(n as doctree.Node, ctx as RwCtx, at as string) as string {
             $group = rwOptionGroup($c, $ctx, $here);
             continue;
         }
-        $parts[] = rwHangFree(rwNonEmpty(rwBody($c.children, $ctx, $here, 0)), $group + "  ");
+        $parts[] = rwHangFree(
+            rwNonEmpty(rwBlocks($c.children, $ctx, $here, 0, false)),
+            $group + "  ");
     }
     return strings.join($parts, "\n\n");
 }
@@ -1545,6 +1752,42 @@ func rwCell(cell as doctree.Node, ctx as RwCtx, at as string) as list of string 
     return strings.split($body, "\n");
 }
 
+# rwListTable writes a table with a title, which a grid table has no place for.
+func rwListTable(n as doctree.Node, ctx as RwCtx, at as string, heads as int) as string {
+    if (not rwArgOk($n.title)) {
+        rwLose($ctx, $at + "/title", "a table's title is one trimmed line");
+        return "";
+    }
+    def rows as list of string init [];
+    def sep as string init "\n";
+    for (def r in 0..len($n.children)) {
+        def cells as list of string init [];
+        for (def c in 0..len($n.children[$r].children)) {
+            def body as string init rwBlocks(
+                $n.children[$r].children[$c].children,
+                $ctx,
+                $at + "/children/{$r}/children/{$c}",
+                0,
+                false);
+            if (strings.contains($body, "\n")) {
+                $sep = "\n\n";
+            }
+            $cells[] = rwHang($body, "- ");
+        }
+        $rows[] = strings.join($cells, "\n");
+    }
+    # A blank line parts the items when one of them has several lines.
+    def items as list of string init [];
+    for (def r in $rows) {
+        $items[] = rwHang(strings.replace($r, "\n- ", $sep + "- "), "* ");
+    }
+    return rwDirective(
+        "list-table",
+        $n.title,
+        [":header-rows: {$heads}"],
+        strings.join($items, $sep));
+}
+
 func rwTable(n as doctree.Node, ctx as RwCtx, at as string) as string {
     if (len($n.children) == 0 or len($n.children[0].children) == 0) {
         rwLose($ctx, $at, "a reST table needs a row with cells");
@@ -1562,6 +1805,9 @@ func rwTable(n as doctree.Node, ctx as RwCtx, at as string) as string {
     if ($heads >= len($n.children) and $heads > 0) {
         rwLose($ctx, $at + "/attrs/headerRows", "a grid table's header rows leave no body row");
         return "";
+    }
+    if ($n.title != "") {
+        return rwListTable($n, $ctx, $at, $heads);
     }
     def grid as list of list of list of string init [];
     def widths as list of int init [];
@@ -1661,6 +1907,21 @@ func rwSection(n as doctree.Node, ctx as RwCtx, at as string, style as string) a
     return $raw + "\n" + strings.replicate($style, $width);
 }
 
+# rwListDepth is how deep lists nest from `n` on.
+func rwListDepth(n as doctree.Node) as int {
+    def most as int init 0;
+    for (def c in $n.children) {
+        def deep as int init rwListDepth($c);
+        if ($deep > $most) {
+            $most = $deep;
+        }
+    }
+    if ($n.kind == "list") {
+        return $most + 1;
+    }
+    return $most;
+}
+
 func rwDirectiveNode(n as doctree.Node, ctx as RwCtx, at as string, width as int) as string {
     def options as list of string init [];
     def attrs as map of string to string init $n.attrs;
@@ -1698,6 +1959,18 @@ func rwDirectiveNode(n as doctree.Node, ctx as RwCtx, at as string, width as int
             if (doctree.attr($n, "class") == "sidebar") {
                 $name = "sidebar";
                 $attrs = maps.without($attrs, ["class"]);
+            }
+            def cls as string init doctree.attr($n, "class") + " ";
+            if (len($attrs) == 0 and $n.title == "" and len($n.children) == 1 and
+                $n.children[0].kind == "list" and strings.startsWith($cls, "contents local ")) {
+                # A local contents list; the reader makes its links again.
+                def rest as string init strings.trim($cls[len("contents local ")..]);
+                def deep as int init rwListDepth($n.children[0]);
+                $options = [":local:", ":depth: {$deep}"];
+                if ($rest != "") {
+                    $options[] = ":class: " + $rest;
+                }
+                return rwDirective("contents", "", $options, "");
             }
             if (len($attrs) > 0 or not rwArgOk($n.title) or len($n.children) == 0) {
                 rwLose($ctx, $at, "rst writes a topic with a one-line title and content");
@@ -1763,12 +2036,12 @@ func rwDirectiveNode(n as doctree.Node, ctx as RwCtx, at as string, width as int
 }
 
 func rwFigure(n as doctree.Node, ctx as RwCtx, at as string, width as int) as string {
-    if (len($n.children) == 0 or $n.children[0].kind != "image") {
+    if (len($n.children) == 0 or not rwImageOf($n.children[0]).ok) {
         rwLose($ctx, $at, "a figure directive opens with its image");
         return "";
     }
-    def img as doctree.Node init $n.children[0];
-    def options as list of string init rwImageOptions($img, $ctx, $at + "/children/0");
+    def im as RwImage init rwImageOf($n.children[0]);
+    def options as list of string init rwImageOptions($im, $ctx, $at + "/children/0");
     if (len($options) == 1 and $options[0] == "?") {
         return "";
     }
@@ -1799,6 +2072,6 @@ func rwFigure(n as doctree.Node, ctx as RwCtx, at as string, width as int) as st
         }
         $k = $k + 1;
     }
-    return rwDirective("figure", $img.url, $options, strings.join($parts, "\n\n"));
+    return rwDirective("figure", $im.img.url, $options, strings.join($parts, "\n\n"));
 }
 

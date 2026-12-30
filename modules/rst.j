@@ -105,7 +105,7 @@ export def struct Diagnostic {
 # fails before the rest of it is built.
 def const MAX_DEPTH as int init 100;
 def const MAX_NODES as int init 100000;
-def const MAX_SOURCE as int init 4194304;
+def const MAX_SOURCE as int init 2097152;
 
 # The characters a section adornment, a transition or a quoted literal block may
 # be drawn with: every printable 7-bit ASCII punctuation character.
@@ -242,14 +242,30 @@ func rstLimit(msg as string) {
 }
 
 # addCount adds the nodes under `n` to a running count and checks the node
-# budget. Each loop that collects block nodes keeps one, so neither the
-# document nor any one block in it grows past the budget before it fails.
+# budget. Each loop that collects nodes keeps one, started at what the document
+# holds before it, so nothing grows past the budget before it fails.
 func addCount(count as int, n as doctree.Node) {
-    def total as int init $count + countNodes($n);
+    return addNodes($count, countNodes($n));
+}
+
+func addNodes(count as int, k as int) as int {
+    def total as int init $count + $k;
     if ($total > MAX_NODES) {
         rstLimit("document too large (over {MAX_NODES} nodes)");
     }
     return $total;
+}
+
+# Where a block is read: its nesting depth, and how many nodes the document
+# holds before it, so that every loop counts against the whole document.
+def struct Nest {
+    depth as int,
+    nodes as int
+};
+
+# deeper is one level into `nest`, `count` nodes into the document.
+func deeper(nest as Nest, count as int) as Nest {
+    return Nest{depth: $nest.depth + 1, nodes: $count};
 }
 
 # Nodes are built from a zero value, not a struct literal: a literal of another
@@ -267,6 +283,8 @@ func textOf(s as string) {
     return $n;
 }
 
+# withChildren copies `kids`; where they are a whole block's, build the node
+# with `mk` and assign its children instead.
 func withChildren(kind as string, kids as list of doctree.Node) {
     def n as doctree.Node init mk($kind);
     $n.children = $kids;
@@ -559,8 +577,8 @@ func itemBlock(lines as list of string, start as int, indent as int) {
 # source column (0-based) of the lines' column 0, so a block starting at line i
 # is at `base + i`, column `col + 1`: parseBlocks gives that position to every
 # node a step returns without one.
-func parseBlocks(lines as list of string, base as int, col as int, depth as int, top as bool) {
-    if ($depth > MAX_DEPTH) {
+func parseBlocks(lines as list of string, base as int, col as int, nest as Nest, top as bool) {
+    if ($nest.depth > MAX_DEPTH) {
         rstLimit("document nests too deep (over {MAX_DEPTH} levels)");
     }
     def out as list of doctree.Node init [];
@@ -568,20 +586,21 @@ func parseBlocks(lines as list of string, base as int, col as int, depth as int,
     def cur as int init 0;
     def n as int init len($lines);
     def i as int init 0;
-    def count as int init 0;
+    def count as int init $nest.nodes;
     def counted as int init 0;
     while ($i < $n) {
         while ($counted < len($out)) {
             $count = addCount($count, $out[$counted]);
             $counted = $counted + 1;
         }
+        $nest.nodes = $count;
         def line as string init $lines[$i];
         if (len($line) == 0) {
             $i = $i + 1;
             continue;
         }
         if (indentOf($line) > 0) {
-            def q as Step init blockQuote($lines, $i, $base, $col, $depth);
+            def q as Step init blockQuote($lines, $i, $base, $col, $nest);
             for (def x in $q.nodes) {
                 $out[] = $x;
             }
@@ -618,7 +637,9 @@ func parseBlocks(lines as list of string, base as int, col as int, depth as int,
                 $out[] = diagNode("error", $base + $i, "Title level inconsistent.");
             }
             $cur = $lvl;
-            def h as doctree.Node init withChildren("heading", inlineNodes($ts.text, $base + $i));
+            def h as doctree.Node init withChildren(
+                "heading",
+                inlineNodes($ts.text, $base + $i, $count));
             $h.level = $lvl;
             $h.line = $base + $i;
             $h.col = $col + 1;
@@ -626,7 +647,7 @@ func parseBlocks(lines as list of string, base as int, col as int, depth as int,
             $i = $ts.next;
             continue;
         }
-        def st as Step init bodyBlock($lines, $i, $base, $col, $depth);
+        def st as Step init bodyBlock($lines, $i, $base, $col, $nest);
         for (def x in $st.nodes) {
             $out[] = $x;
             if ($x.line == 0 and not strings.startsWith($x.kind, "rst_")) {
@@ -645,10 +666,10 @@ func parseBlocks(lines as list of string, base as int, col as int, depth as int,
 # bodyBlock parses the one body element that starts at the column-0 line i: an
 # explicit markup block, a list, a line block, a doctest block, a definition list
 # or a paragraph.
-func bodyBlock(lines as list of string, i as int, base as int, col as int, depth as int) {
+func bodyBlock(lines as list of string, i as int, base as int, col as int, nest as Nest) {
     def line as string init $lines[$i];
     if ($line == ".." or strings.startsWith($line, ".. ")) {
-        return explicitBlock($lines, $i, $base, $col, $depth);
+        return explicitBlock($lines, $i, $base, $col, $nest);
     }
     if (regex.matches(ANON_TARGET_RE, $line)) {
         def ablk as IndentBlock init indentedBlock($lines, $i, 3);
@@ -667,31 +688,31 @@ func bodyBlock(lines as list of string, i as int, base as int, col as int, depth
         return oneStep($anon, $ablk.next);
     }
     if (regex.matches(GRID_TOP_RE, $line)) {
-        return gridTable($lines, $i, $base, $col, $depth);
+        return gridTable($lines, $i, $base, $col, $nest);
     }
     if (regex.matches(SIMPLE_TOP_RE, $line)) {
-        return simpleTable($lines, $i, $base, $col, $depth);
+        return simpleTable($lines, $i, $base, $col, $nest);
     }
     if (regex.matches(BULLET_RE, $line)) {
-        return bulletList($lines, $i, $base, $col, $depth);
+        return bulletList($lines, $i, $base, $col, $nest);
     }
     def es as EnumScan init scanEnum($line);
     if ($es.ok and enumStartsList($lines, $i, $es)) {
-        return enumList($lines, $i, $base, $col, $depth);
+        return enumList($lines, $i, $base, $col, $nest);
     }
     if (scanField($line).ok) {
-        return fieldList($lines, $i, $base, $col, $depth);
+        return fieldList($lines, $i, $base, $col, $nest);
     }
     if (optionStart($lines, $i)) {
-        return optionList($lines, $i, $base, $col, $depth);
+        return optionList($lines, $i, $base, $col, $nest);
     }
     if (regex.matches(LINE_BLOCK_RE, $line)) {
-        return lineBlock($lines, $i, $base, $col, $depth);
+        return lineBlock($lines, $i, $base, $col, $nest);
     }
     if (regex.matches(DOCTEST_RE, $line)) {
         return doctestBlock($lines, $i);
     }
-    return textBlock($lines, $i, $base, $col, $depth);
+    return textBlock($lines, $i, $base, $col, $nest);
 }
 
 # startsBody reports whether the column-0 line k opens a body element other
@@ -745,10 +766,10 @@ func bodyPos(blk as IndentBlock, line as int, col as int) as list of int {
 # textBlock reads a run of text lines: a definition list when the first line is a
 # one-line term with an indented definition right under it, else a paragraph. A
 # paragraph ending in `::` introduces the literal block that follows it.
-func textBlock(lines as list of string, i as int, base as int, col as int, depth as int) {
+func textBlock(lines as list of string, i as int, base as int, col as int, nest as Nest) {
     def n as int init len($lines);
     if ($i + 1 < $n and len($lines[$i + 1]) > 0 and indentOf($lines[$i + 1]) > 0) {
-        return definitionList($lines, $i, $base, $col, $depth);
+        return definitionList($lines, $i, $base, $col, $nest);
     }
     def j as int init $i;
     while ($j < $n and len($lines[$j]) > 0 and indentOf($lines[$j]) == 0) {
@@ -761,23 +782,23 @@ func textBlock(lines as list of string, i as int, base as int, col as int, depth
     }
     def out as list of doctree.Node init [];
     if ($text != "") {
-        def kids as list of doctree.Node init inlineNodes($text, $base + $i);
+        def kids as list of doctree.Node init inlineNodes($text, $base + $i, $nest.nodes);
         if (len($kids) > 0) {
             # A paragraph of nothing (a lone `\`) is left out.
-            $out[] = withChildren("paragraph", $kids);
+            $out[] = mk("paragraph");
+            $out[0].children = $kids;
         }
     }
-    if (not $literal) {
-        if ($j < $n and len($lines[$j]) > 0) {
-            $out[] = diagNode("error", $base + $j, "Unexpected indentation.");
+    if ($literal) {
+        def lit as Step init literalBlock($lines, $j, $base, $col);
+        for (def x in $lit.nodes) {
+            $out[] = $x;
         }
-        return Step{nodes: $out, next: $j};
+        $j = $lit.next;
+    } elseif ($j < $n and len($lines[$j]) > 0) {
+        $out[] = diagNode("error", $base + $j, "Unexpected indentation.");
     }
-    def lit as Step init literalBlock($lines, $j, $base, $col);
-    for (def x in $lit.nodes) {
-        $out[] = $x;
-    }
-    return Step{nodes: $out, next: $lit.next};
+    return Step{nodes: $out, next: $j};
 }
 
 # literalMarkerText applies the `::` rules to a paragraph's text: a lone `::`
@@ -839,17 +860,22 @@ func quotedLiteral(lines as list of string, k as int, base as int, col as int) {
 # definitionList reads definition list items: a one-line term (with optional
 # ` : classifier`s) and its indented definition. Items may be separated by blank
 # lines; the list ends at the first line that is not another term.
-func definitionList(lines as list of string, i as int, base as int, col as int, depth as int) {
-    def count as int init 0;
+func definitionList(lines as list of string, i as int, base as int, col as int, nest as Nest) {
+    def count as int init $nest.nodes;
     def kids as list of doctree.Node init [];
     def j as int init $i;
     def next as int init $i;
     while (isDefinitionStart($lines, $j)) {
-        $kids[] = placed(definitionTerm($lines[$j], $base + $j), $base + $j, $col + 1);
+        $kids[] = placed(definitionTerm($lines[$j], $base + $j, $count), $base + $j, $col + 1);
+        $count = addCount($count, $kids[len($kids) - 1]);
         def blk as IndentBlock init indentedBlock($lines, $j + 1, -1);
-        $kids[] = withChildren(
-            "def_desc",
-            parseBlocks($blk.lines, $base + $j + 1, $col + $blk.indent, $depth + 1, false));
+        $kids[] = mk("def_desc");
+        $kids[len($kids) - 1].children = parseBlocks(
+            $blk.lines,
+            $base + $j + 1,
+            $col + $blk.indent,
+            deeper($nest, $count),
+            false);
         $kids[len($kids) - 1].line = $base + $j + 1;
         $kids[len($kids) - 1].col = $col + $blk.indent + 1;
         $count = addCount($count, $kids[len($kids) - 1]);
@@ -868,7 +894,8 @@ func definitionList(lines as list of string, i as int, base as int, col as int, 
         break;
     }
     $kids = compactDescs($kids);
-    def dl as doctree.Node init withChildren("definition_list", $kids);
+    def dl as doctree.Node init mk("definition_list");
+    $dl.children = $kids;
     return oneStep($dl, $next);
 }
 
@@ -890,16 +917,19 @@ func skipBlank(lines as list of string, j as int) {
 
 # definitionTerm builds a `def_term`: the term, then each classifier after a
 # ` : ` as a delimiter span and a classifier span (docutils' HTML shape).
-func definitionTerm(line as string, lineNo as int) {
+func definitionTerm(line as string, lineNo as int, count as int) {
     def parts as list of string init regex.split(' +: +', $line);
-    def kids as list of doctree.Node init inlineNodes($parts[0], $lineNo);
+    def kids as list of doctree.Node init inlineNodes($parts[0], $lineNo, $count);
+    def total as int init $count + len($kids);
     for (def cls in $parts[1..]) {
         def delim as doctree.Node init withChildren("span", [textOf(":")]);
         $delim.attrs = {"class": "classifier-delimiter"};
         $kids[] = $delim;
         $kids[] = textOf(" ");
-        def span as doctree.Node init withChildren("span", inlineNodes($cls, $lineNo));
+        def span as doctree.Node init withChildren("span", inlineNodes($cls, $lineNo, $total));
         $span.attrs = {"class": "classifier"};
+        # The delimiter span, its text and the space before the classifier.
+        $total = addNodes(addCount($total, $span), 3);
         $kids[] = $span;
     }
     return withChildren("def_term", $kids);
@@ -909,9 +939,10 @@ func definitionTerm(line as string, lineNo as int) {
 
 # blockQuote reads the indented block at line i as one or more block quotes: an
 # attribution (`-- Author`) closes a quote, and anything after it starts the next.
-func blockQuote(lines as list of string, i as int, base as int, col as int, depth as int) {
+func blockQuote(lines as list of string, i as int, base as int, col as int, nest as Nest) {
     def blk as IndentBlock init indentedBlock($lines, $i, -1);
     def out as list of doctree.Node init [];
+    def count as int init $nest.nodes;
     def n as int init len($blk.lines);
     def qcol as int init $col + $blk.indent;
     # Each quote starts at line `at` of the block.
@@ -927,7 +958,7 @@ func blockQuote(lines as list of string, i as int, base as int, col as int, dept
             $blk.lines[$at..$stop],
             $qbase,
             $qcol,
-            $depth + 1,
+            deeper($nest, $count),
             false);
         if ($a < 0 and onlyDiags($body)) {
             # A quote of nothing (an indented `----`, say) is left out.
@@ -940,13 +971,14 @@ func blockQuote(lines as list of string, i as int, base as int, col as int, dept
                 $stop = $stop + 1;
             }
             $body[] = placed(
-                attribution($blk.lines[$a..$stop], $base + $i + $a),
+                attribution($blk.lines[$a..$stop], $base + $i + $a, $count),
                 $base + $i + $a,
                 $qcol + 1);
         }
         $out[] = withChildren("quote", $body);
         $out[len($out) - 1].line = $qbase;
         $out[len($out) - 1].col = $qcol + 1;
+        $count = addCount($count, $out[len($out) - 1]);
         $at = skipBlank($blk.lines, $stop);
     }
     if (not $blk.blankFinish) {
@@ -980,25 +1012,26 @@ func attributionAt(q as list of string, from as int) {
     return -1;
 }
 
-func attribution(alines as list of string, lineNo as int) {
+func attribution(alines as list of string, lineNo as int, count as int) {
     def parts as list of string init [];
     for (def l in $alines) {
         $parts[] = strings.trim($l);
     }
     def m as regex.Match init regex.find(ATTRIBUTION_RE, strings.join($parts, " "));
     def kids as list of doctree.Node init [textOf("\u2014")];
-    for (def x in inlineNodes($m.groups[1], $lineNo)) {
+    for (def x in inlineNodes($m.groups[1], $lineNo, $count)) {
         $kids[] = $x;
     }
-    def p as doctree.Node init withChildren("paragraph", $kids);
+    def p as doctree.Node init mk("paragraph");
+    $p.children = $kids;
     $p.attrs = {"class": "attribution"};
     return $p;
 }
 
 # --- bullet and enumerated lists --------------------------------------
 
-func bulletList(lines as list of string, i as int, base as int, col as int, depth as int) {
-    def count as int init 0;
+func bulletList(lines as list of string, i as int, base as int, col as int, nest as Nest) {
+    def count as int init $nest.nodes;
     def n as int init len($lines);
     def bullet as string init $lines[$i][0..1];
     def items as list of doctree.Node init [];
@@ -1011,9 +1044,13 @@ func bulletList(lines as list of string, i as int, base as int, col as int, dept
             break;
         }
         def blk as IndentBlock init itemBlock($lines, $j, $m.end);
-        $items[] = withChildren(
-            "item",
-            parseBlocks($blk.lines, $base + $j, $col + $blk.indent, $depth + 1, false));
+        $items[] = mk("item");
+        $items[len($items) - 1].children = parseBlocks(
+            $blk.lines,
+            $base + $j,
+            $col + $blk.indent,
+            deeper($nest, $count),
+            false);
         $items[len($items) - 1].line = $base + $j;
         $items[len($items) - 1].col = $col + 1;
         $count = addCount($count, $items[len($items) - 1]);
@@ -1033,7 +1070,8 @@ func bulletList(lines as list of string, i as int, base as int, col as int, dept
         break;
     }
     $items = compactItems($items);
-    def lst as doctree.Node init withChildren("list", $items);
+    def lst as doctree.Node init mk("list");
+    $lst.children = $items;
     def out as list of doctree.Node init [$lst];
     for (def d in $diags) {
         $out[] = $d;
@@ -1220,8 +1258,8 @@ func enumStartsList(lines as list of string, i as int, es as EnumScan) {
     return strings.startsWith($next, enumText(0, "#", $es.format));
 }
 
-func enumList(lines as list of string, i as int, base as int, col as int, depth as int) {
-    def count as int init 0;
+func enumList(lines as list of string, i as int, base as int, col as int, nest as Nest) {
+    def count as int init $nest.nodes;
     def n as int init len($lines);
     def first as EnumScan init scanEnum($lines[$i]);
     def format as string init $first.format;
@@ -1241,9 +1279,13 @@ func enumList(lines as list of string, i as int, base as int, col as int, depth 
     while (true) {
         def es as EnumScan init scanEnum($lines[$j]);
         def blk as IndentBlock init itemBlock($lines, $j, $es.end);
-        $items[] = withChildren(
-            "item",
-            parseBlocks($blk.lines, $base + $j, $col + $blk.indent, $depth + 1, false));
+        $items[] = mk("item");
+        $items[len($items) - 1].children = parseBlocks(
+            $blk.lines,
+            $base + $j,
+            $col + $blk.indent,
+            deeper($nest, $count),
+            false);
         $items[len($items) - 1].line = $base + $j;
         $items[len($items) - 1].col = $col + 1;
         $count = addCount($count, $items[len($items) - 1]);
@@ -1263,7 +1305,8 @@ func enumList(lines as list of string, i as int, base as int, col as int, depth 
         break;
     }
     $items = compactItems($items);
-    def lst as doctree.Node init withChildren("list", $items);
+    def lst as doctree.Node init mk("list");
+    $lst.children = $items;
     $lst.ordered = true;
     def attrs as map of string to string init {};
     if ($start != 1) {
@@ -1451,8 +1494,8 @@ func scanField(line as string) {
     return FieldScan{ok: false, name: "", end: 0};
 }
 
-func fieldList(lines as list of string, i as int, base as int, col as int, depth as int) {
-    def count as int init 0;
+func fieldList(lines as list of string, i as int, base as int, col as int, nest as Nest) {
+    def count as int init $nest.nodes;
     def n as int init len($lines);
     def kids as list of doctree.Node init [];
     def j as int init $i;
@@ -1460,13 +1503,18 @@ func fieldList(lines as list of string, i as int, base as int, col as int, depth
     while (true) {
         def fs as FieldScan init scanField($lines[$j]);
         $kids[] = placed(
-            withChildren("def_term", inlineNodes($fs.name, $base + $j)),
+            withChildren("def_term", inlineNodes($fs.name, $base + $j, $count)),
             $base + $j,
             $col + 1);
+        $count = addCount($count, $kids[len($kids) - 1]);
         def blk as IndentBlock init indentedBlock($lines, $j, $fs.end);
-        $kids[] = withChildren(
-            "def_desc",
-            parseBlocks($blk.lines, $base + $j, $col + $blk.indent, $depth + 1, false));
+        $kids[] = mk("def_desc");
+        $kids[len($kids) - 1].children = parseBlocks(
+            $blk.lines,
+            $base + $j,
+            $col + $blk.indent,
+            deeper($nest, $count),
+            false);
         def fpos as list of int init bodyPos($blk, $base + $j, $col);
         $kids[len($kids) - 1].line = $fpos[0];
         $kids[len($kids) - 1].col = $fpos[1];
@@ -1486,7 +1534,8 @@ func fieldList(lines as list of string, i as int, base as int, col as int, depth
         break;
     }
     $kids = compactDescs($kids);
-    def dl as doctree.Node init withChildren("definition_list", $kids);
+    def dl as doctree.Node init mk("definition_list");
+    $dl.children = $kids;
     $dl.attrs = {"class": "field-list"};
     return oneStep($dl, $next);
 }
@@ -1513,20 +1562,25 @@ func optionStart(lines as list of string, i as int) {
     return $i + 1 < len($lines) and len($lines[$i + 1]) > 0 and indentOf($lines[$i + 1]) > 0;
 }
 
-func optionList(lines as list of string, i as int, base as int, col as int, depth as int) {
-    def count as int init 0;
+func optionList(lines as list of string, i as int, base as int, col as int, nest as Nest) {
+    def count as int init $nest.nodes;
     def n as int init len($lines);
     def kids as list of doctree.Node init [];
     def j as int init $i;
     def next as int init $i;
     while (true) {
         def m as regex.Match init optionMatch($lines[$j]);
-        $kids[] = placed(optionTerm($m.groups[0]), $base + $j, $col + 1);
+        $kids[] = placed(optionTerm($m.groups[0], $count), $base + $j, $col + 1);
+        $count = addCount($count, $kids[len($kids) - 1]);
         def cut as int init len($lines[$j]) - len($m.groups[1]);
         def blk as IndentBlock init indentedBlock($lines, $j, $cut);
-        $kids[] = withChildren(
-            "def_desc",
-            parseBlocks($blk.lines, $base + $j, $col + $blk.indent, $depth + 1, false));
+        $kids[] = mk("def_desc");
+        $kids[len($kids) - 1].children = parseBlocks(
+            $blk.lines,
+            $base + $j,
+            $col + $blk.indent,
+            deeper($nest, $count),
+            false);
         def opos as list of int init bodyPos($blk, $base + $j, $col);
         $kids[len($kids) - 1].line = $opos[0];
         $kids[len($kids) - 1].col = $opos[1];
@@ -1546,16 +1600,18 @@ func optionList(lines as list of string, i as int, base as int, col as int, dept
         break;
     }
     $kids = compactDescs($kids);
-    def dl as doctree.Node init withChildren("definition_list", $kids);
+    def dl as doctree.Node init mk("definition_list");
+    $dl.children = $kids;
     $dl.attrs = {"class": "option-list"};
     return oneStep($dl, $next);
 }
 
 # optionTerm is the `def_term` of an option-list item: each option as a code span
 # with class "option", separated by ", ".
-func optionTerm(group as string) {
+func optionTerm(group as string, count as int) {
     def kids as list of doctree.Node init [];
     for (def opt in strings.split($group, ", ")) {
+        addNodes($count, len($kids));
         if (len($kids) > 0) {
             $kids[] = textOf(", ");
         }
@@ -1571,13 +1627,15 @@ func optionTerm(group as string) {
 
 # lineBlock reads `| ` lines (and their indented continuation lines) into a
 # `line_block`; a line indented further than its neighbours nests a block.
-func lineBlock(lines as list of string, i as int, base as int, col as int, depth as int) {
+func lineBlock(lines as list of string, i as int, base as int, col as int, nest as Nest) {
     def n as int init len($lines);
     def entries as list of LineEntry init [];
     def j as int init $i;
     def prevIndent as int init 0;
     while ($j < $n) {
         def line as string init $lines[$j];
+        # Each entry becomes a line.
+        addNodes($nest.nodes, len($entries));
         if (regex.matches(LINE_BLOCK_RE, $line)) {
             def rest as string init $line[1..];
             if (len($rest) == 0) {
@@ -1604,7 +1662,7 @@ func lineBlock(lines as list of string, i as int, base as int, col as int, depth
             $minIndent = $e.indent;
         }
     }
-    def lb as LineBuild init buildLines($entries, 0, $minIndent, $col, $depth);
+    def lb as LineBuild init buildLines($entries, 0, $minIndent, $col, $nest);
     if ($j < $n and len($lines[$j]) > 0) {
         return Step{
             nodes: [
@@ -1622,9 +1680,9 @@ func buildLines(
     start as int,
     indent as int,
     col as int,
-    depth as int) {
-    def count as int init 0;
-    if ($depth > MAX_DEPTH) {
+    nest as Nest) {
+    def count as int init $nest.nodes;
+    if ($nest.depth > MAX_DEPTH) {
         rstLimit("document nests too deep (over {MAX_DEPTH} levels)");
     }
     def kids as list of doctree.Node init [];
@@ -1632,20 +1690,27 @@ func buildLines(
     while ($k < len($entries) and $entries[$k].indent >= $indent) {
         def e as LineEntry init $entries[$k];
         if ($e.indent > $indent) {
-            def inner as LineBuild init buildLines($entries, $k, $e.indent, $col, $depth + 1);
+            def inner as LineBuild init buildLines(
+                $entries,
+                $k,
+                $e.indent,
+                $col,
+                deeper($nest, $count));
             $kids[] = $inner.node;
+            $count = addCount($count, $kids[len($kids) - 1]);
             $k = $inner.next;
             continue;
         }
         # A line starts at its `|`.
         $kids[] = placed(
-            withChildren("line", inlineNodes(strings.join($e.parts, " "), $e.line)),
+            withChildren("line", inlineNodes(strings.join($e.parts, " "), $e.line, $count)),
             $e.line,
             $col + 1);
         $count = addCount($count, $kids[len($kids) - 1]);
         $k = $k + 1;
     }
-    def lb as doctree.Node init withChildren("line_block", $kids);
+    def lb as doctree.Node init mk("line_block");
+    $lb.children = $kids;
     $lb.line = $entries[$start].line;
     $lb.col = $col + 1;
     return LineBuild{node: $lb, next: $k};
@@ -1667,7 +1732,7 @@ func doctestBlock(lines as list of string, i as int) {
 
 # explicitBlock reads a `..` block: a hyperlink target, a footnote, a citation,
 # a substitution definition, a directive, or else a comment (dropped).
-func explicitBlock(lines as list of string, i as int, base as int, col as int, depth as int) {
+func explicitBlock(lines as list of string, i as int, base as int, col as int, nest as Nest) {
     def line as string init $lines[$i];
     if ($line == "..") {
         if ($i + 1 >= len($lines) or len($lines[$i + 1]) == 0) {
@@ -1685,17 +1750,17 @@ func explicitBlock(lines as list of string, i as int, base as int, col as int, d
     }
     def fm as regex.Match init regex.find(FOOTNOTE_DEF_RE, $line);
     if ($fm.start == 0 and regex.matches(NOTE_LABEL_RE, $fm.groups[0])) {
-        return noteBlock($lines, $i, $base, $col, $depth, $fm);
+        return noteBlock($lines, $i, $base, $col, $nest, $fm);
     }
     def sm as regex.Match init regex.find(SUBST_DEF_RE, $line);
     if ($sm.start == 0) {
-        return substBlock($lines, $i, $base, $sm, $blk);
+        return substBlock($lines, $i, $base, $sm, $blk, $nest);
     }
     def m as regex.Match init regex.find(DIRECTIVE_RE, $line);
     if ($m.start == 0) {
         # A directive's content lines (after its first) sit at this column.
         $blk.col = $col + $blk.restIndent;
-        return directiveBlock($lines, $i, $blk, $m, $base, $depth);
+        return directiveBlock($lines, $i, $blk, $m, $base, $nest);
     }
     return noStep($blk.next);
 }
@@ -1778,7 +1843,7 @@ func noteBlock(
     i as int,
     base as int,
     col as int,
-    depth as int,
+    nest as Nest,
     m as regex.Match) {
     def label as string init $m.groups[0];
     def kind as string init "citation";
@@ -1796,7 +1861,7 @@ func noteBlock(
     def blk as IndentBlock init indentedBlock($lines, $i, $m.end);
     def node as doctree.Node init withChildren(
         "footnote",
-        parseBlocks($blk.lines, $base + $i, $col + $blk.indent, $depth + 1, false));
+        parseBlocks($blk.lines, $base + $i, $col + $blk.indent, deeper($nest, $nest.nodes), false));
     if ($kind == "citation") {
         $node.kind = "citation";
     }
@@ -1882,7 +1947,8 @@ func substBlock(
     i as int,
     base as int,
     m as regex.Match,
-    blk as IndentBlock) {
+    blk as IndentBlock,
+    nest as Nest) {
     def name as string init $m.groups[0];
     def directive as string init strings.lower($m.groups[1]);
     def line as int init $base + $i;
@@ -1901,7 +1967,7 @@ func substBlock(
                         "Substitution definition \"" + $name + "\" empty or invalid."),
                     $blk.next);
             }
-            $kids = inlineNodes($text, $line);
+            $kids = inlineNodes($text, $line, $nest.nodes);
         }
         when "unicode" { $kids = [textOf(unicodeText(joinNonBlank($arg.text, $body.content)))]; }
         when "image" {
@@ -2309,7 +2375,12 @@ func defaultOptions() {
 
 # parseTop parses the whole document and applies the document transforms.
 func parseTop(src as string, opts as Options) {
-    def kids as list of doctree.Node init parseBlocks(normalize($src), 1, 0, 0, true);
+    def kids as list of doctree.Node init parseBlocks(
+        normalize($src),
+        1,
+        0,
+        Nest{depth: 0, nodes: 0},
+        true);
     $kids = promote($kids, $opts);
     if (hasKind($kids, "rst_contents")) {
         $kids = contentsPass($kids);
@@ -2344,14 +2415,15 @@ func run(src as string, opts as Options) {
     if ($opts.initialHeadingLevel < 1 or $opts.initialHeadingLevel > 6) {
         rstFail("initialHeadingLevel must be 1-6, got {$opts.initialHeadingLevel}");
     }
-    def doc as doctree.Node init withChildren("document", parseTop($src, $opts));
+    def doc as doctree.Node init mk("document");
+    $doc.children = parseTop($src, $opts);
     def refs as Refs init newRefs();
     $refs = seedIds($refs, $doc);
     $refs = collect($refs, $doc, "");
     if ($refs.count > 0) {
         $refs = finishRefs($refs);
         checkExpansion($doc, $refs);
-        $doc = withChildren("document", resolveKids($doc.children, $refs, 0, ""));
+        $doc.children = resolveKids($doc.children, $refs, 0, "");
     }
     def diags as list of Diagnostic init $refs.diags;
     for (def d in gatherDiags($doc)) {
@@ -2575,6 +2647,7 @@ func nameList(body as doctree.Node) as list of string {
 
 # --- writing a tree as reStructuredText (M31.5) -------------------------
 
+include "./doc_write_shared.inc.j";
 include "./rst_write.inc.j";
 
 # rwKc is what the writer expresses of one kind.
@@ -2595,6 +2668,13 @@ func rwPlainKc(fields as list of string) as doctree.KindCaps {
     return $kcs;
 }
 
+# rwLinkKc is a link's entry: text, or one image (whose link it is).
+func rwLinkKc() as doctree.KindCaps {
+    def kcs as doctree.KindCaps init rwPlainKc(["url"]);
+    $kcs.inner = ["text", "image"];
+    return $kcs;
+}
+
 /**
  * What `write` expresses: the blocks and inline markup `parse` reads. A
  * document's metadata is written through the title, subtitle and docinfo
@@ -2604,8 +2684,12 @@ func rwPlainKc(fields as list of string) as doctree.KindCaps {
  * `start` and `enumtype`, a table its `headerRows`, the directives their
  * classes, a contents list its title and `depth` (`.. contents::`), an
  * option list its options (code spans of class `option`). A block's `id` is
- * written as a target before it and its other classes as `.. class::`. Inline
- * markup holds plain text only: markup in it is written as its text. There is
+ * written as a target before it and its other classes as `.. class::`. A table
+ * with a title is a `.. list-table::`, a span of class `target` an inline
+ * target, a contents list of class `contents local` without a title is made
+ * again, and a footnote has a number or a symbol. Inline markup holds plain
+ * text only: markup in it is written as its text. A link holds text, or alone
+ * in its paragraph or figure an image (`:target:`). There is
  * no strikethrough, highlight, underline, line break, raw inline HTML,
  * cross-reference, page break, task item, cell span or alignment, link title
  * or language, and no `number` (`doctree.number`) on a heading, figure or
@@ -2633,7 +2717,7 @@ export def const WRITE_CAPS as doctree.Caps init doctree.Caps{
         "definition_list": rwKc([], ["class", "id"]),
         "def_term": rwKc([], []),
         "def_desc": rwKc([], []),
-        "table": rwKc([], ["headerRows", "class", "id"]),
+        "table": rwKc(["title"], ["headerRows", "class", "id"]),
         "row": rwKc([], []),
         "cell": rwKc([], []),
         "quote": rwKc([], ["class", "id"]),
@@ -2658,11 +2742,11 @@ export def const WRITE_CAPS as doctree.Caps init doctree.Caps{
         "emphasis": rwPlainKc([]),
         "subscript": rwPlainKc([]),
         "superscript": rwPlainKc([]),
-        "link": rwPlainKc(["url"]),
+        "link": rwLinkKc(),
         "image": rwKc(["text", "url"], ["width", "height", "class"]),
         "footnote_ref": rwKc(["text", "url"], ["id"]),
         "citation_ref": rwKc(["text", "url"], []),
-        "span": rwKc([], ["class"]),
+        "span": rwKc([], ["class", "id"]),
         "cite": rwPlainKc([]),
         "abbr": rwPlainKc(["title"]),
         "math_inline": rwKc(["text"], [])
@@ -2737,7 +2821,10 @@ func rstWriteFail(msg as string) {
  * "drop". Either way the output is read back before it is returned and must
  * hold the tree, less what "drop" left out; what the reader adds of its own
  * (a section's `id`, the title class and metadata of a lone title, a table's
- * `headerRows`) is allowed (`doctree.difference`). The trees `parse` builds
+ * `headerRows`, a footnote's ids) is allowed (`doctree.difference`), and a
+ * lone paragraph in an item, a definition or a cell is its text. "drop" keeps
+ * text where it can: a line break is a space, a footnote label reST has no
+ * form for the next free number. The trees `parse` builds
  * from the M32.11 fuzz write back as themselves; a tree reST cannot write is
  * refused, never written wrong.
  * @param tree {doctree.Node} the document (or block) to write
@@ -2760,12 +2847,20 @@ export func write(tree as doctree.Node, opts? as WriteOptions) as string {
     if ($opts.extension != null) {
         $caps.extensions = "whole";
     }
-    def t as doctree.Node init doctree.fitTo($tree, $caps, $opts.onLoss, "rst.write");
-    if ($opts.onLoss == "drop") {
-        $t = rwPruneClassifiers(doctree.normalize(rwEase($t)));
+    def drop as bool init $opts.onLoss == "drop";
+    if ($drop) {
+        # A line break leaves a space (rwEased), so words do not run together.
+        $caps.kinds["line_break"] = rwKc([], []);
     }
+    def t as doctree.Node init doctree.fitTo($tree, $caps, $opts.onLoss, "rst.write");
+    if ($drop) {
+        $t = rwEased($t);
+    } elseif ($opts.extension == null or not rwHasExtension($t)) {
+        rwCheckNotes($t);
+    }
+    def retries as int init 0;
     while (true) {
-        def lost as channel of RwLoss init channel.make(RW_LOSS_BATCH);
+        def lost as channel of RwLoss init channel.make(WD_LOSS_BATCH);
         def found as list of RwLoss init [];
         def out as string init "";
         try {
@@ -2779,10 +2874,26 @@ export func write(tree as doctree.Node, opts? as WriteOptions) as string {
         while (channel.size($lost) > 0) {
             $found[] = channel.recv($lost);
         }
-        if (len($found) == 0) {
-            return $out;
+        def next as WdDropped;
+        if (len($found) > 0) {
+            $next = rwDropAll($t, $found);
+        } else {
+            def d as string init rwDiffers($t, $out, $opts);
+            if ($d == "") {
+                return $out;
+            }
+            $retries = $retries + 1;
+            if (not $drop or $retries > WD_RETRIES) {
+                rstWriteFail($d + ": does not read back as written (onLoss \"" + $opts.onLoss +
+                    "\")");
+            }
+            $t = rwShaped($t);
+            $next = wdDropDifference($t, wdOwn($t, $d));
+            if (not $next.empty and $next.tree == $t) {
+                rstWriteFail($d + ": does not read back as written: nothing to leave out");
+            }
+            $next.tree = rwEased($next.tree);
         }
-        def next as RwDropped init rwDropAll($t, $found);
         if ($next.empty) {
             return "";
         }
@@ -2791,10 +2902,37 @@ export func write(tree as doctree.Node, opts? as WriteOptions) as string {
     return "";
 }
 
-# rwWriteFitted writes a fitted tree and reads the output back. Under "drop"
-# what cannot be written goes into `lost`; the output then is not the tree and
-# is not read back: `write` takes the losses out of the tree and writes again,
-# so the output holds the tree written either way.
+# rwCheckNotes refuses footnotes labelled otherwise than reST can.
+func rwCheckNotes(t as doctree.Node) {
+    if ($t.kind != "document" or not wdHasNotes($t)) {
+        return null;
+    }
+    def d as string init doctree.difference(
+        wdUnlinked($t),
+        doctree.normalize(wdUnlinked(rwNotes($t))));
+    if ($d != "") {
+        rstWriteFail($d + ": a footnote has a number of its own or the symbol of its turn, " +
+            "and a reference names a note (onLoss \"refuse\")");
+    }
+}
+
+# rwDiffers is where the output reads back differently from the tree, or from
+# the tree in the reader's shape ("" for nowhere). Output of a hook is not read
+# back.
+func rwDiffers(t as doctree.Node, out as string, opts as WriteOptions) as string {
+    if ($opts.extension != null and rwHasExtension($t)) {
+        return "";
+    }
+    def back as doctree.Node init parse($out);
+    if (wdDiffers($t, $back) == "") {
+        return "";
+    }
+    return wdDiffers(rwShaped($t), $back);
+}
+
+# rwWriteFitted writes a fitted tree. Under "drop" what cannot be written goes
+# into `lost`; the output then is not the tree, and `write` takes the losses out
+# of the tree and writes again.
 func rwWriteFitted(t as doctree.Node, opts as WriteOptions, lost as channel of RwLoss) as string {
     def ctx as RwCtx;
     $ctx.refuse = $opts.onLoss != "drop";
@@ -2818,27 +2956,10 @@ func rwWriteFitted(t as doctree.Node, opts as WriteOptions, lost as channel of R
         }
         $out = rwBlocks([$t], $ctx, "", $opts.width, true);
     }
-    if (channel.size($lost) > 0) {
+    if ($out == "") {
         return "";
     }
-    if ($out != "") {
-        $out = $out + "\n";
-    }
-    if ($opts.extension != null and rwHasExtension($t)) {
-        return $out;
-    }
-    def want as doctree.Node init $t;
-    if ($t.kind != "document") {
-        def root as doctree.Node;
-        $root.kind = "document";
-        $root.children = [$t];
-        $want = $root;
-    }
-    def d as string init doctree.difference($want, doctree.normalize(parse($out)));
-    if ($d != "") {
-        rstWriteFail($d + ": does not read back as written (onLoss \"" + $opts.onLoss + "\")");
-    }
-    return $out;
+    return $out + "\n";
 }
 
 # firstClass is the first of a node's classes, or "": `title` and `subtitle`

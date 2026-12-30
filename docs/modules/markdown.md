@@ -372,7 +372,7 @@ io.printf("%s", markdown.write(rst.parse("Some *text* and ``code``.\n\nA section
 | maths | `$...$` (`$$...$$` when the TeX starts or ends with a space), a `$$` block; read back with `ParseOptions.math` |
 | metadata | YAML front matter; read back with `ParseOptions.frontMatter` |
 | admonition | a GitHub alert, kinds `note`, `tip`, `important`, `warning`, `caution` |
-| footnote | `[^label]` and `[^label]: ...` |
+| footnote | `[^1]` and `[^1]: ...`, numbered by first reference, the notes at the end of the document as the reader puts them |
 
 `WRITE_CAPS` lists what `write` expresses. A styled run's delimiters (`*` or
 `_`, `**` or `__`) are chosen with its neighbours and the runs around it in
@@ -383,11 +383,26 @@ run nested at the edge of others that only a shared run such as `***` can
 open between punctuation), a subscript or superscript holding a space,
 a code span holding a line end, a line break ending a paragraph or a styled
 run (a link's text may end with one) or in an ATX heading or a cell, a table
-whose rows differ in length or whose cells in one column differ in alignment, a cell holding blocks, a loose list item holding
-bare inline content, a definition holding exactly one paragraph, a link in a
+whose rows differ in length or whose cells in one column differ in alignment, a
+cell holding blocks, a loose list item holding bare inline content, a definition
+holding exactly one paragraph, a term without a definition or a definition
+without a term, two definition lists in a row, an empty block, footnotes in
+another order or place, without content or without a reference, a link in a
 link, an attribute value holding `"`, `{`, `}` or `$`, and a front-matter
 `extra` key the reader gives a meaning of its own. A contents
 list (`toc`) and a table's `number` are losses.
+
+Under `"drop"` the text of most of these is kept:
+
+| Shape | Written as |
+| ----- | ---------- |
+| a cell holding paragraphs | their text, a space between two; a list, code or table in a cell goes, the cell and its row stay |
+| a line break in a cell or an ATX heading | a space |
+| a list with paragraphs in some items, or text after a block | a loose list, every item's text a paragraph |
+| a definition holding one paragraph | its text |
+| a term without a definition | the term with an empty definition |
+| two definition lists in a row | an empty comment `<!-- -->` between them |
+| footnotes in another order or place | renumbered and moved to the end; a reference to no note goes |
 
 ## Not supported
 
@@ -426,14 +441,21 @@ def out as bytes init markdown.toPdf($md, $o);
 
 | Limit | Value |
 | ----- | ----- |
-| source size (checked first) | 4,194,304 characters |
+| source size (checked first) | 2,097,152 characters |
+| lines | 200,000 |
 | block nesting depth (quotes, lists) | 100 levels |
 | inline nesting depth (such as `***` runs nested inside each other) | 32 levels |
-| nodes (counted while the tree is built; each 64 characters of URL and title a reference link copies count as one) | 200,000, less with `ParseOptions.maxNodes` |
-| inline tokens in one paragraph | 200,000 |
+| nodes (counted while the tree is built; each 64 characters of URL and title a reference link copies count as one) | 100,000, less with `ParseOptions.maxNodes` |
+| inline tokens in one paragraph | 100,000 |
 
 Past any of them is a catchable kind `"limit"` error. The limits are fixed
 safety bounds of the parser, not options.
+
+Time and memory grow with the source inside these limits. Measured on a desktop
+CPU: a 1 MB chapter of ordinary Markdown takes about 7 seconds and 250 MB; the slowest sources
+found take about 15 seconds for each 100 KB, and the limits stop them within about
+half a minute and 600 MB of memory. A server that reads untrusted documents needs
+a smaller size limit of its own, or a task it can cancel.
 
 ## See also
 

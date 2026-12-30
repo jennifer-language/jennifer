@@ -167,6 +167,13 @@ def const FH_PLACED as map of string to bool init {
     "figcaption": true
 };
 
+# Elements the reader does not know that a browser sets on their own lines.
+def const FH_OWN_LINE as map of string to bool init {
+    "details": true,
+    "hgroup": true,
+    "summary": true
+};
+
 # HTML whitespace (a text of nothing else is not content between blocks).
 def const FH_SPACE as string init '^[ \t\n\r\f]*$';
 # The same characters, to trim.
@@ -432,7 +439,8 @@ func fhKids(kids as list of html.Node, ctx as FhCtx) as list of Node {
 
 # fhIsBlock reports whether an element is one a browser sets on its own lines.
 func fhIsBlock(tag as string) as bool {
-    return maps.has(FH_BLOCK, $tag) or maps.has(FH_SECTION, $tag) or maps.has(FH_PLACED, $tag);
+    return maps.has(FH_BLOCK, $tag) or maps.has(FH_SECTION, $tag) or
+        maps.has(FH_PLACED, $tag) or maps.has(FH_OWN_LINE, $tag);
 }
 
 # fhSpaced reports whether white space or a line break parts two inline nodes.
@@ -508,12 +516,26 @@ func fhNode(n as html.Node, ctx as FhCtx) as list of Node {
         if ($tag == "colgroup" or $tag == "col") {
             return [];
         }
-        return fhKids($n.children, $ctx);
+        return fhLoose($n, $ctx);
     }
     if ($ctx.strict) {
         fhFail("unknown element <" + $tag + ">");
     }
+    if (maps.has(FH_OWN_LINE, $tag)) {
+        return fhLoose($n, $ctx);
+    }
     return fhKids($n.children, $ctx);
+}
+
+# fhLoose reads the content of an element that stands on its own lines but has
+# no kind: between blocks its text is a paragraph, so it does not run into its
+# neighbour's.
+func fhLoose(n as html.Node, ctx as FhCtx) as list of Node {
+    def kids as list of Node init fhKids($n.children, $ctx);
+    if ($ctx.inline) {
+        return $kids;
+    }
+    return fhBlocks($kids);
 }
 
 # fhBlock reads a block element in content that may hold blocks.

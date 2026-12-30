@@ -531,17 +531,34 @@ func normalizeAt(n as Node, depth as int) as Node {
     # Positions say where content was read, not what it is.
     $out.line = 0;
     $out.col = 0;
+    # The texts of the run of plain text nodes being read, joined once at its
+    # end: grown piece by piece, a long run would be copied at every step.
+    def run as list of string init [];
     for (def c in $n.children) {
+        if (plainTextNode($c)) {
+            checkDepth($depth + 1);
+            if ($c.text != "") {
+                $run[] = $c.text;
+            }
+            continue;
+        }
         def k as Node init normalizeAt($c, $depth + 1);
         if (emptyInline($k)) {
             continue;
         }
-        def last as int init len($out.children) - 1;
-        if ($last >= 0 and plainTextNode($k) and plainTextNode($out.children[$last])) {
-            $out.children[$last].text = $out.children[$last].text + $k.text;
-        } else {
-            $out.children[] = $k;
+        if (plainTextNode($k)) {
+            # A text node that held nothing but empty nodes.
+            $run[] = $k.text;
+            continue;
         }
+        if (len($run) > 0) {
+            $out.children[] = textNode(strings.join($run, ""));
+            $run = [];
+        }
+        $out.children[] = $k;
+    }
+    if (len($run) > 0) {
+        $out.children[] = textNode(strings.join($run, ""));
     }
     return $out;
 }
@@ -3480,7 +3497,21 @@ export func render(format as string, doc as Node) as string {
     if ($doc.kind == "document") {
         return renderBlocks($doc.children, $format);
     }
+    if ($format == "ansi") {
+        return renderBlocks([rootBlock($doc)], $format);
+    }
     return renderBlocks([$doc], $format);
+}
+
+# rootBlock is a root other than a document as the block a renderer lays out: an
+# inline node becomes a paragraph.
+func rootBlock(n as Node) as Node {
+    if (KIND_CLASS[$n.kind] != "inline") {
+        return $n;
+    }
+    def p as Node init nodeOf("paragraph");
+    $p.children[] = $n;
+    return $p;
 }
 
 # renderBlocks renders top-level blocks to a format. A separate function so a
@@ -3630,11 +3661,13 @@ func htmlCapsFor(standalone as bool) as Caps {
 export func renderHtml(doc as Node, opts? as HtmlOptions) as string {
     checkRender($doc, 1, MAX_JSON_NODES);
     applyOnLoss("renderHtml", $opts.onLoss, $doc, htmlCapsFor($opts.standalone));
-    def blocks as list of Node init [$doc];
+    # The children are passed as they are: a local list would copy the tree.
+    def body as string init "";
     if ($doc.kind == "document") {
-        $blocks = $doc.children;
+        $body = htmlBlocksToString($doc.children, $opts.allowRawHtml, $opts.xhtml);
+    } else {
+        $body = htmlBlocksToString([$doc], $opts.allowRawHtml, $opts.xhtml);
     }
-    def body as string init htmlBlocksToString($blocks, $opts.allowRawHtml, $opts.xhtml);
     if (not $opts.standalone) {
         return $body;
     }
@@ -5296,6 +5329,8 @@ func placeInlineLines(state as Layout, lines as Packed, size as int) {
     def tagged as bool init $state.opts.tagged;
     def openLink as int init 0;
     def linkElem as int init -1;
+    # How long the link's text is so far, for its alternative text.
+    def said as int init 0;
     for (def line in $lines.lines) {
         if (needsBreak($state, $lh)) {
             $state = drawOn($state, $ops);
@@ -5343,6 +5378,7 @@ func placeInlineLines(state as Layout, lines as Packed, size as int) {
                 $openLink = $w.link;
                 if ($openLink != 0) {
                     $linkElem = nextElem($state);
+                    $said = 0;
                     $state = tagOpen($state, "Link");
                 }
             }
@@ -5352,11 +5388,12 @@ func placeInlineLines(state as Layout, lines as Packed, size as int) {
                 }
                 if ($openLink != 0) {
                     # The alt text is the source's, characters the font lacks too.
-                    def said as string init $w.text;
+                    def word as string init $w.text;
                     if ($w.lost != "") {
-                        $said = $w.lost;
+                        $word = $w.lost;
                     }
-                    $state = addAlt($state, $linkElem, $said, $w.glue or $w.tight);
+                    $state = addAlt($state, $linkElem, $said, $word, $w.glue or $w.tight);
+                    $said = $said + len($word) + 1;
                 }
                 $ops = addTextOps($ops, $state.kit, $w.font, $cx, $baseline, $size, $w.text);
             }
@@ -5545,6 +5582,26 @@ func renderDefList(state as Layout, node as Node) {
     return $state;
 }
 
+# expandTabs replaces a code line's tabs by spaces up to the next multiple of 4
+# columns (Markdown's tab stop): a PDF font has no glyph for a tab.
+func expandTabs(line as string) {
+    if (not strings.contains($line, "\t")) {
+        return $line;
+    }
+    def out as list of string init [];
+    def col as int init 0;
+    for (def part in strings.split($line, "\t")) {
+        if (len($out) > 0) {
+            def w as int init 4 - $col % 4;
+            $out[] = strings.replicate(" ", $w);
+            $col = $col + $w;
+        }
+        $out[] = $part;
+        $col = $col + len($part);
+    }
+    return strings.join($out, "");
+}
+
 func renderCode(state as Layout, node as Node) {
     def raw as list of string init strings.split(text($node), "\n");
     # Fold each code line to the code column so a long line (a full command, a
@@ -5558,6 +5615,7 @@ func renderCode(state as Layout, node as Node) {
     # piece reports it), else "".
     def lost as list of string init [];
     for (def l in $raw) {
+        $l = expandTabs($l);
         def s as string init drawable($state.kit, $mono, $l);
         def report as string init "";
         if ($s != $l) {
@@ -6700,7 +6758,7 @@ export func layoutPdf(doc as Node, opts? as PdfOptions) as PdfResult {
     if ($doc.kind == "document") {
         $out = layoutBlocks($state, $doc.children);
     } else {
-        $out = layoutBlocks($state, [$doc]);
+        $out = layoutBlocks($state, [rootBlock($doc)]);
     }
     # The first destination of each name is the target; a GoTo to a name
     # that never landed is taken off its page and reported.

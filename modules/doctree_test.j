@@ -1670,6 +1670,28 @@ func textOfTooDeep() {
     textOf(tNested(MAX_JSON_DEPTH + 1));
 }
 
+# A run of plain text nodes is joined in one step, however long: what stands
+# between two runs keeps them apart, and empty nodes do not.
+func testNormalizeJoinsRuns() {
+    def kids as list of Node init [tText("")];
+    for (def k in 0..4000) {
+        $kids[] = tText("ab");
+        if ($k == 1999) {
+            $kids[] = tNode("strong", [tText("x"), tText("y")]);
+        }
+        if ($k == 2999) {
+            $kids[] = tNode("emphasis", []);
+            $kids[] = tText("");
+        }
+    }
+    def n as Node init normalize(tNode("paragraph", $kids));
+    testing.assertEqual(len($n.children), 3);
+    testing.assertEqual($n.children[0].text, strings.replicate("ab", 2000));
+    testing.assertEqual($n.children[1].children[0].text, "xy");
+    testing.assertEqual($n.children[2].text, strings.replicate("ab", 2000));
+    testing.assertTrue(normalize($n) == $n);
+}
+
 func normalizeTooDeep() {
     normalize(tNested(MAX_JSON_DEPTH + 1));
 }
@@ -3911,4 +3933,30 @@ func testExtensionThroughJsonAndHtml() {
     def bad as Caps init TEXT_CAPS;
     $bad.extensions = "yes";
     testing.assertThrowsArgs("lossesWith", [$bad], "doctree");
+}
+
+# An inline root is laid out as a paragraph, as HTML shows it.
+func testAnsiInlineRoot() {
+    testing.assertEqual(render("ansi", tText("hi")), "hi");
+    def b as Node init nodeOf("strong");
+    $b.children = [tText("hi")];
+    testing.assertEqual(render("ansi", $b), ansi.bold("hi"));
+    def c as Node init nodeOf("codespan");
+    $c.text = "x";
+    testing.assertTrue(strings.contains(render("ansi", $c), "x"));
+}
+
+func testRenderTextReplacesControlCharacters() {
+    def p as Node init nodeOf("paragraph");
+    $p.children = [tText("a\u001b]0;x\u0007 \u009b2J\tb")];
+    testing.assertEqual(renderText($p), "a\uFFFD]0;x\uFFFD \uFFFD2J\tb\n");
+    def doc as Node init nodeOf("document");
+    $doc.children = [$p];
+    testing.assertFalse(strings.contains(renderText($doc), "\u001b"));
+}
+
+func testExpandTabs() {
+    testing.assertEqual(expandTabs("\tx\ty"), "    x   y");
+    testing.assertEqual(expandTabs("abcd\te"), "abcd    e");
+    testing.assertEqual(expandTabs("plain"), "plain");
 }

@@ -144,12 +144,14 @@ func refNode(
 }
 
 # inlineNodes parses a run of text (a paragraph's lines joined with spaces) into
-# inline nodes. `line` is the source line the text starts on, for diagnostics.
-func inlineNodes(text as string, line as int) {
+# inline nodes. `line` is the source line the text starts on, for diagnostics;
+# `count` the nodes the document holds before it, for the node budget.
+func inlineNodes(text as string, line as int, count as int) {
     def marks as list of regex.Match init regex.findAll(MARKUP_CHARS_RE, $text);
     if (len($marks) == 0) {
-        return plainNodes($text);
+        return plainNodes($text, $count);
     }
+    def counted as int init 0;
     def cs as list of string init strings.chars($text);
     def n as int init len($cs);
     def out as list of doctree.Node init [];
@@ -162,13 +164,17 @@ func inlineNodes(text as string, line as int) {
             # Already consumed, by an escape or by markup that started earlier.
             continue;
         }
+        while ($counted < len($out)) {
+            $count = addCount($count, $out[$counted]);
+            $counted = $counted + 1;
+        }
         if ($cs[$p] == "_" and not ($p + 1 < $n and $cs[$p + 1] == "`")) {
             # A `name_` reference is only seen at its `_`: the name is the tail
             # of the plain text run before it.
             def nr as InlineScan init scanNameRef($cs, $p, $i, $line);
             if ($nr.ok) {
                 $buf[] = strings.join($cs[$i..$nr.from], "");
-                $out = flushText($out, $buf);
+                $out = flushText($out, $buf, $count);
                 $buf = [];
                 $out[] = $nr.node;
                 $i = $nr.next;
@@ -193,7 +199,7 @@ func inlineNodes(text as string, line as int) {
             $dead[$k] = true;
         }
         if ($sc.warn != "") {
-            $out = flushText($out, $buf);
+            $out = flushText($out, $buf, $count);
             $buf = [];
             $out[] = diagNode($sc.severity, $line, $sc.warn);
         }
@@ -202,7 +208,7 @@ func inlineNodes(text as string, line as int) {
             $i = $sc.next;
             continue;
         }
-        $out = flushText($out, $buf);
+        $out = flushText($out, $buf, $count);
         $buf = [];
         $out[] = $sc.node;
         $i = $sc.next;
@@ -210,17 +216,20 @@ func inlineNodes(text as string, line as int) {
     if ($i < $n) {
         $buf[] = strings.join($cs[$i..$n], "");
     }
-    $out = flushText($out, $buf);
+    $out = flushText($out, $buf, $count);
     return $out;
 }
 
 # flushText appends the pending plain text (with any standalone links in it) to
-# the output. Call it as `$out = flushText($out, $buf);`.
-func flushText(out as list of doctree.Node, buf as list of string) { # lint-disable: L205
+# the output. Call it as `$out = flushText($out, $buf, $count);`.
+func flushText( # lint-disable: L205
+    out as list of doctree.Node,
+    buf as list of string,
+    count as int) {
     if (len($buf) == 0) {
         return $out;
     }
-    for (def x in plainNodes(strings.join($buf, ""))) {
+    for (def x in plainNodes(strings.join($buf, ""), $count)) {
         $out[] = $x;
     }
     return $out;
@@ -230,12 +239,12 @@ func flushText(out as list of doctree.Node, buf as list of string) { # lint-disa
 # addresses as links. A link must start where inline markup could. In `text`
 # a backslash escapes the character after it (inlineNodes leaves every escape
 # there), see escapedNodes.
-func plainNodes(text as string) {
+func plainNodes(text as string, count as int) {
     if ($text == "") {
         return [];
     }
     if (strings.contains($text, "\\")) {
-        return escapedNodes($text);
+        return escapedNodes($text, $count);
     }
     if (not (strings.contains($text, ":") or strings.contains($text, "@"))) {
         return [textOf($text)];
@@ -249,6 +258,7 @@ func plainNodes(text as string) {
         if ($m.start > $at) {
             $out[] = textOf($text[$at..$m.start]);
         }
+        $count = addNodes($count, 3);
         def url as string init $m.text;
         if (not strings.contains($url, ":")) {
             $url = "mailto:" + $url;
@@ -267,7 +277,7 @@ func plainNodes(text as string) {
 # disappears after), a URI cannot start on an escaped character or have one in
 # its scheme, an email address cannot have an escaped `@`, and any other
 # escaped character may be part of a link.
-func escapedNodes(text as string) {
+func escapedNodes(text as string, count as int) {
     def cs as list of string init strings.chars($text);
     def vis as list of string init [];
     def esc as list of bool init [];
@@ -291,6 +301,7 @@ func escapedNodes(text as string) {
         if ($lk.start > $at) {
             $out[] = textOf(unescapedRun($vis, $esc, $at, $lk.start));
         }
+        $count = addNodes($count, 3);
         def shown as string init strings.join($vis[$lk.start..$lk.stop], "");
         def url as string init $shown;
         if (not strings.contains($url, ":")) {

@@ -28,7 +28,7 @@ Rendering:
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `doctree.render(format, doc)` | `string` | `format` is `"html"` / `"xhtml"` / `"ansi"`. A `"document"` node renders its children; any other node renders as one block. An unknown format is a catchable `"doctree"` error; see [Limits](#limits) for the rest. |
+| `doctree.render(format, doc)` | `string` | `format` is `"html"` / `"xhtml"` / `"ansi"`. A `"document"` node renders its children; any other node renders as one block (an inline node as a paragraph in `"ansi"`). An unknown format is a catchable `"doctree"` error; see [Limits](#limits) for the rest. |
 | `doctree.renderHtml(doc, opts?)` | `string` | HTML with an `HtmlOptions`: `allowRawHtml` passes `html_block` nodes through (trusted input only), `xhtml` writes XHTML, `standalone` a complete page with the document's `meta` in its head ([Standalone pages](#standalone-pages)). |
 | `doctree.renderPdf(doc, opts?)` | `bytes` | Lay the tree out to a paginated PDF. A `"document"` lays out its children; any other node is laid out as one block. |
 | `doctree.renderPdfDoc(doc, opts?)` | `pdf.Document` | Lay the tree out to a `pdf.Document` (not yet serialized), so document-level work (a running header / footer, extra metadata) can happen before `pdf.render`. |
@@ -462,6 +462,7 @@ paragraph).
 | `div`, `section`, `article`, `main`, `header`, `footer`, `address`, `aside`, `nav`; `span` | `container`; `span` (class kept, so an [extension](#extensions) survives) |
 | `script`, `style`, `template`, `iframe`, `object`, `embed`, `svg`, `video`, `audio`, `canvas`, form controls, `head` | left out with their content |
 | `html`, `body`, `form`, any other element | unwrapped (content kept); any other element is refused under `strict` |
+| an `li`, `dt`, `dd`, `td`, `th`, `caption`, ... outside its parent, `details`, `summary` | its content, text as a paragraph of its own; refused under `strict` |
 | a block in inline content (`<b><p>`) | unwrapped, a space between it and its neighbours |
 
 Each node keeps the attributes the HTML renderer writes (`id`, `class`,
@@ -850,7 +851,7 @@ follow, with the reading order of the tree.
 | `code` / `math` | `Code` / `Formula` (alt text: the TeX source) |
 | `figure`, its `caption`, its `legend` | `Div` holding the picture, a `Caption` and a `Div` |
 | a drawn `image` | `Figure` with the image's alt text |
-| a `link` that is a link, a `ref`, a note reference | `Link`, holding its text and its annotation (one per line), with the text as alt text and the annotation's `/Contents` |
+| a `link` that is a link, a `ref`, a note reference | `Link`, holding its text and its annotation (one per line), with the text (its first 300 characters or so) as alt text and the annotation's `/Contents` |
 | `footnote`, `citation` | `Note` (with an `/ID`) holding its label as `Lbl` (a `Link` when it leads back) and its content |
 | `definition_list`, `toc`, `admonition`, `topic`, `line_block`, `container` | `Div` |
 | `thematic_break`, fills, borders, the table grid, a decorative picture | artifacts |
@@ -914,7 +915,9 @@ a blank line, headings over a line of `=` (level 1), `-`, `~`, `^`, `"` or
 quotes and admonitions after `> `, code and maths indented four columns,
 tables as ` | `-separated columns, a link's URL in angle brackets after it.
 `TEXT_CAPS` lists what it shows; anything else is refused unless `onLoss` is
-`"drop"`. There is no reader for the result.
+`"drop"`. There is no reader for the result. A control character other than a tab
+or a line end becomes U+FFFD, as in `render("ansi", ...)`, so the text of an
+untrusted document is safe to print to a terminal.
 
 | `TextOptions` field | Default | Meaning |
 | ------------------- | ------- | ------- |
@@ -946,12 +949,14 @@ a `WriteOptions` (line width, bullet, the delimiters or heading characters,
 | Step | What happens |
 | ---- | ------------ |
 | fit | `fitTo` with the writer's table: under `onLoss` `"refuse"` (the default) a loss is a `"doctree"` error naming the first, under `"drop"` it is left out |
-| write | text is escaped wherever markup could take it; a shape the table cannot say (an emphasis no delimiter opens where it stands, inline reST markup with a space at an end, a section title below the top level) is refused naming the node, or left out under `"drop"` |
-| check | the output is read back and compared with `difference`: a member that does not come back is refused (`rst.write: /root/children/1/attrs/backref: does not read back as written`). Under `"drop"` too, after leaving out what they report (`dropAt`; a field already at its zero takes its node with it) |
+| write | text is escaped wherever markup could take it; a shape the table cannot say (an emphasis no delimiter opens where it stands, inline reST markup with a space at an end, a section title below the top level) is refused naming the node, or left out under `"drop"`, its text kept where the format can hold it |
+| check | the output is read back and compared with `difference`: a member that does not come back is refused (`rst.write: /root/children/1/attrs/backref: does not read back as written`). Under `"drop"` too, after leaving out what they report (`dropAt`; a field already at its zero takes its node with it); a member that still reads back differently goes too and the tree is written again, 32 times at most |
 
 Pointers name nodes of the tree's normal form. A reader may add what it
 derives (a heading's `id` in reST, a code block's `info` in Markdown, the
-metadata a lone reST title becomes); that is not a loss. Conversions between
+metadata a lone reST title becomes); that is not a loss. Nor is what every
+reader derives of a footnote from its label: a reference's `id` and its `url` when
+it is that of the note, a note's `id` and `backref`. Conversions between
 formats often need `"drop"`: Markdown has no line block, reST no
 strikethrough or nested inline markup.
 

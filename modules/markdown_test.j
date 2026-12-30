@@ -1707,19 +1707,19 @@ func wideTable(rows as int) {
 }
 
 func overBudgetBlocks() {
-    blockParse(wideTable(1990), false, 0);
+    blockParse(wideTable(1000), false, 0);
 }
 
 # One more paragraph whose inline markup pushes the document over the budget.
 func overBudgetInline() {
-    parse(wideTable(1960) + "\n" + strings.replicate("*a* ", 1000) + "\n");
+    parse(wideTable(960) + "\n" + strings.replicate("*a* ", 1000) + "\n");
 }
 
 # The node budget is counted while the tree is built: the block pass stops at
 # it, before any inline markup is parsed, and the inline pass counts the nodes
 # it adds.
 func testNodeBudgetCountedWhileParsing() {
-    testing.assertEqual(MAX_DOC_NODES, 200000);
+    testing.assertEqual(MAX_DOC_NODES, 100000);
     testing.assertThrows("overBudgetBlocks", "limit");
     testing.assertThrows("overBudgetInline", "limit");
 }
@@ -1739,7 +1739,8 @@ func overSourceCap() {
 
 # A source over MAX_SOURCE characters is refused before it is parsed.
 func testSourceCapThrows() {
-    testing.assertEqual(MAX_SOURCE, 4194304);
+    testing.assertEqual(MAX_SOURCE, 2097152);
+    testing.assertThrowsArgs("parse", [strings.replicate("\n", MAX_LINES)], "limit");
     testing.assertThrows("overSourceCap", "limit");
 }
 
@@ -1986,12 +1987,12 @@ func testFootnotesLinearTime() {
 }
 
 # Adjacent text pieces (here a long run after each backslash escape) are
-# joined once per text node, not grown with `+`: 3200 pieces of 1000
+# joined once per text node, not grown with `+`: 3200 pieces of 600
 # characters cost little more than the same text in one piece (the growing
-# concatenation copied 5 GB). jennifer-tiny splits at most 262144 characters
+# concatenation copied 3 GB). jennifer-tiny splits at most 262144 characters
 # into a list, so there the pieces are 60 characters long.
 func testTextMergeLinearTime() {
-    def run as int init 1000;
+    def run as int init 600;
     if (meta.BUILD == "tinygo") {
         $run = 60;
     }
@@ -2951,7 +2952,7 @@ func testWriteRefusals() {
                     meta: TW_META
                 }
             ]),
-        "a footnote label": twKind(
+        "footnotes are numbered by": twKind(
             "document",
             [
                 doctree.Node{
@@ -3958,4 +3959,58 @@ func testWriteLeadingByteOrderMark() {
     def d as doctree.Node init parse("&#65279;a\n");
     testing.assertEqual(doctree.text($d), "\uFEFFa");
     testing.assertEqual(write($d), "&#65279;a\n");
+}
+
+# A wrapped line of `=` alone would underline the line before it.
+func testWriteWrapKeepsEqualsSigns() {
+    def o as WriteOptions init twDefault();
+    $o.width = 4;
+    testing.assertEqual(write(parse("aaaa = bbbb\n"), $o), "aaaa\n&#61;\nbbbb\n");
+}
+
+# A cell's block is a loss of its own: the cell and its row stay.
+func testWriteDropKeepsTheRow() {
+    def o as WriteOptions init twDefault();
+    def l as doctree.Node init twKind("list", [twKind("item", [twText("x")])]);
+    def t as doctree.Node init twKind(
+        "table",
+        [
+            twKind("row", [twKind("cell", [twText("h")]), twKind("cell", [twText("i")])]),
+            twKind("row", [twKind("cell", [$l]), twKind("cell", [twText("v")])])
+        ]);
+    testing.assertTrue(strings.contains(
+        twRefusal($t),
+        "/root/children/1/children/0/children/0: a markdown table cell holds inline"));
+    $o.onLoss = "drop";
+    testing.assertEqual(write($t, $o), "| h | i |\n| --- | --- |\n|  | v |\n");
+}
+
+# Lines shaped like a table's delimiter row under a paragraph stay linear.
+func testDelimiterLinesLinearTime() {
+    def t0 as time.Time init time.now();
+    def doc as doctree.Node init parse("a\n" + strings.replicate(":-\n", 15000));
+    testing.assertEqual(len($doc.children), 1);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < timeBudget(8000));
+}
+
+# timeBudget stretches a wall-clock upper bound by $JENNIFER_TEST_SLOWDOWN (a
+# number >= 1, default 1; CI sets it on its slow jobs and the release
+# workflow's QEMU rows). Any other value fails the test. Lower bounds are never
+# stretched.
+func timeBudget(ms as int) as int {
+    def name as string init "JENNIFER_TEST_SLOWDOWN";
+    def v as string init os.getEnv($name);
+    if ($v == "") {
+        return $ms;
+    }
+    def f as float init 0.0;
+    try {
+        $f = convert.toFloat($v);
+    } catch (e) {
+        if ($e.kind != "convert") {
+            throw $e;
+        }
+    }
+    testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
+    return math.ceil($ms * $f);
 }

@@ -142,7 +142,9 @@ func checkTextOptions(opts as TextOptions) {
  * by a blank line, lists with their bullets and numbers, nested content
  * indented under its marker, tables as aligned columns. What plain text
  * cannot show is refused unless `onLoss` is "drop" (`TEXT_CAPS` lists what
- * it shows). There is no reader for the result: it is for people.
+ * it shows). There is no reader for the result: it is for people. A control
+ * character other than a tab or a line end becomes U+FFFD, as in `render`'s
+ * "ansi", so the text of an untrusted document is safe to print.
  * @param doc {Node} the document (or block) node to write
  * @param opts? {TextOptions} the options (`TextOptions{}` when left out)
  * @return {string} the text, ending in a newline (empty for an empty document)
@@ -168,6 +170,14 @@ export func renderText(doc as Node, opts? as TextOptions) as string {
     def blocks as list of Node init [$doc];
     if ($doc.kind == "document") {
         $blocks = $doc.children;
+    }
+    if (hasTerminalUnsafe($doc)) {
+        $doc = terminalSafe($doc);
+        if ($doc.kind == "document") {
+            $blocks = $doc.children;
+        } else {
+            $blocks = [$doc];
+        }
     }
     if (blocksHaveGenerated($blocks)) {
         # A `ref` shows its target's text and a `toc` its list: resolved

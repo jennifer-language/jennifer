@@ -33,7 +33,7 @@ func opts() {
 func testColonFenceBecomesBacktickFence() {
     def out as string init preprocess(':::{note} Title
 body
-:::', 1, opts(), true).text;
+:::', 1, opts(), 0).text;
     testing.assertContains($out, '```{note} Title');
     testing.assertContains($out, "body");
 }
@@ -532,7 +532,7 @@ func overSourceCap() {
 
 # A source over MAX_SOURCE characters is refused before it is parsed.
 func testSourceCapThrows() {
-    testing.assertEqual(MAX_SOURCE, 4194304);
+    testing.assertEqual(MAX_SOURCE, 2097152);
     testing.assertThrows("overSourceCap", "limit");
 }
 
@@ -960,7 +960,13 @@ def const TW_SAMPLES as list of string init [
     "(para)=\nA paragraph [^1].\n\n[^1]: Note.\n\n> [!TIP] Tip title\n> body\n\n```\{epigraph\}\n" +
         "Quote.\n```\n\n```\{seealso\}\nOther.\n```\n",
     "```\{contents\} Contents\n:depth: 2\n```\n\n# A\n\n## B\n\nSee \{ref\}`b-text <para2>`.\n\n" +
-        "(para2)=\nx\n"
+        "(para2)=\nx\n",
+    "```\{raw\} html\n<b>x</b>\n```\n\n```\{table\} Cap\n| a |\n|---|\n| b |\n```\n",
+    "# A\n\n```\{contents\}\n:local:\n```\n\n## B\n\n### C\n",
+    "```\{contents\} In here\n:local:\n```\n\n# A\n\n## B\n",
+    "```\{figure\} a.png\n:target: http://x.dev\n:alt: z\n\nCap.\n```\n",
+    "a[^1] b[^x].\n\n[^1]: one\n[^x]: two\n",
+    "(lab)=\n> a[^1] b[^2]\n>\n> [^1]: one\n> [^2]: two\n\n```\{note\}\nc[^1]\n\n[^1]: three\n```\n"
 ];
 
 func twTree(src as string) as doctree.Node {
@@ -1277,25 +1283,6 @@ func testWriteRefusals() {
         "a figure directive opens with its image": twNode(
             "document",
             [twNode("figure", [twNode("caption", [twTextNode("c")])])]),
-        "a code-block directive cannot hold": twNode(
-            "document",
-            [
-                doctree.Node{
-                    kind: "code",
-                    lang: "py",
-                    text: ":x: y",
-                    level: 0,
-                    ordered: false,
-                    url: "",
-                    title: "",
-                    align: "",
-                    attrs: {},
-                    children: [],
-                    line: 0,
-                    col: 0,
-                    meta: TW_META
-                }
-            ]),
         "a math directive cannot hold": twNode(
             "document",
             [
@@ -1963,4 +1950,109 @@ func testByteOrderMarkAndLineEnds() {
     testing.assertEqual(h("\uFEFF---\ntitle: x\n---\n# a"), "<h1>a</h1>");
     testing.assertEqual(frontMatter("\uFEFF---\ntitle: x\n---\n# a"), "title: x");
     testing.assertEqual(h("a\r\r% c\r\rb"), "<p>a</p><p>b</p>");
+}
+
+# Two elements never share an id: a repeated label, or one that gives the id of
+# another, is reported and gets a numbered id.
+func testRepeatedLabelsGetTheirOwnId() {
+    def src as string init "(a)=\n# One\n\n(a)=\n# Two\n\n(A b)=\n# Three\n\n(a-b)=\n# Four\n\n" +
+        '{ref}`a` {ref}`a-b`' + "\n";
+    testing.assertEqual(
+        toHtml($src),
+        "<h1 id=\"a\">One</h1><h1 id=\"a-2\">Two</h1><h1 id=\"a-b\">Three</h1>" +
+            "<h1 id=\"a-b-2\">Four</h1><p><a href=\"#a\">One</a> <a href=\"#a-b-2\">Four</a></p>");
+    testing.assertEqual(
+        lineDiags($src),
+        ["5: Duplicate target name: \"", "11: Target \"a-b\" has the id "]);
+    for (def d in check($src)) {
+        testing.assertEqual($d.severity, "warning");
+    }
+    def note as string init "```" + '{note}' + "\n:name: x\nhi\n```\n\n";
+    def out as string init toHtml($note + $note + $note);
+    testing.assertTrue(strings.contains($out, "id=\"x\""));
+    testing.assertTrue(strings.contains($out, "id=\"x-2\""));
+    testing.assertTrue(strings.contains($out, "id=\"x-3\""));
+    testing.assertEqual(len(check("(a)=\n# One\n\n(b)=\n# Two\n")), 0);
+}
+
+# A directive's content numbers its footnotes from 1, with ids of its own.
+func testDirectiveFootnotesHaveTheirOwnIds() {
+    def note as string init "```" + '{note}' + "\nb[^1]\n\n[^1]: N\n```\n\n";
+    def doc as doctree.Node init parse("a[^1]\n\n" + $note + $note + "[^1]: M\n");
+    testing.assertEqual($doc.children[0].children[1].url, "#fn-1");
+    testing.assertEqual($doc.children[1].children[0].children[1].url, "#fn-d1-1");
+    testing.assertEqual($doc.children[1].children[1].attrs["id"], "fn-d1-1");
+    testing.assertEqual($doc.children[1].children[1].attrs["backref"], "fnref-d1-1");
+    testing.assertEqual($doc.children[2].children[1].attrs["id"], "fn-d2-1");
+    testing.assertEqual(
+        write($doc, twDefault()),
+        "a[^1]\n\n" + strings.trimRight($note) + "\n\n" + $note + "[^1]: M\n");
+}
+
+# The text parsed again as directive content is counted over all levels.
+func testNestedContentIsCounted() {
+    def ctx as Ctx init budgetLeft(1000);
+    defer kv.close($ctx.state);
+    kv.set($ctx.state, "content", "{MAX_CONTENT - 60}", 0);
+    def kind as string init "ok";
+    try {
+        blocks(strings.replicate(":::" + '{note}' + "\n", 5) + "x\n", 1, $ctx, 0);
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "limit");
+}
+
+func testWriteFootnotesWithoutTargets() {
+    testing.assertEqual(
+        write(parse("a[^1] b[^2].\n\n[^1]: one\n[^2]: two\n"), twDefault()),
+        "a[^1] b[^2].\n\n[^1]: one\n\n[^2]: two\n");
+    testing.assertEqual(
+        write(parse("(l)=\n> a[^1]\n>\n> [^1]: one\n"), twDefault()),
+        "(l)=\n\n> a[^1]\n\n[^1]: one\n");
+}
+
+# What a `{code-block}` would change is a plain fence, and HTML that is no block
+# of its own a `{raw}` directive.
+func testWriteFencesThatReadBack() {
+    testing.assertEqual(write(twLeaf("code", ":x: y", "py"), twDefault()), "```py\n:x: y\n```\n");
+    testing.assertEqual(write(twLeaf("code", "x", "Py"), twDefault()), "```Py\nx\n```\n");
+    testing.assertEqual(
+        write(twLeaf("html_block", "<b>x</b>", ""), twDefault()),
+        "```" + '{raw} html' + "\n<b>x</b>\n```\n");
+    testing.assertEqual(
+        write(twLeaf("html_block", "<div>x</div>", ""), twDefault()),
+        "<div>x</div>\n");
+}
+
+func testNestingIsCountedBeforeParsing() {
+    # 60 levels closed properly, each outer fence longer than the inner ones.
+    def deep as list of string init [];
+    for (def k in 0..60) {
+        $deep[] = strings.replicate(":", 70 - $k) + '{note}';
+    }
+    $deep[] = "text";
+    for (def k in 0..60) {
+        $deep[] = strings.replicate(":", 11 + $k);
+    }
+    def kinds as list of string init [];
+    for (def src in [strings.replicate(':::{note}' + "\n", 20000), strings.join($deep, "\n")]) {
+        try {
+            toHtml($src);
+            $kinds[] = "none";
+        } catch (e) {
+            $kinds[] = $e.kind;
+        }
+    }
+    testing.assertEqual($kinds, ["limit", "limit"]);
+}
+
+func testNestingCountsOnlyOpenFences() {
+    # 100 siblings, the fences in a code block and a fence that closes several.
+    testing.assertContains(toHtml(strings.replicate(':::{note}' + "\nx\n:::\n", 100)), "x");
+    def code as string init "```text\n" + strings.replicate(':::{note}' + "\n", 100) + "```\n";
+    testing.assertContains(toHtml($code), ':::{note}');
+    testing.assertContains(
+        toHtml(strings.replicate('::::{note}' + "\n" + ':::{tip}' + "\nx\n::::\n", 60)),
+        "x");
 }
