@@ -100,8 +100,9 @@ connection to another machine by default: a simple bind with a password, and a
 `passwordModify`, throw an `LdapError` (code 0) before anything is sent. Use `Tls`
 or `Starttls`, or, for a trusted link, opt in on the connection with
 `$c.allowInsecureAuth = true;`. A connection to a loopback host (`localhost`,
-`127.0.0.0/8`, `::1`) needs no opt-in; `connect` notes it in `Conn.loopback`. An anonymous bind and a SASL
-SCRAM bind (which never sends the password) are not affected.
+`127.0.0.0/8`, `::1`) needs no opt-in; `connect` notes it in `Conn.loopback`. A SASL
+SCRAM bind is refused too: it never sends the password, but a listener can try
+passwords offline against what it sends. An anonymous bind is not affected.
 
 ### Binding
 
@@ -119,6 +120,15 @@ anything, so a login form with an empty password field would look logged in.
 `ldap.bindSasl(conn, algo, user, password)` performs a SASL SCRAM bind (`algo`
 `"sha1"` for SCRAM-SHA-1 or `"sha256"` for SCRAM-SHA-256, exactly; anything else
 is an `LdapError` before anything is sent), verifying the server signature.
+
+A user name spliced into the DN must be escaped with `ldap.escapeDnValue` (`"`,
+`+`, `,`, `;`, `<`, `>`, `\`, a leading `#` or space, a trailing space, control
+characters), or a `,` in it names an entry in another subtree:
+
+```jennifer
+def dn as string init "uid=" + ldap.escapeDnValue($user) + ",ou=people,dc=example,dc=org";
+def login as ldap.Result init ldap.bind($c, $dn, $pass);
+```
 
 ### Searching and filters
 
@@ -284,7 +294,9 @@ def ok as bool init ldap.hasEntry($dir, "uid=bob,ou=people,dc=example,dc=org");
 ```
 
 The directory can be built from a database at startup and kept in sync by your
-own admin tooling while the server serves auth requests from it. The edits are
+own admin tooling while the server serves auth requests from it. Each edit
+rewrites the whole stored directory, so pass the entries you have to
+`ldap.directory` instead of adding them one by one. The edits are
 serialised by a lock that every copy of the `Directory` value shares, so tasks
 may edit it concurrently without losing writes. Open a file-backed directory
 once and share that value: a second `openDirectory` of the same path has its
@@ -306,6 +318,9 @@ listener is closed (close it from another task to stop).
 | an accept fails (no descriptor left) | tries again after 50 ms |
 | more than 512 connections | closes the new one |
 | a connection idle, or not reading its replies, for 60 s | closes it |
+| a request over 256 KiB | closes the connection |
+| a search with more than 1000 filter items (a part of a substring item counts too) or 1000 requested attributes | sends no entry and result code 11 (adminLimitExceeded) |
+| a search that reaches its `timeLimit`, or finds no further match for 30 s | ends it with result code 3 (timeLimitExceeded) |
 | a search with a `sizeLimit` below the number of matches | sends that many entries and result code 4 (sizeLimitExceeded) |
 | a request with a control marked critical | answers with code 12 (unavailableCriticalExtension); other controls are ignored |
 
@@ -380,7 +395,7 @@ repointed at a `kvstore` or a PBKDF2-hash file instead of LDAP.
 ## Errors
 
 Client and server failures throw an `ldap.LdapError` (kind `"ldap"`): a
-malformed reply, a refused StartTLS, a failed SASL bind or search, a password
+malformed reply, a refused StartTLS, a failed SASL bind or search, a password bind
 over plaintext without `allowInsecureAuth`, a Notice of Disconnection (its code
 and diagnostic in the fields). A socket failure stays a
 `net.NetError` (kind `"net"`), and the generic kinds pass through as they are:

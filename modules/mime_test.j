@@ -13,6 +13,7 @@ use encoding;
 use testing;
 use time;
 use meta;
+use binary;
 use os;
 use convert;
 use math;
@@ -980,4 +981,102 @@ func testUndecodableFilename() {
     testing.assertEqual(nameOf("filename=a.pdf; filename*=utf-8''%ff%fe.pdf"), "a.pdf");
     testing.assertEqual(nameOf("filename*0*=utf-8''%ff; filename*1=.pdf"), "%ff.pdf");
     testing.assertEqual(nameOf("filename*=shift_jis''%82%a0.pdf"), "%82%a0.pdf");
+}
+
+# --- content is kept as it is -----------------------------------------------
+
+# The data of a part that is not text is its exact bytes; a text part has LF line
+# ends.
+func testBinaryDataIsExact() {
+    def odd as string init "AB=0D=0ACD=0DEF=0AGH=0D=0D=0A=00=FF";
+    def head as string init "Content-Type: application/octet-stream\r\n" +
+        "Content-Transfer-Encoding: binary\r\n\r\n";
+    def raw as bytes init octetsOf($odd);
+    def p as Part init parseBytes(binary.concat(encoding.encode("utf-8", $head), $raw));
+    testing.assertTrue($p.data == $raw);
+    # in a container only the line break before the delimiter is not content
+    def multi as bytes init binary.join([
+        encoding.encode(
+            "utf-8",
+            "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n" + $head),
+        $raw,
+        encoding.encode("utf-8", "\r\n--b\r\n" + $head + "\r\n--b\n" + $head + "x\n--b--")
+    ]);
+    def q as Part init parseBytes($multi);
+    testing.assertTrue($q.parts[0].data == $raw);
+    testing.assertEqual(len($q.parts[1].data), 0);
+    testing.assertTrue($q.parts[2].data == encoding.encode("utf-8", "x"));
+    testing.assertTrue(parse(encode($q)).parts[0].data == $raw);
+    def t as Part init parse("Content-Type: text/plain\r\n\r\na\r\nb\n");
+    testing.assertEqual($t.body, "a\nb\n");
+    testing.assertTrue($t.data == encoding.encode("utf-8", "a\nb\n"));
+}
+
+# Whatever line ends the content has, writing it and reading it back keeps it.
+func testEncodeKeepsLineEnds() {
+    for (def wire in ["a=0D=0Ab", "a=0Ab", "a=0Db", "=0D=0D=0A=0A"]) {
+        def raw as bytes init octetsOf($wire);
+        def p as Part init attachmentBytes("a.bin", "application/octet-stream", $raw);
+        for (def enc in ENCODINGS) {
+            $p.encoding = $enc;
+            testing.assertTrue(parse(encode($p)).data == $raw);
+        }
+    }
+    # CRLF content fits 7bit as it is
+    def json as string init "Content-Type: application/json\r\n\r\n[\r\n1]";
+    testing.assertEqual(encode(parse($json)), $json);
+    # a message is never put in base64: its line ends are CRLF
+    def mail as Part init attachmentBytes("m.eml", "message/rfc822", octetsOf("A: b=0A=0Ahi"));
+    $mail.encoding = "7bit";
+    testing.assertTrue(strings.endsWith(encode($mail), "\r\n\r\nA: b\r\n\r\nhi"));
+}
+
+func encodeOwnBoundary(boundary as string) {
+    def p as Part init multipartOf("mixed", [text("text/plain", "hi")], "b");
+    $p.boundary = $boundary;
+    encode($p);
+}
+# SECURITY: a boundary set on the struct is checked when it is written.
+func testEncodeChecksBoundary() {
+    encodeOwnBoundary("ok");
+    for (def bad in ["b\r\nX-Injected: 1", "b\n", "b ", "a\"b", "é"]) {
+        testing.assertThrowsArgs("encodeOwnBoundary", [$bad], "mime");
+    }
+}
+
+# --- cost of a hostile message ----------------------------------------------
+
+func millis(call as func()) as int {
+    def t0 as time.Time init time.now();
+    $call();
+    return time.milliseconds(time.sub(time.now(), $t0));
+}
+
+# LINEAR: many containers side by side, and a body of many short lines.
+func testParseIsLinear() {
+    def one as string init "--O\r\nContent-Type: multipart/mixed; boundary=I\r\n\r\n" +
+        "--I\r\n\r\nx\r\n--I--\r\n";
+    def raw as string init "Content-Type: multipart/mixed; boundary=O\r\n\r\n" +
+        strings.replicate($one, 3000) + "--O--\r\n";
+    testing.assertTrue(millis(func() {
+        testing.assertEqual(len(parse($raw).parts), 3000);
+    }) < timeBudget(5000));
+    def lines as string init strings.replicate("\r\n", 2000000);
+    testing.assertTrue(millis(func() {
+        testing.assertEqual(len(parse("A: b\r\n\r\n" + $lines).body), 2000000);
+    }) < timeBudget(2000));
+}
+
+func parseHeaderLines(n as int) {
+    parse(strings.replicate("a:\r\n", $n) + "\r\nx");
+}
+func parseLongField(n as int) {
+    parse("To:" + strings.replicate("\r\n " + strings.replicate("a", 999), $n) + "\r\n\r\nx");
+}
+# LIMIT: a header line costs 3 bytes and reading it far more, and a field is
+# read character by character.
+func testHeaderCaps() {
+    parseHeaderLines(2000);
+    testing.assertThrowsArgs("parseHeaderLines", [MAX_HEADER_LINES + 1], "limit");
+    testing.assertThrowsArgs("parseLongField", [MAX_FIELD // 1000 + 1], "limit");
 }

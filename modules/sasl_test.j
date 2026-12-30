@@ -59,7 +59,7 @@ func testNegotiate() {
         negotiate(["PLAIN", "LOGIN", "CRAM-MD5", "SCRAM-SHA-1", "SCRAM-SHA-256"]),
         "scram-sha-256");
     testing.assertEqual(negotiate(["cram-md5", "scram-sha-1"]), "scram-sha-1");
-    testing.assertEqual(negotiate(["PLAIN", "CRAM-MD5"]), "cram");
+    testing.assertEqual(negotiate(["PLAIN", "CRAM-MD5"]), "");
     testing.assertEqual(negotiate(["PLAIN", "LOGIN"]), "");
     testing.assertEqual(negotiate([]), "");
     # XOAUTH2 is advertised but must not be auto-picked (needs a token).

@@ -40,9 +40,10 @@ use it end to end.
 
 `sasl.negotiate(advertised)` takes the mechanism names a server advertises (a
 `list of string`, any case) and returns the strongest one this module supports
-as a mail-client `auth` token: `"scram-sha-256"` > `"scram-sha-1"` > `"cram"`,
-or `""` when the server offers none (the caller then uses its protocol default -
-PLAIN / LOGIN / USER-PASS). XOAUTH2 is never auto-selected (it needs a bearer
+as a mail-client `auth` token: `"scram-sha-256"` > `"scram-sha-1"`, or `""` when
+the server offers neither (the caller then uses its protocol default - PLAIN /
+LOGIN / USER-PASS - under TLS). CRAM-MD5 is never auto-selected (it is weak; name
+it with `auth: "cram"`), and XOAUTH2 is never auto-selected (it needs a bearer
 token, not a password). The mail clients call this when `Options.auth` is
 `"auto"`, feeding it the mechanisms parsed from the SMTP `EHLO`, POP3 `CAPA`, or
 IMAP `CAPABILITY` advertisement (`""` keeps their plain default).

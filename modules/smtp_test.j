@@ -6,7 +6,7 @@
 #     jennifer test modules/smtp_test.j
 #
 # The overlay splices smtp.j in front of this file, so the tests reach its
-# private helpers (parseCode, replyFinalCode, authPlain, dotStuff, crlf,
+# private helpers (parseCode, finalCode, authPlain, dotStuff, crlf,
 # clientName) by bare identifier. The networked `send` path is not covered
 # here (it needs a live server); it is verified end to end against a local
 # SMTP daemon, outside the offline suite.
@@ -25,6 +25,19 @@ func testParseCode() {
     testing.assertEqual(parseCode("250 OK"), 250);
     testing.assertEqual(parseCode("354 Go ahead"), 354);
     testing.assertEqual(parseCode("ab"), 0); # too short
+}
+
+# replyFinalCode is finalCode over the complete lines of a text, as scanReply
+# goes through them.
+func replyFinalCode(text as string) {
+    def lines as list of string init strings.split($text, "\n");
+    for (def line in $lines[..len($lines) - 1]) {
+        def code as int init finalCode(stripCR($line));
+        if ($code >= 0) {
+            return $code;
+        }
+    }
+    return -1;
 }
 
 func testReplyFinalCodeSingleLine() {
@@ -230,6 +243,8 @@ func testRejectionsAreSmtpErrors() {
         testing.assertEqual($e.code, 451);
         testing.assertEqual($e.enhancedCode, "4.7.1");
         testing.assertTrue($e.temporary);
+        testing.assertEqual($e.message, "DATA: 451 451-Greylisted 451 4.7.1 try again later");
+        testing.assertEqual($e.text, "451-Greylisted\r\n451 4.7.1 try again later");
     }
     try {
         fail(Reply{code: 554, text: "554 no thanks\r\n"}, "MAIL FROM");
@@ -238,6 +253,30 @@ func testRejectionsAreSmtpErrors() {
         testing.assertEqual($e.enhancedCode, "");
     }
     testing.assertThrows("controlInAddress", "smtp");
+}
+
+# The server's text reaches the message on one line, cut, without a terminal
+# escape; the text field keeps it.
+func testServerTextIsMadePlain() {
+    def raw as string init "550 \u001b[2J\u202eno" + strings.replicate("x", 2000);
+    try {
+        fail(Reply{code: 550, text: $raw}, "RCPT TO");
+        throw Error{kind: "missed", message: "a 550"};
+    } catch (e) {
+        testing.assertTrue(strings.startsWith($e.message, "RCPT TO: 550 550 ?[2J?nox"));
+        testing.assertTrue(len($e.message) < 600);
+        testing.assertEqual($e.text, $raw);
+    }
+}
+
+# A long reply of short lines is read in linear time.
+func testLongReplyIsLinear() {
+    def start as time.Time init time.now();
+    def text as string init strings.replicate("250-x\r\n", 30000) + "250 ok\r\n";
+    def r as Reply init readReplyFrom([encoding.encode("utf-8", $text)]);
+    testing.assertEqual($r.code, 250);
+    testing.assertEqual($r.text, $text);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $start)) < timeBudget(5000));
 }
 
 func controlInAddress() {
@@ -486,8 +525,8 @@ func testMalformedReplyIsSmtpError() {
     testing.assertEqual(replyKind([encoding.encode("utf-8", "-50 hi\r\n")]), "smtp");
     testing.assertTrue(time.milliseconds(time.sub(time.now(), $start)) < timeBudget(5000));
     testing.assertEqual(replyKind([encoding.encode("utf-8", "25 x\r\n")]), "smtp");
-    # A continuation line longer than the 2048-byte tail, with multi-byte
-    # characters, is still read whole.
+    # A continuation line longer than one read, with multi-byte characters, is
+    # still read whole.
     def long as string init "250-" + strings.replicate("é", 3000) + "\r\n250 ok\r\n";
     def r as Reply init readReplyFrom([encoding.encode("utf-8", $long)]);
     testing.assertEqual($r.code, 250);

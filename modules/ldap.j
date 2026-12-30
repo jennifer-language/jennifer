@@ -30,8 +30,8 @@
  * `bind` does not throw on bad credentials: it returns the `Result`.
  *
  * @module ldap
- * @note Escape filter values with `escapeFilterValue`; an empty bind password
- *   is refused.
+ * @note Escape untrusted text: `escapeFilterValue` in a filter,
+ *   `escapeDnValue` in a DN; an empty bind password is refused.
  * @example
  * import "ldap.j" as ldap;
  * import "transport.j" as transport;
@@ -65,6 +65,7 @@ import "./idna.j" as idna;
 import "./sasl.j" as sasl;
 import "./transport.j" as transport;
 include "mail_shared.inc.j";
+include "server_text.inc.j";
 
 # --- constants ---
 
@@ -86,8 +87,10 @@ def const DEFAULT_TIMEOUT as int init 5000;
 
 # Internal result codes used by the server and SASL bind.
 def const R_PROTOCOL_ERROR as int init 2;
+def const R_TIME_LIMIT_EXCEEDED as int init 3;
 def const R_SIZE_LIMIT_EXCEEDED as int init 4;
 def const R_AUTH_METHOD_NOT_SUPPORTED as int init 7;
+def const R_ADMIN_LIMIT_EXCEEDED as int init 11;
 def const R_UNAVAILABLE_CRITICAL_EXTENSION as int init 12;
 def const R_SASL_BIND_IN_PROGRESS as int init 14;
 def const R_UNWILLING_TO_PERFORM as int init 53;
@@ -136,10 +139,21 @@ def const MAX_CONNECTIONS as int init 512;
 # before it tries again.
 def const ACCEPT_RETRY_MS as int init 50;
 
-# Largest LDAP message the codec will read, on both the client and the server.
-# Caps the up-front net.readN allocation a hostile length header can force
-# (16 MiB is well above any real bind / search message).
+# The largest LDAP message the client reads (a search entry can hold photos and
+# certificates). Caps the up-front net.readN allocation a hostile length header
+# can force.
 def const MAX_MSG_BYTES as int init 16777216;
+
+# The largest request the server reads. Anyone may send one before a bind, on
+# MAX_CONNECTIONS connections at once, and a bind or search takes a few KB.
+def const MAX_REQUEST_BYTES as int init 262144;
+
+# What one search may ask the server for: the filter items (a part of a
+# substring item counts too) and the requested attributes, each of which costs
+# work for every entry, and the time it may go on without finding one.
+def const MAX_FILTER_ITEMS as int init 1000;
+def const MAX_REQUESTED_ATTRIBUTES as int init 1000;
+def const SEARCH_BUDGET_MS as int init 30000;
 
 # Upper bound on a stored PBKDF2 iteration count the server will honour on bind,
 # so a hostile stored userPassword cannot stall the bind handler for minutes.
@@ -223,10 +237,21 @@ export def struct Change {
  * concurrent tasks do not lose each other's writes.
  * @field store {kv.Store} the shared backing store holding every entry
  * @field lock {channel of bool} the edit lock (holds one token while free)
+ * @field cache {channel of Snapshot} the decoded entries, shared by every copy (internal)
  */
 export def struct Directory {
     store as kv.Store,
-    lock as channel of bool
+    lock as channel of bool,
+    cache as channel of Snapshot
+};
+
+# Internal: a decoded entry set. `raw` is the stored text it was made from, so
+# it is current as long as the store holds the same text; `rdns` is rdnsOf each
+# entry's DN.
+def struct Snapshot {
+    raw as string,
+    entries as list of Entry,
+    rdns as list of list of string
 };
 
 # Internal: a filter parse result threads the consumed position back to the caller.
@@ -293,7 +318,7 @@ func refuseOption(message as string) as null {
 func failResult(msg as string, r as Result) {
     throw LdapError{
         kind: "ldap",
-        message: "ldap: " + $msg + ": " + resultText($r),
+        message: "ldap: " + $msg + ": " + plain(resultText($r), SERVER_TEXT_MAX),
         code: $r.code,
         matchedDn: $r.matchedDn,
         diagnostic: $r.message
@@ -636,6 +661,37 @@ export func escapeFilterValue(value as string) as string {
     return strings.replace($out, "\u0000", "\\00");
 }
 
+/**
+ * Escape a value for use inside a DN (RFC 4514 2.4): `"`, `+`, `,`, `;`, `<`,
+ * `>` and `\` get a backslash, as do a leading `#` or space and a trailing
+ * space, and a control character becomes `\XX`. Use it for any untrusted value
+ * spliced into a DN, so a `,` in a login name cannot name another entry.
+ * @param value {string} the raw value
+ * @return {string} the escaped value
+ * @example
+ * def dn as string init "uid=" + ldap.escapeDnValue($user) + ",ou=people,dc=example,dc=org";
+ * def r as ldap.Result init ldap.bind($c, $dn, $pass);
+ */
+export func escapeDnValue(value as string) as string {
+    def out as string init "";
+    for (def c in strings.chars($value)) {
+        if (regex.matches('^[\x00-\x1F\x7F]$', $c)) {
+            $out = $out + "\\" + encoding.toText("hex", encoding.encode("utf-8", $c));
+        } elseif (strings.contains('"+,;<>\', $c)) {
+            $out = $out + "\\" + $c;
+        } else {
+            $out = $out + $c;
+        }
+    }
+    if (strings.endsWith($out, " ")) {
+        $out = $out[..len($out) - 1] + "\\ ";
+    }
+    if (strings.startsWith($out, " ") or strings.startsWith($out, "#")) {
+        $out = "\\" + $out;
+    }
+    return $out;
+}
+
 # unescapeFilterValue decodes RFC 4515 `\XX` hex escapes in a filter value to
 # the value's bytes. An assertion value is an OCTET STRING, so an escaped
 # binary value (`(objectGUID=\a1\b2)`) is kept as bytes, not decoded as UTF-8.
@@ -824,15 +880,15 @@ func encodeMessage(id as int, op as asn1.Value, controls as list of asn1.Value) 
     return asn1.encode(asn1.sequence($elems));
 }
 
-# readMessage reads one complete BER LDAPMessage off the stream (tag + length +
-# content) and decodes it, the read bounded by the conn's timeoutMs (a server
-# conn's is SERVER_IDLE_MS).
-func readMessage(conn as Conn) {
-    return asn1.decode(readFrame($conn));
+# readRequest reads and decodes one request on the server's side, of up to
+# MAX_REQUEST_BYTES and within SERVER_IDLE_MS (the conn's timeoutMs).
+func readRequest(conn as Conn) as asn1.Value {
+    return asn1.decode(readFrame($conn, MAX_REQUEST_BYTES));
 }
 
-# readFrame reads the bytes of one complete BER LDAPMessage off the stream.
-func readFrame(conn as Conn) {
+# readFrame reads the bytes of one complete BER LDAPMessage (tag + length +
+# content) of up to `most` bytes, the read bounded by the conn's timeoutMs.
+func readFrame(conn as Conn, most as int) as bytes {
     net.setReadDeadline($conn.handle, netTimeout($conn.timeoutMs));
     def header as bytes init net.readN($conn.handle, 2);
     def lenByte as int init $header[1];
@@ -853,10 +909,10 @@ func readFrame(conn as Conn) {
     } else {
         $contentLen = $lenByte;
     }
-    if ($contentLen > MAX_MSG_BYTES) {
+    if ($contentLen > $most) {
         throw Error{
             kind: "limit",
-            message: "ldap: message too large: {$contentLen} bytes (limit {MAX_MSG_BYTES})"
+            message: "ldap: message too large: {$contentLen} bytes (limit {$most})"
         };
     }
     if ($contentLen > 0) {
@@ -924,7 +980,7 @@ def struct Reply {
 # operation throws "closed" instead of taking it as its own.
 func readReply(conn as Conn, id as int, what as string) as Reply {
     try {
-        def frame as bytes init readFrame($conn);
+        def frame as bytes init readFrame($conn, MAX_MSG_BYTES);
         def resp as asn1.Value init asn1.decode($frame);
         checkId($resp, $id);
         return Reply{message: $resp, size: len($frame)};
@@ -1099,12 +1155,13 @@ export func bind(conn as Conn, dn as string, password as string) as Result {
     return readResult($conn, $id, "bind");
 }
 
-# refuseInsecure refuses to send a password over an unencrypted connection
-# to another machine unless the caller opted in with allowInsecureAuth.
+# refuseInsecure refuses to send a password, or a SCRAM proof a listener can
+# test guessed passwords against, over an unencrypted connection to another
+# machine unless the caller opted in with allowInsecureAuth.
 func refuseInsecure(conn as Conn, what as string) {
     if (not transport.encrypted($conn.security) and not $conn.loopback and
         not $conn.allowInsecureAuth) {
-        fail($what + ": refusing to send a password over an unencrypted connection " +
+        fail($what + ": refusing to authenticate with a password over an unencrypted connection " +
             "(security None); use Tls or Starttls, or set allowInsecureAuth to force");
     }
 }
@@ -1164,12 +1221,12 @@ func encodeBindRequest(dn as string, password as string) {
  * @param user {string} the SCRAM authentication username
  * @param password {string} the user's password
  * @return {Result} the bind result on success
- * @throws {LdapError} on another `algo` (before anything is sent), or a
+ * @throws {LdapError} on another `algo` or over transport.Security.None without
+ *   `allowInsecureAuth` (both before anything is sent; a loopback server needs no opt-in), or a
  *   protocol or server-signature-verification failure
  */
 export func bindSasl(conn as Conn, algo as string, user as string, password as string) as Result {
-    # Each algo names exactly one mechanism and its hash: "sha512" went out as
-    # SCRAM-SHA-256 while hashing with SHA-512.
+    # Each algo names exactly one mechanism and its hash.
     def mech as string init "";
     if ($algo == "sha1") {
         $mech = "SCRAM-SHA-1";
@@ -1178,6 +1235,7 @@ export func bindSasl(conn as Conn, algo as string, user as string, password as s
     } else {
         fail("bindSasl: unknown SCRAM algorithm (want \"sha1\" or \"sha256\")");
     }
+    refuseInsecure($conn, "bindSasl");
     def s as sasl.Scram init sasl.scramStart($algo, $user);
     try {
         return saslExchange($conn, $mech, $s, $password);
@@ -1709,8 +1767,9 @@ func rdnValue(dn as string) {
  */
 export func directory(entries as list of Entry) as Directory {
     def s as kv.Store init kv.open();
-    kv.set($s, DIR_KEY, json.encode($entries), 0);
-    return Directory{store: $s, lock: newLock()};
+    def dir as Directory init Directory{store: $s, lock: newLock(), cache: newCache()};
+    save($dir, $entries, allRdns($entries));
+    return $dir;
 }
 
 /**
@@ -1730,7 +1789,7 @@ export func openDirectory(path as string) as Directory {
         def empty as list of Entry;
         kv.set($s, DIR_KEY, json.encode($empty), 0);
     }
-    return Directory{store: $s, lock: newLock()};
+    return Directory{store: $s, lock: newLock(), cache: newCache()};
 }
 
 # newLock is a free edit lock: a one-slot channel holding its token.
@@ -1740,15 +1799,58 @@ func newLock() {
     return $l;
 }
 
-# loadEntries / saveEntries move the whole entry set through the shared store.
-# Every load-modify-save runs under the Directory's lock (channel.recv takes the
-# token, the deferred send returns it), so one edit cannot overwrite another.
-func loadEntries(dir as Directory) {
-    return decodeEntries(kv.get($dir.store, DIR_KEY));
+# newCache is a Directory's one-slot cache, holding the empty Snapshot. A reader
+# takes the value and puts it (or a newer one) back.
+func newCache() {
+    def c as channel of Snapshot init channel.make(1);
+    def none as Snapshot;
+    channel.send($c, $none);
+    return $c;
 }
 
-func saveEntries(dir as Directory, entries as list of Entry) {
-    kv.set($dir.store, DIR_KEY, json.encode($entries), 0);
+# snapshot returns the current entry set, decoding the stored text only when it
+# has changed; other readers wait for that decode instead of repeating it.
+func snapshot(dir as Directory) as Snapshot {
+    def snap as Snapshot init channel.recv($dir.cache);
+    errdefer channel.send($dir.cache, $snap);
+    def raw as string init kv.get($dir.store, DIR_KEY);
+    if ($snap.raw != $raw) {
+        def entries as list of Entry init decodeEntries($raw);
+        $snap = Snapshot{raw: $raw, entries: $entries, rdns: allRdns($entries)};
+    }
+    channel.send($dir.cache, $snap);
+    return $snap;
+}
+
+func allRdns(entries as list of Entry) as list of list of string {
+    def out as list of list of string;
+    for (def e in $entries) {
+        $out[] = rdnsOf($e.dn);
+    }
+    return $out;
+}
+
+# save stores an entry set. Every load-modify-save runs under the Directory's
+# lock (channel.recv takes the token, the deferred send returns it), so one edit
+# cannot overwrite another.
+func save(dir as Directory, entries as list of Entry, rdns as list of list of string) as null {
+    def raw as string init json.encode($entries);
+    kv.set($dir.store, DIR_KEY, $raw, 0);
+    def old as Snapshot init channel.recv($dir.cache);
+    errdefer channel.send($dir.cache, $old);
+    channel.send($dir.cache, Snapshot{raw: $raw, entries: $entries, rdns: $rdns});
+    return;
+}
+
+# indexOf is the position of the entry with a DN, -1 when there is none.
+func indexOf(snap as Snapshot, dn as string) as int {
+    def target as list of string init rdnsOf($dn);
+    for (def i in 0..len($snap.rdns)) {
+        if ($snap.rdns[$i] == $target) {
+            return $i;
+        }
+    }
+    return -1;
 }
 
 func decodeEntries(s as string) {
@@ -1785,7 +1887,7 @@ func decodeEntries(s as string) {
  * @return {list of Entry} a snapshot of all current entries
  */
 export func listEntries(dir as Directory) as list of Entry {
-    return loadEntries($dir);
+    return snapshot($dir).entries;
 }
 
 /**
@@ -1821,22 +1923,17 @@ export func addEntry(dir as Directory, e as Entry) as null {
 
 # putEntry inserts or replaces an entry; the caller holds the lock.
 func putEntry(dir as Directory, e as Entry) {
-    def entries as list of Entry init loadEntries($dir);
-    def out as list of Entry;
-    def target as list of string init rdnsOf($e.dn);
-    def replaced as bool init false;
-    for (def x in $entries) {
-        if (rdnsOf($x.dn) == $target) {
-            $out[] = $e;
-            $replaced = true;
-        } else {
-            $out[] = $x;
-        }
+    def snap as Snapshot init snapshot($dir);
+    def entries as list of Entry init $snap.entries;
+    def rdns as list of list of string init $snap.rdns;
+    def at as int init indexOf($snap, $e.dn);
+    if ($at < 0) {
+        $entries[] = $e;
+        $rdns[] = rdnsOf($e.dn);
+    } else {
+        $entries[$at] = $e;
     }
-    if (not $replaced) {
-        $out[] = $e;
-    }
-    saveEntries($dir, $out);
+    save($dir, $entries, $rdns);
 }
 
 /**
@@ -1856,15 +1953,15 @@ export func modifyEntry(dir as Directory, e as Entry) as null {
 export func deleteEntry(dir as Directory, dn as string) as null {
     channel.recv($dir.lock);
     defer channel.send($dir.lock, true);
-    def entries as list of Entry init loadEntries($dir);
-    def out as list of Entry;
-    def target as list of string init rdnsOf($dn);
-    for (def x in $entries) {
-        if (rdnsOf($x.dn) != $target) {
-            $out[] = $x;
-        }
+    def snap as Snapshot init snapshot($dir);
+    def at as int init indexOf($snap, $dn);
+    if ($at < 0) {
+        return;
     }
-    saveEntries($dir, $out);
+    save(
+        $dir,
+        lists.concat($snap.entries[..$at], $snap.entries[$at + 1..]),
+        lists.concat($snap.rdns[..$at], $snap.rdns[$at + 1..]));
 }
 
 /**
@@ -2185,7 +2282,7 @@ func handleConn(dir as Directory, conn as Conn) {
         def req as asn1.Value;
         def gotMsg as bool init false;
         try {
-            $req = readMessage($conn);
+            $req = readRequest($conn);
             $gotMsg = true;
         } catch (e) {
             $open = false;
@@ -2302,12 +2399,13 @@ func respondBind(dir as Directory, op as asn1.Value, id as int) {
     def decoy as string init "";
     def found as bool init false;
     def target as list of string init rdnsOf($dn);
-    for (def e in loadEntries($dir)) {
+    def snap as Snapshot init snapshot($dir);
+    for (def i in 0..len($snap.entries)) {
         if ($decoy == "") {
-            $decoy = firstValue($e, "userPassword");
+            $decoy = firstValue($snap.entries[$i], "userPassword");
         }
-        if (not $found and rdnsOf($e.dn) == $target) {
-            $stored = firstValue($e, "userPassword");
+        if (not $found and $snap.rdns[$i] == $target) {
+            $stored = firstValue($snap.entries[$i], "userPassword");
             $found = true;
         }
     }
@@ -2320,24 +2418,75 @@ func respondBind(dir as Directory, op as asn1.Value, id as int) {
 }
 
 func respondSearch(dir as Directory, op as asn1.Value, id as int, conn as Conn) {
-    def baseDn as string init asn1.asString($op, "/0");
+    def base as list of string init rdnsOf(asn1.asString($op, "/0"));
     def scope as int init asn1.asInt($op, "/1");
     def filter as asn1.Value init asn1.get($op, "/6");
     def reqAttrs as list of string init decodeAttrList($op);
+    if (filterItems($filter, MAX_FILTER_ITEMS) > MAX_FILTER_ITEMS or
+        len($reqAttrs) > MAX_REQUESTED_ATTRIBUTES) {
+        writeAll(
+            $conn,
+            encodeResultResponse(
+                $id,
+                APP_SEARCH_DONE,
+                R_ADMIN_LIMIT_EXCEEDED,
+                "too many filter items or requested attributes"));
+        return;
+    }
     def sizeLimit as int init asn1.asInt($op, "/3"); # 0 = none
+    def timeLimit as int init asn1.asInt($op, "/4") * 1000; # 0 = none
+    def started as time.Time init time.now();
+    def progress as time.Time init $started;
     def sent as int init 0;
-    for (def e in loadEntries($dir)) {
-        if (not inScope($e.dn, $baseDn, $scope) or not evalFilter($filter, $e)) {
+    def snap as Snapshot init snapshot($dir);
+    for (def i in 0..len($snap.entries)) {
+        def hit as bool init inScope($snap.rdns[$i], $base, $scope) and
+            evalFilter($filter, $snap.entries[$i]);
+        def now as time.Time init time.now();
+        if (msBetween($progress, $now) > SEARCH_BUDGET_MS or
+            ($timeLimit > 0 and msBetween($started, $now) >= $timeLimit)) {
+            writeAll($conn, encodeSearchDone($id, R_TIME_LIMIT_EXCEEDED));
+            return;
+        }
+        if (not $hit) {
             continue;
         }
         if ($sizeLimit > 0 and $sent == $sizeLimit) {
             writeAll($conn, encodeSearchDone($id, R_SIZE_LIMIT_EXCEEDED));
             return;
         }
-        writeAll($conn, encodeSearchEntry($id, $e, $reqAttrs));
+        writeAll($conn, encodeSearchEntry($id, $snap.entries[$i], $reqAttrs));
         $sent = $sent + 1;
+        $progress = time.now();
     }
     writeAll($conn, encodeSearchDone($id, SUCCESS));
+}
+
+func msBetween(from as time.Time, end as time.Time) as int {
+    return time.milliseconds(time.sub($end, $from));
+}
+
+# filterItems counts the items of a filter, a part of a substring item as one
+# too. It stops soon after `most`.
+func filterItems(f as asn1.Value, most as int) as int {
+    def num as int init asn1.tagNumber($f);
+    if (asn1.tagClass($f) != "context") {
+        return 1;
+    }
+    if ($num == 4) {
+        return 1 + asn1.length(asn1.get($f, "/1"));
+    }
+    if ($num > 2) {
+        return 1;
+    }
+    def n as int init 1;
+    for (def i in 0..asn1.length($f)) {
+        if ($n > $most) {
+            break;
+        }
+        $n = $n + filterItems(asn1.get($f, "/{$i}"), $most - $n);
+    }
+    return $n;
 }
 
 func decodeAttrList(op as asn1.Value) {
@@ -2352,20 +2501,18 @@ func decodeAttrList(op as asn1.Value) {
     return $out;
 }
 
-func findEntry(dir as Directory, dn as string) {
-    def target as list of string init rdnsOf($dn);
-    for (def e in loadEntries($dir)) {
-        if (rdnsOf($e.dn) == $target) {
-            return $e;
-        }
+func findEntry(dir as Directory, dn as string) as Entry {
+    def snap as Snapshot init snapshot($dir);
+    def at as int init indexOf($snap, $dn);
+    if ($at < 0) {
+        def empty as Entry;
+        return $empty;
     }
-    def empty as Entry;
-    return $empty;
+    return $snap.entries[$at];
 }
 
-func inScope(dn as string, base as string, scope as int) {
-    def d as list of string init rdnsOf($dn);
-    def b as list of string init rdnsOf($base);
+# inScope tells whether a DN is in a search's scope, both as rdnsOf gives them.
+func inScope(d as list of string, b as list of string, scope as int) as bool {
     def above as int init len($d) - len($b);
     if ($above < 0 or $d[$above..] != $b) {
         return false;

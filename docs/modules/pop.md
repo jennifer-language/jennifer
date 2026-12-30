@@ -72,8 +72,8 @@ upgrade on 110). Build it with `import "transport.j" as transport;`.
 | `auth` | Mechanism |
 | ------ | --------- |
 | `"user"` (default) | `USER` / `PASS` |
-| `"auto"` | the strongest the server offers: SASL from `CAPA`, then APOP when the greeting carries a timestamp, else `USER` / `PASS` |
-| `"apop"` | APOP (RFC 1939): proves the password with MD5 of the greeting's timestamp, never sending it |
+| `"auto"` | the strongest SCRAM mechanism `CAPA` lists, else `USER` / `PASS`; never the weaker APOP or CRAM-MD5, which are used only when named |
+| `"apop"` | APOP (RFC 1939): proves the password with MD5 of the greeting's timestamp, which must be a msg-id (`<local@domain>`) |
 | `"xoauth2"` | SASL XOAUTH2 (Google / Microsoft 365); `pass` holds the access token |
 | `"cram"` | SASL CRAM-MD5 |
 | `"scram-sha-1"`, `"scram-sha-256"` | SASL SCRAM via [`sasl`](sasl.md); the server signature in the server-final continuation is verified, and a `+OK` without one is refused (`PopError`, kind `"pop3"`) |
@@ -81,11 +81,11 @@ upgrade on 110). Build it with `import "transport.j" as transport;`.
 Any other `auth`, `""` included, is refused by `connect` before it dials
 (`PopError`, kind `"pop"`).
 
-`USER` / `PASS` and XOAUTH2 send the password or token as it is, so over
-`.None` they are **refused** (a `PopError` of kind `"pop"`, before anything is
-sent) unless `allowInsecureAuth: true` is set. A loopback host (`localhost`, `127.0.0.0/8`, `::1`) needs no
-opt-in. APOP, CRAM-MD5 and SCRAM never
-send the password and need no opt-in.
+Over `.None` authentication is **refused**, whatever the mechanism (a `PopError`
+of kind `"pop"`, before any credential is sent), unless `allowInsecureAuth:
+true` is set: `USER` / `PASS` and XOAUTH2 send the secret as it is, and a
+listener can try passwords offline against what APOP, CRAM-MD5 and SCRAM send. A
+loopback host (`localhost`, `127.0.0.0/8`, `::1`) needs no opt-in.
 
 ## Retrieval and dot-stuffing
 
@@ -116,8 +116,8 @@ Every error of kind `"pop"` or `"pop3"` is a `pop.PopError` with `command`
 | ------- | ---- |
 | a `-ERR` from the server | `"pop3"` |
 | a reply without the form its command needs (a bare `+OK` to `STAT`, a `LIST` / `UIDL` line that is not `<number> <size>` / `<number> <uid>`, a `UIDL n` answer for another message) - never a default count or a skipped line | `"pop3"` |
-| a local guard: a control character in an argument, plaintext credentials over `.None`, an unknown `auth`, a `port` outside 1 to 65535, an empty or malformed `host`, a negative limit | `"pop"` |
-| a response over `maxBytes`, or a `fetchAll` over `maxTotalBytes` | `"limit"` |
+| a local guard: a control character in an argument, authentication over `.None`, an unknown `auth`, a `port` outside 1 to 65535, an empty or malformed `host`, a negative limit | `"pop"` |
+| a response over `maxBytes`, a `fetchAll` over `maxTotalBytes`, or a mailbox of more than 1,000,000 messages | `"limit"` |
 | a read or write idle for `timeoutMs` | `"timeout"` |
 | the server closes the connection before a reply line or body is complete, or an earlier call failed (see [Timeouts and limits](#timeouts-and-limits)) | `"closed"` |
 

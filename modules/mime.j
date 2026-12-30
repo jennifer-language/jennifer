@@ -59,7 +59,8 @@ export def struct Header {
  *   value, "" included (a container's is not read)
  * @field parts {list of Part} the child parts of a multipart container
  * @field boundary {string} the multipart boundary delimiter
- * @field data {bytes} the raw decoded content of a leaf (any type, incl. binary)
+ * @field data {bytes} the decoded content of a leaf, byte for byte; of a text part in 7bit, 8bit or
+ *   binary with its CRLF line ends as LF
  */
 export def struct Part {
     headers as list of Header,
@@ -150,8 +151,13 @@ func wrapLines(s as string) {
 # The transfer encodings `encode` writes, lower case.
 def const ENCODINGS as list of string init ["7bit", "8bit", "binary", "base64", "quoted-printable"];
 
-# octets is the bytes of an octet string, one character per byte (the form a
-# message is parsed in); octetString is its inverse.
+def const LF as bytes init encoding.encode("utf-8", "\n");
+def const CRLF as bytes init encoding.encode("utf-8", "\r\n");
+def const LF_DASHES as bytes init encoding.encode("utf-8", "\n--");
+def const DASHES as bytes init encoding.encode("utf-8", "--");
+
+# octets is the bytes of an octet string, one character per byte (the form header
+# lines are parsed in); octetString is its inverse.
 func octets(s as string) as bytes {
     return encoding.encode("iso-8859-1", $s);
 }
@@ -173,25 +179,33 @@ func isSharedKind(kind as string) as bool {
     return $kind == "limit" or $kind == "timeout" or $kind == "closed" or $kind == "cancelled";
 }
 
-# decodeBytes reverses the transfer encoding of an octet string to the raw
-# content bytes. It never forces UTF-8, so a binary attachment survives intact.
+# lineFeeds writes each CRLF as LF.
+func lineFeeds(raw as bytes) as bytes {
+    if (not binary.contains($raw, CRLF)) {
+        return $raw;
+    }
+    return octets(strings.replace(octetString($raw), "\r\n", "\n"));
+}
+
+# decodeBytes reverses the transfer encoding of a body to the raw content bytes.
+# It never forces UTF-8, so a binary attachment survives intact.
 # A body that is not valid for its declared encoding cannot be read correctly,
 # so it throws kind "mime" rather than hand the caller undecoded base64 as if it
 # were the content. Any other transfer
 # encoding (7bit, 8bit, binary, or an unrecognised label, which RFC 2045 says to
 # treat as opaque data) is taken as is.
-func decodeBytes(raw as string, enc as string) {
+func decodeBytes(raw as bytes, enc as string) as bytes {
     def e as string init strings.lower(strings.trim($enc));
     if ($e != "base64" and $e != "quoted-printable") {
-        return octets($raw);
+        return $raw;
     }
     # The codecs refuse malformed input as kind "encoding"; other kinds
     # ("limit") pass on.
     try {
         if ($e == "base64") {
-            return encoding.fromText("base64", stripWS($raw));
+            return encoding.fromText("base64", stripWS(octetString($raw)));
         }
-        return encoding.fromText("quoted-printable", escapeOctets($raw));
+        return encoding.fromText("quoted-printable", escapeOctets(octetString($raw)));
     } catch (err) {
         if ($err.kind != "encoding") {
             throw $err;
@@ -305,6 +319,7 @@ func parseHeaders(lines as list of string) {
     # flush, so unfolding a header across many lines never re-copies the
     # accumulated value per line.
     def cur as list of string init [];
+    def size as int init 0;
     def started as bool init false;
     for (def line in $lines) {
         def l as string init headerText(stripCR($line));
@@ -312,12 +327,20 @@ func parseHeaders(lines as list of string) {
         if (len($l) > 0 and $folds) {
             $cur[] = strings.trim($l);
             $started = true;
+            $size = $size + len($l);
         } else {
             if ($started) {
                 $hs[] = splitHeaderLine(strings.join($cur, " "));
             }
             $cur = [$l];
             $started = len($l) > 0;
+            $size = len($l);
+        }
+        if ($size > MAX_FIELD) {
+            throw Error{
+                kind: "limit",
+                message: "mime: a header field of more than {MAX_FIELD} characters"
+            };
         }
     }
     if ($started) {
@@ -953,6 +976,7 @@ export func withHeader(part as Part, name as string, value as string) as Part {
 # the caller chose the boundary, and only a different one makes the message
 # readable as built.
 func encodeMultipart(p as Part) {
+    checkBoundary($p.boundary);
     # Each child is rendered into the list and the list joined once, so the
     # growing message is never re-copied per attachment - O(N^2) in the total
     # message size for a multi-attachment message otherwise.
@@ -1018,9 +1042,14 @@ def struct Leaf {
 func leafContent(part as Part) as Leaf {
     def ct as string init findHeader($part.headers, "Content-Type");
     def isText as bool init isTextType($ct);
+    def data as bytes init $part.data;
+    if (strings.startsWith(strings.lower(typeOnly($ct)), "message/")) {
+        # A message has CRLF line ends, and may not be put in base64.
+        $data = octets(crlf(octetString($data)));
+    }
     def leaf as Leaf init Leaf{
         headers: $part.headers,
-        raw: $part.data,
+        raw: $data,
         text: $isText or len($part.body) > 0
     };
     def charset as string init "";
@@ -1054,19 +1083,19 @@ func leafContent(part as Part) as Leaf {
 }
 
 # fitsEncoding reports whether a leaf can be written in the transfer encoding
-# `enc`. Content that is not text must have no CR in any but base64, since line
-# ends are written as CRLF and read back as LF. Without an encoding the content
-# must fit in a string, whose bytes are UTF-8, with no line over 998 characters,
-# and be ASCII for 7bit.
+# `enc`. Without an encoding the content must fit in a string, whose bytes are
+# UTF-8, with no line over 998 characters, and be ASCII for 7bit; and content
+# that is not text must have no line end but CRLF, since every other one is
+# written as CRLF.
 func fitsEncoding(leaf as Leaf, enc as string) {
-    if ($enc == "base64") {
+    if ($enc == "base64" or $enc == "quoted-printable") {
         return true;
     }
-    if (not $leaf.text and binary.indexOf($leaf.raw, octets("\r")) >= 0) {
-        return false;
-    }
-    if ($enc == "quoted-printable") {
-        return true;
+    if (not $leaf.text) {
+        def lone as string init strings.replace(octetString($leaf.raw), "\r\n", "");
+        if (strings.contains($lone, "\r") or strings.contains($lone, "\n")) {
+            return false;
+        }
     }
     if (not encoding.isAscii($leaf.raw) and ($enc == "7bit" or not isUtf8($leaf.raw))) {
         return false;
@@ -1128,8 +1157,8 @@ func renderHeaders(headers as list of Header) {
  * @return {string} the encoded MIME message
  * @throws {Error} kind "mime" when a child of a multipart container has a line
  *   starting with `--` and the container's boundary (it would split the part;
- *   choose another boundary), a leaf's `encoding` is not one `Part` lists, or a
- *   header has over 998 characters without a space to fold it
+ *   choose another boundary), a boundary is one `multipartOf` refuses, a leaf's `encoding`
+ *   is not one `Part` lists, or a header has over 998 characters without a space to fold it
  */
 export func encode(part as Part) as string {
     if (len($part.boundary) > 0) {
@@ -1154,6 +1183,11 @@ def const MAX_MIME_DEPTH as int init 100;
 # costs its sender 5 bytes and the reader a Part.
 def const MAX_PARTS as int init 10000;
 
+# MAX_HEADER_LINES caps the header lines of one message over all levels, and
+# MAX_FIELD the length of one unfolded field, for the same reason.
+def const MAX_HEADER_LINES as int init 100000;
+def const MAX_FIELD as int init 1048576;
+
 /**
  * Read a MIME message string into a Part tree: headers are unfolded, a multipart
  * body is split on its boundary (recursively), and a leaf body is
@@ -1166,14 +1200,11 @@ def const MAX_PARTS as int init 10000;
  *   malformed field name), a multipart type without a boundary, a multipart
  *   body without its closing delimiter or without a part, a malformed base64 /
  *   quoted-printable body, or a text body that is not valid in its declared
- *   charset; kind "limit" for multipart nesting deeper than 100 or more than
- *   10000 parts
+ *   charset; kind "limit" for multipart nesting deeper than 100, more than
+ *   10000 parts or 100000 header lines, or a header field over 1 MiB
  */
 export func parse(text as string) as Part {
-    if (isAsciiText($text)) {
-        return parseOctets($text);
-    }
-    return parseOctets(octetString(encoding.encode("utf-8", $text)));
+    return parseOctets(encoding.encode("utf-8", $text));
 }
 
 /**
@@ -1187,7 +1218,7 @@ export func parse(text as string) as Part {
  * @throws {Error} as `parse`
  */
 export func parseBytes(raw as bytes) as Part {
-    return parseOctets(octetString($raw));
+    return parseOctets($raw);
 }
 
 # Frame is a multipart container whose parts are being read.
@@ -1211,16 +1242,20 @@ func containerBoundary(contentType as string) {
     return $boundary;
 }
 
-# readLeaf builds a leaf from its headers and its undecoded body. The raw
-# decoded bytes are always kept; the text `body` is only produced for a text
-# part, so a binary attachment is never forced through a decode.
-func readLeaf(headers as list of Header, bodyText as string) as Part {
+# readLeaf builds a leaf from its headers and its undecoded body. The decoded
+# bytes are always kept; the text `body` is only produced for a text part, so a
+# binary attachment is never forced through a decode.
+func readLeaf(headers as list of Header, raw as bytes) as Part {
     def ct as string init findHeader($headers, "Content-Type");
     def enc as string init findHeader($headers, "Content-Transfer-Encoding");
     if (len($enc) == 0) {
         $enc = "7bit";
     }
-    def data as bytes init decodeBytes($bodyText, $enc);
+    def content as bytes init $raw;
+    if (isTextType($ct)) {
+        $content = lineFeeds($raw);
+    }
+    def data as bytes init decodeBytes($content, $enc);
     def bodyStr as string init "";
     if (isTextType($ct)) {
         # Honour the declared charset (default UTF-8); decode from the raw
@@ -1238,74 +1273,164 @@ func readLeaf(headers as list of Header, bodyText as string) as Part {
     };
 }
 
-# parseOctets parses a message held as an octet string, in one pass over its
-# lines: `frames` is the stack of open containers, `level` the depth each open
+# lineEnd is the offset of the LF that ends the line at `pos`, or the end of the
+# message.
+func lineEnd(raw as bytes, pos as int) as int {
+    def nl as int init binary.indexOf($raw, LF, $pos);
+    if ($nl < 0) {
+        return len($raw);
+    }
+    return $nl;
+}
+
+# isDelimiter reports whether a line is a delimiter line of an open container.
+func isDelimiter(level as map of string to int, line as string) {
+    return strings.startsWith($line, "--") and maps.has($level, strings.trimRight($line));
+}
+
+# HeaderBlock is a part's header lines and where its body starts.
+def struct HeaderBlock {
+    lines as list of string,
+    body as int
+};
+
+# headerBlock reads the header lines from `start` up to a blank line (which it
+# skips), a delimiter line or the end. `before` is the number of header lines
+# already read, for the cap.
+func headerBlock(
+    raw as bytes,
+    level as map of string to int,
+    start as int,
+    before as int) as HeaderBlock {
+    def lines as list of string init [];
+    def pos as int init $start;
+    while ($pos < len($raw)) {
+        def end as int init lineEnd($raw, $pos);
+        def next as int init math.min($end + 1, len($raw));
+        def line as string init stripCR(octetString($raw[$pos..$end]));
+        if (len($line) == 0) {
+            return HeaderBlock{lines: $lines, body: $next};
+        }
+        if (isDelimiter($level, $line)) {
+            break;
+        }
+        $lines[] = $line;
+        if ($before + len($lines) > MAX_HEADER_LINES) {
+            throw Error{kind: "limit", message: "mime: more than {MAX_HEADER_LINES} header lines"};
+        }
+        $pos = $next;
+    }
+    return HeaderBlock{lines: $lines, body: $pos};
+}
+
+# Delimiter is a delimiter line without its trailing white space: where it
+# starts (-1 for none) and where the line after it does.
+def struct Delimiter {
+    line as string,
+    at as int,
+    next as int
+};
+
+# findDelimiter returns the first delimiter line of an open container from
+# `start`, the start of a line, on.
+func findDelimiter(raw as bytes, level as map of string to int, start as int) as Delimiter {
+    def pos as int init $start;
+    while (true) {
+        if (binary.indexOf($raw, DASHES, $pos, math.min($pos + 2, len($raw))) == $pos) {
+            def end as int init lineEnd($raw, $pos);
+            def line as string init strings.trimRight(octetString($raw[$pos..$end]));
+            if (maps.has($level, $line)) {
+                return Delimiter{line: $line, at: $pos, next: math.min($end + 1, len($raw))};
+            }
+        }
+        def lf as int init binary.indexOf($raw, LF_DASHES, $pos);
+        if ($lf < 0) {
+            return Delimiter{line: "", at: -1, next: len($raw)};
+        }
+        $pos = $lf + 1;
+    }
+}
+
+# bodyBefore is the body from `start` up to the delimiter line at `at`, without
+# the line break before that line, which belongs to it (RFC 2046 5.1.1).
+func bodyBefore(raw as bytes, start as int, at as int) as bytes {
+    def end as int init math.max($at - 1, $start);
+    if ($end > $start and $raw[$end - 1] == 13) {
+        $end = $end - 1;
+    }
+    return $raw[$start..$end];
+}
+
+# parseOctets parses a raw message in one pass. A body is cut from the message
+# as it is, and never split into lines, which would cost a short line many
+# times its size. `frames` holds the open containers in its first `depth`
+# places (a closed one's place is used again: cutting the list would make each
+# later append to a parent's `parts` copy them), `level` the depth each open
 # delimiter line belongs to (the outermost one on a tie). The preamble before a
 # container's first delimiter and the epilogue after its close delimiter are
 # dropped. A delimiter line may carry trailing whitespace (RFC 2046 transport
 # padding). A container that never reaches its close delimiter (a truncated
 # message, or a boundary that matches no line) cannot be read correctly: kind
 # "mime".
-func parseOctets(text as string) as Part {
-    def lines as list of string init strings.split(strings.replace($text, "\r\n", "\n"), "\n");
-    def n as int init len($lines);
+func parseOctets(raw as bytes) as Part {
     def frames as list of Frame init [];
+    def depth as int init 0;
     def level as map of string to int init {};
     def count as int init 0;
-    def start as int init 0; # the first line of the open part
+    def headerLines as int init 0;
+    def pos as int init 0;
     def inPart as bool init true;
     while (true) {
-        # Headers: up to a blank line, a delimiter line or the end.
-        def at as int init $start;
         def headers as list of Header init [];
         def nested as string init "";
         if ($inPart) {
-            while ($at < $n and len($lines[$at]) > 0 and not isDelimiter($level, $lines[$at])) {
-                $at = $at + 1;
-            }
-            $headers = autoDecodeHeaders(parseHeaders($lines[$start..$at]));
+            def block as HeaderBlock init headerBlock($raw, $level, $pos, $headerLines);
+            $headerLines = $headerLines + len($block.lines);
+            $pos = $block.body;
+            $headers = autoDecodeHeaders(parseHeaders($block.lines));
             $nested = containerBoundary(findHeader($headers, "Content-Type"));
-            if ($at < $n and len($lines[$at]) == 0) {
-                $at = $at + 1;
-            }
-            $start = $at;
         }
         if (len($nested) > 0) {
-            if (len($frames) >= MAX_MIME_DEPTH) {
+            if ($depth >= MAX_MIME_DEPTH) {
                 throw Error{
                     kind: "limit",
                     message: "mime: multipart nesting deeper than {MAX_MIME_DEPTH}"
                 };
             }
             def delim as string init "--" + octetString(encoding.encode("utf-8", $nested));
-            $frames[] = Frame{headers: $headers, boundary: $nested, delim: $delim, parts: []};
+            def frame as Frame init Frame{
+                headers: $headers,
+                boundary: $nested,
+                delim: $delim,
+                parts: []
+            };
+            if ($depth < len($frames)) {
+                $frames[$depth] = $frame;
+            } else {
+                $frames[] = $frame;
+            }
+            $depth = $depth + 1;
             for (def key in [$delim, $delim + "--"]) {
                 if (not maps.has($level, $key)) {
-                    $level[$key] = len($frames);
+                    $level[$key] = $depth;
                 }
             }
             $inPart = false;
         }
         # The body: up to the next delimiter line of an open container.
-        if (len($frames) == 0) {
-            return readLeaf($headers, strings.join($lines[$start..], "\n"));
+        if ($depth == 0) {
+            return readLeaf($headers, $raw[$pos..]);
         }
-        while ($at < $n and not isDelimiter($level, $lines[$at])) {
-            $at = $at + 1;
-        }
-        def top as int init len($frames) - 1;
-        def line as string init "";
-        if ($at < $n) {
-            $line = strings.trimRight($lines[$at]);
-        }
-        if ($at >= $n or $level[$line] != $top + 1) {
+        def found as Delimiter init findDelimiter($raw, $level, $pos);
+        def top as int init $depth - 1;
+        if ($found.at < 0 or $level[$found.line] != $depth) {
             fail("multipart body without its closing delimiter --" + $frames[$top].boundary + "--");
         }
         if ($inPart) {
-            $frames[$top].parts[] = readLeaf($headers, strings.join($lines[$start..$at], "\n"));
+            $frames[$top].parts[] = readLeaf($headers, bodyBefore($raw, $pos, $found.at));
         }
-        $start = $at + 1;
-        $inPart = $line == $frames[$top].delim;
+        $pos = $found.next;
+        $inPart = $found.line == $frames[$top].delim;
         if ($inPart) {
             $count = $count + 1;
             if ($count > MAX_PARTS) {
@@ -1313,34 +1438,28 @@ func parseOctets(text as string) as Part {
             }
             continue;
         }
-        def done as Frame init $frames[$top];
-        if (len($done.parts) == 0) {
+        if (len($frames[$top].parts) == 0) {
             fail("multipart body without a body part");
         }
         def container as Part init Part{
-            headers: $done.headers,
+            headers: $frames[$top].headers,
             body: "",
             encoding: "",
-            parts: $done.parts,
-            boundary: $done.boundary,
+            parts: $frames[$top].parts,
+            boundary: $frames[$top].boundary,
             data: emptyBytes()
         };
         if ($top == 0) {
             return $container;
         }
-        for (def key in [$done.delim, $done.delim + "--"]) {
-            if ($level[$key] == $top + 1) {
+        for (def key in [$frames[$top].delim, $frames[$top].delim + "--"]) {
+            if ($level[$key] == $depth) {
                 $level = maps.delete($level, $key);
             }
         }
-        $frames = $frames[..$top];
-        $frames[$top - 1].parts[] = $container;
+        $depth = $top;
+        $frames[$depth - 1].parts[] = $container;
     }
-}
-
-# isDelimiter reports whether a line is a delimiter line of an open container.
-func isDelimiter(level as map of string to int, line as string) {
-    return strings.startsWith($line, "--") and maps.has($level, strings.trimRight($line));
 }
 
 # --- accessors + helpers (exported) --------------------------------

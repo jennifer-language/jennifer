@@ -95,14 +95,14 @@ func testDnComparison() {
 
 func testInScope() {
     def base as string init "ou=people,dc=example,dc=org";
-    testing.assertEqual(inScope($base, $base, SCOPE_BASE), true);
-    testing.assertEqual(inScope("uid=a," + $base, $base, SCOPE_BASE), false);
-    testing.assertEqual(inScope("uid=a," + $base, $base, SCOPE_SUB), true);
-    testing.assertEqual(inScope("uid=a," + $base, $base, SCOPE_ONE), true);
-    testing.assertEqual(inScope("uid=a,ou=sub," + $base, $base, SCOPE_ONE), false);
-    testing.assertEqual(inScope("uid=a,dc=other", $base, SCOPE_SUB), false);
-    testing.assertTrue(inScope('cn=Doe\, John,' + $base, $base, SCOPE_ONE));
-    testing.assertFalse(inScope('cn=a\,' + $base, $base, SCOPE_SUB));
+    testing.assertEqual(inScope(rdnsOf($base), rdnsOf($base), SCOPE_BASE), true);
+    testing.assertEqual(inScope(rdnsOf("uid=a," + $base), rdnsOf($base), SCOPE_BASE), false);
+    testing.assertEqual(inScope(rdnsOf("uid=a," + $base), rdnsOf($base), SCOPE_SUB), true);
+    testing.assertEqual(inScope(rdnsOf("uid=a," + $base), rdnsOf($base), SCOPE_ONE), true);
+    testing.assertEqual(inScope(rdnsOf("uid=a,ou=sub," + $base), rdnsOf($base), SCOPE_ONE), false);
+    testing.assertEqual(inScope(rdnsOf("uid=a,dc=other"), rdnsOf($base), SCOPE_SUB), false);
+    testing.assertTrue(inScope(rdnsOf('cn=Doe\, John,' + $base), rdnsOf($base), SCOPE_ONE));
+    testing.assertFalse(inScope(rdnsOf('cn=a\,' + $base), rdnsOf($base), SCOPE_SUB));
 }
 
 func testCompareStr() {
@@ -584,11 +584,13 @@ func testInsecureBindRefused() {
     $conn.loopback = false;
     testing.assertFalse($conn.allowInsecureAuth);
     testing.assertTrue($conn.security == transport.Security.None);
-    for (def step in ["bind", "passwordModify", "generate"]) {
+    for (def step in ["bind", "bindSasl", "passwordModify", "generate"]) {
         def msg as string init "";
         try {
             if ($step == "bind") {
                 bind($conn, "uid=carol,dc=x", "pw");
+            } elseif ($step == "bindSasl") {
+                bindSasl($conn, "sha256", "carol", "pw");
             } elseif ($step == "generate") {
                 passwordModify($conn, "", "", ""); # the reply carries the password
             } else {
@@ -750,7 +752,7 @@ func fakeStartTls(listener as net.Listener) {
         security: transport.Security.None,
         allowInsecureAuth: false
     };
-    def req as asn1.Value init readMessage($c);
+    def req as asn1.Value init readRequest($c);
     net.writeBytes($h, encodeExtResponse(asn1.asInt($req, "/0"), SUCCESS));
     net.close($h);
 }
@@ -815,7 +817,7 @@ func testStartTlsRefusedClosesConn() {
             security: transport.Security.None,
             allowInsecureAuth: false
         };
-        def req as asn1.Value init readMessage($c);
+        def req as asn1.Value init readRequest($c);
         net.writeBytes($h, encodeExtResponse(asn1.asInt($req, "/0"), R_PROTOCOL_ERROR));
         net.setReadDeadline($h, 3000);
         def seen as string init "closed";
@@ -953,7 +955,7 @@ func answerWith(listener as net.Listener, reply as func(int) as bytes) {
         security: transport.Security.None,
         allowInsecureAuth: false
     };
-    def id as int init asn1.asInt(readMessage($c), "/0");
+    def id as int init asn1.asInt(readRequest($c), "/0");
     net.writeBytes($h, $reply($id));
     try {
         net.readAll($h);
@@ -1249,5 +1251,153 @@ func testCancelledEditReleasesTheLock() {
         });
         testing.assertEqual(channel.recvTimeout($dir.lock, 2000), true);
         channel.send($dir.lock, true);
+    }
+}
+
+# --- what one request may cost the server ----------------------------------
+
+# served runs `body` with a connection to a server for `dir`.
+func served(dir as Directory, body as func(Conn)) {
+    def listener as net.Listener init listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        startServer($dir, $listener);
+    };
+    def conn as Conn init connect(net.address($listener), transport.Security.None);
+    $body($conn);
+    close($conn);
+    net.close($listener);
+    task.wait($server);
+}
+
+func codeOf(call as func()) {
+    try {
+        $call();
+    } catch (e) {
+        return $e.code;
+    }
+    return 0;
+}
+
+func people(n as int) {
+    def out as list of Entry init [];
+    for (def i in 0..$n) {
+        $out[] = entry("uid=u{$i},dc=x", {"uid": ["u{$i}"], "cn": ["User {$i}"]});
+    }
+    return $out;
+}
+
+# A filter over the item cap, wherever its items are, and an attribute list over
+# its own answer adminLimitExceeded; the session goes on.
+func testSearchCaps() {
+    served(directory(people(3)), func(conn as Conn) {
+        def items as list of asn1.Value init [];
+        for (def i in 0..MAX_FILTER_ITEMS - 1) {
+            $items[] = equals("uid", "z{$i}");
+        }
+        testing.assertEqual(len(search($conn, "dc=x", SCOPE_SUB, anyOf($items), [])), 0);
+        $items[] = equals("uid", "u1");
+        def many as list of string init lists.replicate(["a"], MAX_FILTER_ITEMS);
+        def filters as list of asn1.Value init [
+            anyOf($items),
+            negate(allOf([present("uid"), anyOf($items)])),
+            substrings("uid", "", $many, "")
+        ];
+        for (def f in $filters) {
+            testing.assertEqual(
+                codeOf(func() {
+                    search($conn, "dc=x", SCOPE_SUB, $f, []);
+                }),
+                R_ADMIN_LIMIT_EXCEEDED);
+        }
+        def names as list of string init lists.replicate(["cn"], MAX_REQUESTED_ATTRIBUTES);
+        testing.assertEqual(len(search($conn, "dc=x", SCOPE_SUB, present("uid"), $names)), 3);
+        $names[] = "cn";
+        testing.assertEqual(
+            codeOf(func() {
+                search($conn, "dc=x", SCOPE_SUB, present("uid"), $names);
+            }),
+            R_ADMIN_LIMIT_EXCEEDED);
+    });
+}
+
+# A request over MAX_REQUEST_BYTES is refused from its length alone.
+func testRequestSizeCap() {
+    served(directory(people(1)), func(conn as Conn) {
+        net.writeBytes($conn.handle, encoding.fromText("hex", "3083040001"));
+        testing.assertEqual(len(net.readBytes($conn.handle, 10)), 0);
+    });
+}
+
+# The request's own time limit ends a search that matches nothing.
+func testSearchTimeLimit() {
+    served(directory(people(1000)), func(conn as Conn) {
+        def items as list of asn1.Value init [];
+        for (def i in 0..900) {
+            $items[] = equals("uid", "z{$i}");
+        }
+        def op as asn1.Value init asn1.retag(
+            "application",
+            APP_SEARCH_REQ,
+            asn1.sequence([
+                oct("dc=x"),
+                asn1.enumerated(SCOPE_SUB),
+                asn1.enumerated(DEREF_NEVER),
+                asn1.integer(0),
+                asn1.integer(1),
+                asn1.boolean(false),
+                anyOf($items),
+                asn1.sequence([])
+            ]));
+        $conn.timeoutMs = 20000;
+        sendOp($conn, 7, $op, []);
+        def r as asn1.Value init readReply($conn, 7, "search").message;
+        testing.assertEqual(parseResult(asn1.get($r, "/1")).code, R_TIME_LIMIT_EXCEEDED);
+    });
+}
+
+# The entry set is decoded once per change, not per request, and an edit through
+# any copy of the Directory, or of the stored text, is seen by the next read.
+func testSnapshotFollowsTheStore() {
+    def dir as Directory init directory(people(2000));
+    def start as time.Time init time.now();
+    for (def i in 0..200) {
+        getEntry($dir, "uid=u1,dc=x");
+    }
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $start)) < 8000);
+    def copy as Directory init $dir;
+    setAttribute($copy, "uid=u1,dc=x", "mail", ["m"]);
+    testing.assertEqual(firstValue(getEntry($dir, "UID=u1, dc=x"), "mail"), "m");
+    deleteEntry($copy, "uid=u0,dc=x");
+    testing.assertFalse(hasEntry($dir, "uid=u0,dc=x"));
+    testing.assertEqual(getEntry($dir, "uid=u1,dc=x").dn, "uid=u1,dc=x");
+    addEntry($dir, entry("uid=new,dc=x", {"uid": ["new"]}));
+    testing.assertTrue(hasEntry($copy, "uid=new,dc=x"));
+    testing.assertEqual(len(listEntries($dir)), 2000);
+    kv.set($dir.store, DIR_KEY, json.encode(people(1)), 0);
+    testing.assertEqual(len(listEntries($dir)), 1);
+    # text that does not decode throws each time and leaves the cache usable
+    kv.set($dir.store, DIR_KEY, "[", 0);
+    for (def i in 0..2) {
+        testing.assertEqual(kindOf(func() {
+            listEntries($dir);
+        }), "json");
+    }
+    kv.set($dir.store, DIR_KEY, json.encode(people(2)), 0);
+    testing.assertTrue(hasEntry($dir, "uid=u1,dc=x"));
+}
+
+# An escaped value stays one RDN value, whatever it holds.
+func testEscapeDnValue() {
+    testing.assertEqual(escapeDnValue("ada"), "ada");
+    testing.assertEqual(escapeDnValue('a,b+c"d\e<f>g;h=i'), 'a\,b\+c\"d\\e\<f\>g\;h=i');
+    testing.assertEqual(escapeDnValue("#a "), '\#a\ ');
+    testing.assertEqual(escapeDnValue(" "), '\ ');
+    testing.assertEqual(escapeDnValue("  "), '\ \ ');
+    testing.assertEqual(escapeDnValue("a\u0000\n"), 'a\00\0a');
+    testing.assertEqual(escapeDnValue(""), "");
+    for (def v in ["ada", "x,ou=admins", ' a#"b" ', "a+uid=root", "é\u0000", '\', '\,']) {
+        def rdns as list of string init rdnsOf("uid=" + escapeDnValue($v) + ",dc=x");
+        testing.assertEqual(len($rdns), 2);
+        testing.assertEqual(rdnValue("uid=" + escapeDnValue($v) + ",dc=x"), $v);
     }
 }

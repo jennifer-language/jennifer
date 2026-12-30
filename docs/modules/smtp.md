@@ -50,7 +50,7 @@ Runnable: [`examples/modules/smtp_demo.j`](https://github.com/jennifer-language/
 | `port`       | Server port, 1 to 65535 (25 / 587 plaintext or STARTTLS, 465 implicit TLS); no default. Outside the range `open` / `send` throw `SmtpError` kind `"smtp"` before connecting. |
 | `security`   | A [`transport.Security`](transport.md): `.None` (plaintext), `.Starttls` (upgrade after EHLO), or `.Tls` (implicit TLS on connect). Needs `import "transport.j" as transport;`. |
 | `clientName` | The `EHLO` identity; default `"localhost"`. `""` is refused (`SmtpError`, kind `"smtp"`). |
-| `auth`       | SASL mechanism: `"plain"` (default), `"auto"` (negotiate the strongest mechanism `EHLO` advertises, falling back to PLAIN), `"login"`, `"xoauth2"`, `"cram"` (CRAM-MD5), `"scram-sha-1"`, or `"scram-sha-256"` (via [`sasl`](sasl.md); SASLprep is not applied). Any other value, `""` included, is refused (`SmtpError`, kind `"smtp"`) before connecting. |
+| `auth`       | SASL mechanism: `"plain"` (default), `"auto"` (the strongest SCRAM mechanism `EHLO` advertises, else PLAIN), `"login"`, `"xoauth2"`, `"cram"` (CRAM-MD5; weak, never picked by `"auto"`), `"scram-sha-1"`, or `"scram-sha-256"` (via [`sasl`](sasl.md); SASLprep is not applied). Any other value, `""` included, is refused (`SmtpError`, kind `"smtp"`) before connecting. |
 | `user`       | SASL username; `""` with `auth` `"plain"` or `"auto"` skips authentication; the other mechanisms run with it as given. |
 | `pass`       | SASL password.                                                         |
 | `allowInsecureAuth` | Force SASL `AUTH` over an unencrypted (`security: transport.Security.None`) connection. Default `false`: credentials are **refused** over plaintext (use `.Tls` / `.Starttls`, or set this to force). A loopback host needs no opt-in. |
@@ -136,11 +136,12 @@ Every error of kind `"smtp"` is one:
 | Field | Meaning |
 |---|---|
 | `kind` | always `"smtp"` |
-| `message` | `<command>: <code> <reply text>`, or what was refused locally |
+| `message` | `<command>: <code> <reply text>` on one line (at most 512 characters of the text, anything but printable ASCII as `?`), or what was refused locally |
 | `code` | the reply code (550, 451, ...); 0 for a local check |
 | `enhancedCode` | the RFC 3463 code at the start of the reply text (`5.1.1`, `4.7.1`), "" when none |
 | `command` | the rejected command (`MAIL FROM`, `RCPT TO`, `DATA`, ...), "" for a local check |
 | `temporary` | true for a 4xx: the same message may be accepted later; a 5xx is permanent |
+| `text` | the server's whole reply as it came, "" for a local check |
 
 ```jennifer
 use io;

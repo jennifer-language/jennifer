@@ -60,7 +60,7 @@ every message verb takes one.
 | `imap.fetchPartialBytes(session, uid, offset, length)` | The same range as `bytes`, so chunks join byte-exact whatever they cut through. |
 | `imap.flags(session, uid)`           | `UID FETCH uid (FLAGS)` - the flags set on the message as a space-separated string (confirm a `STORE` persisted). Read from the FETCH carrying that UID. |
 | `imap.addFlags(session, uid, flags)` | `UID STORE uid +FLAGS.SILENT (flags)` - add keywords / flags, e.g. `"$cl_1"` (Thunderbird tag colour) or `"\Deleted"`. A server that disallows a keyword answers OK but drops it - verify with `flags`. |
-| `imap.removeFlags(session, uid, flags)`| `UID STORE uid -FLAGS.SILENT (flags)` - clear keywords / flags (inverse of `addFlags`); removing an unset flag is a no-op. |
+| `imap.removeFlags(session, uid, flags)`| `UID STORE uid -FLAGS.SILENT (flags)` - clear keywords / flags (inverse of `addFlags`); removing an unset flag is a no-op. In every flag list, a flag that is not an IMAP atom (a system flag one behind a `\`) throws `"imap"`. |
 | `imap.createFolder(session, name)`  | `CREATE name` - make a folder; errors if it already exists, so `try`/`catch` for a create-if-missing. |
 | `imap.copy(session, uid, folder)`   | `UID COPY uid folder` - copy the message into another (existing) folder. A "move" is `copy` + `addFlags(..., "\Deleted")` + `expunge`, or the atomic `move`. |
 | `imap.move(session, uid, folder)`    | `UID MOVE uid folder` (RFC 6851) - copy + delete + expunge in one atomic step (no manual `\Deleted` + `EXPUNGE`). |
@@ -95,20 +95,19 @@ through the [`sasl`](sasl.md) module:
 | --------------- | --------- |
 | `"login"` (default) | Plain `LOGIN` (username + `pass`). |
 | `"xoauth2"`     | `AUTHENTICATE XOAUTH2` - pass the OAuth2 **access token** as `pass` (Gmail / Microsoft 365). |
-| `"cram"`        | `AUTHENTICATE CRAM-MD5` - challenge-response, no cleartext password. |
+| `"cram"`        | `AUTHENTICATE CRAM-MD5` - challenge-response; weak, so used only when named. |
 | `"scram-sha-1"` / `"scram-sha-256"` | `AUTHENTICATE SCRAM-*` - salted challenge-response (non-initial-response form); the server signature is verified, and a tagged `OK` without the server-final continuation is refused (`ImapError`, kind `"imap"`). |
-| `"auto"`        | Probe `CAPABILITY` and pick the strongest mechanism offered, falling back to `LOGIN`. |
+| `"auto"`        | Probe `CAPABILITY` and pick the strongest SCRAM mechanism offered, else `LOGIN`. |
 
 Any other `auth`, `""` included, is refused by `connect` before it dials
 (`ImapError`, kind `"imap"`).
 
-Over `transport.Security.None`, `LOGIN` and XOAUTH2 (which send the password or
-token itself) are refused with an `ImapError` before anything is sent, unless
-`allowInsecureAuth: true` is set. A loopback host (`localhost`, `127.0.0.0/8`, `::1`) needs no
-opt-in. That includes
-`"auto"` when it falls back to `LOGIN`. CRAM-MD5 and SCRAM never send the
-password and need no opt-in. Use `transport.Security.Tls` / `.Starttls` so
-`LOGIN` / XOAUTH2 credentials never go over the wire in the clear. A quoted
+Over `transport.Security.None` authentication is refused with an `ImapError`,
+whatever the mechanism, before any credential is sent, unless
+`allowInsecureAuth: true` is set: `LOGIN` and XOAUTH2 send the secret itself, and
+a listener can try passwords offline against what CRAM-MD5 and SCRAM send. A
+loopback host (`localhost`, `127.0.0.0/8`, `::1`) needs no opt-in. Use
+`transport.Security.Tls` / `.Starttls` for any other. A quoted
 string carries only ASCII, so `LOGIN` with a non-ASCII user name or password is
 refused with an `ImapError`; use a SCRAM mechanism. Untagged
 lines a server sends during an `AUTHENTICATE` exchange (a `CAPABILITY` update)
@@ -410,7 +409,7 @@ connecting.
 
 Each read re-arms the timeout, and so does each 64 KiB of a write. The connect and
 a STARTTLS handshake have `timeoutMs` as one deadline. A response of more than
-50000 literals is kind `"limit"` too.
+50000 literals or 1,000,000 lines is kind `"limit"` too.
 
 A call that fails while it reads or writes (`"timeout"`, `"limit"`, `"cancelled"`,
 a malformed reply) closes the connection, because the rest of the reply is still

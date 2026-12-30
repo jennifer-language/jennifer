@@ -115,9 +115,10 @@ func hasMech(mechs as list of string, name as string) {
 /**
  * Choose the strongest password mechanism this module implements from the list
  * a server advertises, returned as the `auth` token a mail client uses:
- * "scram-sha-256" > "scram-sha-1" > "cram", or "" when the server offers none
- * (the caller then falls back to its protocol default - PLAIN / LOGIN /
- * USER-PASS). XOAUTH2 is never auto-selected: it needs a bearer token, not a
+ * "scram-sha-256" > "scram-sha-1", or "" when the server offers neither (the
+ * caller then falls back to its protocol default - PLAIN / LOGIN / USER-PASS -
+ * under TLS). CRAM-MD5 is never auto-selected: it is weak, so a caller names it.
+ * XOAUTH2 is never auto-selected: it needs a bearer token, not a
  * password.
  * @param advertised {list of string} the mechanism names the server advertises (any case)
  * @return {string} the chosen auth token, or "" for the protocol default
@@ -128,9 +129,6 @@ export func negotiate(advertised as list of string) as string {
     }
     if (hasMech($advertised, "SCRAM-SHA-1")) {
         return "scram-sha-1";
-    }
-    if (hasMech($advertised, "CRAM-MD5")) {
-        return "cram";
     }
     return "";
 }

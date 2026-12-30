@@ -790,7 +790,7 @@ func testSaslClosedPeerIsClosed() {
     testing.assertThrows("cramOnClosed", "closed");
 }
 
-# Over Security.None, LOGIN / XOAUTH2 are not sent to another host unless
+# Over Security.None, no mechanism runs with another host unless
 # allowInsecureAuth: the server sees no command at all. A loopback host needs no
 # opt-in.
 func plainAuth(mech as string, host as string) {
@@ -816,7 +816,9 @@ func testPlaintextAuthRefused() {
     for (def host in ["mail.example.org", "127.0.0.1.example.org", "192.0.2.1", "::2"]) {
         testing.assertThrowsArgs("plainAuth", ["login", $host], "imap");
     }
-    testing.assertThrowsArgs("plainAuth", ["xoauth2", "192.0.2.1"], "imap");
+    for (def mech in AUTH_MECHS) {
+        testing.assertThrowsArgs("plainAuth", [$mech, "192.0.2.1"], "imap");
+    }
     for (def host in ["127.0.0.1", "127.8.9.10", "::1", "[::1]", "localhost"]) {
         plainAuth("login", $host);
     }
@@ -1278,6 +1280,57 @@ func testLiteralsCap() {
         commandRaw($s, "NOOP");
     }), "limit");
     finish($d);
+}
+
+# LIMIT: so are the lines, which nothing else bounds.
+func testLinesCap() {
+    capCount(MAX_LINES, MAX_LINES, "lines");
+    testing.assertEqual(kindOf(func() {
+        capCount(MAX_LINES + 1, MAX_LINES, "lines");
+    }), "limit");
+}
+
+# Only the wanted untagged responses are kept, and the literal of another one is
+# still skipped as data.
+func testUntaggedWanted() {
+    def raw as bytes init encoding.encode(
+        "utf-8",
+        "* 1\r\n* LIST () \"/\" \{12\}\r\n* 1 FETCH (\r\n\r\n" +
+            "* 2 fetch (UID 7 BODY[] \{2\}\r\nhi)\r\n" +
+            "JEN OK\r\n");
+    def got as list of Untagged init untaggedResponses($raw, FETCH_LINE);
+    testing.assertEqual(len($got), 1);
+    testing.assertEqual($got[0].literals, [encoding.encode("utf-8", "hi")]);
+    testing.assertEqual(len(untaggedResponses($raw, LIST_LINE)), 1);
+}
+
+# A flag that is no atom could close the list and add arguments to the command.
+func testFlagList() {
+    testing.assertEqual(flagList("\\Seen $cl_1 a]b"), "(\\Seen $cl_1 a]b)");
+    testing.assertEqual(flagList(""), "()");
+    def zero as Session;
+    for (def bad in [
+        "x) \"01-Jan-2020 00:00:00 +0000\"",
+        "a(b",
+        "a\\b",
+        "\\",
+        'a{3}',
+        "\\*",
+        "a%",
+        "a\"",
+        "a  b",
+        " a",
+        "a\r\nb",
+        "\u00e9"
+    ]) {
+        testing.assertThrowsArgs("flagList", [$bad], "imap");
+        testing.assertEqual(kindOf(func() {
+            addFlags($zero, 1, $bad);
+        }), "imap");
+        testing.assertEqual(kindOf(func() {
+            appendFlagged($zero, "Sent", "m", $bad);
+        }), "imap");
+    }
 }
 
 # --- mail that is not UTF-8 -------------------------------------------------

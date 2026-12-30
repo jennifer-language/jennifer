@@ -522,10 +522,11 @@ func TestImapSaslMechanisms(t *testing.T) {
 
 // TestPopApop covers POP3 APOP: the server greets with a timestamp, and the
 // client proves the shared secret with MD5(timestamp+password). Explicit
-// (auth: "apop") and auto (CAPA offers no SASL, so auto falls to APOP).
+// (auth: "apop"), and auto never picks it: the caller names a weak mechanism.
 func TestPopApop(t *testing.T) {
 	const timestamp = "<1896.697170952@server.example>"
 	want := fmt.Sprintf("%x", md5.Sum([]byte(timestamp+mailPass)))
+	used := ""
 	serve := func(t *testing.T, conn net.Conn) {
 		r := bufio.NewReader(conn)
 		fmt.Fprintf(conn, "+OK POP3 ready %s\r\n", timestamp)
@@ -538,9 +539,13 @@ func TestPopApop(t *testing.T) {
 			up := strings.ToUpper(l)
 			switch {
 			case up == "CAPA":
-				// No SASL advertised, so auto falls back to APOP.
-				fmt.Fprintf(conn, "+OK caps\r\nUSER\r\n.\r\n")
+				// No SCRAM offered, so auto falls back to USER / PASS.
+				fmt.Fprintf(conn, "+OK caps\r\nUSER\r\nSASL CRAM-MD5\r\n.\r\n")
+			case strings.HasPrefix(l, "USER "), strings.HasPrefix(l, "AUTH "):
+				used = strings.Fields(l)[0]
+				fmt.Fprintf(conn, "+OK\r\n")
 			case strings.HasPrefix(l, "APOP "):
+				used = "APOP"
 				fields := strings.Fields(l)
 				if len(fields) != 3 || fields[1] != mailUser || fields[2] != want {
 					t.Errorf("APOP line = %q, want \"APOP %s %s\"", l, mailUser, want)
@@ -558,10 +563,13 @@ func TestPopApop(t *testing.T) {
 			}
 		}
 	}
-	for _, mech := range []string{"apop", "auto"} {
+	for mech, want := range map[string]string{"apop": "APOP", "auto": "USER"} {
 		t.Run(mech, func(t *testing.T) {
 			prog := strings.ReplaceAll(popAuthProg, "MECHNAME", mech)
 			runMailAuthTest(t, "pop.j", prog, serve)
+			if used != want {
+				t.Errorf("client used %q, want %q", used, want)
+			}
 		})
 	}
 }

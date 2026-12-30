@@ -40,7 +40,8 @@ attachments round-trip intact**. `body` is the text view: `parse` fills it for
 text parts (`text/...`), decoding from the Content-Type `charset` (UTF-8 by
 default; `iso-8859-*` / `windows-*` codepages are honoured, with a UTF-8
 fallback for a charset the `encoding` library does not know), and leaves it `""`
-for binary; `data` always holds the exact bytes. A text part whose bytes are not
+for binary; `data` holds the exact bytes, except that a text part sent as `7bit`,
+`8bit` or `binary` has its CRLF line ends as LF, in `data` and `body`. A text part whose bytes are not
 valid in its declared charset is malformed (`parse` throws kind `"mime"`); a
 charset with no codec reads as UTF-8 when the bytes are UTF-8, else `body` is
 `""` and only `data` holds the content. `encode` applies the transfer
@@ -94,8 +95,9 @@ A leaf is written from its `data`, in the charset its Content-Type declares,
 unless its `body` was changed, so a parsed message keeps its bytes. Content that
 does not fit its declaration changes the headers instead: text the charset cannot
 hold goes out as UTF-8, and a leaf that does not fit its transfer encoding (an
-8bit part that is not UTF-8, a line over 998 characters) as quoted-printable or
-base64. A leaf whose encoding is not `7bit` always gets a
+8bit part that is not UTF-8, a line over 998 characters, binary content with a
+line end that is not CRLF) as quoted-printable or
+base64. A `message/*` part is written with CRLF line ends. A leaf whose encoding is not `7bit` always gets a
 `Content-Transfer-Encoding` header.
 
 Header fields over 78 characters are folded at a space. One of over 998
@@ -159,8 +161,9 @@ A message whose structure cannot be read correctly is an error, not a guess.
   (QP: every `=` must start a hex escape or a soft line break);
 - a text body whose bytes are not valid in its declared charset.
 
-Multipart nesting deeper than 100 levels, or more than 10000 parts in the whole
-tree, throws `Error{kind: "limit"}`. A body
+Multipart nesting deeper than 100 levels, more than 10000 parts or 100000 header
+lines in the whole tree, or a header field over 1 MiB throws `Error{kind:
+"limit"}`. A body
 part may have no header fields (it reads as a type-less text part), a delimiter
 line may carry trailing whitespace, and the preamble and epilogue around the
 delimiters are dropped. A transfer encoding other than base64 /

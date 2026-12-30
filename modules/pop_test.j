@@ -13,6 +13,7 @@
 use encoding;
 use testing;
 use task;
+use time;
 
 func testStatusOK() {
     testing.assertTrue(statusOK("+OK 2 34"));
@@ -41,6 +42,68 @@ func testParseDotBodyEmpty() {
 func testParseDotBodyUnstuffs() {
     # A body line sent as "..dotted" un-stuffs to ".dotted".
     testing.assertEqual(parseDotBody("..dotted\r\n.\r\n"), ".dotted");
+    testing.assertEqual(parseDotBody("a\r\n..\r\n..\r\n...b\r\n.\r\n"), "a\r\n.\r\n.\r\n..b");
+    testing.assertEqual(parseDotBody("a..\r\n\r\n\r\n.\r\nrest"), "a..\r\n\r\n");
+    testing.assertEqual(parseDotBody("\r\n.\r\n"), "");
+    # every octet survives, also next to a stuffed line
+    def wire as string init "0080ff9f0a0d410d0a";
+    testing.assertEqual(parseDotHex($wire + "2e0d0a"), "0080ff9f0a0d41");
+    testing.assertEqual(
+        parseDotHex($wire + "2e2e0d0a" + $wire + "2e0d0a"),
+        $wire + "2e0d0a0080ff9f0a0d41");
+}
+
+# parseDotHex runs parseDotBytes over a body in hex.
+func parseDotHex(rest as string) {
+    return encoding.toText("hex", parseDotBytes(encoding.fromText("hex", $rest)));
+}
+
+# A body of a million short lines is not cut into a list of them, which takes
+# seconds and hundreds of MB.
+func testManyShortLines() {
+    def n as int init 1000000;
+    def bodies as list of string init [
+        strings.replicate("\r\n", $n),
+        strings.replicate("..\r\n", $n)
+    ];
+    def t0 as time.Time init time.now();
+    testing.assertEqual(len(parseDotBody($bodies[0] + ".\r\n")), 2 * $n - 2);
+    testing.assertEqual(len(parseDotBody($bodies[1] + ".\r\n")), 3 * $n - 2);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < 2000);
+}
+
+# The server picks the message count: listings and fetchAll stop at a cap.
+func testMessageCap() {
+    testing.assertEqual(
+        kindOf(func() {
+            parseUidl(strings.replicate("1 a\r\n", MAX_MESSAGES) + "1 a");
+        }),
+        "limit");
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def addr as string init net.address($listener);
+    def o as Options init Options{
+        host: "127.0.0.1",
+        port: convert.toInt($addr[strings.lastIndexOf($addr, ":") + 1..]),
+        security: transport.Security.None,
+        user: "u",
+        pass: "p",
+        allowInsecureAuth: false
+    };
+    for (def fetch in [func() {
+        fetchAll($o);
+    }, func() {
+        fetchAllBytes($o);
+    }
+    ]) {
+        def server as task of list of string init spawn {
+            return playServer(
+                $listener,
+                ["+OK\r\n", "<", "+OK\r\n", "<", "+OK\r\n", "<", "+OK 999999999999 0\r\n"]);
+        };
+        testing.assertEqual(kindOf($fetch), "limit");
+        testing.assertEqual(task.wait($server), ["USER u", "PASS p", "STAT"]);
+    }
+    net.close($listener);
 }
 
 func testParseUidl() {
@@ -58,6 +121,10 @@ func testApopTimestamp() {
         apopTimestamp("+OK POP3 ready <1896.697170952@dbc.mtview.ca.us>"),
         "<1896.697170952@dbc.mtview.ca.us>");
     testing.assertEqual(apopTimestamp("+OK no timestamp here"), "");
+    # only a msg-id: anything else is text a server chose to attack the password
+    for (def bad in ["<abc>", "<a@>", "<@b>", "<a b@c>", "<a@b\u0001>", "<\u00e9@b>", "a@b>"]) {
+        testing.assertEqual(apopTimestamp("+OK " + $bad), "");
+    }
 }
 
 func testApopDigest() {
@@ -345,8 +412,8 @@ func testNonUtf8Body() {
     net.close($listener);
 }
 
-# USER / PASS and XOAUTH2 over .None are refused before anything is sent,
-# unless the host is a loopback one or allowInsecureAuth is set.
+# Every mechanism over .None is refused before anything is sent, unless the host
+# is a loopback one or allowInsecureAuth is set.
 func testPlaintextCredentialsRefused() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def server as task of null init spawn {
@@ -368,7 +435,7 @@ func testPlaintextCredentialsRefused() {
         auth: "user",
         allowInsecureAuth: false
     };
-    for (def mech in ["", "xoauth2"]) {
+    for (def mech in AUTH_MECHS) {
         $opts.auth = $mech;
         def kind as string init "none";
         try {
@@ -387,11 +454,11 @@ func testPlaintextCredentialsRefused() {
     # an encrypted connection needs no opt-in
     $opts.allowInsecureAuth = false;
     $opts.security = transport.Security.Tls;
-    refusePlaintext($opts, "USER / PASS");
+    refusePlaintext($opts);
     $opts.security = transport.Security.None;
     for (def host in ["127.0.0.1", "localhost", "[::1]"]) {
         $opts.host = $host;
-        refusePlaintext($opts, "USER / PASS");
+        refusePlaintext($opts);
     }
 }
 

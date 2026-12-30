@@ -41,23 +41,24 @@ import "./idna.j" as idna;
 import "./sasl.j" as sasl;
 import "./transport.j" as transport;
 include "mail_shared.inc.j";
+include "server_text.inc.j";
 
 /**
- * Connection settings. USER / PASS and XOAUTH2 send the password or token as
- * it is, so over `transport.Security.None` they are refused unless the host is a
- * loopback one or `allowInsecureAuth` is set; APOP, CRAM-MD5 and SCRAM never send
- * the password.
+ * Connection settings. Over `transport.Security.None` authentication is
+ * refused, whatever the mechanism, unless the host is a loopback one or
+ * `allowInsecureAuth` is set: USER / PASS and XOAUTH2 send the secret as it is,
+ * and what APOP, CRAM-MD5 and SCRAM send can be attacked offline.
  * @field host {string} the server's host name or IP address (an IPv6 one bare or in brackets)
  * @field port {int} the server port, 1-65535 (110 plaintext / STLS, 995 implicit TLS); no default
  * @field security {transport.Security} `transport.Security.None`, `.Tls`, or `.Starttls`
  * @field user {string} the account username
  * @field pass {string} the password (or access token for xoauth2)
- * @field auth {string} "user" (the default: USER / PASS), "auto" (pick the strongest mechanism
- *   the server offers, falling back to USER / PASS), "apop" (RFC 1939 APOP), "xoauth2" (`pass`
+ * @field auth {string} "user" (the default: USER / PASS), "auto" (the strongest SCRAM
+ *   mechanism the server offers, else USER / PASS), "apop" (RFC 1939 APOP), "xoauth2" (`pass`
  *   holds the access token), "cram" (CRAM-MD5), "scram-sha-1", or "scram-sha-256"; any other
  *   value (also "") is refused
- * @field allowInsecureAuth {bool} send USER / PASS or XOAUTH2 over an unencrypted (`.None`)
- *   connection to another host (default false - the plaintext credentials are refused)
+ * @field allowInsecureAuth {bool} authenticate over an unencrypted (`.None`)
+ *   connection to another host (default false - refused)
  * @field timeoutMs {int} the connect's deadline and the idle timeout of each read and write, in
  *   milliseconds (0 = the 30 s default, `math.MAX_INT` = none; a negative value throws)
  * @field maxBytes {int} the most bytes one response may have (0 = the 64 MiB default,
@@ -140,12 +141,28 @@ func malformed(ctx as string, line as string) {
     return $e;
 }
 
+# MAX_MESSAGES caps the messages of one mailbox: the server picks the count,
+# and each costs memory (a listing entry) or a round trip (fetchAll).
+def const MAX_MESSAGES as int init 1000000;
+
+# capMessages throws when a mailbox holds more messages than MAX_MESSAGES.
+func capMessages(n as int) as null {
+    if ($n > MAX_MESSAGES) {
+        throw Error{
+            kind: "limit",
+            message: "pop: the server reports more than {MAX_MESSAGES} messages"
+        };
+    }
+    return;
+}
+
 # bodyLines splits a multi-line body into its lines; an empty body has none.
 func bodyLines(body as string) {
     if ($body == "") {
         def none as list of string init [];
         return $none;
     }
+    capMessages(strings.count($body, "\r\n") + 1);
     return strings.split($body, "\r\n");
 }
 
@@ -190,27 +207,29 @@ func parseStat(line as string) {
 # undoing the byte-stuffing (a body line that began with "." was sent doubled).
 # Lines end in CRLF only, so the body comes back byte for byte: a bare LF or CR
 # inside a line is kept. The line before the terminator loses its CRLF, which
-# belongs to the terminator. Lines are collected and joined once (an
-# accumulating concat would be O(N^2) in the body size). No terminator line
-# means the body was cut off: kind "closed".
-func parseDotBytes(rest as bytes) {
-    def lines as list of bytes init [];
-    def pos as int init 0;
-    while (true) {
-        def nl as int init binary.indexOf($rest, CRLF, $pos);
-        if ($nl < 0) {
-            closedEarly();
-        }
-        def line as bytes init $rest[$pos..$nl];
-        if ($line == DOT) {
-            return binary.join($lines, CRLF);
-        }
-        if (binary.startsWith($line, DOT)) {
-            $line = $line[1..];
-        }
-        $lines[] = $line;
-        $pos = $nl + 2;
+# belongs to the terminator. The body is never cut into a list of lines: one of
+# short lines would cost a hundred times its size. No terminator line means the
+# body was cut off: kind "closed".
+func parseDotBytes(rest as bytes) as bytes {
+    def body as bytes;
+    if (binary.startsWith($rest, DOT_CRLF)) {
+        return $body;
     }
+    def stop as int init binary.indexOf($rest, DOT_TERM);
+    if ($stop < 0) {
+        closedEarly();
+    }
+    def start as int init 0;
+    if (binary.startsWith($rest, DOT)) {
+        $start = 1;
+    }
+    $body = $rest[$start..$stop];
+    if (not binary.contains($body, CRLF_DOT)) {
+        return $body;
+    }
+    # ISO 8859-1 maps every byte to one character and back.
+    def text as string init strings.replace(encoding.decode("iso-8859-1", $body), "\r\n.", "\r\n");
+    return encoding.encode("iso-8859-1", $text);
 }
 
 # parseList reads a LIST body ("<number> <size>" per line) into MessageSize
@@ -234,7 +253,7 @@ func parseList(body as string) {
  * A failed POP3 operation. Every error of kind `"pop3"` or `"pop"` is one, so
  * its fields are safe to read once the kind matches.
  * @field kind {string} `"pop3"`; `"pop"` for a local guard (a control character in an
- *   argument, plaintext credentials refused over `.None`)
+ *   argument, authentication refused over `.None`)
  * @field message {string} `<command>: -ERR ...`, or what went wrong
  * @field command {string} the command the server refused (`PASS`, `RETR`, ...); "" for another
  *   failure
@@ -260,13 +279,20 @@ export def struct PopError {
     text as string
 };
 
-# popError is the PopError of a failure that is no -ERR reply.
+# popError is the PopError of a failure that is no -ERR reply. The message may
+# quote the server, so it is made plain.
 func popError(message as string) {
-    return PopError{kind: "pop3", message: $message, command: "", responseCode: "", text: ""};
+    return PopError{
+        kind: "pop3",
+        message: plain($message, SERVER_TEXT_MAX),
+        command: "",
+        responseCode: "",
+        text: ""
+    };
 }
 
 # guardError is the PopError of a local guard: a control character in an
-# argument, or plaintext credentials over an unencrypted connection. It has
+# argument, or authentication over an unencrypted connection. It has
 # always been kind "pop", not "pop3"; the kind is kept so
 # existing handlers keep matching. The generic kinds are not guards: a
 # response over the cap is kind "limit", a server closing mid-response
@@ -342,10 +368,10 @@ def const READ_CHUNK as int init 4096;
 # corrupt the body.
 
 def const LF as bytes init encoding.encode("utf-8", "\n");
-def const CRLF as bytes init encoding.encode("utf-8", "\r\n");
 def const DOT as bytes init encoding.encode("utf-8", ".");
 def const DOT_CRLF as bytes init encoding.encode("utf-8", ".\r\n");
 def const DOT_TERM as bytes init encoding.encode("utf-8", "\r\n.\r\n");
+def const CRLF_DOT as bytes init encoding.encode("utf-8", "\r\n.");
 
 # readChunk reads the next bytes; empty means the peer closed.
 func readChunk(session as Session) {
@@ -353,26 +379,23 @@ func readChunk(session as Session) {
     return net.readBytes($session.conn, READ_CHUNK);
 }
 
-# readHead reads chunks until one carries an LF and returns everything read so
-# far, joined once (a per-chunk concat would recopy the growing buffer). Only
-# the newest chunk is searched: earlier ones held no LF. Returns what was read
-# when the connection closes first; the caller finds the LF with binary.indexOf.
-func readHead(session as Session) {
-    def parts as list of bytes;
-    def total as int init 0;
+# readHead reads until an LF has arrived and returns everything read so far.
+# Only the newest chunk is searched: earlier ones held no LF. Returns what was
+# read when the connection closes first; the caller finds the LF with
+# binary.indexOf.
+func readHead(session as Session) as bytes {
+    def buf as bytes;
     while (true) {
         def chunk as bytes init readChunk($session);
         if (len($chunk) == 0) {
-            break;
+            return $buf;
         }
-        $parts[] = $chunk;
-        $total = $total + len($chunk);
-        capResponse($session, $total);
-        if (binary.indexOf($chunk, LF) >= 0) {
-            break;
+        $buf = binary.concat($buf, $chunk);
+        capResponse($session, len($buf));
+        if (binary.contains($chunk, LF)) {
+            return $buf;
         }
     }
-    return binary.join($parts);
 }
 
 # decodeText turns a response into a string; one that is not valid UTF-8
@@ -415,15 +438,6 @@ func readStatus(session as Session) {
         closedEarly();
     }
     return $buf;
-}
-
-# tail4 returns the last (up to) 4 bytes of b: enough to carry a partial
-# "\r\n.\r\n" terminator over to the next read.
-func tail4(b as bytes) {
-    if (len($b) <= 4) {
-        return $b;
-    }
-    return $b[len($b) - 4..];
 }
 
 # rejectControl throws if s carries a control byte. POP3 commands are CRLF
@@ -498,37 +512,26 @@ func readMultilineBytes(session as Session, ctx as string) {
 }
 
 # readDotBody reads a dot-terminated body, starting from the bytes that came
-# with its status line.
-func readDotBody(session as Session, body as bytes) {
-    # The body is complete once it holds the terminating "\r\n.\r\n" (or starts
-    # with a lone "." line = empty body). Chunks collect in a list and join once;
-    # each new chunk is searched together with the previous 4 bytes, so a
-    # terminator straddling a read boundary is still found and the scan stays
-    # linear overall.
-    def parts as list of bytes init [$body];
-    def total as int init len($body);
-    def found as bool init binary.startsWith($body, DOT_CRLF) or
-        binary.indexOf($body, DOT_TERM) >= 0;
-    def tail as bytes init tail4($body);
-    while (not $found) {
+# with its status line. The body is complete once it holds "\r\n.\r\n" (or
+# starts with a lone "." line = empty body). Each search starts 4 bytes before
+# the newest chunk, so a terminator across a read boundary is found and the
+# scan stays linear.
+func readDotBody(session as Session, first as bytes) as bytes {
+    def body as bytes init $first;
+    def from as int init 0;
+    while (not binary.startsWith($body, DOT_CRLF) and
+        binary.indexOf($body, DOT_TERM, $from) < 0) {
+        $from = math.max(0, len($body) - 4);
         def chunk as bytes init readChunk($session);
         if (len($chunk) == 0) {
             # Closed before the terminator: the body is cut off, and must not
             # be returned as a whole message.
             closedEarly();
         }
-        $parts[] = $chunk;
-        $total = $total + len($chunk);
-        capResponse($session, $total);
-        def window as bytes init binary.concat($tail, $chunk);
-        $found = binary.indexOf($window, DOT_TERM) >= 0;
-        if (not $found and $total - len($chunk) < 3) {
-            # the body began shorter than ".\r\n": re-check its start
-            $found = binary.startsWith(binary.join($parts), DOT_CRLF);
-        }
-        $tail = tail4($window);
+        $body = binary.concat($body, $chunk);
+        capResponse($session, len($body));
     }
-    return parseDotBytes(binary.join($parts));
+    return parseDotBytes($body);
 }
 
 func dial(opts as Options) {
@@ -549,7 +552,7 @@ func dial(opts as Options) {
  * @throws {PopError} kind "pop3" on a server "-ERR" reply, or a SCRAM "+OK" that skips the
  *   server-final (the server signature was never verified); kind "pop" on an unknown `auth`, a
  *   `port` outside 1-65535, an empty or malformed `host`, a negative `timeoutMs`, `maxBytes` or
- *   `maxTotalBytes`, or credentials refused over an unencrypted connection
+ *   `maxTotalBytes`, or authentication refused over an unencrypted connection
  */
 export func connect(opts as Options) as Session {
     if (not lists.contains(AUTH_MECHS, $opts.auth)) {
@@ -581,18 +584,15 @@ export func connect(opts as Options) as Session {
     return $session;
 }
 
-# apopTimestamp extracts the "<...>" timestamp banner from a POP3 greeting
-# (RFC 1939), or "" when the server offers no APOP.
-func apopTimestamp(greeting as string) {
-    def lt as int init strings.indexOf($greeting, "<");
-    if ($lt < 0) {
-        return "";
-    }
-    def gt as int init strings.indexOf($greeting, ">");
-    if ($gt < $lt) {
-        return "";
-    }
-    return $greeting[$lt..$gt + 1];
+# APOP_STAMP is a timestamp banner: an RFC 822 msg-id, "<local@domain>" in
+# printable ASCII. Other text in angle brackets is refused: a server that picks
+# the hashed text freely can choose one that gives the password away.
+def const APOP_STAMP as string init '<[\x21-\x3B\x3D\x3F\x41-\x7E]+@[\x21-\x3B\x3D\x3F\x41-\x7E]+>';
+
+# apopTimestamp extracts the timestamp banner from a POP3 greeting (RFC 1939),
+# or "" when it holds no valid one.
+func apopTimestamp(greeting as string) as string {
+    return regex.find(APOP_STAMP, $greeting).text;
 }
 
 # apopDigest is the lowercase-hex MD5 of the timestamp banner concatenated with
@@ -607,7 +607,7 @@ func apopDigest(stamp as string, pass as string) {
 func apopAuth(session as Session, opts as Options, greeting as string) {
     def stamp as string init apopTimestamp($greeting);
     if ($stamp == "") {
-        throw popError("APOP: the server greeting carries no timestamp");
+        throw popError("APOP: the server greeting carries no valid timestamp (<local@domain>)");
     }
     expectOK(
         command($session, "APOP " + $opts.user + " " + apopDigest($stamp, $opts.pass)),
@@ -664,15 +664,13 @@ def const AUTH_MECHS as list of string init [
 ];
 
 # authenticate runs the POP3 auth exchange. "auto" probes CAPA and picks the
-# strongest mechanism (a SASL mechanism, else APOP when the greeting offers
-# it, else USER / PASS); any other opts.auth forces that mechanism.
+# strongest SCRAM mechanism, else USER / PASS; any other opts.auth forces that
+# mechanism.
 func authenticate(session as Session, opts as Options, greeting as string) {
+    refusePlaintext($opts);
     def mech as string init $opts.auth;
     if ($mech == "auto") {
         $mech = sasl.negotiate(popCapaMechs($session));
-        if ($mech == "" and not (apopTimestamp($greeting) == "")) {
-            $mech = "apop";
-        }
     }
     match ($mech) {
         when "apop" {
@@ -680,7 +678,6 @@ func authenticate(session as Session, opts as Options, greeting as string) {
             return;
         }
         when "xoauth2" {
-            refusePlaintext($opts, "XOAUTH2");
             expectOK(
                 command($session, "AUTH XOAUTH2 " + sasl.bearer($opts.user, $opts.pass)),
                 "AUTH XOAUTH2");
@@ -701,7 +698,6 @@ func authenticate(session as Session, opts as Options, greeting as string) {
             return;
         }
         else {
-            refusePlaintext($opts, "USER / PASS");
             expectOK(command($session, "USER " + $opts.user), "USER");
             expectOK(command($session, "PASS " + $opts.pass), "PASS");
         }
@@ -709,13 +705,14 @@ func authenticate(session as Session, opts as Options, greeting as string) {
 }
 
 # refusePlaintext throws unless the connection is encrypted or stays on this
-# machine, or the caller set allowInsecureAuth: USER / PASS and XOAUTH2 send the
-# secret as it is.
-func refusePlaintext(opts as Options, mech as string) {
+# machine, or the caller set allowInsecureAuth. USER / PASS and XOAUTH2 send the
+# secret as it is; what APOP, CRAM-MD5 and SCRAM send lets a listener test
+# guessed passwords offline.
+func refusePlaintext(opts as Options) as null {
     if (not transport.encrypted($opts.security) and not transport.isLoopback($opts.host) and
         not $opts.allowInsecureAuth) {
-        throw guardError("pop: refusing to send " + $mech +
-            " credentials over an unencrypted connection (security .None); " +
+        throw guardError("pop: refusing to authenticate (auth \"" + $opts.auth +
+            "\") over an unencrypted connection (security .None); " +
             "use .Tls or .Starttls, or set allowInsecureAuth to force");
     }
     return;
@@ -963,7 +960,8 @@ export func quit(session as Session) as null {
  * @return {list of string} every message as a raw string, in message order
  * @throws {PopError} kind "pop3" on a server "-ERR" reply or a message that is not valid UTF-8 (the
  *   connection is closed); a failed QUIT after the last message does not discard the result
- * @throws {Error} kind "limit" when the messages together pass `maxTotalBytes`
+ * @throws {Error} kind "limit" when the messages together pass `maxTotalBytes`, or the server
+ *   reports more than 1,000,000 of them
  */
 export func fetchAll(opts as Options) as list of string {
     def session as Session init connect($opts);
@@ -971,7 +969,9 @@ export func fetchAll(opts as Options) as list of string {
     errdefer net.close($session.conn);
     def msgs as list of string init [];
     def total as int init 0;
-    for (def i in 0..stat($session).count) {
+    def waiting as int init count($session);
+    capMessages($waiting);
+    for (def i in 0..$waiting) {
         def raw as bytes init retrieveBytes($session, $i + 1);
         $total = addTotal($total, len($raw), $opts);
         $msgs[] = decodeText($raw, "RETR");
@@ -987,14 +987,17 @@ export func fetchAll(opts as Options) as list of string {
  * @return {list of bytes} every raw message, in message order
  * @throws {PopError} kind "pop3" on a server "-ERR" reply (the connection is closed); a failed QUIT
  *   after the last message does not discard the result
- * @throws {Error} kind "limit" when the messages together pass `maxTotalBytes`
+ * @throws {Error} kind "limit" when the messages together pass `maxTotalBytes`, or the server
+ *   reports more than 1,000,000 of them
  */
 export func fetchAllBytes(opts as Options) as list of bytes {
     def session as Session init connect($opts);
     errdefer net.close($session.conn);
     def msgs as list of bytes init [];
     def total as int init 0;
-    for (def i in 0..stat($session).count) {
+    def waiting as int init count($session);
+    capMessages($waiting);
+    for (def i in 0..$waiting) {
         def raw as bytes init retrieveBytes($session, $i + 1);
         $total = addTotal($total, len($raw), $opts);
         $msgs[] = $raw;

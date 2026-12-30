@@ -42,6 +42,7 @@ import "./sasl.j" as sasl;
 import "./idna.j" as idna;
 import "./transport.j" as transport;
 include "mail_shared.inc.j";
+include "server_text.inc.j";
 
 /**
  * Connection settings for an SMTP session.
@@ -53,8 +54,8 @@ include "mail_shared.inc.j";
  * @field clientName {string} the EHLO identity (default "localhost"; "" is refused)
  * @field user {string} the SASL username (empty means no auth)
  * @field pass {string} the SASL password, or the OAuth2 access token for xoauth2
- * @field auth {string} the SASL mechanism: "plain" (the default), "auto" (negotiate the strongest
- *   mechanism the server's EHLO advertises, falling back to PLAIN), "login", "xoauth2", "cram"
+ * @field auth {string} the SASL mechanism: "plain" (the default), "auto" (the strongest SCRAM
+ *   mechanism the server's EHLO advertises, else PLAIN), "login", "xoauth2", "cram"
  *   (CRAM-MD5), "scram-sha-1" or "scram-sha-256"; with "plain" or "auto" an empty `user` means
  *   no authentication, any other mechanism runs as given; "" is refused
  * @field allowInsecureAuth {bool} force SASL auth over an unencrypted ("none") connection to a host
@@ -89,13 +90,15 @@ export def struct Options {
  * A connection that closes before a complete reply throws the generic kind
  * `"closed"` instead: the command's outcome is unknown.
  * @field kind {string} always `"smtp"`
- * @field message {string} `<command>: <code> <reply text>`, or what was refused locally
+ * @field message {string} `<command>: <code> <reply text>` on one line, the reply text cut to 512
+ *   characters of printable ASCII; or what was refused locally
  * @field code {int} the server's reply code (such as 550); 0 for a local check
  * @field enhancedCode {string} the RFC 3463 enhanced status code at the start of the reply text
  *   (such as `5.1.1`), "" when there is none
  * @field command {string} the command the server rejected (`MAIL FROM`, `RCPT TO`, `DATA`, ...), ""
  *   for a local check
  * @field temporary {bool} true for a 4xx reply: the same message may be accepted later
+ * @field text {string} the server's whole reply as it came, "" for a local check
  * @example
  * use io;
  * try {
@@ -114,7 +117,8 @@ export def struct SmtpError {
     code as int,
     enhancedCode as string,
     command as string,
-    temporary as bool
+    temporary as bool,
+    text as string init ""
 };
 
 # localError is the SmtpError of a check made before or without a server reply.
@@ -171,28 +175,19 @@ func stripCR(line as string) {
     return $line;
 }
 
-# replyFinalCode returns the status code once `text` holds a complete reply
-# (a terminated final line: "NNN" or "NNN " rather than a "NNN-" continuation),
-# else -1. Multi-line replies use "-" after the code on every line but the last.
-func replyFinalCode(text as string) {
-    def lines as list of string init strings.split($text, "\n");
-    def n as int init len($lines);
-    def i as int init 0;
-    while ($i < $n - 1) {
-        def line as string init stripCR($lines[$i]);
-        # A line that is no reply line (`abc hello`, `-50 hi`) is refused, not
-        # read as a code of 0 or waited past as incomplete.
-        if (not regex.matches(REPLY_LINE, $line)) {
-            throw localError("smtp: malformed reply line from the server: " + $line);
-        }
-        def spaced as bool init len($line) >= 4 and $line[3..4] == " ";
-        def final as bool init len($line) == 3 or $spaced;
-        if ($final) {
-            return parseCode($line);
-        }
-        $i = $i + 1;
+# finalCode returns the status code of a reply's final line ("NNN" or "NNN "),
+# else -1: every line but the last has a "-" after the code. A line that is no
+# reply line (`abc hello`, `-50 hi`) is refused, not read as a code of 0 or
+# waited past as incomplete.
+func finalCode(line as string) as int {
+    if (not regex.matches(REPLY_LINE, $line)) {
+        throw localError("smtp: malformed reply line from the server: " +
+            plain($line, SERVER_TEXT_MAX));
     }
-    return -1;
+    if (strings.startsWith($line[3..], "-")) {
+        return -1;
+    }
+    return parseCode($line);
 }
 
 # dotStuff prefixes an extra "." to any body line that begins with one, per the
@@ -235,15 +230,15 @@ func crlf(s as string) {
 # --- net dialogue (private) ----------------------------------------
 
 func fail(reply as Reply, ctx as string) {
-    def msg as string init "{$ctx}: {$reply.code}";
-    $msg = $msg + " " + strings.trim($reply.text);
+    def text as string init strings.trim($reply.text);
     throw SmtpError{
         kind: "smtp",
-        message: $msg,
+        message: "{$ctx}: {$reply.code} " + plain($text, SERVER_TEXT_MAX),
         code: $reply.code,
         enhancedCode: enhancedCodeOf($reply.text),
         command: $ctx,
-        temporary: $reply.code >= 400 and $reply.code <= 499
+        temporary: $reply.code >= 400 and $reply.code <= 499,
+        text: $text
     };
 }
 
@@ -367,15 +362,6 @@ func dataWaitMs(ms as int) as int {
     return waitMs($ms);
 }
 
-# completeLines decodes the complete lines at the front of `raw` (everything
-# through its last LF). A line feed never sits inside a multi-byte UTF-8
-# sequence, so a character split across two reads stays in the undecoded rest.
-func completeLines(raw as bytes) {
-    def parts as list of bytes init binary.split($raw, LF);
-    def n as int init len($raw) - len($parts[len($parts) - 1]);
-    return decodeReply($raw[0..$n]);
-}
-
 # decodeReply decodes reply bytes as UTF-8; bytes that are not valid UTF-8 are
 # a malformed reply (an SmtpError), not an encoding error.
 func decodeReply(raw as bytes) {
@@ -420,65 +406,39 @@ func checkReplySize(session as Session, n as int) {
 # scanReply reads from the connection until a complete SMTP reply arrives. A
 # connection that closes first - even after a partial final line such as
 # "250 que" with no CRLF - throws kind "closed": the reply is not complete, so
-# the command's outcome is unknown.
-func scanReply(session as Session, limitMs as int) {
-    def conn as net.Conn init $session.conn;
-    # Raw chunks collect and join once: a per-read concat over a long reply is
-    # O(n^2) (and re-decodes the growing buffer every read). The completion
-    # check needs only the tail - a final reply line always ends the buffer -
-    # so a bounded rolling tail of raw bytes is checked (bytes, so a UTF-8
-    # character split across two reads is decoded only once whole), and the
-    # full text is decoded once from the joined bytes when the reply completes.
-    def pieces as list of bytes init [];
-    def tail as bytes init binary.make(0);
-    def midLine as bool init false;
-    def total as int init 0;
+# the command's outcome is unknown. Each line is checked once, when its LF has
+# arrived: `start` is where the first unchecked one begins, `from` where the
+# search for its end goes on, so the work is linear in the reply size.
+func scanReply(session as Session, limitMs as int) as Reply {
+    def buf as bytes;
+    def start as int init 0;
+    def from as int init 0;
     while (true) {
-        net.setReadDeadline($conn, $limitMs);
-        def chunk as bytes init net.readBytes($conn, 512);
+        def nl as int init binary.indexOf($buf, LF, $from);
+        if ($nl >= 0) {
+            def code as int init finalCode(stripCR(decodeReply($buf[$start..$nl])));
+            if ($code >= 0) {
+                return Reply{code: $code, text: decodeReply($buf[..$nl + 1])};
+            }
+            $start = $nl + 1;
+            $from = $start;
+            continue;
+        }
+        $from = len($buf);
+        net.setReadDeadline($session.conn, $limitMs);
+        def chunk as bytes init net.readBytes($session.conn, READ_CHUNK);
         if (len($chunk) == 0) {
             throw Error{kind: "closed", message: "smtp: connection closed before a complete reply"};
         }
-        $pieces[] = $chunk;
-        $tail = binary.concat($tail, $chunk);
-        # Every line is checked once complete, before a trim can drop it. A
-        # tail that starts mid-line (the rest of a line longer than the tail)
-        # is read from its first line start: the fragment is neither a reply
-        # line nor, cut anywhere, valid UTF-8 on its own.
-        def view as bytes init $tail;
-        if ($midLine) {
-            def start as int init binary.indexOf($tail, LF);
-            $view = binary.make(0);
-            if ($start >= 0) {
-                $view = $tail[$start + 1..];
-            }
-        }
-        def code as int init replyFinalCode(completeLines($view));
-        if ($code >= 0) {
-            return Reply{code: $code, text: decodeReply(binary.join($pieces))};
-        }
-        if (len($tail) > 2048) {
-            # Trim from the front, through the first newline, so the tail still
-            # starts on a complete line (a mid-line fragment could otherwise
-            # read as a premature "final" code). The last, final reply line is
-            # at the end, so it always survives a front-trim. A line longer
-            # than the tail leaves it mid-line, which midLine records.
-            def cut as int init binary.indexOf($tail, LF);
-            if ($cut >= 0) {
-                $tail = $tail[$cut + 1..];
-                $midLine = false;
-            } else {
-                $tail = binary.make(0);
-                $midLine = true;
-            }
-        }
-        $total = $total + len($chunk);
+        $buf = binary.concat($buf, $chunk);
         # A hostile server can stream an endless multi-line (`250-...`) reply; cap
         # the cumulative size so it fails typed instead of growing without bound.
-        checkReplySize($session, $total);
+        checkReplySize($session, len($buf));
     }
-    return Reply{code: -1, text: ""};
 }
+
+# READ_CHUNK is the most bytes one socket read asks for.
+def const READ_CHUNK as int init 4096;
 
 # WRITE_CHUNK is the most bytes one write sends under one deadline.
 def const WRITE_CHUNK as int init 65536;
@@ -586,7 +546,7 @@ func ehloAdvertises(text as string, cap as string) {
 }
 
 # authenticate runs SASL per opts.auth: "plain" and "auto" skip it when no user
-# is set, "auto" picks the strongest mechanism the server's EHLO advertised
+# is set, "auto" picks the strongest SCRAM mechanism the server's EHLO advertised
 # (caps, else PLAIN), and any other token forces that mechanism.
 func authenticate(session as Session, opts as Options, caps as string) {
     def mech as string init $opts.auth;
