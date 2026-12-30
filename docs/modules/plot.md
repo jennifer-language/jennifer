@@ -57,8 +57,8 @@ returns a complete SVG document. These throw a catchable `Error{kind: "plot"}`:
   ticks apart (`1e16` and `1e16 + 4`);
 - an unknown `mark` / `shape` (in `chart`), a `yErr` of another length than `ys` or
   with a negative error;
-- an unknown `legendPos` / `barMode`, an empty `background`, a `width` / `height` or
-  `fontSize` below 1, a negative margin, margins that leave no plot area;
+- an unknown `legendPos` / `barMode`, an empty `background`, a `width` / `height`
+  outside 1 to 100,000, a `fontSize` outside 1 to 1,000, a negative margin, margins that leave no plot area;
 - `xLog`, `yLog` or `xDate` in `bar`, `bars` or `histogram`;
 - a ref line's `axis` other than `"x"` / `"y"`, an empty ref line `color`, a ref
   line with axis `"x"` in `bar` / `bars`.
@@ -98,11 +98,11 @@ out uses them; a literal names the fields that differ
 
 | Field | Default | |
 | ----- | ------- | - |
-| `width`, `height` | `640`, `400` | canvas size in px; below 1 (`0` too) is refused |
+| `width`, `height` | `640`, `400` | canvas size in px, 1 to 100,000 (`0` is refused) |
 | `title`, `xLabel`, `yLabel` | `""` | captions (`""` = none; `yLabel` is rotated) |
 | `color` | `"#3366cc"` | the default data colour (single-series line / scatter / bar) |
 | `background` | `"#ffffff"` | the canvas background; `""` is refused |
-| `fontFamily`, `fontSize` | `"sans-serif"`, `11` | CSS font family; base tick-label size (title and captions scale off it; below 1 is refused) |
+| `fontFamily`, `fontSize` | `"sans-serif"`, `11` | CSS font family; base tick-label size (title and captions scale off it; 1 to 1,000) |
 | `grid` | `true` | gridlines (`false` = short tick marks) |
 | `legend`, `legendPos` | `true`, `"top-right"` | legend on/off; `"top-right"` / `"top-left"` / `"bottom-right"` / `"bottom-left"` (`""` is refused) |
 | `xLog`, `yLog` | `false` | log10 scale, decade ticks (every second, third, ... one above 12 decades), positive values only; `chart`, `line` and `scatter` only |

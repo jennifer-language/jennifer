@@ -622,10 +622,23 @@ export func bookmarks(doc as Document, entries as list of OutlineEntry) as Docum
  * @param key {string} the Info-dictionary key
  * @param value {string} the value
  * @return {Document} a fresh document with the metadata set
+ * @throws {Error} kind "pdf" for an empty key or one holding U+0000
  */
 export func info(doc as Document, key as string, value as string) as Document {
+    checkInfoKey($key);
     $doc.info[$key] = $value;
     return $doc;
+}
+
+# checkInfoKey refuses an Info key that is not a PDF name: a name cannot hold
+# U+0000, escaped or not, and an empty one names nothing.
+func checkInfoKey(key as string) {
+    if ($key == "") {
+        fail("info: the key is empty");
+    }
+    if (strings.contains($key, "\u0000")) {
+        fail("info: the key holds U+0000, which a PDF name cannot");
+    }
 }
 
 /**
@@ -3595,6 +3608,7 @@ export func render(doc as Document) as bytes {
     if ($hasInfo) {
         def dict as string init "";
         for (def key in $doc.info) {
+            checkInfoKey($key);
             $dict = $dict + "/" + pdfName($key) + " " + textString($doc.info[$key]) + " ";
         }
         $offsets[] = len($segs);

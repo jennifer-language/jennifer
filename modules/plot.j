@@ -1102,9 +1102,6 @@ func plotErr(fn as string, msg as string) {
     throw Error{kind: "plot", message: "plot." + $fn + ": " + $msg};
 }
 
-# checkOptions rejects options that would write an invalid or empty SVG: a
-# non-positive canvas, negative margins, margins that leave no plot area, a
-# font size below 1, an empty background, and an unknown legendPos / barMode.
 # DATE_MIN and DATE_MAX bound the Unix seconds a date axis can label: the
 # years time.fromUnix represents (1678 to 2262).
 def const DATE_MIN as float init -9223372036.0;
@@ -1115,9 +1112,19 @@ func dateInRange(v as float) {
     return $v >= DATE_MIN and $v <= DATE_MAX;
 }
 
+# MAX_SIDE and MAX_FONT_SIZE bound the canvas and the font size in px.
+def const MAX_SIDE as int init 100000;
+def const MAX_FONT_SIZE as int init 1000;
+
+# checkOptions rejects options that would write an invalid or empty SVG: a
+# canvas or font size out of range, negative margins, margins that leave no plot
+# area, an empty background, and an unknown legendPos / barMode.
 func checkOptions(fn as string, opts as Options) {
     if ($opts.width < 1 or $opts.height < 1) {
         plotErr($fn, "width and height must be at least 1");
+    }
+    if ($opts.width > MAX_SIDE or $opts.height > MAX_SIDE) {
+        plotErr($fn, "width and height must be at most {MAX_SIDE}");
     }
     if ($opts.dateFormat != "") {
         def bad as bool init false;
@@ -1136,12 +1143,16 @@ func checkOptions(fn as string, opts as Options) {
         $opts.marginBottom < 0) {
         plotErr($fn, "margins must not be negative");
     }
-    if ($opts.marginLeft + $opts.marginRight >= $opts.width or
-        $opts.marginTop + $opts.marginBottom >= $opts.height) {
+    # Written as differences, which cannot overflow.
+    if ($opts.marginLeft >= $opts.width - $opts.marginRight or
+        $opts.marginTop >= $opts.height - $opts.marginBottom) {
         plotErr($fn, "the margins leave no plot area");
     }
     if ($opts.fontSize < 1) {
         plotErr($fn, "fontSize must be at least 1");
+    }
+    if ($opts.fontSize > MAX_FONT_SIZE) {
+        plotErr($fn, "fontSize must be at most {MAX_FONT_SIZE}");
     }
     if ($opts.background == "") {
         plotErr($fn, "background must not be empty");
@@ -1309,7 +1320,10 @@ export func chart(data as list of Series, opts? as Options) as string {
         if ($col == "") {
             $col = paletteColor($si);
         }
-        $out = lists.concat($out, drawSeries($g, $data[$si], $col, $xa, $ya, $opts));
+        # Appended one by one: concat would copy everything drawn so far per series.
+        for (def el in drawSeries($g, $data[$si], $col, $xa, $ya, $opts)) {
+            $out[] = $el;
+        }
     }
     $out = lists.concat($out, drawRefLines($g, $opts, $xa, $ya));
     if ($opts.legend and wantsLegend($data)) {

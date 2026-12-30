@@ -1193,3 +1193,24 @@ func testBadErrorsAndBackgroundRefused() {
     $o.background = "";
     testing.assertThrowsArgs("lineOpts", [$o], "plot");
 }
+
+# An oversized option is refused before any arithmetic on it.
+func chartSized(name as string, v as int) {
+    def o as Options;
+    match ($name) {
+        when "width" { $o.width = $v; }
+        when "height" { $o.height = $v; }
+        when "marginLeft" { $o.marginLeft = $v; }
+        when "marginBottom" { $o.marginBottom = $v; }
+        else { $o.fontSize = $v; }
+    }
+    return line([1.0, 2.0], [1.0, 2.0], $o);
+}
+func testOptionUpperBounds() {
+    for (def name in ["width", "height", "marginLeft", "marginBottom", "fontSize"]) {
+        testing.assertThrowsArgs("chartSized", [$name, 9223372036854775807], "plot");
+    }
+    testing.assertThrowsArgs("chartSized", ["width", 100001], "plot");
+    testing.assertThrowsArgs("chartSized", ["fontSize", 1001], "plot");
+    testing.assertContains(chartSized("width", 100000), 'width="100000"');
+}

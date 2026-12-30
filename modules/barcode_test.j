@@ -14,6 +14,7 @@
 use encoding;
 use testing;
 use math;
+use time;
 
 # base is the default Options, `barcode.Options{}` to a caller; here the
 # overlay makes Options a local struct, whose literal must name `maxPixels`.
@@ -430,8 +431,8 @@ func testQrEci() {
 func testQrHighVersionSelection() {
     testing.assertTrue(selectVersion("numeric", 700, false, "M") >= 11);
     testing.assertEqual(selectVersion("byte", 2000, false, "L"), 33); # 2000 bytes at L -> v33
-    testing.assertEqual(len(blockTable()["40-H"]), 5); # v40 present
-    testing.assertEqual(len(alignPositions(40)), 7); # v40 alignment centres
+    testing.assertEqual(len(QR_BLOCKS["40-H"]), 5); # v40 present
+    testing.assertEqual(len(QR_ALIGN[39]), 7); # v40 alignment centres
 }
 
 # --- DataMatrix ECC200 ---
@@ -819,4 +820,75 @@ func testUppercasingIsAsciiOnly() {
         testing.assertEqual(encode($sym, "ab1").bars, encode($sym, "AB1").bars);
         testing.assertEqual(encode($sym, "ab1").text, "AB1");
     }
+}
+
+# QR rule 4: 10 per full 5 % the dark share lies away from half, the same on both
+# sides (ISO 18004, 7.8.3.1).
+func testQrBalancePenalty() {
+    for (def c in [
+        [500, 0],
+        [455, 0],
+        [545, 0],
+        [450, 0],
+        [550, 0],
+        [449, 10],
+        [551, 10],
+        [401, 10],
+        [599, 10],
+        [399, 20],
+        [601, 20],
+        [0, 90],
+        [1000, 90]
+    ]) {
+        testing.assertEqual(balancePenalty($c[0], 1000), $c[1]);
+    }
+}
+
+# The other rules on small grids, counted by hand.
+func testQrPenaltyRules() {
+    def light as bytes init flatGrid(newGrid(6, 0));
+    testing.assertEqual(runPenalty($light), 24); # 6 rows of 6, each 6 - 2
+    testing.assertEqual(blockPenalty($light, 6), 75); # 25 overlapping blocks
+    def grid as list of list of int init newGrid(11, 0);
+    $grid[2] = [1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0];
+    def rows as bytes init flatGrid($grid);
+    testing.assertEqual(finderRuns($rows), 1);
+    testing.assertEqual(finderRuns(turnedGrid($rows, 11)), 0);
+    testing.assertEqual(turnedGrid(turnedGrid($rows, 11), 11), $rows);
+}
+
+func tooLarge(symbology as string, n as int) {
+    encode($symbology, strings.replicate("1", $n));
+}
+
+# The capacity is checked before the data is scanned: megabytes are refused at
+# once.
+func testMatrixCapacityIsCheckedFirst() {
+    def start as time.Time init time.now();
+    testing.assertThrowsArgs("tooLarge", ["qr", 5000000], "barcode");
+    testing.assertThrowsArgs("tooLarge", ["datamatrix", 5000000], "barcode");
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $start)) < 4000);
+    testing.assertEqual(encode("datamatrix", strings.replicate("1", 88)).size, 26);
+    testing.assertThrowsArgs("tooLarge", ["datamatrix", 89], "barcode");
+    def o as Options;
+    $o.ecLevel = "L";
+    testing.assertEqual(encode("qr", strings.replicate("1", 7089), $o).size, 177);
+}
+
+func gs1Message(data as string) as string {
+    try {
+        encode("gs1-128", $data);
+    } catch (e) {
+        return $e.message;
+    }
+    return "";
+}
+
+# A long AI is quoted only in part.
+func testGs1LongAi() {
+    def m as string init gs1Message("(" + strings.replicate("1", 100000) + ")x");
+    testing.assertContains($m, "must be 2 to 4 digits");
+    testing.assertTrue(len($m) < 200);
+    testing.assertContains(gs1Message("(10)" + strings.replicate("A", 100000)), "longer than 90");
+    testing.assertContains(gs1Message("(10"), "unclosed");
 }

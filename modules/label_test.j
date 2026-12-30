@@ -758,3 +758,66 @@ func testSendTimeout() {
     testing.assertEqual(sendTimeout(SendOptions{timeoutMs: 250}), 250);
     testing.assertThrowsArgs("sendTimeout", [SendOptions{timeoutMs: -1}], "label");
 }
+
+# Sizes and positions out of range are kind "label" in both dialects, at the
+# builder and for a value set on the struct.
+func boxOf(x as float, w as float) {
+    return box(new(50.0, 30.0), $x, 1.0, $w, 2.0, 1.0);
+}
+func renderEdited(x as float, w as float, width as float, device as Device) {
+    def l as Label init boxOf(1.0, 1.0);
+    $l.width = $width;
+    $l.fields[0].x = $x;
+    $l.fields[0].w = $w;
+    return render($l, $device);
+}
+func testSizeRange() {
+    testing.assertThrowsArgs("boxOf", [1e300, 5.0], "label");
+    testing.assertThrowsArgs("boxOf", [1.0, 1e300], "label");
+    testing.assertThrowsArgs("boxOf", [1.0, 0.0001], "label");
+    testing.assertThrowsArgs("new", [50.0, 10001.0], "label");
+    for (def device in [zpl(203), cab()]) {
+        renderEdited(1.0, 1.0, 50.0, $device);
+        testing.assertThrowsArgs("renderEdited", [1e300, 1.0, 50.0, $device], "label");
+        testing.assertThrowsArgs("renderEdited", [1.0, 1e300, 50.0, $device], "label");
+        testing.assertThrowsArgs("renderEdited", [1.0, 1.0, -50.0, $device], "label");
+        testing.assertThrowsArgs("renderEdited", [1.0, 1.0, 0.0, $device], "label");
+    }
+    testing.assertThrowsArgs("renderEdited", [1.0, 1.0, 50.0, zpl(math.MAX_INT)], "label");
+}
+
+# JScript has no exponent notation, so a cab number has at most three decimals.
+func testCabNumbers() {
+    testing.assertContains(render(boxOf(0.00000001, 0.1 + 0.2), cab()), "G 0.0,1.0,0;R:0.3,2.0,");
+    testing.assertEqual(cabNumber(12.3456), "12.346");
+}
+
+# A label prints the same check digit in both dialects or not at all.
+func checked(type as string, data as string, digit as string) {
+    def o as BarcodeOptions;
+    $o.checkDigit = $digit;
+    return barcodeAt(new(50.0, 30.0), $type, $data, 1.0, 1.0, $o);
+}
+func checkedZpl(type as string, digit as string) {
+    return render(checked($type, "1234567", $digit), zpl(203));
+}
+func testCheckDigitPerSymbology() {
+    testing.assertContains(checkedZpl("itf", "mod10"), "^B2N,120,Y,N,Y");
+    testing.assertContains(checkedZpl("code39", "mod43"), "^B3N,Y,");
+    testing.assertContains(render(checked("code39", "123", "mod11"), cab()), "CODE39+MOD11");
+    for (def pair in [["itf", "mod11"], ["code39", "mod10"], ["code128", "mod10"]]) {
+        testing.assertThrowsArgs("checkedZpl", $pair, "label");
+    }
+    testing.assertThrowsArgs("checked", ["ean13", "123456789012", "mod10"], "label");
+}
+
+# ITF digits come in pairs, also for data set on the struct.
+func renderItf(data as string) {
+    def l as Label init checked("itf", "1234", "");
+    $l.fields[0].data = $data;
+    return render($l, zpl(203));
+}
+func testItfPairs() {
+    renderItf("123456");
+    testing.assertThrowsArgs("renderItf", ["123"], "label");
+}

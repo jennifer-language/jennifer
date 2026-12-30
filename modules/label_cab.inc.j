@@ -4,7 +4,7 @@
 #
 # label_cab.j - the cab JScript encoder for the `label` module. This file is
 # spliced into label.j via `include` and is not a standalone module: it declares
-# no `use` of its own and relies on label.j's imports (strings / convert) and
+# no `use` of its own and relies on label.j's imports (math / strings / convert) and
 # its Field / Label / CabSetup structs.
 #
 # cab JScript references (keep for extending cab support - QR/DataMatrix options,
@@ -37,6 +37,12 @@
 
 def const BARCODE_NARROW as float init 0.3; # narrow-element width (mm)
 def const ITF_RATIO as int init 3; # wide:narrow ratio for ratio-oriented linear codes
+
+# cabNumber writes a millimetre value or ratio with at most three decimals:
+# JScript takes no exponent notation, which a very small float prints in.
+func cabNumber(v as float) as string {
+    return convert.toString(math.round($v * 1000.0) / 1000);
+}
 
 # cabBarcodeType maps a portable type to a cab symbology name (uppercase, so the
 # human-readable line is printed for the linear codes).
@@ -117,19 +123,20 @@ func cabBarcodeName(f as Field) {
 func cabBarcode(f as Field, setup as CabSetup) {
     def data as string init cabData($f.data, $setup);
     cabRefuseControls($data);
-    def head as string init "B {$f.x},{$f.y},0," + cabBarcodeName($f);
+    def head as string init "B " + cabNumber($f.x) + "," + cabNumber($f.y) + ",0," +
+        cabBarcodeName($f);
     if ($f.barcodeType == "qr" or $f.barcodeType == "datamatrix") {
-        return $head + ",{$f.h};" + $data;
+        return $head + "," + cabNumber($f.h) + ";" + $data;
     }
     def ne as float init BARCODE_NARROW;
     if ($f.moduleWidth > 0.0) {
         $ne = $f.moduleWidth;
     }
-    def size as string init ",{$f.h},{$ne}";
+    def size as string init "," + cabNumber($f.h) + "," + cabNumber($ne);
     if ($f.barcodeType == "itf" or $f.barcodeType == "code39") {
         def ratioStr as string init convert.toString(ITF_RATIO);
         if ($f.ratio > 0.0) {
-            $ratioStr = convert.toString($f.ratio);
+            $ratioStr = cabNumber($f.ratio);
         }
         $size = $size + "," + $ratioStr;
     }
@@ -138,8 +145,8 @@ func cabBarcode(f as Field, setup as CabSetup) {
 
 # cabField renders one field as a cab JScript command.
 func cabField(f as Field, setup as CabSetup) {
-    def x as string init convert.toString($f.x);
-    def y as string init convert.toString($f.y);
+    def x as string init cabNumber($f.x);
+    def y as string init cabNumber($f.y);
     if ($f.kind == "text") {
         # font 3 = Swiss 721, 5 = Swiss 721 Bold; a point size is written "ptN",
         # otherwise the size is a millimetre height.
@@ -147,14 +154,16 @@ func cabField(f as Field, setup as CabSetup) {
         if ($f.bold) {
             $font = "5";
         }
-        def size as string init convert.toString($f.h);
+        def size as string init cabNumber($f.h);
         if ($f.points > 0) {
             $size = "pt{$f.points}";
         }
         return "T {$x},{$y},{$f.rotation},{$font},{$size};" + cabText(cabData($f.data, $setup));
     }
     if ($f.kind == "box") {
-        return "G {$x},{$y},0;R:{$f.w},{$f.h},{$f.thickness},{$f.thickness}";
+        def line as string init cabNumber($f.thickness);
+        return "G {$x},{$y},0;R:" + cabNumber($f.w) + "," + cabNumber($f.h) + "," + $line + "," +
+            $line;
     }
     if ($f.kind == "image") {
         # Autoload a stored image (mag 1,1) from the printer's images/ folder.
@@ -178,6 +187,17 @@ func checkCabGeometry(setup as CabSetup) {
     }
     if ($setup.columns > 1 and $setup.columnPitch <= 0.0) {
         fail("CabSetup with several columns needs a positive columnPitch");
+    }
+    if ($setup.columns > 1) {
+        checkSize("CabSetup.columnPitch", $setup.columnPitch);
+    }
+    checkSize("CabSetup.width", $setup.width);
+    checkSize("CabSetup.height", $setup.height);
+    checkSize("CabSetup.pitch", $setup.pitch);
+    for (def offset in [$setup.xOffset, $setup.yOffset]) {
+        if ($offset < -MAX_MM or $offset > MAX_MM) {
+            fail("a CabSetup offset must be at most {MAX_MM} mm either way, got {$offset}");
+        }
     }
 }
 
@@ -213,12 +233,14 @@ func renderCab(label as Label, setup as CabSetup) {
         $out = $out + cabText($setup.sensor) + ";";
     }
     if ($setup.width == 0.0) {
-        $out = $out + "0,0,{$label.height},{$label.height},{$label.width}";
+        def h as string init cabNumber($label.height);
+        $out = $out + "0,0," + $h + "," + $h + "," + cabNumber($label.width);
     } else {
-        $out = $out + "{$setup.xOffset},{$setup.yOffset},{$setup.height},{$setup.pitch}," +
-            "{$setup.width}";
+        $out = $out + cabNumber($setup.xOffset) + "," + cabNumber($setup.yOffset) + "," +
+            cabNumber($setup.height) + "," + cabNumber($setup.pitch) + "," +
+            cabNumber($setup.width);
         if ($setup.columns > 1) {
-            $out = $out + ",{$setup.columnPitch},{$setup.columns}";
+            $out = $out + "," + cabNumber($setup.columnPitch) + ",{$setup.columns}";
         }
     }
     $out = $out + "\n";

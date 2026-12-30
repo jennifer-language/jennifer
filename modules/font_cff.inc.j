@@ -17,14 +17,15 @@
 # too (findings stay keyed to font_cff.j).
 # lint-disable-file: L201
 
-# The parsed CFF context: table offsets discovered once per glyph query.
+# The top-level structures of a CFF table, read once by parse: offsets into the
+# font file.
 def struct Cff {
+    end as int, # the offset just past the CFF table
     charStrings as int, # CharStrings INDEX offset
     gsubr as int, # global subr INDEX offset
     lsubr as int, # local subr INDEX offset (non-CID; 0 when none)
-    isCID as bool,
-    fdselect as int, # FDSelect offset (CID)
-    fdarray as int # FDArray INDEX offset (CID)
+    fdselect as int, # FDSelect offset (0 for a font that is not CID-keyed)
+    fdarray as int # FDArray INDEX offset (0 likewise)
 };
 
 # slong reads a signed 32-bit big-endian integer.
@@ -40,25 +41,6 @@ func readOffN(b as bytes, o as int, size as int) {
     return binary.readUint("be", $b, $o, $size);
 }
 
-# cffIndex parses a CFF INDEX at `off`, returning the list of [start, end] byte
-# ranges of its entries. An empty INDEX yields [].
-func cffIndex(b as bytes, off as int) {
-    def count as int init ushort($b, $off);
-    if ($count == 0) {
-        return [];
-    }
-    def offSize as int init $b[$off + 2];
-    def offArr as int init $off + 3;
-    def dataBase as int init $offArr + ($count + 1) * $offSize - 1;
-    def ranges as list of list of int init [];
-    for (def i in 0..$count) {
-        def s as int init $dataBase + readOffN($b, $offArr + $i * $offSize, $offSize);
-        def e as int init $dataBase + readOffN($b, $offArr + ($i + 1) * $offSize, $offSize);
-        $ranges[] = [$s, $e];
-    }
-    return $ranges;
-}
-
 # cffIndexCount returns an INDEX's entry count (O(1)).
 func cffIndexCount(b as bytes, off as int) {
     return ushort($b, $off);
@@ -66,14 +48,18 @@ func cffIndexCount(b as bytes, off as int) {
 
 # cffIndexEntry returns the [start, end] byte range of a single INDEX entry
 # without materialising the whole INDEX - O(1), so a glyph query on a large
-# (e.g. CJK, 65k-glyph) CharStrings INDEX does not walk every entry.
-func cffIndexEntry(b as bytes, off as int, i as int) {
+# (e.g. CJK, 65k-glyph) CharStrings INDEX does not walk every entry. An entry
+# outside the CFF table, which ends at `end`, is kind "font".
+func cffIndexEntry(b as bytes, off as int, i as int, end as int) {
     def count as int init ushort($b, $off);
     def offSize as int init $b[$off + 2];
     def offArr as int init $off + 3;
     def dataBase as int init $offArr + ($count + 1) * $offSize - 1;
     def s as int init $dataBase + readOffN($b, $offArr + $i * $offSize, $offSize);
     def e as int init $dataBase + readOffN($b, $offArr + ($i + 1) * $offSize, $offSize);
+    if ($s > $e or $e > $end) {
+        cffFail("an INDEX entry lies outside the CFF table");
+    }
     return [$s, $e];
 }
 
@@ -89,10 +75,27 @@ func cffIndexEnd(b as bytes, off as int) {
     return $dataBase + readOffN($b, $offArr + $count * $offSize, $offSize);
 }
 
+# cffFail throws kind "font" for a malformed CFF table.
+func cffFail(what as string) {
+    throw Error{kind: "font", message: "font: malformed CFF table: " + $what};
+}
+
+# A DICT takes at most 48 operands per operator. MAX_DICT_BYTES is far above the
+# few hundred bytes of a real one.
+def const MAX_DICT_OPERANDS as int init 48;
+def const MAX_DICT_BYTES as int init 65536;
+
 # parseDict parses a CFF DICT in [start, end) into a map from operator key to its
 # operand list. A two-byte operator `12 x` is keyed `1200 + x`. Real operands
 # (which our operators never need) are recorded as 0.
 func parseDict(b as bytes, start as int, end as int) {
+    if ($end - $start > MAX_DICT_BYTES) {
+        throw Error{
+            kind: "limit",
+            message: "font: a CFF DICT is longer than " + convert.toString(MAX_DICT_BYTES) +
+                " bytes"
+        };
+    }
     def ops as map of int to list of int init {};
     def stack as list of int init [];
     def pos as int init $start;
@@ -107,7 +110,12 @@ func parseDict(b as bytes, start as int, end as int) {
             }
             $ops[$key] = $stack;
             $stack = [];
-        } elseif ($b0 == 28) {
+            continue;
+        }
+        if (len($stack) == MAX_DICT_OPERANDS) {
+            cffFail("a DICT operator has more than 48 operands");
+        }
+        if ($b0 == 28) {
             $stack[] = sshort($b, $pos + 1);
             $pos = $pos + 3;
         } elseif ($b0 == 29) {
@@ -125,6 +133,8 @@ func parseDict(b as bytes, start as int, end as int) {
                 }
             }
             $stack[] = 0;
+        } elseif ($b0 < 32 or $b0 == 255) {
+            cffFail("reserved byte " + convert.toString($b0) + " in a DICT");
         } elseif ($b0 <= 246) {
             $stack[] = $b0 - 139;
             $pos = $pos + 1;
@@ -136,15 +146,49 @@ func parseDict(b as bytes, start as int, end as int) {
             $pos = $pos + 2;
         }
     }
+    if ($pos > $end) {
+        cffFail("a DICT is cut off inside an entry");
+    }
     return $ops;
 }
 
-# dictOp returns operand `idx` of a DICT operator, or `fallback` when absent.
-func dictOp(ops as map of int to list of int, key as int, idx as int, fallback as int) {
-    if (maps.has($ops, $key) and $idx < len($ops[$key])) {
-        return $ops[$key][$idx];
+# dictOffset returns the file offset a DICT operator with one table offset names.
+# An absent operator, or an offset outside the table [cff, end), is kind "font".
+func dictOffset(
+    ops as map of int to list of int,
+    key as int,
+    cff as int,
+    end as int,
+    what as string) {
+    if (not maps.has($ops, $key) or len($ops[$key]) != 1) {
+        cffFail("no " + $what + " offset");
     }
-    return $fallback;
+    def rel as int init $ops[$key][0];
+    if ($rel <= 0 or $cff + $rel >= $end) {
+        cffFail("the " + $what + " offset lies outside the CFF table");
+    }
+    return $cff + $rel;
+}
+
+# privateSubrs returns the offset of the local subrs INDEX that a Top or font
+# DICT names by way of its Private DICT, 0 when there is none.
+func privateSubrs(b as bytes, dict as map of int to list of int, cff as int, end as int) {
+    if (not maps.has($dict, 18)) {
+        return 0;
+    }
+    def range as list of int init $dict[18]; # size, offset
+    if (len($range) == 2 and $range[0] == 0) {
+        return 0; # an empty DICT, wherever it is
+    }
+    if (len($range) != 2 or $range[0] < 0 or $range[1] < 0 or $cff + $range[1] + $range[0] > $end) {
+        cffFail("the Private DICT lies outside the CFF table");
+    }
+    def start as int init $cff + $range[1];
+    def priv as map of int to list of int init parseDict($b, $start, $start + $range[0]);
+    if (not maps.has($priv, 19)) {
+        return 0;
+    }
+    return dictOffset($priv, 19, $start, $end, "Subrs");
 }
 
 # subrBias is the Type2 subroutine-number bias for a subr count.
@@ -158,41 +202,45 @@ func subrBias(count as int) {
     return 32768;
 }
 
-# cffContext parses the CFF header and top-level structures of font `f`.
-func cffContext(f as Font) {
-    def b as bytes init $f.data;
-    def cff as int init $f.cff;
+# cffContext parses the CFF header and top-level structures of the CFF table at
+# [cff, end).
+func cffContext(b as bytes, cff as int, end as int) {
     def p as int init $cff + $b[$cff + 2]; # skip header (hdrSize at +2)
-    $p = cffIndexEnd($b, $p); # Name INDEX
-    def topRanges as list of list of int init cffIndex($b, $p);
-    $p = cffIndexEnd($b, $p); # Top DICT INDEX
-    $p = cffIndexEnd($b, $p); # String INDEX
-    def gsubr as int init $p; # Global Subr INDEX
-    def top as map of int to list of int init parseDict($b, $topRanges[0][0], $topRanges[0][1]);
-    def charStrings as int init $cff + dictOp($top, 17, 0, 0);
-    def isCID as bool init maps.has($top, 1230); # ROS operator marks a CID font
-    def lsubr as int init 0;
-    if (maps.has($top, 18)) {
-        def privSize as int init $top[18][0];
-        def privOff as int init $cff + $top[18][1];
-        def priv as map of int to list of int init parseDict($b, $privOff, $privOff + $privSize);
-        if (maps.has($priv, 19)) {
-            $lsubr = $privOff + $priv[19][0];
-        }
+    def topIndex as int init cffIndexEnd($b, $p); # past the Name INDEX
+    if ($topIndex + 2 > $end or cffIndexCount($b, $topIndex) == 0) {
+        cffFail("no Top DICT");
     }
-    def fdselect as int init 0;
-    def fdarray as int init 0;
-    if ($isCID) {
-        $fdarray = $cff + dictOp($top, 1236, 0, 0);
-        $fdselect = $cff + dictOp($top, 1237, 0, 0);
+    def topRange as list of int init cffIndexEntry($b, $topIndex, 0, $end);
+    $p = cffIndexEnd($b, $topIndex);
+    def gsubr as int init cffIndexEnd($b, $p); # past the String INDEX
+    if ($gsubr + 2 > $end) {
+        cffFail("the String INDEX runs past the CFF table");
     }
-    return Cff{
-        charStrings: $charStrings,
+    def top as map of int to list of int init parseDict($b, $topRange[0], $topRange[1]);
+    def ctx as Cff init Cff{
+        end: $end,
+        charStrings: dictOffset($top, 17, $cff, $end, "CharStrings"),
         gsubr: $gsubr,
-        lsubr: $lsubr,
-        isCID: $isCID,
-        fdselect: $fdselect,
-        fdarray: $fdarray
+        lsubr: privateSubrs($b, $top, $cff, $end),
+        fdselect: 0,
+        fdarray: 0
+    };
+    if (maps.has($top, 1230)) { # the ROS operator marks a CID font
+        $ctx.fdarray = dictOffset($top, 1236, $cff, $end, "FDArray");
+        $ctx.fdselect = dictOffset($top, 1237, $cff, $end, "FDSelect");
+    }
+    return $ctx;
+}
+
+# cffOf returns the CFF structures parse kept in a font.
+func cffOf(f as Font) {
+    return Cff{
+        end: $f.cffEnd,
+        charStrings: $f.cffCharStrings,
+        gsubr: $f.cffGlobalSubrs,
+        lsubr: $f.cffLocalSubrs,
+        fdselect: $f.cffFdSelect,
+        fdarray: $f.cffFdArray
     };
 }
 
@@ -228,39 +276,26 @@ func fdSelectLookup(b as bytes, off as int, gid as int) {
 # cffLocalSubr returns the local-subr INDEX offset for a glyph (the shared subrs
 # for a non-CID font, or the FD-specific subrs for a CID font; 0 when none).
 func cffLocalSubr(f as Font, ctx as Cff, gid as int) {
-    if (not $ctx.isCID) {
+    if ($ctx.fdarray == 0) {
         return $ctx.lsubr;
     }
     def b as bytes init $f.data;
     def fd as int init fdSelectLookup($b, $ctx.fdselect, $gid);
-    def fdRanges as list of list of int init cffIndex($b, $ctx.fdarray);
-    if ($fd >= len($fdRanges)) {
+    if ($fd >= cffIndexCount($b, $ctx.fdarray)) {
         throw Error{
             kind: "font",
             message: "font.glyph: glyph " + convert.toString($gid) + " selects font DICT " +
                 convert.toString($fd) + ", which does not exist"
         };
     }
-    def fdDict as map of int to list of int init parseDict(
-        $b,
-        $fdRanges[$fd][0],
-        $fdRanges[$fd][1]);
-    if (not maps.has($fdDict, 18)) {
-        return 0;
-    }
-    def privOff as int init $f.cff + $fdDict[18][1];
-    def priv as map of int to list of int init parseDict($b, $privOff, $privOff + $fdDict[18][0]);
-    if (maps.has($priv, 19)) {
-        return $privOff + $priv[19][0];
-    }
-    return 0;
+    def r as list of int init cffIndexEntry($b, $ctx.fdarray, $fd, $ctx.end);
+    return privateSubrs($b, parseDict($b, $r[0], $r[1]), $f.cff, $ctx.end);
 }
 
 # cffGlyphById decodes CFF glyph `gid` into a Glyph (quadratic outline).
 func cffGlyphById(f as Font, gid as int) {
     def adv as int init advanceOf($f, $gid);
-    def ctx as Cff init cffContext($f);
-    def contours as list of list of list of int init runCharstring($f, $ctx, $gid);
+    def contours as list of list of list of int init runCharstring($f, cffOf($f), $gid);
     def out as list of Contour init [];
     def minx as int init 0;
     def miny as int init 0;
@@ -408,7 +443,7 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
     if ($gid >= cffIndexCount($b, $ctx.charStrings)) {
         csFail("for glyph " + convert.toString($gid) + " is past the CharStrings INDEX");
     }
-    def csRange as list of int init cffIndexEntry($b, $ctx.charStrings, $gid);
+    def csRange as list of int init cffIndexEntry($b, $ctx.charStrings, $gid, $ctx.end);
     # Read subr entries on demand (O(1) each) rather than materialising the whole
     # subr INDEX, which a CJK font can make very large.
     def gsubrOff as int init $ctx.gsubr;
@@ -738,7 +773,7 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
                     message: "font.glyph: charstring subroutine nesting too deep"
                 };
             }
-            def r as list of int init cffIndexEntry($b, $subOff, $si);
+            def r as list of int init cffIndexEntry($b, $subOff, $si, $ctx.end);
             $frames[] = [$r[1], $r[0]];
         } elseif ($b0 == 11) {
             # return
@@ -879,8 +914,7 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
 # segments - the accurate outline, without the quadratic approximation `glyph`
 # applies to fit its point model.
 func cffGlyphPath(f as Font, gid as int) {
-    def ctx as Cff init cffContext($f);
-    def contours as list of list of list of int init runCharstring($f, $ctx, $gid);
+    def contours as list of list of list of int init runCharstring($f, cffOf($f), $gid);
     def parts as list of string init [];
     for (def cmds in $contours) {
         def segs as list of string init [];

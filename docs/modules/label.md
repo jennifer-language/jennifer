@@ -67,7 +67,7 @@ stored on the printer (cab: the `images/` folder; ZPL: a stored graphic);
 | Field | Effect |
 | ----- | ------ |
 | `height` (float, mm) | Bar height (linear) or module size (2D); `0` uses the default (15 mm / 1 mm; a ZPL `qr` of 1 mm is at most 10 dots). |
-| `checkDigit` (string) | Append an auto-computed check digit: `"mod10"`, `"mod11"`, `"mod16"`, `"mod36"`, `"mod43"` (`""` = none). On cab this is `+MODxx`; on ZPL it toggles a symbology's native check (Code 39 / ITF) - Code 128 / EAN / GS1 carry the check digit in the data. Linear codes only. |
+| `checkDigit` (string) | Append an auto-computed check digit: `"mod10"`, `"mod11"`, `"mod16"`, `"mod36"`, `"mod43"` (`""` = none). On cab this is `+MODxx`. ZPL adds only `"mod10"` on `itf` and `"mod43"` on `code39`; `render` throws kind `"label"` for another pair. Linear codes only, and not EAN, which has its own. |
 | `errorLevel` (string) | 2D error-correction level `"L"`/`"M"`/`"Q"`/`"H"`; only for `qr` / `datamatrix`. `""` states none: a cab job sends no level and the printer uses its own default, a zpl job writes `M`, the default ZPL documents. Not a declared default, since cab leaves the choice to the printer. |
 | `hideText` (bool) | `true` suppresses a linear code's human-readable line. |
 | `moduleWidth` (float, mm) | A linear code's narrow-element width; `0` uses the dialect default (cab writes it as `ne`; ZPL uses its default `^BY` module width). |
@@ -86,7 +86,7 @@ barcode `type`; empty barcode data; EAN-13 / EAN-8 data that is not 12 /
 7 digits (the printer adds the check digit) or 13 / 8 digits with a valid check
 digit; Code 39 data outside `0-9 A-Z - . space $ / + %` (`*` is its start / stop
 character); Code 128 or GS1-128 data outside printable ASCII; a negative size, an
-unknown `checkDigit` or one on a 2D code, or an `errorLevel` on a linear code; a negative field origin; a text rotation other than 0 / 90 / 180 /
+unknown `checkDigit` or one on an EAN or 2D code, or an `errorLevel` on a linear code; a field origin outside 0..10,000 mm; a size outside 0.001..10,000 mm; a text rotation other than 0 / 90 / 180 /
 270; and a quantity outside 1..99,999,999. `render` runs these checks again on
 every field and the quantity, so a value edited on the struct directly
 (`$l.fields[0].data = ...`) is refused rather than written to the printer.
@@ -99,7 +99,7 @@ raw literal:
 
 | Constructor | Notes |
 | ----------- | ----- |
-| `label.zpl(dpi)` | A ZPL target at the given printer resolution; `render` throws kind `"label"` for a `dpi` of 0 or less. |
+| `label.zpl(dpi)` | A ZPL target at the given printer resolution; `render` throws kind `"label"` for a `dpi` outside 1..2400. |
 | `label.cab(setup?)` | A cab target, carrying an explicit `label.CabSetup` when given (left out: the default print-setup). |
 
 The resolution converts millimetres to dots for raster dialects; millimetre-

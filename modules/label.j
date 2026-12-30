@@ -33,6 +33,7 @@ use convert;
 use net;
 use encoding;
 use regex;
+use lists;
 
 # Default linear-barcode height and 2D-code module size, in millimetres (the
 # barcode builder takes no size; a follow-on may add a BarcodeOptions). For a 2D
@@ -44,6 +45,9 @@ def const DEFAULT_MODULE_SIZE as float init 1.0;
 # MAX_QUANTITY is the largest copy count both dialects accept (ZPL ^PQ caps at
 # 99,999,999).
 def const MAX_QUANTITY as int init 99999999;
+
+# MAX_RATIO is the largest wide:narrow ratio, above what any printer takes.
+def const MAX_RATIO as float init 100.0;
 
 # Default network timeout (ms) for `send`, so an unreachable or wedged printer fails the
 # print instead of hanging the calling program forever (matching every other
@@ -66,7 +70,7 @@ def const CONNECT_TIMEOUT_MS as int init 30000;
  * @field thickness {float} the box line thickness in millimetres (0 otherwise)
  * @field barcodeType {string} the symbology for a barcode field (empty otherwise)
  * @field data {string} the text content, barcode data, or image name
- * @field checkDigit {string} a barcode's auto-computed check digit ("" | "mod10" | ...)
+ * @field checkDigit {string} a barcode's printer-added check digit ("" | "mod10" | ...)
  * @field errorLevel {string} a 2D barcode's error-correction level ("" | "L" | "M" | "Q" | "H")
  * @field hideText {bool} suppress a linear barcode's human-readable line
  * @field rotation {int} text rotation in degrees counter-clockwise (0, 90, 180, 270)
@@ -230,8 +234,9 @@ export func cab(setup? as CabSetup) as Device {
  * (`def o as label.BarcodeOptions;`) means no options: default size, no added
  * check digit, default error correction, human-readable line shown.
  * @field height {float} bar height (linear) or module size (2D) in millimetres; 0 uses the default
- * @field checkDigit {string} append an auto-computed check digit: "" (none), "mod10", "mod11",
- * "mod16", "mod36", or "mod43"; linear codes only
+ * @field checkDigit {string} let the printer add a check digit: "" (none), "mod10", "mod11",
+ * "mod16", "mod36", or "mod43"; linear codes other than EAN only. zpl adds "mod10" on itf and
+ * "mod43" on code39, and refuses the others at `render`
  * @field errorLevel {string} 2D error-correction level "L", "M", "Q" or "H"; "" sends none
  *     (cab: the printer's own default; zpl writes "M", its documented default)
  * @field hideText {bool} true suppresses a linear barcode's human-readable line
@@ -257,11 +262,36 @@ func fail(msg as string) {
     throw Error{kind: "label", message: "label: " + $msg};
 }
 
-# checkOrigin refuses a negative field origin (no dialect has negative positions).
+# MIN_MM and MAX_MM bound every size and position in millimetres, far beyond any
+# printer: the dot counts then stay exact ints, and no size rounds to 0.
+def const MIN_MM as float init 0.001;
+def const MAX_MM as float init 10000.0;
+
+# checkOrigin refuses a field origin outside 0..MAX_MM (no dialect has negative
+# positions).
 func checkOrigin(x as float, y as float) {
     if ($x < 0.0 or $y < 0.0) {
         fail("field origin must not be negative: {$x},{$y}");
     }
+    if ($x > MAX_MM or $y > MAX_MM) {
+        fail("field origin must be at most {MAX_MM} mm: {$x},{$y}");
+    }
+}
+
+# checkSize refuses a size outside MIN_MM..MAX_MM.
+func checkSize(what as string, mm as float) {
+    if ($mm < MIN_MM or $mm > MAX_MM) {
+        fail("{$what} must be {MIN_MM} to {MAX_MM} mm, got {$mm}");
+    }
+}
+
+# checkLabelSize refuses a label size that is not positive or out of range.
+func checkLabelSize(width as float, height as float) {
+    if ($width <= 0.0 or $height <= 0.0) {
+        fail("label size must be positive: {$width} x {$height}");
+    }
+    checkSize("label width", $width);
+    checkSize("label height", $height);
 }
 
 # checkQuantity refuses a copy count outside 1..MAX_QUANTITY.
@@ -276,12 +306,10 @@ func checkQuantity(n as int) {
  * @param width {float} the label width in millimetres
  * @param height {float} the label height in millimetres
  * @return {Label} a fresh, empty label
- * @throws {Error} kind "label" when width or height is not positive
+ * @throws {Error} kind "label" when width or height is outside 0.001..10000
  */
 export func new(width as float, height as float) as Label {
-    if ($width <= 0.0 or $height <= 0.0) {
-        fail("label size must be positive: {$width} x {$height}");
-    }
+    checkLabelSize($width, $height);
     def fs as list of Field init [];
     return Label{width: $width, height: $height, fields: $fs};
 }
@@ -294,7 +322,7 @@ export func new(width as float, height as float) as Label {
  * @param y {float} the y origin in millimetres
  * @param opts {TextOptions} the text options (font height)
  * @return {Label} a new Label with the text field added
- * @throws {Error} kind "label" for a negative origin, a rotation other than 0 / 90 /
+ * @throws {Error} kind "label" for an origin outside 0..10000 mm, a rotation other than 0 / 90 /
  * 180 / 270, a negative size, or neither `points` nor `height` set
  */
 export func textAt(
@@ -340,6 +368,11 @@ func checkTextShape(rotation as int, points as int, height as float) {
     if ($points == 0 and $height == 0.0) {
         fail("text needs a positive height or points");
     }
+    if ($points > 0) {
+        checkSize("text height", $points * 25.4 / 72.0);
+    } else {
+        checkSize("text height", $height);
+    }
 }
 
 # checkBarcodeType refuses a symbology the dialects do not know.
@@ -356,6 +389,9 @@ func checkBoxSize(w as float, h as float, thickness as float) {
     if ($w <= 0.0 or $h <= 0.0 or $thickness <= 0.0) {
         fail("box width, height and thickness must be positive");
     }
+    checkSize("box width", $w);
+    checkSize("box height", $h);
+    checkSize("box thickness", $thickness);
 }
 
 # checkField re-runs a builder's checks on a field, so `render` refuses a field
@@ -378,6 +414,10 @@ func checkField(f as Field) {
                 moduleWidth: $f.moduleWidth,
                 ratio: $f.ratio
             });
+        checkSize("barcode height", $f.h);
+        if ($f.barcodeType == "itf" and itfDigits($f.data, $f.checkDigit) % 2 == 1) {
+            fail("itf prints pairs of digits, check digit included: " + $f.data);
+        }
     } elseif ($f.kind == "box") {
         checkBoxSize($f.w, $f.h, $f.thickness);
     } elseif ($f.kind == "image") {
@@ -387,6 +427,15 @@ func checkField(f as Field) {
     } else {
         fail("unknown field kind: " + $f.kind);
     }
+}
+
+# itfDigits is the number of digits an ITF symbol prints, the printer's check
+# digit included.
+func itfDigits(data as string, checkDigit as string) {
+    if ($checkDigit == "") {
+        return len($data);
+    }
+    return len($data) + 1;
 }
 
 # isDigits reports whether s is a non-empty run of ASCII digits.
@@ -446,20 +495,29 @@ func checkBarcodeData(type as string, d as string) {
     }
 }
 
-# checkBarcodeOptions validates BarcodeOptions: sizes are not negative, the check
-# digit is one of the documented schemes (linear codes only: a 2D code carries its
-# own error correction), and an error level (2D codes only) is L / M / Q / H.
+# checkBarcodeOptions validates BarcodeOptions: sizes are not negative and in
+# range, the check digit is one of the documented schemes (linear codes only, and
+# not EAN, which carries its own), and an error level (2D codes only) is L / M /
+# Q / H.
 func checkBarcodeOptions(type as string, opts as BarcodeOptions) {
     if ($opts.height < 0.0 or $opts.moduleWidth < 0.0 or $opts.ratio < 0.0) {
         fail("barcode height, moduleWidth and ratio must not be negative");
     }
+    if ($opts.height > 0.0) {
+        checkSize("barcode height", $opts.height);
+    }
+    if ($opts.moduleWidth > 0.0) {
+        checkSize("barcode moduleWidth", $opts.moduleWidth);
+    }
+    if ($opts.ratio > MAX_RATIO or ($opts.ratio > 0.0 and $opts.ratio < 1.0)) {
+        fail("barcode ratio must be 1 to {MAX_RATIO}, got {$opts.ratio}");
+    }
     def cd as string init $opts.checkDigit;
-    if (not ($cd == "" or $cd == "mod10" or $cd == "mod11" or $cd == "mod16" or $cd == "mod36" or
-        $cd == "mod43")) {
+    if (not lists.contains(["", "mod10", "mod11", "mod16", "mod36", "mod43"], $cd)) {
         fail("unknown barcode checkDigit: " + $cd);
     }
-    if ($cd != "" and ($type == "qr" or $type == "datamatrix")) {
-        fail("checkDigit applies to a linear barcode, not " + $type);
+    if ($cd != "" and lists.contains(["qr", "datamatrix", "ean13", "ean8"], $type)) {
+        fail("checkDigit does not apply to " + $type + ", which carries its own check");
     }
     def el as string init $opts.errorLevel;
     if ($el == "") {
@@ -490,11 +548,12 @@ func checkBarcodeOptions(type as string, opts as BarcodeOptions) {
  * @param y {float} the y origin in millimetres
  * @param opts? {BarcodeOptions} size / check-digit / error-level / text refinements
  * @return {Label} a new Label with the barcode field added
- * @throws {Error} kind "label" for an unknown type, a negative origin, invalid
+ * @throws {Error} kind "label" for an unknown type, an origin outside 0..10000 mm, invalid
  * data (empty; EAN / ITF not numeric; EAN of the wrong length or check digit; Code
  * 39 outside its character set; Code 128 / GS1-128 outside printable ASCII) or
- * invalid options (a negative size, an unknown check digit or one on a 2D code, an
- * error level other than L / M / Q / H or on a linear code)
+ * invalid options (a negative size or one outside 0.001..10000 mm, an unknown
+ * check digit or one on an EAN or 2D code, an error level other than L / M / Q / H
+ * or on a linear code)
  */
 export func barcodeAt(
     label as Label,
@@ -509,12 +568,8 @@ export func barcodeAt(
     checkBarcodeOptions($type, $opts);
     def d as string init $data;
     if ($type == "itf") {
-        # The digits are paired, the printer's check digit included.
-        def printed as int init len($d);
-        if ($opts.checkDigit != "") {
-            $printed = $printed + 1;
-        }
-        if ($printed % 2 == 1) {
+        # The digits are paired.
+        if (itfDigits($d, $opts.checkDigit) % 2 == 1) {
             $d = "0" + $d;
         }
     }
@@ -560,7 +615,7 @@ export func barcodeAt(
  * @param y {float} the y origin in millimetres
  * @param name {string} the stored image name
  * @return {Label} a new Label with the image field added
- * @throws {Error} kind "label" for a negative origin or an empty name
+ * @throws {Error} kind "label" for an origin outside 0..10000 mm or an empty name
  */
 export func image(label as Label, x as float, y as float, name as string) as Label {
     checkOrigin($x, $y);
@@ -599,7 +654,7 @@ export func image(label as Label, x as float, y as float, name as string) as Lab
  * @param h {float} the box height in millimetres
  * @param thickness {float} the line thickness in millimetres
  * @return {Label} a new Label with the box added
- * @throws {Error} kind "label" for a negative origin or a size that is not positive
+ * @throws {Error} kind "label" for an origin outside 0..10000 mm or a size that is not positive
  */
 export func box(
     label as Label,
@@ -657,14 +712,17 @@ export func quantity(label as Label, n as int) as Label {
  * @param device {Device} the target dialect (and dpi for raster dialects)
  * @return {string} the printer command stream
  * @throws {Error} kind "label" for an unknown dialect, a quantity outside
- * 1..99,999,999, a field a builder would refuse (set directly on the struct); for
- * ZPL a size out of the printer's range at the device's dpi, a barcode ratio
- * outside 2.0 to 3.0 or an image name holding `^`, `~`, `,` or a control; for cab
+ * 1..99,999,999, a label size outside 0.001..10000 mm, a field a
+ * builder would refuse (set directly on the struct); for
+ * ZPL a dpi outside 1..2400, a size out of the printer's range at the device's dpi, a barcode ratio
+ * outside 2.0 to 3.0, a check digit other than mod10 on itf or mod43 on
+ * code39, or an image name holding `^`, `~`, `,` or a control; for cab
  * a control character in a field, a `[` without `allowSpecialFields`, or a
  * `CabSetup` with a width but no height or pitch
  */
 export func render(label as Label, device as Device) as string {
     checkQuantity($label.quantity);
+    checkLabelSize($label.width, $label.height);
     for (def f in $label.fields) {
         checkField($f);
     }

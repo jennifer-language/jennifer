@@ -122,8 +122,7 @@ standard library (proving the hand-rolled PNG is byte-correct), and, where
   mode chosen for compactness. A byte-mode payload with non-ASCII bytes gets an
   ECI(26) UTF-8 declaration, so it decodes as UTF-8 in a strict reader. Kanji
   mode, other ECI assignments, and structured-append are not covered. Large
-  versions (v30+) are slow to render (the mask-penalty scoring runs in the
-  tree-walking interpreter), not incorrect.
+  versions take a while: about 1.3 s for version 40, 50 ms for 100 characters.
 - **DataMatrix ECC200 square symbols 10x10 to 26x26** (single data region), ASCII
   encodation. Data with non-ASCII bytes starts with the UTF-8 ECI (codewords
   `241, 27`), as QR's ECI(26), so a reader does not take it as ISO 8859-1. Rectangular symbols, larger sizes (region interleaving), and the

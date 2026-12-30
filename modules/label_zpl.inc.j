@@ -28,6 +28,9 @@ func zplDots(what as string, mm as float, lo as int, hi as int, dpi as int) {
 # ZPL_MAX_DOTS is the largest size ^GB, ^A0 and the bar heights take.
 def const ZPL_MAX_DOTS as int init 32000;
 
+# ZPL_MAX_DPI is far above the 600 dpi of the finest print heads.
+def const ZPL_MAX_DPI as int init 2400;
+
 # QR_MAX_DOTS is ^BQ's largest magnification.
 def const QR_MAX_DOTS as int init 10;
 
@@ -81,6 +84,19 @@ func zplModule(f as Field, dpi as int) {
     return "^BY{$mw},{$ratio}";
 }
 
+# zplCheckDigit is the check-digit flag of ^B2 and ^B3, which add Mod 10 to ITF
+# and Mod 43 to Code 39. Another scheme would print other data than asked for.
+func zplCheckDigit(f as Field) {
+    if ($f.checkDigit == "") {
+        return "N";
+    }
+    if (($f.barcodeType == "itf" and $f.checkDigit == "mod10") or
+        ($f.barcodeType == "code39" and $f.checkDigit == "mod43")) {
+        return "Y";
+    }
+    fail("zpl cannot add a " + $f.checkDigit + " check digit to " + $f.barcodeType);
+}
+
 # zplBarcode renders the barcode command body (after the ^FO origin). The field's
 # `h` is the bar height for linear codes, or the module size for 2D codes.
 # Options: `hideText` toggles the human-readable interpretation line, `checkDigit`
@@ -93,10 +109,7 @@ func zplBarcode(f as Field, dpi as int) {
     if ($f.hideText) {
         $hri = "N";
     }
-    def chk as string init "N";
-    if (not ($f.checkDigit == "")) {
-        $chk = "Y";
-    }
+    def chk as string init zplCheckDigit($f);
     # Every ^FD goes through ^FH and zplEscape, so no data, whatever its
     # symbology, can carry a ZPL metacharacter (^ ~ _) or a control into the
     # stream: the escaped hex runs are decoded by the printer.
@@ -201,8 +214,8 @@ func zplField(f as Field, dpi as int) {
 
 # renderZpl renders a whole label as a ZPL command stream.
 func renderZpl(label as Label, dpi as int) {
-    if ($dpi <= 0) {
-        throw Error{kind: "label", message: "label: zpl render needs a positive dpi"};
+    if ($dpi < 1 or $dpi > ZPL_MAX_DPI) {
+        fail("zpl render needs a dpi of 1 to {ZPL_MAX_DPI}, got {$dpi}");
     }
     # Each field's ZPL is appended and the stream joined once, so a label with
     # many fields stays linear instead of re-copying the growing command string.

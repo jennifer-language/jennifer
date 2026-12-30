@@ -129,6 +129,13 @@ export def struct Glyph {
  * @field xHeight {int} the x-height (OS/2 sxHeight; 0 when unavailable)
  * @field kern {int} the kern-table offset (0 when the font has no kern table)
  * @field cff {int} the CFF-table offset (0 for a TrueType/glyf font)
+ * @field cffEnd {int} the offset just past the CFF table (0 for a TrueType/glyf font, as
+ *   the other cff fields)
+ * @field cffCharStrings {int} the CFF CharStrings INDEX offset
+ * @field cffGlobalSubrs {int} the CFF global subroutine INDEX offset
+ * @field cffLocalSubrs {int} the CFF local subroutine INDEX offset (0 when there is none)
+ * @field cffFdSelect {int} the FDSelect offset of a CID-keyed CFF font (else 0)
+ * @field cffFdArray {int} the FDArray INDEX offset of a CID-keyed CFF font (else 0)
  * @field xMin {int} the font bounding-box minimum x (head xMin)
  * @field yMin {int} the font bounding-box minimum y (head yMin)
  * @field xMax {int} the font bounding-box maximum x (head xMax)
@@ -154,6 +161,12 @@ export def struct Font {
     xHeight as int,
     kern as int,
     cff as int,
+    cffEnd as int,
+    cffCharStrings as int,
+    cffGlobalSubrs as int,
+    cffLocalSubrs as int,
+    cffFdSelect as int,
+    cffFdArray as int,
     xMin as int,
     yMin as int,
     xMax as int,
@@ -249,11 +262,13 @@ func parseFont(b as bytes) {
     requireTable($tables, "hmtx");
     requireTable($tables, "cmap");
     def cffOff as int init 0;
+    def cffTables as Cff;
     def locaOff as int init 0;
     def glyfOff as int init 0;
     if ($isCff) {
         requireTable($tables, "CFF ");
         $cffOff = $tables["CFF "];
+        $cffTables = cffContext($b, $cffOff, $cffOff + $lengths["CFF "]);
     } else {
         requireTable($tables, "loca");
         requireTable($tables, "glyf");
@@ -334,6 +349,12 @@ func parseFont(b as bytes) {
         xHeight: $vm[4],
         kern: $kernOff,
         cff: $cffOff,
+        cffEnd: $cffTables.end,
+        cffCharStrings: $cffTables.charStrings,
+        cffGlobalSubrs: $cffTables.gsubr,
+        cffLocalSubrs: $cffTables.lsubr,
+        cffFdSelect: $cffTables.fdselect,
+        cffFdArray: $cffTables.fdarray,
         xMin: sshort($b, $head + 36),
         yMin: sshort($b, $head + 38),
         xMax: sshort($b, $head + 40),
@@ -452,7 +473,9 @@ func pickCmap(b as bytes, cmap as int, cmapLen as int) {
     def end as int init $cmap + $cmapLen;
     if ($fmt == 4) {
         def segBytes as int init ushort($b, $best + 6);
-        if ($segBytes == 0 or ($segBytes % 2) != 0 or $best + 16 + 4 * $segBytes > $end) {
+        def length as int init ushort($b, $best + 2);
+        if ($segBytes == 0 or ($segBytes % 2) != 0 or $length < 16 + 4 * $segBytes or
+            $best + $length > $end) {
             throw Error{kind: "font", message: "font.parse: malformed format-4 cmap subtable"};
         }
     } else {

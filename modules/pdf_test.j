@@ -1939,3 +1939,28 @@ func testClaimsAreChecked() {
     noteIds("a", "b");
     testing.assertThrowsArgs("noteIds", ["a", "a"], "pdf");
 }
+
+# A PDF name cannot hold U+0000; Document.info is a plain map, so render checks too.
+func infoKey(key as string) {
+    info(document(), $key, "v");
+}
+func renderInfoKey(key as string) {
+    def doc as Document init addPage(document(), page(100, 100));
+    $doc.info[$key] = "v";
+    return render($doc);
+}
+func testInfoKeyIsAName() {
+    renderInfoKey("My Key");
+    for (def bad in ["", "a\u0000b"]) {
+        testing.assertThrowsArgs("infoKey", [$bad], "pdf");
+        testing.assertThrowsArgs("renderInfoKey", [$bad], "pdf");
+    }
+}
+
+# A run of zero-width characters is one line, folded in one pass.
+func testFoldLineControlCharacters() {
+    testing.assertEqual(measureText("Helvetica", 10, "\t"), 0.0);
+    def run as string init strings.replicate("\t", 20000);
+    testing.assertEqual(foldLine("Helvetica", 10, $run, 300), [$run]);
+    testing.assertEqual(foldLine("Helvetica", 10, "aaa aaa", 20), ["aaa ", "aaa"]);
+}

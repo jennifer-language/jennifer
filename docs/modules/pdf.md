@@ -167,7 +167,9 @@ Each distinct font used becomes one shared Type1 font object
 WinAnsi cannot encode (`ń`, `→`) makes `text`, `draw`, `measureText`, `wrapText`,
 `foldLine`, `textBlock` and a running header or footer throw
 `Error{kind: "pdf"}` naming the first one (`character U+0144 is outside
-WinAnsi, ...`); `pdf.toWinAnsi` replaces such characters beforehand.
+WinAnsi, ...`); `pdf.toWinAnsi` replaces such characters beforehand. A control
+character such as a tab measures as width 0 and draws nothing: expand tabs to
+spaces before laying out code.
 
 ### Embedded TrueType fonts (Unicode)
 

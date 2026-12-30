@@ -132,12 +132,14 @@ collections (`.ttc`), and in CFF charstrings the arithmetic operators and
 A hostile font cannot hang the outliner. Charstring subroutine nesting and total
 operations are bounded, as are a composite glyph's depth, its total component
 count and the points it assembles (100,000); each raises a catchable kind
-`"limit"` error. Every table loop is finite.
+`"limit"` error, and so does a CFF DICT above 64 KiB. Every table loop is finite.
 
 Malformed input is an error, never a best guess. `parse` checks the table
 directory (every table inside the file, none twice), the lengths of the tables
-it reads, `indexToLocFormat`, the chosen `cmap` subtable, the `kern` subtables
-and the family name record. The accessors check what they reach: a glyph id
+it reads, `indexToLocFormat`, the chosen `cmap` subtable (its own `length` field
+included), the `kern` subtables, the family name record, and the structures of a
+`CFF ` table: its DICTs (at most 48 operands, no reserved byte), and the offsets
+they name, which must lie inside the table. The accessors check what they reach: a glyph id
 outside the font, a `loca` range outside `glyf`, a simple glyph whose outline
 runs past its own `loca` range or whose contour end points do not increase, a
 component past the last

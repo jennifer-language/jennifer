@@ -35,6 +35,8 @@
 use binary;
 use encoding;
 use strings;
+use lists;
+use regex;
 use convert;
 use compress;
 use crc;
@@ -190,220 +192,215 @@ func ecLevelBits(level as string) {
     fail("unknown QR EC level: " + $level);
 }
 
-# blockTable returns the EC block structure keyed "V-L" -> [ecPerBlock,
-# g1blocks, g1data, g2blocks, g2data] for versions 1-40 (all four EC levels).
-func blockTable() {
-    def t as map of string to list of int init {};
-    $t["1-L"] = [7, 1, 19, 0, 0];
-    $t["1-M"] = [10, 1, 16, 0, 0];
-    $t["1-Q"] = [13, 1, 13, 0, 0];
-    $t["1-H"] = [17, 1, 9, 0, 0];
-    $t["2-L"] = [10, 1, 34, 0, 0];
-    $t["2-M"] = [16, 1, 28, 0, 0];
-    $t["2-Q"] = [22, 1, 22, 0, 0];
-    $t["2-H"] = [28, 1, 16, 0, 0];
-    $t["3-L"] = [15, 1, 55, 0, 0];
-    $t["3-M"] = [26, 1, 44, 0, 0];
-    $t["3-Q"] = [18, 2, 17, 0, 0];
-    $t["3-H"] = [22, 2, 13, 0, 0];
-    $t["4-L"] = [20, 1, 80, 0, 0];
-    $t["4-M"] = [18, 2, 32, 0, 0];
-    $t["4-Q"] = [26, 2, 24, 0, 0];
-    $t["4-H"] = [16, 4, 9, 0, 0];
-    $t["5-L"] = [26, 1, 108, 0, 0];
-    $t["5-M"] = [24, 2, 43, 0, 0];
-    $t["5-Q"] = [18, 2, 15, 2, 16];
-    $t["5-H"] = [22, 2, 11, 2, 12];
-    $t["6-L"] = [18, 2, 68, 0, 0];
-    $t["6-M"] = [16, 4, 27, 0, 0];
-    $t["6-Q"] = [24, 4, 19, 0, 0];
-    $t["6-H"] = [28, 4, 15, 0, 0];
-    $t["7-L"] = [20, 2, 78, 0, 0];
-    $t["7-M"] = [18, 4, 31, 0, 0];
-    $t["7-Q"] = [18, 2, 14, 4, 15];
-    $t["7-H"] = [26, 4, 13, 1, 14];
-    $t["8-L"] = [24, 2, 97, 0, 0];
-    $t["8-M"] = [22, 2, 38, 2, 39];
-    $t["8-Q"] = [22, 4, 18, 2, 19];
-    $t["8-H"] = [26, 4, 14, 2, 15];
-    $t["9-L"] = [30, 2, 116, 0, 0];
-    $t["9-M"] = [22, 3, 36, 2, 37];
-    $t["9-Q"] = [20, 4, 16, 4, 17];
-    $t["9-H"] = [24, 4, 12, 4, 13];
-    $t["10-L"] = [18, 2, 68, 2, 69];
-    $t["10-M"] = [26, 4, 43, 1, 44];
-    $t["10-Q"] = [24, 6, 19, 2, 20];
-    $t["10-H"] = [28, 6, 15, 2, 16];
-    $t["11-L"] = [20, 4, 81, 0, 0];
-    $t["11-M"] = [30, 1, 50, 4, 51];
-    $t["11-Q"] = [28, 4, 22, 4, 23];
-    $t["11-H"] = [24, 3, 12, 8, 13];
-    $t["12-L"] = [24, 2, 92, 2, 93];
-    $t["12-M"] = [22, 6, 36, 2, 37];
-    $t["12-Q"] = [26, 4, 20, 6, 21];
-    $t["12-H"] = [28, 7, 14, 4, 15];
-    $t["13-L"] = [26, 4, 107, 0, 0];
-    $t["13-M"] = [22, 8, 37, 1, 38];
-    $t["13-Q"] = [24, 8, 20, 4, 21];
-    $t["13-H"] = [22, 12, 11, 4, 12];
-    $t["14-L"] = [30, 3, 115, 1, 116];
-    $t["14-M"] = [24, 4, 40, 5, 41];
-    $t["14-Q"] = [20, 11, 16, 5, 17];
-    $t["14-H"] = [24, 11, 12, 5, 13];
-    $t["15-L"] = [22, 5, 87, 1, 88];
-    $t["15-M"] = [24, 5, 41, 5, 42];
-    $t["15-Q"] = [30, 5, 24, 7, 25];
-    $t["15-H"] = [24, 11, 12, 7, 13];
-    $t["16-L"] = [24, 5, 98, 1, 99];
-    $t["16-M"] = [28, 7, 45, 3, 46];
-    $t["16-Q"] = [24, 15, 19, 2, 20];
-    $t["16-H"] = [30, 3, 15, 13, 16];
-    $t["17-L"] = [28, 1, 107, 5, 108];
-    $t["17-M"] = [28, 10, 46, 1, 47];
-    $t["17-Q"] = [28, 1, 22, 15, 23];
-    $t["17-H"] = [28, 2, 14, 17, 15];
-    $t["18-L"] = [30, 5, 120, 1, 121];
-    $t["18-M"] = [26, 9, 43, 4, 44];
-    $t["18-Q"] = [28, 17, 22, 1, 23];
-    $t["18-H"] = [28, 2, 14, 19, 15];
-    $t["19-L"] = [28, 3, 113, 4, 114];
-    $t["19-M"] = [26, 3, 44, 11, 45];
-    $t["19-Q"] = [26, 17, 21, 4, 22];
-    $t["19-H"] = [26, 9, 13, 16, 14];
-    $t["20-L"] = [28, 3, 107, 5, 108];
-    $t["20-M"] = [26, 3, 41, 13, 42];
-    $t["20-Q"] = [30, 15, 24, 5, 25];
-    $t["20-H"] = [28, 15, 15, 10, 16];
-    $t["21-L"] = [28, 4, 116, 4, 117];
-    $t["21-M"] = [26, 17, 42, 0, 0];
-    $t["21-Q"] = [28, 17, 22, 6, 23];
-    $t["21-H"] = [30, 19, 16, 6, 17];
-    $t["22-L"] = [28, 2, 111, 7, 112];
-    $t["22-M"] = [28, 17, 46, 0, 0];
-    $t["22-Q"] = [30, 7, 24, 16, 25];
-    $t["22-H"] = [24, 34, 13, 0, 0];
-    $t["23-L"] = [30, 4, 121, 5, 122];
-    $t["23-M"] = [28, 4, 47, 14, 48];
-    $t["23-Q"] = [30, 11, 24, 14, 25];
-    $t["23-H"] = [30, 16, 15, 14, 16];
-    $t["24-L"] = [30, 6, 117, 4, 118];
-    $t["24-M"] = [28, 6, 45, 14, 46];
-    $t["24-Q"] = [30, 11, 24, 16, 25];
-    $t["24-H"] = [30, 30, 16, 2, 17];
-    $t["25-L"] = [26, 8, 106, 4, 107];
-    $t["25-M"] = [28, 8, 47, 13, 48];
-    $t["25-Q"] = [30, 7, 24, 22, 25];
-    $t["25-H"] = [30, 22, 15, 13, 16];
-    $t["26-L"] = [28, 10, 114, 2, 115];
-    $t["26-M"] = [28, 19, 46, 4, 47];
-    $t["26-Q"] = [28, 28, 22, 6, 23];
-    $t["26-H"] = [30, 33, 16, 4, 17];
-    $t["27-L"] = [30, 8, 122, 4, 123];
-    $t["27-M"] = [28, 22, 45, 3, 46];
-    $t["27-Q"] = [30, 8, 23, 26, 24];
-    $t["27-H"] = [30, 12, 15, 28, 16];
-    $t["28-L"] = [30, 3, 117, 10, 118];
-    $t["28-M"] = [28, 3, 45, 23, 46];
-    $t["28-Q"] = [30, 4, 24, 31, 25];
-    $t["28-H"] = [30, 11, 15, 31, 16];
-    $t["29-L"] = [30, 7, 116, 7, 117];
-    $t["29-M"] = [28, 21, 45, 7, 46];
-    $t["29-Q"] = [30, 1, 23, 37, 24];
-    $t["29-H"] = [30, 19, 15, 26, 16];
-    $t["30-L"] = [30, 5, 115, 10, 116];
-    $t["30-M"] = [28, 19, 47, 10, 48];
-    $t["30-Q"] = [30, 15, 24, 25, 25];
-    $t["30-H"] = [30, 23, 15, 25, 16];
-    $t["31-L"] = [30, 13, 115, 3, 116];
-    $t["31-M"] = [28, 2, 46, 29, 47];
-    $t["31-Q"] = [30, 42, 24, 1, 25];
-    $t["31-H"] = [30, 23, 15, 28, 16];
-    $t["32-L"] = [30, 17, 115, 0, 0];
-    $t["32-M"] = [28, 10, 46, 23, 47];
-    $t["32-Q"] = [30, 10, 24, 35, 25];
-    $t["32-H"] = [30, 19, 15, 35, 16];
-    $t["33-L"] = [30, 17, 115, 1, 116];
-    $t["33-M"] = [28, 14, 46, 21, 47];
-    $t["33-Q"] = [30, 29, 24, 19, 25];
-    $t["33-H"] = [30, 11, 15, 46, 16];
-    $t["34-L"] = [30, 13, 115, 6, 116];
-    $t["34-M"] = [28, 14, 46, 23, 47];
-    $t["34-Q"] = [30, 44, 24, 7, 25];
-    $t["34-H"] = [30, 59, 16, 1, 17];
-    $t["35-L"] = [30, 12, 121, 7, 122];
-    $t["35-M"] = [28, 12, 47, 26, 48];
-    $t["35-Q"] = [30, 39, 24, 14, 25];
-    $t["35-H"] = [30, 22, 15, 41, 16];
-    $t["36-L"] = [30, 6, 121, 14, 122];
-    $t["36-M"] = [28, 6, 47, 34, 48];
-    $t["36-Q"] = [30, 46, 24, 10, 25];
-    $t["36-H"] = [30, 2, 15, 64, 16];
-    $t["37-L"] = [30, 17, 122, 4, 123];
-    $t["37-M"] = [28, 29, 46, 14, 47];
-    $t["37-Q"] = [30, 49, 24, 10, 25];
-    $t["37-H"] = [30, 24, 15, 46, 16];
-    $t["38-L"] = [30, 4, 122, 18, 123];
-    $t["38-M"] = [28, 13, 46, 32, 47];
-    $t["38-Q"] = [30, 48, 24, 14, 25];
-    $t["38-H"] = [30, 42, 15, 32, 16];
-    $t["39-L"] = [30, 20, 117, 4, 118];
-    $t["39-M"] = [28, 40, 47, 7, 48];
-    $t["39-Q"] = [30, 43, 24, 22, 25];
-    $t["39-H"] = [30, 10, 15, 67, 16];
-    $t["40-L"] = [30, 19, 118, 6, 119];
-    $t["40-M"] = [28, 18, 47, 31, 48];
-    $t["40-Q"] = [30, 34, 24, 34, 25];
-    $t["40-H"] = [30, 20, 15, 61, 16];
-    return $t;
-}
+# QR_BLOCKS is the EC block structure keyed "V-L" -> [ecPerBlock, g1blocks,
+# g1data, g2blocks, g2data] for versions 1-40 (all four EC levels).
+def const QR_BLOCKS as map of string to list of int init {
+    "1-L": [7, 1, 19, 0, 0],
+    "1-M": [10, 1, 16, 0, 0],
+    "1-Q": [13, 1, 13, 0, 0],
+    "1-H": [17, 1, 9, 0, 0],
+    "2-L": [10, 1, 34, 0, 0],
+    "2-M": [16, 1, 28, 0, 0],
+    "2-Q": [22, 1, 22, 0, 0],
+    "2-H": [28, 1, 16, 0, 0],
+    "3-L": [15, 1, 55, 0, 0],
+    "3-M": [26, 1, 44, 0, 0],
+    "3-Q": [18, 2, 17, 0, 0],
+    "3-H": [22, 2, 13, 0, 0],
+    "4-L": [20, 1, 80, 0, 0],
+    "4-M": [18, 2, 32, 0, 0],
+    "4-Q": [26, 2, 24, 0, 0],
+    "4-H": [16, 4, 9, 0, 0],
+    "5-L": [26, 1, 108, 0, 0],
+    "5-M": [24, 2, 43, 0, 0],
+    "5-Q": [18, 2, 15, 2, 16],
+    "5-H": [22, 2, 11, 2, 12],
+    "6-L": [18, 2, 68, 0, 0],
+    "6-M": [16, 4, 27, 0, 0],
+    "6-Q": [24, 4, 19, 0, 0],
+    "6-H": [28, 4, 15, 0, 0],
+    "7-L": [20, 2, 78, 0, 0],
+    "7-M": [18, 4, 31, 0, 0],
+    "7-Q": [18, 2, 14, 4, 15],
+    "7-H": [26, 4, 13, 1, 14],
+    "8-L": [24, 2, 97, 0, 0],
+    "8-M": [22, 2, 38, 2, 39],
+    "8-Q": [22, 4, 18, 2, 19],
+    "8-H": [26, 4, 14, 2, 15],
+    "9-L": [30, 2, 116, 0, 0],
+    "9-M": [22, 3, 36, 2, 37],
+    "9-Q": [20, 4, 16, 4, 17],
+    "9-H": [24, 4, 12, 4, 13],
+    "10-L": [18, 2, 68, 2, 69],
+    "10-M": [26, 4, 43, 1, 44],
+    "10-Q": [24, 6, 19, 2, 20],
+    "10-H": [28, 6, 15, 2, 16],
+    "11-L": [20, 4, 81, 0, 0],
+    "11-M": [30, 1, 50, 4, 51],
+    "11-Q": [28, 4, 22, 4, 23],
+    "11-H": [24, 3, 12, 8, 13],
+    "12-L": [24, 2, 92, 2, 93],
+    "12-M": [22, 6, 36, 2, 37],
+    "12-Q": [26, 4, 20, 6, 21],
+    "12-H": [28, 7, 14, 4, 15],
+    "13-L": [26, 4, 107, 0, 0],
+    "13-M": [22, 8, 37, 1, 38],
+    "13-Q": [24, 8, 20, 4, 21],
+    "13-H": [22, 12, 11, 4, 12],
+    "14-L": [30, 3, 115, 1, 116],
+    "14-M": [24, 4, 40, 5, 41],
+    "14-Q": [20, 11, 16, 5, 17],
+    "14-H": [24, 11, 12, 5, 13],
+    "15-L": [22, 5, 87, 1, 88],
+    "15-M": [24, 5, 41, 5, 42],
+    "15-Q": [30, 5, 24, 7, 25],
+    "15-H": [24, 11, 12, 7, 13],
+    "16-L": [24, 5, 98, 1, 99],
+    "16-M": [28, 7, 45, 3, 46],
+    "16-Q": [24, 15, 19, 2, 20],
+    "16-H": [30, 3, 15, 13, 16],
+    "17-L": [28, 1, 107, 5, 108],
+    "17-M": [28, 10, 46, 1, 47],
+    "17-Q": [28, 1, 22, 15, 23],
+    "17-H": [28, 2, 14, 17, 15],
+    "18-L": [30, 5, 120, 1, 121],
+    "18-M": [26, 9, 43, 4, 44],
+    "18-Q": [28, 17, 22, 1, 23],
+    "18-H": [28, 2, 14, 19, 15],
+    "19-L": [28, 3, 113, 4, 114],
+    "19-M": [26, 3, 44, 11, 45],
+    "19-Q": [26, 17, 21, 4, 22],
+    "19-H": [26, 9, 13, 16, 14],
+    "20-L": [28, 3, 107, 5, 108],
+    "20-M": [26, 3, 41, 13, 42],
+    "20-Q": [30, 15, 24, 5, 25],
+    "20-H": [28, 15, 15, 10, 16],
+    "21-L": [28, 4, 116, 4, 117],
+    "21-M": [26, 17, 42, 0, 0],
+    "21-Q": [28, 17, 22, 6, 23],
+    "21-H": [30, 19, 16, 6, 17],
+    "22-L": [28, 2, 111, 7, 112],
+    "22-M": [28, 17, 46, 0, 0],
+    "22-Q": [30, 7, 24, 16, 25],
+    "22-H": [24, 34, 13, 0, 0],
+    "23-L": [30, 4, 121, 5, 122],
+    "23-M": [28, 4, 47, 14, 48],
+    "23-Q": [30, 11, 24, 14, 25],
+    "23-H": [30, 16, 15, 14, 16],
+    "24-L": [30, 6, 117, 4, 118],
+    "24-M": [28, 6, 45, 14, 46],
+    "24-Q": [30, 11, 24, 16, 25],
+    "24-H": [30, 30, 16, 2, 17],
+    "25-L": [26, 8, 106, 4, 107],
+    "25-M": [28, 8, 47, 13, 48],
+    "25-Q": [30, 7, 24, 22, 25],
+    "25-H": [30, 22, 15, 13, 16],
+    "26-L": [28, 10, 114, 2, 115],
+    "26-M": [28, 19, 46, 4, 47],
+    "26-Q": [28, 28, 22, 6, 23],
+    "26-H": [30, 33, 16, 4, 17],
+    "27-L": [30, 8, 122, 4, 123],
+    "27-M": [28, 22, 45, 3, 46],
+    "27-Q": [30, 8, 23, 26, 24],
+    "27-H": [30, 12, 15, 28, 16],
+    "28-L": [30, 3, 117, 10, 118],
+    "28-M": [28, 3, 45, 23, 46],
+    "28-Q": [30, 4, 24, 31, 25],
+    "28-H": [30, 11, 15, 31, 16],
+    "29-L": [30, 7, 116, 7, 117],
+    "29-M": [28, 21, 45, 7, 46],
+    "29-Q": [30, 1, 23, 37, 24],
+    "29-H": [30, 19, 15, 26, 16],
+    "30-L": [30, 5, 115, 10, 116],
+    "30-M": [28, 19, 47, 10, 48],
+    "30-Q": [30, 15, 24, 25, 25],
+    "30-H": [30, 23, 15, 25, 16],
+    "31-L": [30, 13, 115, 3, 116],
+    "31-M": [28, 2, 46, 29, 47],
+    "31-Q": [30, 42, 24, 1, 25],
+    "31-H": [30, 23, 15, 28, 16],
+    "32-L": [30, 17, 115, 0, 0],
+    "32-M": [28, 10, 46, 23, 47],
+    "32-Q": [30, 10, 24, 35, 25],
+    "32-H": [30, 19, 15, 35, 16],
+    "33-L": [30, 17, 115, 1, 116],
+    "33-M": [28, 14, 46, 21, 47],
+    "33-Q": [30, 29, 24, 19, 25],
+    "33-H": [30, 11, 15, 46, 16],
+    "34-L": [30, 13, 115, 6, 116],
+    "34-M": [28, 14, 46, 23, 47],
+    "34-Q": [30, 44, 24, 7, 25],
+    "34-H": [30, 59, 16, 1, 17],
+    "35-L": [30, 12, 121, 7, 122],
+    "35-M": [28, 12, 47, 26, 48],
+    "35-Q": [30, 39, 24, 14, 25],
+    "35-H": [30, 22, 15, 41, 16],
+    "36-L": [30, 6, 121, 14, 122],
+    "36-M": [28, 6, 47, 34, 48],
+    "36-Q": [30, 46, 24, 10, 25],
+    "36-H": [30, 2, 15, 64, 16],
+    "37-L": [30, 17, 122, 4, 123],
+    "37-M": [28, 29, 46, 14, 47],
+    "37-Q": [30, 49, 24, 10, 25],
+    "37-H": [30, 24, 15, 46, 16],
+    "38-L": [30, 4, 122, 18, 123],
+    "38-M": [28, 13, 46, 32, 47],
+    "38-Q": [30, 48, 24, 14, 25],
+    "38-H": [30, 42, 15, 32, 16],
+    "39-L": [30, 20, 117, 4, 118],
+    "39-M": [28, 40, 47, 7, 48],
+    "39-Q": [30, 43, 24, 22, 25],
+    "39-H": [30, 10, 15, 67, 16],
+    "40-L": [30, 19, 118, 6, 119],
+    "40-M": [28, 18, 47, 31, 48],
+    "40-Q": [30, 34, 24, 34, 25],
+    "40-H": [30, 20, 15, 61, 16]
+};
 
-# alignPositions returns the alignment-pattern centre coordinates for a version
-# (1-40); the row/column combinations of these give the alignment centres.
-func alignPositions(version as int) {
-    def t as list of list of int init [
-        [],
-        [6, 18],
-        [6, 22],
-        [6, 26],
-        [6, 30],
-        [6, 34],
-        [6, 22, 38],
-        [6, 24, 42],
-        [6, 26, 46],
-        [6, 28, 50],
-        [6, 30, 54],
-        [6, 32, 58],
-        [6, 34, 62],
-        [6, 26, 46, 66],
-        [6, 26, 48, 70],
-        [6, 26, 50, 74],
-        [6, 30, 54, 78],
-        [6, 30, 56, 82],
-        [6, 30, 58, 86],
-        [6, 34, 62, 90],
-        [6, 28, 50, 72, 94],
-        [6, 26, 50, 74, 98],
-        [6, 30, 54, 78, 102],
-        [6, 28, 54, 80, 106],
-        [6, 32, 58, 84, 110],
-        [6, 30, 58, 86, 114],
-        [6, 34, 62, 90, 118],
-        [6, 26, 50, 74, 98, 122],
-        [6, 30, 54, 78, 102, 126],
-        [6, 26, 52, 78, 104, 130],
-        [6, 30, 56, 82, 108, 134],
-        [6, 34, 60, 86, 112, 138],
-        [6, 30, 58, 86, 114, 142],
-        [6, 34, 62, 90, 118, 146],
-        [6, 30, 54, 78, 102, 126, 150],
-        [6, 24, 50, 76, 102, 128, 154],
-        [6, 28, 54, 80, 106, 132, 158],
-        [6, 32, 58, 84, 110, 136, 162],
-        [6, 26, 54, 82, 110, 138, 166],
-        [6, 30, 58, 86, 114, 142, 170]
-    ];
-    return $t[$version - 1];
-}
+# QR_ALIGN is the alignment-pattern centre coordinates per version (index
+# version - 1); the row/column combinations of these give the centres.
+def const QR_ALIGN as list of list of int init [
+    [],
+    [6, 18],
+    [6, 22],
+    [6, 26],
+    [6, 30],
+    [6, 34],
+    [6, 22, 38],
+    [6, 24, 42],
+    [6, 26, 46],
+    [6, 28, 50],
+    [6, 30, 54],
+    [6, 32, 58],
+    [6, 34, 62],
+    [6, 26, 46, 66],
+    [6, 26, 48, 70],
+    [6, 26, 50, 74],
+    [6, 30, 54, 78],
+    [6, 30, 56, 82],
+    [6, 30, 58, 86],
+    [6, 34, 62, 90],
+    [6, 28, 50, 72, 94],
+    [6, 26, 50, 74, 98],
+    [6, 30, 54, 78, 102],
+    [6, 28, 54, 80, 106],
+    [6, 32, 58, 84, 110],
+    [6, 30, 58, 86, 114],
+    [6, 34, 62, 90, 118],
+    [6, 26, 50, 74, 98, 122],
+    [6, 30, 54, 78, 102, 126],
+    [6, 26, 52, 78, 104, 130],
+    [6, 30, 56, 82, 108, 134],
+    [6, 34, 60, 86, 112, 138],
+    [6, 30, 58, 86, 114, 142],
+    [6, 34, 62, 90, 118, 146],
+    [6, 30, 54, 78, 102, 126, 150],
+    [6, 24, 50, 76, 102, 128, 154],
+    [6, 28, 54, 80, 106, 132, 158],
+    [6, 32, 58, 84, 110, 136, 162],
+    [6, 26, 54, 82, 110, 138, 166],
+    [6, 30, 58, 86, 114, 142, 170]
+];
 
 # totalDataCodewords sums the data codewords across both groups.
 func totalDataCodewords(info as list of int) {
@@ -555,14 +552,13 @@ func qrUsesEci(mode as string, data as bytes) {
 # selectVersion picks the smallest version (1-40) whose data capacity in `mode`
 # holds `n` characters at the given EC level. `eci` adds the 12-bit ECI header.
 func selectVersion(mode as string, n as int, eci as bool, level as string) {
-    def t as map of string to list of int init blockTable();
     def eciBits as int init 0;
     if ($eci) {
         $eciBits = 12;
     }
     def v as int init 1;
     while ($v <= 40) {
-        def info as list of int init $t["{$v}-{$level}"];
+        def info as list of int init QR_BLOCKS["{$v}-{$level}"];
         def totalBits as int init totalDataCodewords($info) * 8;
         def need as int init 4 + qrCountBits($mode, $v) + qrDataBits($mode, $n) + $eciBits;
         if ($totalBits >= $need) {
@@ -570,6 +566,13 @@ func selectVersion(mode as string, n as int, eci as bool, level as string) {
         }
         $v = $v + 1;
     }
+    qrTooLarge($level);
+}
+
+# QR_MAX_DATA is the most characters any QR symbol holds (digits, version 40-L).
+def const QR_MAX_DATA as int init 7089;
+
+func qrTooLarge(level as string) {
     fail("data too large for QR (max version 40, level " + $level + ")");
 }
 
@@ -635,7 +638,7 @@ func encodeAlphanumeric(bitList as list of int, data as bytes) {
 # encodeData builds the padded data codewords (mode indicator, count, payload,
 # terminator, pad bytes) for a version and EC level.
 func encodeData(data as bytes, mode as string, eci as bool, version as int, level as string) {
-    def info as list of int init blockTable()["{$version}-{$level}"];
+    def info as list of int init QR_BLOCKS["{$version}-{$level}"];
     def total as int init totalDataCodewords($info);
     def totalBits as int init $total * 8;
     def bitList as list of int init [];
@@ -709,9 +712,10 @@ func encodeData(data as bytes, mode as string, eci as bool, version as int, leve
 # interleave splits data codewords into blocks, computes EC per block, and
 # interleaves data then EC codewords into the final sequence.
 func interleave(cw as list of int, version as int, level as string) {
-    def info as list of int init blockTable()["{$version}-{$level}"];
+    def info as list of int init QR_BLOCKS["{$version}-{$level}"];
     def ecPer as int init $info[0];
     def field as GF init buildGF();
+    def gen as list of int init rsGenerator($field, $ecPer, 0);
     # split into blocks (group1 then group2), record each block's data + EC
     def dataBlocks as list of list of int init [];
     def ecBlocks as list of list of int init [];
@@ -734,7 +738,7 @@ func interleave(cw as list of int, version as int, level as string) {
                 $j = $j + 1;
             }
             $dataBlocks[] = $block;
-            $ecBlocks[] = rsEncode($field, $block, $ecPer);
+            $ecBlocks[] = rsEncodeWith($field, $block, $gen);
             $bi = $bi + 1;
         }
         $gi = $gi + 1;
@@ -773,19 +777,7 @@ func interleave(cw as list of int, version as int, level as string) {
 
 # newGrid builds a size x size grid filled with `value`.
 func newGrid(size as int, value as int) {
-    def grid as list of list of int init [];
-    def r as int init 0;
-    while ($r < $size) {
-        def row as list of int init [];
-        def c as int init 0;
-        while ($c < $size) {
-            $row[] = $value;
-            $c = $c + 1;
-        }
-        $grid[] = $row;
-        $r = $r + 1;
-    }
-    return $grid;
+    return lists.replicate([lists.replicate([$value], $size)], $size);
 }
 
 # placeFinder stamps a 7x7 finder pattern with its top-left at (row, col).
@@ -965,7 +957,7 @@ func buildFunctionPatterns(cv as Canvas, version as int, size as int) {
         $i = $i + 1;
     }
     # alignment patterns (skip those overlapping finders)
-    def pos as list of int init alignPositions($version);
+    def pos as list of int init QR_ALIGN[$version - 1];
     def a as int init 0;
     while ($a < len($pos)) {
         def bpos as int init 0;
@@ -1029,114 +1021,65 @@ func placeDataBits(cv as Canvas, codewords as list of int, size as int) {
     return $cv;
 }
 
-# penalty scores a masked matrix (lower is better) per the four QR rules.
-func penalty(mods as list of list of int, size as int) {
-    def score as int init 0;
-    # rule 1: runs of 5+ same colour in rows and columns
-    def r as int init 0;
-    while ($r < $size) {
-        def runV as int init 1;
-        def runH as int init 1;
-        def c as int init 1;
-        while ($c < $size) {
-            if ($mods[$r][$c] == $mods[$r][$c - 1]) {
-                $runH = $runH + 1;
-            } else {
-                if ($runH >= 5) {
-                    $score = $score + $runH - 2;
-                }
-                $runH = 1;
-            }
-            if ($mods[$c][$r] == $mods[$c - 1][$r]) {
-                $runV = $runV + 1;
-            } else {
-                if ($runV >= 5) {
-                    $score = $score + $runV - 2;
-                }
-                $runV = 1;
-            }
-            $c = $c + 1;
-        }
-        if ($runH >= 5) {
-            $score = $score + $runH - 2;
-        }
-        if ($runV >= 5) {
-            $score = $score + $runV - 2;
-        }
-        $r = $r + 1;
+# A symbol is scored as bytes, one per module (0 light, 1 dark) with a 2 after
+# each row, so the native searches see the whole grid at once and no run crosses
+# a row end.
+def const LINE_END as int init 2;
+
+# penalty scores a masked symbol (lower is better) per the four QR rules. rows
+# is the grid by rows, cols the same grid by columns.
+func penalty(rows as bytes, cols as bytes, size as int) {
+    return runPenalty($rows) + runPenalty($cols) + blockPenalty($rows, $size) +
+        40 * (finderRuns($rows) + finderRuns($cols)) +
+        balancePenalty(strings.count(encoding.decode("ascii", $rows), "\u0001"), $size * $size);
+}
+
+# runPenalty is rule 1 for one direction: a run of n >= 5 modules of one colour
+# scores n - 2. Each run is replaced by one mark, which takes n - 1 off the length.
+func runPenalty(lines as bytes) {
+    def marked as string init regex.replace(
+        '\x00{5,}|\x01{5,}',
+        encoding.decode("ascii", $lines),
+        "\u0003");
+    return len($lines) - len($marked) - strings.count($marked, "\u0003");
+}
+
+# blockPenalty is rule 2: 3 for each 2x2 block of one colour, overlapping ones
+# included. The grid is compared with itself moved down a row and right by a
+# module; a block is where both columns match below and the top pair matches.
+func blockPenalty(rows as bytes, size as int) {
+    def width as int init $size + 1;
+    def n as int init len($rows) - $width - 1;
+    def below as bytes init binary.bitXor($rows[..$n + 1], $rows[$width..]);
+    def right as bytes init binary.bitXor($rows[..$n], $rows[1..$n + 1]);
+    def differ as bytes init binary.bitOr(binary.bitOr($below[..$n], $below[1..]), $right);
+    return 3 * strings.count(encoding.decode("ascii", $differ), "\u0000");
+}
+
+# finderRuns is rule 3 for one direction: the finder-like runs with 4 light
+# modules on either side.
+func finderRuns(lines as bytes) {
+    return countIn($lines, FINDER_THEN_LIGHT) + countIn($lines, LIGHT_THEN_FINDER);
+}
+
+# balancePenalty is rule 4: 10 for each full 5 % the share of dark modules lies
+# away from 50 %, an exact multiple counting for the step below it.
+func balancePenalty(dark as int, total as int) {
+    def off as int init $dark * 20 - $total * 10;
+    if ($off < 0) {
+        $off = -$off;
     }
-    # rule 2: 2x2 blocks of one colour
-    $r = 0;
-    while ($r < $size - 1) {
-        def c as int init 0;
-        while ($c < $size - 1) {
-            def v as int init $mods[$r][$c];
-            if ($mods[$r][$c + 1] == $v and $mods[$r + 1][$c] == $v and
-                $mods[$r + 1][$c + 1] == $v) {
-                $score = $score + 3;
-            }
-            $c = $c + 1;
-        }
-        $r = $r + 1;
+    if ($off == 0) {
+        return 0;
     }
-    # rule 3: 1:1:3:1:1 finder-like patterns (with 4 light on one side) in rows/cols.
-    # Each row / column is lifted out once as `bytes` and searched natively.
-    def finderThenLight as bytes init lineBytes(FINDER_THEN_LIGHT);
-    def lightThenFinder as bytes init lineBytes(LIGHT_THEN_FINDER);
-    $r = 0;
-    while ($r < $size) {
-        def row as bytes init lineBytes($mods[$r]);
-        $score = $score + 40 * (countIn($row, $finderThenLight) + countIn($row, $lightThenFinder));
-        $r = $r + 1;
-    }
-    def cc as int init 0;
-    while ($cc < $size) {
-        def col as bytes;
-        def rr as int init 0;
-        while ($rr < $size) {
-            $col[] = $mods[$rr][$cc];
-            $rr = $rr + 1;
-        }
-        $score = $score + 40 * (countIn($col, $finderThenLight) + countIn($col, $lightThenFinder));
-        $cc = $cc + 1;
-    }
-    # rule 4: dark-module proportion deviation from 50%
-    def dark as int init 0;
-    $r = 0;
-    while ($r < $size) {
-        def c as int init 0;
-        while ($c < $size) {
-            if ($mods[$r][$c] == 1) {
-                $dark = $dark + 1;
-            }
-            $c = $c + 1;
-        }
-        $r = $r + 1;
-    }
-    def total as int init $size * $size;
-    def percent as int init ($dark * 100) // $total;
-    def dev as int init $percent - 50;
-    if ($dev < 0) {
-        $dev = -$dev;
-    }
-    $score = $score + ($dev // 5) * 10;
-    return $score;
+    return (($off + $total - 1) // $total - 1) * 10;
 }
 
 # The two 11-cell finder-like runs QR mask rule 3 penalises: the 1:1:3:1:1 finder
 # pattern with the 4-cell light run on *either* side. Testing only the
 # light-run-after form would miss half the occurrences and skew mask selection.
-def const FINDER_THEN_LIGHT as list of int init [1, 0, 1, 1, 1, 0, 1, 0, 0, 0, 0];
-def const LIGHT_THEN_FINDER as list of int init [0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1];
-
-# lineBytes packs a row of 0/1 modules into bytes for a native search.
-func lineBytes(line as list of int) {
-    def out as bytes;
-    for (def v in $line) {
-        $out[] = $v;
-    }
-    return $out;
-}
+def const FINDER_THEN_LIGHT as bytes init encoding.fromText("hex", "0100010101000100000000");
+def const LIGHT_THEN_FINDER as bytes init encoding.fromText("hex", "0000000001000101010001");
 
 # countIn counts the occurrences of pat in line, overlapping ones included (every
 # start position is tested, as rule 3 requires).
@@ -1150,10 +1093,88 @@ func countIn(line as bytes, pat as bytes) {
     return $n;
 }
 
+# maskTile is the first 12 rows of a mask as bytes in the layout penalty takes: 1
+# where it flips a module. Every mask repeats after 12 rows and 6 columns. turned
+# swaps rows and columns, for the grid by columns.
+func maskTile(mask as int, size as int, turned as bool) as bytes {
+    def lines as list of bytes init [];
+    for (def r in 0..12) {
+        def cells as bytes;
+        for (def c in 0..12) {
+            def hit as bool init false;
+            if ($turned) {
+                $hit = maskBit($mask, $c, $r);
+            } else {
+                $hit = maskBit($mask, $r, $c);
+            }
+            if ($hit) {
+                $cells[] = 1;
+            } else {
+                $cells[] = 0;
+            }
+        }
+        def line as bytes init binary.bitOr(binary.make($size), $cells);
+        $line[] = 0;
+        $lines[] = $line;
+    }
+    return binary.join($lines);
+}
+
+# flatGrid is the grid as bytes in the layout penalty takes, by rows.
+func flatGrid(grid as list of list of int) as bytes {
+    def end as bytes;
+    $end[] = LINE_END;
+    def lines as list of bytes init [];
+    for (def row in $grid) {
+        $lines[] = binary.fromInts("be", $row, 1);
+    }
+    return binary.concat(binary.join($lines, $end), $end);
+}
+
+# turnedGrid is the flatGrid bytes of a size x size grid by columns instead.
+func turnedGrid(rows as bytes, size as int) as bytes {
+    def lines as list of list of int init [];
+    for (def c in 0..$size) {
+        $lines[] = binary.readInts("be", $rows, $c, $size, 1, $size + 1);
+    }
+    return flatGrid($lines);
+}
+
+# formatCells lists the [row, column, bit] of the two copies of the 15 format
+# bits, and of the dark module.
+func formatCells(level as string, mask as int, size as int) {
+    def bits as int init formatValue($level, $mask);
+    def cells as list of list of int init [];
+    for (def i in 0..15) {
+        def bit as int init ($bits >> $i) & 1;
+        # around the top-left finder, past the timing patterns
+        if ($i <= 5) {
+            $cells[] = [$i, 8, $bit];
+        } elseif ($i <= 7) {
+            $cells[] = [$i + 1, 8, $bit];
+        } elseif ($i == 8) {
+            $cells[] = [8, 7, $bit];
+        } else {
+            $cells[] = [8, 14 - $i, $bit];
+        }
+        # beside the other two finders
+        if ($i <= 7) {
+            $cells[] = [8, $size - 1 - $i, $bit];
+        } else {
+            $cells[] = [$size - 15 + $i, 8, $bit];
+        }
+    }
+    $cells[] = [$size - 8, 8, 1];
+    return $cells;
+}
+
 # qrMatrix builds the final masked QR module grid for a payload.
 func qrMatrix(data as bytes, level as string) {
     # Validate the EC level before anything looks it up in the block table.
     ecLevelBits($level);
+    if (len($data) > QR_MAX_DATA) {
+        qrTooLarge($level);
+    }
     def mode as string init chooseMode($data);
     def eci as bool init qrUsesEci($mode, $data);
     def version as int init selectVersion($mode, len($data), $eci, $level);
@@ -1163,86 +1184,56 @@ func qrMatrix(data as bytes, level as string) {
         $version,
         $level);
 
-    def reserved as list of list of bool init [];
-    def r as int init 0;
-    while ($r < $size) {
-        def row as list of bool init [];
-        def c as int init 0;
-        while ($c < $size) {
-            $row[] = false;
-            $c = $c + 1;
-        }
-        $reserved[] = $row;
-        $r = $r + 1;
-    }
-    def cv as Canvas init Canvas{mods: newGrid($size, 0), reserved: $reserved};
+    def cv as Canvas init Canvas{
+        mods: newGrid($size, 0),
+        reserved: lists.replicate([lists.replicate([false], $size)], $size)
+    };
     $cv = buildFunctionPatterns($cv, $version, $size);
     $cv = placeDataBits($cv, $codewords, $size);
-    def baseMods as list of list of int init $cv.mods;
+
+    # The grid and its data modules (1 for each a mask may flip), by rows and by
+    # columns.
+    def free as list of list of int init newGrid($size, 1);
+    for (def r in 0..$size) {
+        for (def c in 0..$size) {
+            if ($cv.reserved[$r][$c]) {
+                $free[$r][$c] = 0;
+            }
+        }
+    }
+    def rows as bytes init flatGrid($cv.mods);
+    def cols as bytes init turnedGrid($rows, $size);
+    def freeRows as bytes init flatGrid($free);
+    def freeCols as bytes init turnedGrid($freeRows, $size);
 
     # try all 8 masks, keep the lowest-penalty result
+    def width as int init $size + 1;
     def bestScore as int init -1;
-    def bestMods as list of list of int init $baseMods;
-    def mask as int init 0;
-    while ($mask < 8) {
-        def trial as list of list of int init $baseMods; # a native deep copy
-        def rr as int init 0;
-        while ($rr < $size) {
-            def cc as int init 0;
-            while ($cc < $size) {
-                if (not $cv.reserved[$rr][$cc] and maskBit($mask, $rr, $cc)) {
-                    $trial[$rr][$cc] = 1 - $trial[$rr][$cc];
-                }
-                $cc = $cc + 1;
-            }
-            $rr = $rr + 1;
+    def best as bytes;
+    for (def mask in 0..8) {
+        def trial as bytes init binary.bitXor(
+            $rows,
+            binary.bitAnd($freeRows, maskTile($mask, $size, false)));
+        def turned as bytes init binary.bitXor(
+            $cols,
+            binary.bitAnd($freeCols, maskTile($mask, $size, true)));
+        for (def cell in formatCells($level, $mask, $size)) {
+            $trial[$cell[0] * $width + $cell[1]] = $cell[2];
+            $turned[$cell[1] * $width + $cell[0]] = $cell[2];
         }
-        # Write the 15 format bits (two copies) for (level, mask) into $trial in
-        # place - the grid stays in this frame, so it is not copied per mask.
-        def fbits as int init formatValue($level, $mask);
-        def fi as int init 0;
-        while ($fi <= 5) {
-            $trial[$fi][8] = ($fbits >> $fi) & 1;
-            $fi = $fi + 1;
+        def score as int init penalty($trial, $turned, $size);
+        if ($bestScore < 0 or $score < $bestScore) {
+            $bestScore = $score;
+            $best = $trial;
         }
-        $trial[7][8] = ($fbits >> 6) & 1;
-        $trial[8][8] = ($fbits >> 7) & 1;
-        $trial[8][7] = ($fbits >> 8) & 1;
-        $fi = 9;
-        while ($fi <= 14) {
-            $trial[8][14 - $fi] = ($fbits >> $fi) & 1;
-            $fi = $fi + 1;
-        }
-        $fi = 0;
-        while ($fi <= 7) {
-            $trial[8][$size - 1 - $fi] = ($fbits >> $fi) & 1;
-            $fi = $fi + 1;
-        }
-        $fi = 8;
-        while ($fi <= 14) {
-            $trial[$size - 15 + $fi][8] = ($fbits >> $fi) & 1;
-            $fi = $fi + 1;
-        }
-        $trial[$size - 8][8] = 1;
-        def sc as int init penalty($trial, $size);
-        if ($bestScore < 0 or $sc < $bestScore) {
-            $bestScore = $sc;
-            $bestMods = $trial;
-        }
-        $mask = $mask + 1;
     }
-    return boolGrid($bestMods, $size);
-}
-
-# boolGrid converts an int (0/1) grid to a bool (dark) grid.
-func boolGrid(grid as list of list of int, size as int) {
     def out as list of list of bool init [];
-    for (def row in $grid) {
-        def brow as list of bool init [];
-        for (def v in $row) {
-            $brow[] = $v == 1;
+    for (def r in 0..$size) {
+        def line as list of bool init [];
+        for (def c in 0..$size) {
+            $line[] = $best[$r * $width + $c] == 1;
         }
-        $out[] = $brow;
+        $out[] = $line;
     }
     return $out;
 }
@@ -1274,6 +1265,14 @@ func dmSymbolFor(nData as int) {
             return $s;
         }
     }
+    dmTooLarge();
+}
+
+# DM_MAX_DATA is the most characters a supported symbol holds: 44 codewords of
+# two digits each.
+def const DM_MAX_DATA as int init 88;
+
+func dmTooLarge() {
     fail("datamatrix: data too large for a single-region square symbol (max 44 codewords)");
 }
 
@@ -1497,6 +1496,9 @@ func dmPlace(cw as list of int, nrow as int, ncol as int) {
 # dmMatrix builds the full DataMatrix symbol: encode, RS, place, then wrap the
 # data region in the finder (solid L on left/bottom, timing on top/right).
 func dmMatrix(data as bytes) {
+    if (len($data) > DM_MAX_DATA) {
+        dmTooLarge();
+    }
     def cw as list of int init dmEncodeAscii($data);
     def sym as list of int init dmSymbolFor(len($cw));
     def size as int init $sym[0];
@@ -1640,7 +1642,6 @@ func bitsToBars(bitstr as string) {
 
 # code128Bars encodes with Code 128 (code set B), auto start / checksum / stop.
 func code128Bars(data as string) {
-    def patterns as list of string init code128Patterns();
     def cs as list of string init strings.chars($data);
     def values as list of int init [104]; # Start B
     def sum as int init 104;
@@ -1660,7 +1661,7 @@ func code128Bars(data as string) {
     # re-copies the whole symbol per codeword (O(N^2) for a long payload).
     def parts as list of string init [];
     for (def v in $values) {
-        $parts[] = $patterns[$v];
+        $parts[] = CODE128_PATTERNS[$v];
     }
     $parts[] = "11"; # final bar of the stop pattern
     return bitsToBars(strings.join($parts, ""));
@@ -1786,53 +1787,44 @@ func eanCheck(ds as list of int, digits as int) {
 }
 
 # EAN L / G / R digit patterns (7 modules each).
-func eanL(d as int) {
-    def p as list of string init [
-        "0001101",
-        "0011001",
-        "0010011",
-        "0111101",
-        "0100011",
-        "0110001",
-        "0101111",
-        "0111011",
-        "0110111",
-        "0001011"
-    ];
-    return $p[$d];
-}
+def const EAN_L as list of string init [
+    "0001101",
+    "0011001",
+    "0010011",
+    "0111101",
+    "0100011",
+    "0110001",
+    "0101111",
+    "0111011",
+    "0110111",
+    "0001011"
+];
 
-func eanG(d as int) {
-    def p as list of string init [
-        "0100111",
-        "0110011",
-        "0011011",
-        "0100001",
-        "0011101",
-        "0111001",
-        "0000101",
-        "0010001",
-        "0001001",
-        "0010111"
-    ];
-    return $p[$d];
-}
+def const EAN_G as list of string init [
+    "0100111",
+    "0110011",
+    "0011011",
+    "0100001",
+    "0011101",
+    "0111001",
+    "0000101",
+    "0010001",
+    "0001001",
+    "0010111"
+];
 
-func eanR(d as int) {
-    def p as list of string init [
-        "1110010",
-        "1100110",
-        "1101100",
-        "1000010",
-        "1011100",
-        "1001110",
-        "1010000",
-        "1000100",
-        "1001000",
-        "1110100"
-    ];
-    return $p[$d];
-}
+def const EAN_R as list of string init [
+    "1110010",
+    "1100110",
+    "1101100",
+    "1000010",
+    "1011100",
+    "1001110",
+    "1010000",
+    "1000100",
+    "1001000",
+    "1110100"
+];
 
 # ean13Encode builds the module string for 13 digits (first digit sets the
 # L/G parity pattern of the left group).
@@ -1855,15 +1847,15 @@ func ean13Encode(ds as list of int) {
     while ($i <= 6) {
         def ch as string init $pat[$i - 1..$i];
         if ($ch == "L") {
-            $bits = $bits + eanL($ds[$i]);
+            $bits = $bits + EAN_L[$ds[$i]];
         } else {
-            $bits = $bits + eanG($ds[$i]);
+            $bits = $bits + EAN_G[$ds[$i]];
         }
         $i = $i + 1;
     }
     $bits = $bits + "01010"; # centre guard
     while ($i <= 12) {
-        $bits = $bits + eanR($ds[$i]);
+        $bits = $bits + EAN_R[$ds[$i]];
         $i = $i + 1;
     }
     $bits = $bits + "101"; # end guard
@@ -1875,12 +1867,12 @@ func ean8Encode(ds as list of int) {
     def bits as string init "101";
     def i as int init 0;
     while ($i < 4) {
-        $bits = $bits + eanL($ds[$i]);
+        $bits = $bits + EAN_L[$ds[$i]];
         $i = $i + 1;
     }
     $bits = $bits + "01010";
     while ($i < 8) {
-        $bits = $bits + eanR($ds[$i]);
+        $bits = $bits + EAN_R[$ds[$i]];
         $i = $i + 1;
     }
     $bits = $bits + "101";
@@ -1933,60 +1925,62 @@ func itfWidth(nw as string) {
     return 1;
 }
 
+# The Code 39 characters and, in the same order, their 9-element module strings.
+def const CODE39_KEYS as string init "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%*";
+def const CODE39_PATTERNS as list of string init [
+    "101001101101",
+    "110100101011",
+    "101100101011",
+    "110110010101",
+    "101001101011",
+    "110100110101",
+    "101100110101",
+    "101001011011",
+    "110100101101",
+    "101100101101",
+    "110101001011",
+    "101101001011",
+    "110110100101",
+    "101011001011",
+    "110101100101",
+    "101101100101",
+    "101010011011",
+    "110101001101",
+    "101101001101",
+    "101011001101",
+    "110101010011",
+    "101101010011",
+    "110110101001",
+    "101011010011",
+    "110101101001",
+    "101101101001",
+    "101010110011",
+    "110101011001",
+    "101101011001",
+    "101011011001",
+    "110010101011",
+    "100110101011",
+    "110011010101",
+    "100101101011",
+    "110010110101",
+    "100110110101",
+    "100101011011",
+    "110010101101",
+    "100110101101",
+    "100100100101",
+    "100100101001",
+    "100101001001",
+    "101001001001",
+    "100101101101"
+];
+
 # code39Char returns the 9-element module string for one Code 39 character.
 func code39Char(ch as string) {
-    def keys as string init "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%*";
-    def pats as list of string init [
-        "101001101101",
-        "110100101011",
-        "101100101011",
-        "110110010101",
-        "101001101011",
-        "110100110101",
-        "101100110101",
-        "101001011011",
-        "110100101101",
-        "101100101101",
-        "110101001011",
-        "101101001011",
-        "110110100101",
-        "101011001011",
-        "110101100101",
-        "101101100101",
-        "101010011011",
-        "110101001101",
-        "101101001101",
-        "101011001101",
-        "110101010011",
-        "101101010011",
-        "110110101001",
-        "101011010011",
-        "110101101001",
-        "101101101001",
-        "101010110011",
-        "110101011001",
-        "101101011001",
-        "101011011001",
-        "110010101011",
-        "100110101011",
-        "110011010101",
-        "100101101011",
-        "110010110101",
-        "100110110101",
-        "100101011011",
-        "110010101101",
-        "100110101101",
-        "100100100101",
-        "100100101001",
-        "100101001001",
-        "101001001001",
-        "100101101101"
-    ];
-    def idx as int init strings.indexOf($keys, $ch);
+    def idx as int init strings.indexOf(CODE39_KEYS, $ch);
     if ($idx < 0) {
         fail("code39: unsupported character '" + $ch + "'");
     }
-    return $pats[$idx];
+    return CODE39_PATTERNS[$idx];
 }
 
 # --- UPC-A / UPC-E (private) -------------------------------------------------
@@ -2144,9 +2138,9 @@ func upceBars(data as string) {
     def i as int init 0;
     while ($i < 6) {
         if ($parity[$i..$i + 1] == "O") {
-            $bits = $bits + eanL($six[$i]);
+            $bits = $bits + EAN_L[$six[$i]];
         } else {
-            $bits = $bits + eanG($six[$i]);
+            $bits = $bits + EAN_G[$six[$i]];
         }
         $i = $i + 1;
     }
@@ -2162,62 +2156,60 @@ func code93Set() {
     return "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%";
 }
 
-# code93Widths returns the element-width string (bar,space,bar,space,bar,space,
-# summing to 9) for a Code 93 value 0..46, plus the start/stop `*` at index 47.
-func code93Widths() {
-    # values 0..46 (the 43 printable characters then the four shift characters
-    # ($) (%) (/) (+), which a check character may land on), then `*` at index 47.
-    return [
-        "131112",
-        "111213",
-        "111312",
-        "111411",
-        "121113",
-        "121212",
-        "121311",
-        "111114",
-        "131211",
-        "141111",
-        "211113",
-        "211212",
-        "211311",
-        "221112",
-        "221211",
-        "231111",
-        "112113",
-        "112212",
-        "112311",
-        "122112",
-        "132111",
-        "111123",
-        "111222",
-        "111321",
-        "121122",
-        "131121",
-        "212112",
-        "212211",
-        "211122",
-        "211221",
-        "221121",
-        "222111",
-        "112122",
-        "112221",
-        "122121",
-        "123111",
-        "121131",
-        "311112",
-        "311211",
-        "321111",
-        "112131",
-        "113121",
-        "211131",
-        "121221",
-        "312111",
-        "311121",
-        "122211",
-        "111141"
-    ];
-}
+# CODE93_WIDTHS is the element-width string (bar,space,bar,space,bar,space,
+# summing to 9) per Code 93 value: 0..46 (the 43 printable characters then the
+# four shift characters ($) (%) (/) (+), which a check character may land on),
+# then the start/stop `*` at index 47.
+def const CODE93_WIDTHS as list of string init [
+    "131112",
+    "111213",
+    "111312",
+    "111411",
+    "121113",
+    "121212",
+    "121311",
+    "111114",
+    "131211",
+    "141111",
+    "211113",
+    "211212",
+    "211311",
+    "221112",
+    "221211",
+    "231111",
+    "112113",
+    "112212",
+    "112311",
+    "122112",
+    "132111",
+    "111123",
+    "111222",
+    "111321",
+    "121122",
+    "131121",
+    "212112",
+    "212211",
+    "211122",
+    "211221",
+    "221121",
+    "222111",
+    "112122",
+    "112221",
+    "122121",
+    "123111",
+    "121131",
+    "311112",
+    "311211",
+    "321111",
+    "112131",
+    "113121",
+    "211131",
+    "121221",
+    "312111",
+    "311121",
+    "122211",
+    "111141"
+];
 
 # appendWidths appends a Code 93 element-width string's runs to a bar list.
 func appendWidths(bars as list of int, widths as string) {
@@ -2253,7 +2245,6 @@ func code93Check(values as list of int, maxWeight as int) {
 # code93Bars encodes Code 93 (base 47-character set) with start/stop `*` and the
 # two check characters C and K.
 func code93Bars(data as string) {
-    def widths as list of string init code93Widths();
     def values as list of int init [];
     for (def ch in strings.chars(asciiUpper($data))) {
         def v as int init code93Value($ch);
@@ -2267,13 +2258,13 @@ func code93Bars(data as string) {
     $withC[] = $c;
     def k as int init code93Check($withC, 15);
     def bars as list of int init [];
-    $bars = appendWidths($bars, $widths[47]); # start *
+    $bars = appendWidths($bars, CODE93_WIDTHS[47]); # start *
     for (def v in $values) {
-        $bars = appendWidths($bars, $widths[$v]);
+        $bars = appendWidths($bars, CODE93_WIDTHS[$v]);
     }
-    $bars = appendWidths($bars, $widths[$c]);
-    $bars = appendWidths($bars, $widths[$k]);
-    $bars = appendWidths($bars, $widths[47]); # stop *
+    $bars = appendWidths($bars, CODE93_WIDTHS[$c]);
+    $bars = appendWidths($bars, CODE93_WIDTHS[$k]);
+    $bars = appendWidths($bars, CODE93_WIDTHS[47]); # stop *
     $bars[] = 1; # termination bar
     return $bars;
 }
@@ -2345,7 +2336,11 @@ def const GS1_CHARSET as string init "!\"%&'()*+,-./0123456789:;<=>?_" +
 # length for a predefined-length AI, and a valid check digit where one is due.
 func gs1CheckElement(ai as string, value as string) {
     if (len($ai) < 2 or len($ai) > 4 or not gs1AllDigits($ai)) {
-        fail("gs1-128: Application Identifier must be 2 to 4 digits, got '" + $ai + "'");
+        def shown as string init $ai;
+        if (len($shown) > 64) {
+            $shown = $shown[..64] + "...";
+        }
+        fail("gs1-128: Application Identifier must be 2 to 4 digits, got '" + $shown + "'");
     }
     if ($value == "") {
         fail("gs1-128: AI (" + $ai + ") has an empty value");
@@ -2379,29 +2374,24 @@ func gs1CheckElement(ai as string, value as string) {
 # so a value cannot contain '('. Each element is validated by gs1CheckElement.
 func gs1Elements(data as string) {
     def out as list of int init [102]; # leading FNC1 marks a GS1 structure
-    def cs as list of string init strings.chars($data);
+    def n as int init len($data);
     def i as int init 0;
     def prevVariable as bool init false;
-    while ($i < len($cs)) {
-        if (not ($cs[$i] == "(")) {
+    while ($i < $n) {
+        if ($data[$i..$i + 1] != "(") {
             fail("gs1-128: expected '(' starting an Application Identifier");
         }
         # read the AI inside the parentheses
-        def ai as string init "";
-        $i = $i + 1;
-        while ($i < len($cs) and not ($cs[$i] == ")")) {
-            $ai = $ai + $cs[$i];
-            $i = $i + 1;
-        }
-        if ($i >= len($cs)) {
+        def close as int init strings.indexOf($data, ")", $i);
+        if ($close < 0) {
             fail("gs1-128: unclosed Application Identifier");
         }
-        $i = $i + 1; # skip ')'
-        def value as string init "";
-        while ($i < len($cs) and not ($cs[$i] == "(")) {
-            $value = $value + $cs[$i];
-            $i = $i + 1;
+        def ai as string init $data[$i + 1..$close];
+        $i = strings.indexOf($data, "(", $close);
+        if ($i < 0) {
+            $i = $n;
         }
+        def value as string init $data[$close + 1..$i];
         gs1CheckElement($ai, $value);
         # a separator FNC1 precedes this AI when the previous value was variable
         if ($prevVariable) {
@@ -2418,7 +2408,6 @@ func gs1Elements(data as string) {
 # gs1128Bars encodes GS1-128: Code 128 (set B) with a leading FNC1 and FNC1
 # separators after variable-length element strings.
 func gs1128Bars(data as string) {
-    def patterns as list of string init code128Patterns();
     def elements as list of int init gs1Elements($data);
     def values as list of int init [104]; # Start B
     def sum as int init 104;
@@ -2432,126 +2421,124 @@ func gs1128Bars(data as string) {
     $values[] = 106; # Stop
     def parts as list of string init [];
     for (def v in $values) {
-        $parts[] = $patterns[$v];
+        $parts[] = CODE128_PATTERNS[$v];
     }
     $parts[] = "11";
     return bitsToBars(strings.join($parts, ""));
 }
 
-# code128Patterns is the Code 128 module-pattern table (values
+# CODE128_PATTERNS is the Code 128 module-pattern table (values
 # 0..106, 11 modules each; the encoder appends the 2-module termination bar
 # after the stop pattern, entry 106).
-func code128Patterns() {
-    return [
-        "11011001100",
-        "11001101100",
-        "11001100110",
-        "10010011000",
-        "10010001100",
-        "10001001100",
-        "10011001000",
-        "10011000100",
-        "10001100100",
-        "11001001000",
-        "11001000100",
-        "11000100100",
-        "10110011100",
-        "10011011100",
-        "10011001110",
-        "10111001100",
-        "10011101100",
-        "10011100110",
-        "11001110010",
-        "11001011100",
-        "11001001110",
-        "11011100100",
-        "11001110100",
-        "11101101110",
-        "11101001100",
-        "11100101100",
-        "11100100110",
-        "11101100100",
-        "11100110100",
-        "11100110010",
-        "11011011000",
-        "11011000110",
-        "11000110110",
-        "10100011000",
-        "10001011000",
-        "10001000110",
-        "10110001000",
-        "10001101000",
-        "10001100010",
-        "11010001000",
-        "11000101000",
-        "11000100010",
-        "10110111000",
-        "10110001110",
-        "10001101110",
-        "10111011000",
-        "10111000110",
-        "10001110110",
-        "11101110110",
-        "11010001110",
-        "11000101110",
-        "11011101000",
-        "11011100010",
-        "11011101110",
-        "11101011000",
-        "11101000110",
-        "11100010110",
-        "11101101000",
-        "11101100010",
-        "11100011010",
-        "11101111010",
-        "11001000010",
-        "11110001010",
-        "10100110000",
-        "10100001100",
-        "10010110000",
-        "10010000110",
-        "10000101100",
-        "10000100110",
-        "10110010000",
-        "10110000100",
-        "10011010000",
-        "10011000010",
-        "10000110100",
-        "10000110010",
-        "11000010010",
-        "11001010000",
-        "11110111010",
-        "11000010100",
-        "10001111010",
-        "10100111100",
-        "10010111100",
-        "10010011110",
-        "10111100100",
-        "10011110100",
-        "10011110010",
-        "11110100100",
-        "11110010100",
-        "11110010010",
-        "11011011110",
-        "11011110110",
-        "11110110110",
-        "10101111000",
-        "10100011110",
-        "10001011110",
-        "10111101000",
-        "10111100010",
-        "11110101000",
-        "11110100010",
-        "10111011110",
-        "10111101110",
-        "11101011110",
-        "11110101110",
-        "11010000100",
-        "11010010000",
-        "11010011100",
-        "11000111010"
-    ];
-}
+def const CODE128_PATTERNS as list of string init [
+    "11011001100",
+    "11001101100",
+    "11001100110",
+    "10010011000",
+    "10010001100",
+    "10001001100",
+    "10011001000",
+    "10011000100",
+    "10001100100",
+    "11001001000",
+    "11001000100",
+    "11000100100",
+    "10110011100",
+    "10011011100",
+    "10011001110",
+    "10111001100",
+    "10011101100",
+    "10011100110",
+    "11001110010",
+    "11001011100",
+    "11001001110",
+    "11011100100",
+    "11001110100",
+    "11101101110",
+    "11101001100",
+    "11100101100",
+    "11100100110",
+    "11101100100",
+    "11100110100",
+    "11100110010",
+    "11011011000",
+    "11011000110",
+    "11000110110",
+    "10100011000",
+    "10001011000",
+    "10001000110",
+    "10110001000",
+    "10001101000",
+    "10001100010",
+    "11010001000",
+    "11000101000",
+    "11000100010",
+    "10110111000",
+    "10110001110",
+    "10001101110",
+    "10111011000",
+    "10111000110",
+    "10001110110",
+    "11101110110",
+    "11010001110",
+    "11000101110",
+    "11011101000",
+    "11011100010",
+    "11011101110",
+    "11101011000",
+    "11101000110",
+    "11100010110",
+    "11101101000",
+    "11101100010",
+    "11100011010",
+    "11101111010",
+    "11001000010",
+    "11110001010",
+    "10100110000",
+    "10100001100",
+    "10010110000",
+    "10010000110",
+    "10000101100",
+    "10000100110",
+    "10110010000",
+    "10110000100",
+    "10011010000",
+    "10011000010",
+    "10000110100",
+    "10000110010",
+    "11000010010",
+    "11001010000",
+    "11110111010",
+    "11000010100",
+    "10001111010",
+    "10100111100",
+    "10010111100",
+    "10010011110",
+    "10111100100",
+    "10011110100",
+    "10011110010",
+    "11110100100",
+    "11110010100",
+    "11110010010",
+    "11011011110",
+    "11011110110",
+    "11110110110",
+    "10101111000",
+    "10100011110",
+    "10001011110",
+    "10111101000",
+    "10111100010",
+    "11110101000",
+    "11110100010",
+    "10111011110",
+    "10111101110",
+    "11101011110",
+    "11110101110",
+    "11010000100",
+    "11010010000",
+    "11010011100",
+    "11000111010"
+];
 
 # --- renderers (exported) ---------------------------------------------------
 

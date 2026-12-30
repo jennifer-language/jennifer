@@ -93,7 +93,12 @@ func rsGenerator(gf as GF, degree as int, base as int) {
 # a data codeword list, using a generator with the given root base (QR: 0,
 # DataMatrix: 1).
 func rsEncodeBase(gf as GF, data as list of int, ecCount as int, base as int) {
-    def gen as list of int init rsGenerator($gf, $ecCount, $base);
+    return rsEncodeWith($gf, $data, rsGenerator($gf, $ecCount, $base));
+}
+
+# rsEncodeWith is rsEncodeBase with a generator already built, which the blocks
+# of one symbol share.
+func rsEncodeWith(gf as GF, data as list of int, gen as list of int) {
     def exp as list of int init $gf.exp;
     def log as list of int init $gf.log;
     def res as list of int init [];
@@ -101,7 +106,7 @@ func rsEncodeBase(gf as GF, data as list of int, ecCount as int, base as int) {
         $res[] = $d;
     }
     def z as int init 0;
-    while ($z < $ecCount) {
+    while ($z < len($gen) - 1) {
         $res[] = 0;
         $z = $z + 1;
     }
