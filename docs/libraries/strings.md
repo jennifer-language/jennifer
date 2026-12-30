@@ -102,7 +102,7 @@ Slices, `strings.indexOf`, and `len` agree on rune indices. Given
 | Slice with negative start, end past the length, or end before start (a language rule) | `$s[-1..3]`, `$s[0..99]`, `$s[4..2]` |
 | Negative count | `strings.replicate(s, -1)` |
 | Empty substring (`count`), separator (`split`) or `old` (`replace`) | `strings.replace(s, "", "-")` |
-| `replicate` / `replace` / `join` result over 256 MiB (32 MiB on `jennifer-tiny`), kind `"limit"`; the same cap applies to every result one call builds, bytes included (`binary.make`, `binary.join`) | `strings.replace: result exceeds the 268435456-byte limit` |
+| `replicate` / `replace` / `join` / `upper` / `lower` result over 256 MiB (32 MiB on `jennifer-tiny`), kind `"limit"`; the same cap applies to every result one call builds, bytes included (`binary.make`, `binary.join`) | `strings.replace: result exceeds the 268435456-byte limit` |
 | `split` / `chars` with more than 4194304 parts (262144 on `jennifer-tiny`), kind `"limit"` | `strings.chars: 5000000 runes exceed the limit of 4194304; ...` |
 | Wrong argument type | `len(42)`, `strings.replicate("x", "3")` |
 | Wrong number of arguments | `strings.upper()` |
@@ -136,22 +136,23 @@ touched in a loop, because work gets *repeated*
 grows with the input, **O(n²)** with its square - ten times the text, a
 hundred times the work).
 
-### Build strings with `join`, not `+` in a loop
+### Append to the end, or collect and `join`
 
-Every `+` on strings makes a new string and copies both sides into it.
-In a loop, each step re-copies everything built so far, so the total
-work is O(n²):
+`$out = $out + $piece;` writes the piece behind the text already there, so a
+loop of them is O(n) in all. Any other `+` makes a new string and copies both
+sides into it. In a loop, each step then re-copies everything built so far, and
+the total work is O(n²):
 
 ```jennifer
 # Slow: O(n^2). Each step recopies the whole result so far.
 def out as string init "";
 for (def piece in $pieces) {
-    $out = $out + $piece;
+    $out = $piece + $out;
 }
 ```
 
-Collect the pieces in a list and join them once; `strings.join` visits each
-piece once, O(n) in all:
+Collect such pieces in a list and join them once; `strings.join` visits each
+piece once, O(n) in all. It is also the way to put a separator between pieces:
 
 ```jennifer
 # Fast: O(n). Collect the parts, then join once.
@@ -159,7 +160,7 @@ def parts as list of string init [];
 for (def piece in $pieces) {
     $parts[] = $piece;
 }
-def out as string init strings.join($parts, "");
+def out as string init strings.join(lists.reverse($parts), "");
 ```
 
 ### Avoid re-copying a big value

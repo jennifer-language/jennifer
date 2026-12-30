@@ -37,3 +37,25 @@ func TestReplaceCap(t *testing.T) {
 		t.Fatalf("shrink: %q", got)
 	}
 }
+
+// TestCaseMappingCap: upper and lower can lengthen a string; a result over
+// the cap is refused, one at the cap is not. fold never lengthens.
+func TestCaseMappingCap(t *testing.T) {
+	in := newLib(t)
+	saved := maxMappedBytes
+	maxMappedBytes = 30
+	defer func() { maxMappedBytes = saved }()
+	for _, c := range []struct{ fn, letter string }{{"upper", "\u023F"}, {"lower", "\u023A"}} {
+		if _, err := rawFn(in, c.fn, sv(strings.Repeat(c.letter, 10))); err != nil {
+			t.Errorf("%s at the cap: %v", c.fn, err)
+		}
+		if _, err := rawFn(in, c.fn, sv(strings.Repeat(c.letter, 11))); err == nil || !strings.Contains(err.Error(), "result exceeds the 30-byte limit") {
+			t.Errorf("%s over the cap: %v", c.fn, err)
+		}
+	}
+	for r, rep := range foldMap {
+		if len(rep) > len(string(r)) {
+			t.Errorf("fold lengthens %q to %q", r, rep)
+		}
+	}
+}

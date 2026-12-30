@@ -93,7 +93,7 @@ func matchBudget(re *regexp.Regexp) int64 {
 type cacheEntry struct {
 	pattern string
 	re      *regexp.Regexp
-	insts   int // compiled size, or an upper bound for a pattern not measured
+	insts   int // compiled size (programCharge), or an upper bound for a pattern not measured
 }
 
 var (
@@ -136,9 +136,9 @@ func compilePattern(fnName, pattern string) (*regexp.Regexp, error) {
 	// has no instruction cap (only a per-{n} repeat limit), so nested repeats can
 	// expand a short pattern into a huge machine; measure via the syntax package
 	// (the same parse regexp.Compile does) and reject an oversized one. Only a
-	// counted repeat ({n,m}, also in \p{..}) expands; any other syntax compiles
-	// to at most maxInstPerByte instructions per pattern byte, so a short
-	// brace-free pattern skips the second parse and compile.
+	// counted repeat ({n,m}) and a Unicode or case-folded class expand; any other
+	// syntax costs at most maxInstPerByte instructions per pattern byte, so a
+	// short pattern without them skips the second parse and compile.
 	insts := max(len(pattern)*maxInstPerByte, 1)
 	if needsSizeCheck(pattern) {
 		n, err := checkProgramSize(fnName, pattern)
@@ -179,14 +179,44 @@ const maxInstPerByte = 4
 
 // needsSizeCheck reports whether pattern could compile past maxProgramSize.
 func needsSizeCheck(pattern string) bool {
-	return strings.IndexByte(pattern, '{') >= 0 || len(pattern)*maxInstPerByte > maxProgramSize
+	return strings.IndexByte(pattern, '{') >= 0 || len(pattern)*maxInstPerByte > maxProgramSize ||
+		strings.Contains(pattern, `\p`) || strings.Contains(pattern, `\P`) || foldsCase(pattern)
+}
+
+// foldsCase reports whether pattern has a flag group with i: `(?i)`, `(?si:`.
+func foldsCase(pattern string) bool {
+	for {
+		_, rest, found := strings.Cut(pattern, "(?")
+		if !found {
+			return false
+		}
+		flags := rest[:len(rest)-len(strings.TrimLeft(rest, "imsU-"))]
+		if strings.IndexByte(flags, 'i') >= 0 {
+			return true
+		}
+		pattern = rest
+	}
+}
+
+// runesPerInst is how many class runes weigh as much as one instruction: 4
+// bytes each against about 90, held twice (the program and the parse tree).
+const runesPerInst = 11
+
+// programCharge is prog's size in instructions, its character classes
+// included: an instruction for \pL holds a table of over a thousand runes.
+func programCharge(prog *syntax.Prog) int {
+	runes := 0
+	for i := range prog.Inst {
+		runes += len(prog.Inst[i].Rune)
+	}
+	return len(prog.Inst) + runes/runesPerInst
 }
 
 // checkProgramSize parses and compiles pattern through the syntax package (the
 // same path regexp.Compile takes: Perl flags, simplify, compile) and rejects a
-// program whose instruction count exceeds maxProgramSize, before the full
-// regexp machine is built and cached. It returns the instruction count, which
-// the cache's size budget counts. A parse error here is left to regexp.Compile
+// program whose size (programCharge) exceeds maxProgramSize, before the full
+// regexp machine is built and cached. It returns that size, which the cache's
+// budget counts. A parse error here is left to regexp.Compile
 // so the one error message is used (the count is then 0).
 func checkProgramSize(fnName, pattern string) (int, error) {
 	re, err := syntax.Parse(pattern, syntax.Perl)
@@ -200,7 +230,11 @@ func checkProgramSize(fnName, pattern string) (int, error) {
 	if len(prog.Inst) > maxProgramSize {
 		return 0, limits.Capf("%s: pattern %s compiles to %d instructions, over the limit of %d", fnName, limits.Quote(pattern), len(prog.Inst), maxProgramSize)
 	}
-	return len(prog.Inst), nil
+	size := programCharge(prog)
+	if size > maxProgramSize {
+		return 0, limits.Capf("%s: pattern %s needs memory for %d instructions (its character classes counted), over the limit of %d", fnName, limits.Quote(pattern), size, maxProgramSize)
+	}
+	return size, nil
 }
 
 // parseProblem describes a compile error without repeating the pattern raw:
@@ -583,6 +617,12 @@ func splitParts(ts *runtime.TaskState, re *regexp.Regexp, s string, n int) ([]st
 	return parts, err
 }
 
+// metaBytes are the bytes regexp.QuoteMeta puts a backslash before.
+const metaBytes = `\.+*?()|[]{}^$`
+
+// maxEscapeBytes caps regex.escape's result; a test lowers it.
+var maxEscapeBytes = limits.MaxStringBytes
+
 func escapeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
 		return runtime.Null(), fmt.Errorf("regex.escape expects 1 argument (s), got %d", len(args))
@@ -590,6 +630,17 @@ func escapeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	s, err := takeStringArg("regex.escape", args, 0, "s")
 	if err != nil {
 		return runtime.Null(), err
+	}
+	if len(s) > maxEscapeBytes/2 { // each byte becomes at most two
+		size := len(s)
+		for i := 0; i < len(s); i++ {
+			if strings.IndexByte(metaBytes, s[i]) >= 0 {
+				size++
+			}
+		}
+		if size > maxEscapeBytes {
+			return runtime.Null(), limits.Capf("regex.escape: result exceeds the %d-byte limit", maxEscapeBytes)
+		}
 	}
 	return runtime.StringVal(regexp.QuoteMeta(s)), nil
 }

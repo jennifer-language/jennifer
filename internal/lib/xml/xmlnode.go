@@ -287,6 +287,30 @@ func (n node) equal(o node) bool {
 	return true
 }
 
+// hashInto adds n to h, in step with equal. Namespaces are left out: whether
+// they count depends on the other node.
+func (n node) hashInto(h *runtime.Hasher) {
+	if n.el == nil {
+		h.Word(0)
+		h.Str(n.text)
+		return
+	}
+	h.Word(1)
+	h.Str(n.el.name)
+	var sum uint64
+	for _, a := range n.el.attrs {
+		sub := *h
+		sub.Str(a.name)
+		sub.Str(a.value)
+		sum += sub.Sum()
+	}
+	h.Word(sum)
+	h.Word(uint64(len(n.el.children)))
+	for _, c := range n.el.children {
+		c.hashInto(h)
+	}
+}
+
 // xmlValue is the native payload of an xml.Value handle: one node, the root of
 // a document or any sub-tree of one.
 type xmlValue struct {
@@ -298,6 +322,9 @@ func (v *xmlValue) EqualNative(other runtime.NativeObject) bool {
 	o, ok := other.(*xmlValue)
 	return ok && v.root.equal(o.root)
 }
+
+// HashNative implements runtime.NativeHasher.
+func (v *xmlValue) HashNative(h *runtime.Hasher) { v.root.hashInto(h) }
 
 // DisplayNative implements runtime.NativeObject: the compact XML, so `$v`
 // at the REPL and `%v` show the document.

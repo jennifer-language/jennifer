@@ -6,10 +6,13 @@ package regexlib
 import (
 	"regexp"
 	"regexp/syntax"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
+	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestBraceFreeProgramSize backs needsSizeCheck: patterns built from dense
@@ -68,5 +71,62 @@ func TestSplitPartCap(t *testing.T) {
 	v, err := callRegex("split", ",", s[1:])
 	if err != nil || len(v.List()) != limits.MaxSplitParts {
 		t.Fatalf("at the cap: %v, %d parts", err, len(v.List()))
+	}
+}
+
+// liveHeap is the heap in use after a collection.
+func liveHeap() uint64 {
+	var m goruntime.MemStats
+	goruntime.GC()
+	goruntime.ReadMemStats(&m)
+	return m.HeapAlloc
+}
+
+// TestClassHeavyPatterns: a pattern is charged for its class tables, so the
+// budget bounds memory.
+func TestClassHeavyPatterns(t *testing.T) {
+	for _, u := range []string{`\pL`, `\PL`, `[\pL\pN]`, `(?i)[À-ʯ]`, `(?i:k)`} {
+		p := strings.Repeat(u, 200)
+		if !needsSizeCheck(p) {
+			t.Errorf("%q is not measured", u)
+			continue
+		}
+		charge, err := checkProgramSize("t", p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := liveHeap()
+		re := regexp.MustCompile(p)
+		perInst := (float64(liveHeap()) - float64(before)) / float64(charge)
+		goruntime.KeepAlive(re)
+		if perInst > 400 {
+			t.Errorf("%q: %.0f bytes live per charged instruction", u, perInst)
+		}
+	}
+	if _, err := compilePattern("t", strings.Repeat(`\pL`, 10900)); dataerr.KindOf(err) != "limit" {
+		t.Errorf("10900 letter classes: %v, want kind limit", err)
+	}
+	for _, p := range []string{`(?:a|b)i`, `(?P<i>x)`, `(?s).i`, `(?-s:i)`, `a(?`} {
+		if needsSizeCheck(p) {
+			t.Errorf("%q is measured", p)
+		}
+	}
+}
+
+// TestEscapeCap: a result over the cap is refused, one at the cap is not.
+func TestEscapeCap(t *testing.T) {
+	saved := maxEscapeBytes
+	maxEscapeBytes = 10
+	defer func() { maxEscapeBytes = saved }()
+	for s, ok := range map[string]bool{".....": true, "aaaaaaaa.": true, "aaaaaaaaa.": false, "......": false} {
+		_, err := escapeFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(s)})
+		if (err == nil) != ok {
+			t.Errorf("escape(%q): %v", s, err)
+		}
+	}
+	for b := 0; b < 128; b++ {
+		if s := string(rune(b)); (len(regexp.QuoteMeta(s)) == 2) != (strings.Contains(metaBytes, s)) {
+			t.Errorf("metaBytes disagrees with QuoteMeta on %q", s)
+		}
 	}
 }

@@ -46,7 +46,7 @@ const maxDirectives = 100
 // guardDepth rejects src when its collections nest deeper than
 // maxParseDepth.
 func guardDepth(src string) error {
-	_, err := guardText("yaml.decode", src)
+	_, err := guardText("yaml.decode", src, maxNodes)
 	return err
 }
 
@@ -54,7 +54,8 @@ func guardDepth(src string) error {
 // opening its messages. It returns the text for yaml.v3, which accepts only
 // `%YAML 1.1`: a `%YAML 1.2` directive is spelled 1.1 there. That changes
 // nothing else, as yaml.v3 only checks the version, and offsets stay the same.
-func guardText(verb, src string) (string, error) {
+// A text that certainly holds more than nodes nodes is refused as well.
+func guardText(verb, src string, nodes int) (string, error) {
 	// yaml.v3 reads a UTF-16 byte-order mark and decodes the rest as UTF-16,
 	// which this byte scan would misread. Such text is never valid UTF-8, and
 	// neither is anything else a Jennifer string should hold, so it is
@@ -62,12 +63,15 @@ func guardText(verb, src string) (string, error) {
 	if !utf8.ValidString(src) {
 		return "", fmt.Errorf("%s: input is not valid UTF-8", verb)
 	}
-	d := scanText(src, maxParseDepth)
+	d := scanText(src, maxParseDepth, nodes)
 	if d.directives > maxDirectives {
 		return "", limits.Capf("%s: a document has over %d directives", verb, maxDirectives)
 	}
 	if d.depth > maxParseDepth {
 		return "", limits.Capf("%s: nesting too deep (limit %d); refusing to parse to avoid a stack overflow", verb, maxParseDepth)
+	}
+	if d.nodes > nodes {
+		return "", limits.Capf("%s: document has too many nodes (limit %d)", verb, nodes)
 	}
 	if len(d.version12) == 0 {
 		return src, nil
@@ -141,15 +145,22 @@ type depthScanner struct {
 
 	directives int   // `%` lines of the current document; stop past maxDirectives
 	version12  []int // offsets of the minor version digit of each `%YAML 1.2`
+
+	// nodes counts the nodes the converter would charge, never more than
+	// there are: every scalar, alias and collection start, less the mapping
+	// keys, which are not nodes. A key is taken off again at its `:`, so while
+	// the scan runs the count may be one too high.
+	nodes     int
+	nodeLimit int // stop once nodes passes this by more than that one
 }
 
 // scanDepth returns an upper bound on the collection nesting yaml.v3 builds
 // for src. It stops early, returning a value above limit, once the bound
 // passes limit.
-func scanDepth(src string, limit int) int { return scanText(src, limit).depth }
+func scanDepth(src string, limit int) int { return scanText(src, limit, len(src)).depth }
 
-func scanText(src string, limit int) *depthScanner {
-	d := &depthScanner{s: src, indent: -1, keys: []simpleKey{{}}, keyAllowed: true, limit: limit}
+func scanText(src string, limit, nodeLimit int) *depthScanner {
+	d := &depthScanner{s: src, indent: -1, keys: []simpleKey{{}}, keyAllowed: true, limit: limit, nodeLimit: nodeLimit}
 	d.run()
 	return d
 }
@@ -287,6 +298,7 @@ func (d *depthScanner) roll(column int, isMap bool) {
 		return
 	}
 	if d.indent < column {
+		d.nodes++
 		d.blocks = append(d.blocks, blockLevel{column: column, isMap: isMap})
 		d.indent = column
 		d.note()
@@ -297,6 +309,7 @@ func (d *depthScanner) roll(column int, isMap bool) {
 	if !isMap && d.indent == column && len(d.blocks) > 0 {
 		top := &d.blocks[len(d.blocks)-1]
 		if top.isMap && !top.indentless {
+			d.nodes++
 			top.indentless = true
 			d.indentless++
 			d.note()
@@ -334,7 +347,7 @@ func (d *depthScanner) removeKey() { d.keys[len(d.keys)-1].possible = false }
 // ----- the token loop --------------------------------------------------------
 
 func (d *depthScanner) run() {
-	for d.depth <= d.limit && d.directives <= maxDirectives {
+	for d.depth <= d.limit && d.directives <= maxDirectives && d.nodes <= d.nodeLimit+1 {
 		d.toNextToken()
 		if d.eof() {
 			return
@@ -362,6 +375,7 @@ func (d *depthScanner) run() {
 		d.swallow = false
 		switch {
 		case c == '[' || c == '{':
+			d.nodes++
 			d.saveKey()
 			d.flow++
 			d.flows = append(d.flows, flowLevel{isSeq: c == '['})
@@ -407,6 +421,7 @@ func (d *depthScanner) run() {
 			d.keyAllowed = d.flow == 0
 			d.skip()
 		case c == ':' && (d.flow > 0 || d.isBlankz(next)):
+			d.nodes--
 			k := &d.keys[len(d.keys)-1]
 			if k.possible && k.line == d.line && k.index+1024 >= d.i {
 				d.wrap(*k)
@@ -423,6 +438,9 @@ func (d *depthScanner) run() {
 			}
 			d.skip()
 		case c == '*' || c == '&':
+			if c == '*' {
+				d.nodes++
+			}
 			d.saveKey()
 			d.keyAllowed = false
 			d.skip()
@@ -433,11 +451,16 @@ func (d *depthScanner) run() {
 			d.saveKey()
 			d.keyAllowed = false
 			d.tag()
+			if strings.Contains(s[start:d.i], "merge") {
+				d.nodes-- // a merge key, see below
+			}
 		case (c == '|' || c == '>') && d.flow == 0:
+			d.nodes++
 			d.removeKey()
 			d.keyAllowed = true
 			d.blockScalar()
 		case c == '\'' || c == '"':
+			d.nodes++
 			d.saveKey()
 			d.keyAllowed = false
 			d.quoted(c)
@@ -445,6 +468,11 @@ func (d *depthScanner) run() {
 			d.saveKey()
 			d.keyAllowed = false
 			d.plain()
+			// The value of a `<<` key may be a sequence, which is not a node
+			// of its own; leaving the key out makes up for it.
+			if strings.TrimSpace(s[start:d.i]) != "<<" {
+				d.nodes++
+			}
 		}
 		// A character yaml.v3 refuses (`@`, a tab where a token should
 		// start): it stops there, so whatever this scan makes of the rest

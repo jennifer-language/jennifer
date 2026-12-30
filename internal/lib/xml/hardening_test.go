@@ -196,3 +196,21 @@ func TestAttributesNeedWhitespace(t *testing.T) {
 		}
 	}
 }
+
+// Names follow XML 1.0's NameStartChar and NameChar, for decode and the build
+// functions alike.
+func TestNameCharacters(t *testing.T) {
+	for name, ok := range map[string]bool{
+		"\u00C0": true, "\u4E2D\u6587": true, "a\u00B7": true, "a\u0301": true, "a\u203F": true, "\U00010000": true, "a\uFFFD": true,
+		"\u00B7a": false, "\u0301a": false, "\u203Fa": false,
+		"a\u00D7": false, "\u00F7": false, "a\u037E": false, "a\u00A0b": false, "a\u2000": false, "a\u2028b": false,
+		"a\uFFFE": false, "a\uFFFF": false, "p\uFFFE:x": false, "a\U000F0000": false,
+	} {
+		if got := validName(name); got != ok {
+			t.Errorf("validName(%+q) = %v", name, got)
+		}
+		if _, err := decodeXML("<" + name + "/>"); (err == nil) != ok {
+			t.Errorf("decode of <%+q/>: %v", name, err)
+		}
+	}
+}

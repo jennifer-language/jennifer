@@ -127,7 +127,10 @@ block of defaults merged into many places is held once in memory.
 
 A reached cap is kind `"limit"`. `yaml.decode`'s options lower the first two
 per call, as `json.decode`'s do: 0 keeps the default; a value above it, or a
-negative one, is a `"runtime"` error naming the allowed range.
+negative one, is a `"runtime"` error naming the allowed range. A body with more
+nodes than `maxNodes` is refused before the parse, so a lowered cap also bounds
+its cost; only nodes the text does not show (empty values, alias expansion) are
+counted after it. `maxDepth` is checked on the finished tree.
 
 ```jennifer
 def doc as yaml.Value init yaml.decode($text, yaml.DecodeOptions{maxDepth: 16, maxNodes: 10000});

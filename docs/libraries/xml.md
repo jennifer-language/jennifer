@@ -109,7 +109,7 @@ The build surface is non-mutating: each call returns a fresh `xml.Value`
 
 | Call                        | Returns     | Notes                                               |
 | --------------------------- | ----------- | --------------------------------------------------- |
-| `xml.element(name)`         | `xml.Value` | A new empty element. Namespace-unaware: its name is used as written and `encode` adds no declaration for it. `name` must be an XML name with at most one colon. |
+| `xml.element(name)`         | `xml.Value` | A new empty element. Namespace-unaware: its name is used as written and `encode` adds no declaration for it. `name` must be an XML 1.0 name (its character ranges included, as on decode) with at most one colon. |
 | `xml.elementNS(uri, qname)` | `xml.Value` | A new empty element in namespace `uri` (`""` for none); `qname` may carry a prefix (`kml:Placemark`). |
 | `xml.setAttr(node, name, value)` | `xml.Value` | The element with the attribute added or updated. `name` as for `element`. On a namespace-aware element (decoded, or from `elementNS`) a prefixed name must be declared in scope (else use `setAttrNS`), and an `xmlns` / `xmlns:p` declaration is checked like one in a document and comes into scope. |
 | `xml.setAttrNS(node, uri, qname, value)` | `xml.Value` | The element with the attribute (`uri`, local part of `qname`) added or updated. A namespaced attribute needs a prefix. |

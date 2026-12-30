@@ -184,7 +184,8 @@ Every error is positioned at the call site and catchable with `try` / `catch`.
 | --- | --- | --- |
 | Invalid pattern (quoted, escaped, cut after 64 characters, with the RE2 reason) | `"runtime"` | `regex.find: invalid pattern "x[": missing closing ]: "["` |
 | Pattern over 32 KiB, or compiling to more than 50,000 instructions | `"limit"` | `regex.matches: pattern "x{1000}x{1000}..."... compiles to 62002 instructions, over the limit of 50000` |
-| `findAll`, `replace` or `split` result cap | `"limit"` | `regex.split: more than 4194304 parts` |
+| Character classes that weigh as much as more than 50,000 instructions (thousands of `\pL`) | `"limit"` | `regex.matches: pattern "\\pL\\pL..."... needs memory for 1007000 instructions (its character classes counted), over the limit of 50000` |
+| `findAll`, `replace`, `split` or `escape` result cap | `"limit"` | `regex.split: more than 4194304 parts` |
 | Wrong argument type | `"runtime"` | `regex.matches: pattern must be string, got int` |
 | Wrong argument count | `"runtime"` | `regex.replace expects 3 arguments (pattern, s, replacement), got 2` |
 
@@ -192,8 +193,9 @@ Every error is positioned at the call site and catchable with `try` / `catch`.
 
 The library keeps an LRU cache of compiled patterns, so a hot loop reusing a
 pattern string compiles it once. It holds at most 128 patterns and 1048576
-compiled instructions in all (131072 on `jennifer-tiny`); past either, the
-least recently used patterns are evicted silently.
+compiled instructions in all (131072 on `jennifer-tiny`), where 11 characters of
+a class table count as one more instruction (a `\pL` is 127 in all); past
+either, the least recently used patterns are evicted silently.
 
 A pattern that compiles to an excessively large program (a short pattern can
 expand to millions of instructions through nested bounded repeats) is a

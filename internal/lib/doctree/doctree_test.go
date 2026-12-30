@@ -412,3 +412,33 @@ func TestSharedWritesBoundExpandedSize(t *testing.T) {
 		t.Errorf("list([v, v]): err = %v", err)
 	}
 }
+
+// TestHashFollowsEqual: equal documents hash alike, whatever their member
+// order and number form.
+func TestHashFollowsEqual(t *testing.T) {
+	var b Builder
+	m := func(k1 string, v1 Node, k2 string, v2 Node) Node {
+		return mapSet(mapSet(b.Seal(b.NewMap()), k1, v1), k2, v2)
+	}
+	list := func(ns ...Node) Node {
+		l := b.Seal(b.NewList())
+		for _, n := range ns {
+			l = listAppend(l, n)
+		}
+		return l
+	}
+	vals := []Node{
+		Null(), Bool(false), Bool(true), Int(1), Float(1), Float(1.5), Float(1e20), BigInt("100000000000000000000"),
+		String("1"), String(""), list(), list(Int(1)), list(Float(1)), list(list()),
+		m("a", Int(1), "b", Int(2)), m("b", Float(2), "a", Int(1)), m("a", Int(2), "b", Int(1)),
+	}
+	h := runtime.NewHasher()
+	hash := func(n Node) uint64 { s := h; n.hashInto(&s); return s.Sum() }
+	for i, x := range vals {
+		for j, y := range vals {
+			if x.Equal(y) != (hash(x) == hash(y)) {
+				t.Errorf("values %d and %d: equal %v, same hash %v", i, j, x.Equal(y), hash(x) == hash(y))
+			}
+		}
+	}
+}

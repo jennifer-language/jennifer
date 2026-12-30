@@ -130,7 +130,7 @@ func decodeStreamRaw(verb, src string, caps doctree.DecodeCaps) ([]node, error) 
 	if len(src) > maxDecodeBytes {
 		return nil, limits.Capf("%s: input is %d bytes, over the %d-byte limit (input rejected as a decode bomb)", verb, len(src), maxDecodeBytes)
 	}
-	text, err := guardText(verb, src)
+	text, err := guardText(verb, src, caps.Nodes)
 	if err != nil {
 		return nil, err
 	}

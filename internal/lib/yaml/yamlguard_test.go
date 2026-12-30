@@ -10,6 +10,8 @@ import (
 	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
+
+	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 )
 
 // treeDepth is the collection nesting yaml.v3 built: how deep its recursive
@@ -169,4 +171,100 @@ func FuzzScanDepthBoundsParser(f *testing.F) {
 		}
 		checkBound(t, src)
 	})
+}
+
+// convertedNodes is what the converter charges for src, ok=false when src
+// does not decode. The guard is left out.
+func convertedNodes(src string) (int, bool) {
+	dec := yaml.NewDecoder(strings.NewReader(src))
+	c := &converter{verb: "t", maxDepth: maxNestingDepth, maxNodes: maxNodes}
+	for {
+		var doc yaml.Node
+		if err := dec.Decode(&doc); err != nil {
+			return c.nodes, err.Error() == "EOF"
+		}
+		if _, err := c.node(&doc, 0); err != nil {
+			return 0, false
+		}
+	}
+}
+
+// checkNodes fails when the guard's node count refuses a document the
+// converter accepts at the same limit.
+func checkNodes(t *testing.T, src string) (nodes int, ok bool) {
+	t.Helper()
+	nodes, ok = convertedNodes(src)
+	if !ok {
+		return nodes, ok
+	}
+	if d := scanText(src, 1<<30, nodes); d.nodes > nodes {
+		t.Fatalf("the scan counts %d nodes, the converter %d, for %q", d.nodes, nodes, src)
+	}
+	return nodes, ok
+}
+
+// The scan never counts more nodes than the converter, and in ordinary text
+// (no empty values) it counts them all.
+func TestScanNodesBoundsConverter(t *testing.T) {
+	for _, src := range []string{
+		"a", "[a, b, {c: d}]", "a: 1\nb:\n- x\n- y: z\n", "- - a\n  - b\n- 'q'\n- \"q\"\n- |\n  t\n",
+		"? a\n: b\n", "a: {b: [c, d: e]}\n",
+	} {
+		nodes, ok := checkNodes(t, src)
+		if !ok {
+			t.Fatalf("%q does not decode", src)
+		}
+		if strings.Contains(src, "d: e]") {
+			nodes-- // the implicit pair in a list is left out
+		}
+		if d := scanText(src, 1<<30, 1<<30); d.nodes != nodes {
+			t.Errorf("the scan counts %d nodes, want %d, for %q", d.nodes, nodes, src)
+		}
+	}
+	for _, src := range []string{
+		"a: &a {x: 1}\nb: &b {y: 2}\nc:\n  <<: [*a, *b]\n", "a: {<<: [{x: 1}, {y: 2}]}\n", "a: {!!merge <<: [{x: 1}]}\n",
+		"a: {!!merge x: [{x: 1}]}\n", "s: &s [{x: 1}]\nt: {<<: *s}\n", "a:\nb:\n", "&k a: *k\n", "[? a, ? b]", "", "---\n---\n", "? a\n? b\n", "{a, b}",
+	} {
+		if _, ok := checkNodes(t, src); !ok {
+			t.Errorf("%q does not decode", src)
+		}
+	}
+	alphabet := []string{
+		"[", "]", "{", "}", ", ", ", ", " ", "  ", "\n", "\n", "\n  ", "- ", "- ", "? ", ": ", ": ", ":", "a", "b", "c d", "'q'",
+		"\"r\"", "|\n  x\n", "&x ", "*x", "!!str ", "!t ", "---\n", "k: ", "l: ", "m: 1\n", "n: ", "<<: ", "<<", "{o: 1}", "[b, c]", "[{p: 1}]", "#c\n",
+	}
+	n := 100000
+	if testing.Short() {
+		n = 20000
+	}
+	r := rand.New(rand.NewSource(2))
+	var sb strings.Builder
+	decoded := 0
+	for k := 0; k < n; k++ {
+		sb.Reset()
+		for j := r.Intn(12) + 1; j > 0; j-- {
+			sb.WriteString(alphabet[r.Intn(len(alphabet))])
+		}
+		if _, ok := checkNodes(t, sb.String()); ok {
+			decoded++
+		}
+	}
+	if decoded < n/20 {
+		t.Errorf("only %d of %d random documents decode", decoded, n)
+	}
+}
+
+// A lowered node cap refuses a large body before yaml.v3 builds its tree.
+func TestNodeCapBeforeParse(t *testing.T) {
+	src := "[" + strings.Repeat("a,", 200000) + "a]"
+	var err error
+	allocs := testing.AllocsPerRun(1, func() {
+		_, err = decodeYamlCaps("yaml.decode", src, doctree.DecodeCaps{Depth: 4, Nodes: 10})
+	})
+	if err == nil || !strings.Contains(err.Error(), "too many nodes") {
+		t.Fatalf("err = %v", err)
+	}
+	if allocs > 100 {
+		t.Errorf("%.0f allocations to refuse the document", allocs)
+	}
 }

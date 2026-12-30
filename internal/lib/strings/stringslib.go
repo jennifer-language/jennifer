@@ -122,6 +122,25 @@ func runeIndex(s string, byteOffset int) int {
 
 // ---- functions ----
 
+// maxMappedBytes caps the results of upper and lower; a test lowers it.
+var maxMappedBytes = limits.MaxStringBytes
+
+// checkMapped refuses a case mapping whose result passes maxMappedBytes: a
+// 2-byte letter can become a 3-byte one.
+func checkMapped(fn, s string, to func(rune) rune) error {
+	if len(s) <= maxMappedBytes/3*2 {
+		return nil
+	}
+	size := 0
+	for _, r := range s {
+		size += utf8.RuneLen(to(r))
+	}
+	if size > maxMappedBytes {
+		return limits.Capf("strings.%s: result exceeds the %d-byte limit", fn, maxMappedBytes)
+	}
+	return nil
+}
+
 // upperFn returns s with all letters uppercased (Unicode-aware).
 func upperFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if err := arityN("upper", args, 1); err != nil {
@@ -129,6 +148,9 @@ func upperFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 	}
 	s, err := requireString("upper", args, 0)
 	if err != nil {
+		return runtime.Null(), err
+	}
+	if err := checkMapped("upper", s, unicode.ToUpper); err != nil {
 		return runtime.Null(), err
 	}
 	return runtime.StringVal(gostrings.ToUpper(s)), nil
@@ -141,6 +163,9 @@ func lowerFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 	}
 	s, err := requireString("lower", args, 0)
 	if err != nil {
+		return runtime.Null(), err
+	}
+	if err := checkMapped("lower", s, unicode.ToLower); err != nil {
 		return runtime.Null(), err
 	}
 	return runtime.StringVal(gostrings.ToLower(s)), nil

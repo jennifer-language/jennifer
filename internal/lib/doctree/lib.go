@@ -92,6 +92,9 @@ func (p *payload) EqualNative(other runtime.NativeObject) bool {
 	return ok && o.lib == p.lib && p.root.Equal(o.root)
 }
 
+// HashNative implements runtime.NativeHasher.
+func (p *payload) HashNative(h *runtime.Hasher) { p.root.hashInto(h) }
+
 // DisplayNative implements runtime.NativeObject.
 func (p *payload) DisplayNative() string {
 	if p.lib.Display != nil {

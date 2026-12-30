@@ -308,3 +308,26 @@ func TestDecodeFragmentWithPrefixMap(t *testing.T) {
 		}
 	}
 }
+
+// TestHashFollowsEqual: equal elements hash alike, whatever their attribute
+// order.
+func TestHashFollowsEqual(t *testing.T) {
+	a := func(n, v string) attr { return attr{name: n, value: v} }
+	el := func(name string, attrs []attr, kids ...node) node {
+		return node{el: &element{name: name, attrs: attrs, children: kids}}
+	}
+	vals := []node{
+		textNode(""), textNode("a"), el("a", nil), el("b", nil), el("a", nil, textNode("a")),
+		el("a", []attr{a("x", "1"), a("y", "2")}), el("a", []attr{a("y", "2"), a("x", "1")}), el("a", []attr{a("x", "2"), a("y", "1")}),
+		el("a", nil, el("b", nil), textNode("t")), el("a", nil, textNode("t"), el("b", nil)),
+	}
+	h := runtime.NewHasher()
+	hash := func(n node) uint64 { s := h; n.hashInto(&s); return s.Sum() }
+	for i, x := range vals {
+		for j, y := range vals {
+			if x.equal(y) != (hash(x) == hash(y)) {
+				t.Errorf("nodes %d and %d: equal %v, same hash %v", i, j, x.equal(y), hash(x) == hash(y))
+			}
+		}
+	}
+}

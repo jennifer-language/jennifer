@@ -424,32 +424,43 @@ func checkChars(fn, what, s string) error {
 }
 
 // validName reports whether s is usable as an element or attribute name: the
-// XML Name production over ASCII (a letter, `_` or `:` first, then also digits,
-// `-` and `.`; any byte >= 0x80 is accepted as part of a non-ASCII letter) and
-// a qualified name (at most one colon, not at either end). Without it a name
+// XML Name production (validNameChars) and a qualified name (at most one colon, not at either end). Without it a name
 // like `!--` or `?x` would encode as markup.
 func validName(s string) bool {
 	return validQName(s) && validNameChars(s)
 }
 
 // validNameChars reports whether s is an XML Name by its characters: a
-// letter, `_`, `:` or non-ASCII character first, then also digits, `-` and
-// `.` (non-ASCII is taken as allowed rather than checked against the Unicode
-// tables). Colon placement is validQName's.
+// NameStartChar, then NameChars. Colon placement is validQName's.
 func validNameChars(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c == '_', c == ':', c >= 0x80:
-		case i > 0 && (c >= '0' && c <= '9' || c == '-' || c == '.'):
-		default:
+	for i, r := range s {
+		if !isNameStart(r) && (i == 0 || !isNameChar(r)) {
 			return false
 		}
 	}
-	return true
+	return s != ""
+}
+
+// isNameStart is XML 1.0's NameStartChar production.
+func isNameStart(r rune) bool {
+	if r < 0x80 {
+		return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '_' || r == ':'
+	}
+	return r >= 0xC0 && r <= 0x2FF && r != 0xD7 && r != 0xF7 ||
+		r >= 0x370 && r <= 0x1FFF && r != 0x37E ||
+		r == 0x200C || r == 0x200D ||
+		r >= 0x2070 && r <= 0x218F ||
+		r >= 0x2C00 && r <= 0x2FEF ||
+		r >= 0x3001 && r <= 0xD7FF ||
+		r >= 0xF900 && r <= 0xFDCF ||
+		r >= 0xFDF0 && r <= 0xFFFD ||
+		r >= 0x10000 && r <= 0xEFFFF
+}
+
+// isNameChar is XML 1.0's NameChar production.
+func isNameChar(r rune) bool {
+	return isNameStart(r) || r >= '0' && r <= '9' || r == '-' || r == '.' || r == 0xB7 ||
+		r >= 0x300 && r <= 0x36F || r == 0x203F || r == 0x2040
 }
 
 // elementFn: xml.element(name) -> a fresh empty element.

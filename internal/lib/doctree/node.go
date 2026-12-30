@@ -458,6 +458,48 @@ func (n Node) Equal(o Node) bool {
 	return false
 }
 
+// hashInto adds n to h, in step with Equal.
+func (n Node) hashInto(h *runtime.Hasher) {
+	switch n.k {
+	case KindInt:
+		runtime.HashInto(h, runtime.IntVal(n.IntVal()))
+		return
+	case KindFloat:
+		if f := n.FloatVal(); f > -(1<<63) && f < 1<<63 {
+			runtime.HashInto(h, runtime.FloatVal(f))
+			return
+		}
+		// A float this large can equal a big int; the two hash alike.
+		h.Word(uint64(KindBigInt))
+		return
+	}
+	h.Word(uint64(n.k))
+	switch n.k {
+	case KindBool:
+		h.Word(n.num)
+	case KindString, KindBytes:
+		h.Str(n.str)
+	case KindDatetime:
+		h.Word(n.num)
+		h.Str(n.str)
+	case KindList:
+		h.Word(uint64(n.Len()))
+		for i := range n.Len() {
+			n.Elem(i).hashInto(h)
+		}
+	case KindMap:
+		h.Word(uint64(n.Len()))
+		var sum uint64
+		for i := range n.Len() {
+			sub := *h
+			sub.Str(n.Key(i))
+			n.Elem(i).hashInto(&sub)
+			sum += sub.Sum()
+		}
+		h.Word(sum)
+	}
+}
+
 // bigIntEqual is Equal where at least one side is a big int. Its digits are
 // never parsed past maxFloatDigits (big.Int.SetString is quadratic): two big
 // ints compare their normalised strings, a big int never equals an int (it

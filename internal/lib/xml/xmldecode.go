@@ -979,10 +979,8 @@ const maxReference = 256
 // with (a name, `#`, hex digits), so a missing `;` means a long reference,
 // not a stray `&`.
 func refChars(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !(c == '#' || c == '_' || c == '-' || c == '.' || c == ':' ||
-			c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80) {
+	for _, r := range s {
+		if r != '#' && !isNameChar(r) {
 			return false
 		}
 	}
