@@ -10,6 +10,7 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | ---- | ----------- |
 | `main.go` | CLI + source-context error formatting; argv forwarding to the user program. |
 | `repl.go` | Interactive REPL loop (TTY + bufio fallback). |
+| `repl_input.go` | The REPL's pending submission: whether it is complete, judged line by line, and its size cap. |
 | `lineedit.go` | Raw-mode line editor (cursor keys, word ops). |
 | `history.go` | In-memory REPL history ring buffer. |
 | `dump.go` | `tokens` and `ast` subcommands. |
@@ -21,6 +22,7 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | `lsp_analysis.go` | A document's analysis per change (`lintText`, the fallback parse when an include is missing), diagnostics, other files' text for navigation. |
 | `lsp_features.go` | Formatting, document symbols, semantic tokens, code actions (`jennifer fix`). |
 | `lsp_nav.go` | The name under the cursor; hover, definition, references, rename, signature help. |
+| `lsp_typeuse.go` | Which names of a file are types, variants or values, for a name that is more than one. |
 | `lsp_complete.go` | Completion: variables in scope, library / module / enum members, struct fields, names and keywords. |
 | `lsp_tinygo.go` | `lsp` in the TinyGo builds: a pointer to the default binary. |
 | `doc.go` | `doc --json` subcommand: the library side of the symbol index (builtins with `libsig` signatures and summaries, constants, structs, the L301 / L302 and `jennifer fix` tables). |
@@ -48,7 +50,7 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | ---- | ----------- |
 | `examples_test.go` | Golden-file integration test over top-level `examples/*.j` (skips files without an `expected/`). |
 | `module_overlay_test.go` | Runs every `modules/*_test.j` overlay under `jennifer test`. |
-| `repl_test.go` | REPL `inputComplete` unit tests. |
+| `repl_test.go` | REPL input unit tests: when a submission is complete, long and oversized input. |
 | `lineedit_test.go` | Line-editor state-machine tests. |
 | `dump_test.go` | AST-JSON validity and token-name tests. |
 | `fmt_test.go` | Formatter idempotence + behaviour + comment-preservation tests. |
@@ -118,7 +120,9 @@ interpreter.
 | `budget.go` | `AllocBudget`, the per-task allocation counter and its `"limit"` error. |
 | `nesting.go` | `NestHeight`: a value's nesting height, for the value nesting cap; `NativeNester`, an opaque payload holding program values (`heap.Heap`) that reports its own. |
 | `waitset.go` | Register-then-poll wait set behind `task.waitAny` / `waitAnyTimeout` / `channel.select` (no `reflect.Select`). |
-| `runecursor.go` | The rune cursor (M29.13): a 16-slot table keyed by a string's data pointer and length, so rune-position slices and `indexOf` resume their walk. |
+| `strtail.go` | `AppendStr`: a string append that writes into the spare room of the left operand's buffer when it can claim it. |
+| `runecursor.go` | The rune cursor (M29.13): a table of 16 sets keyed by a string's data pointer and length, so rune-position slices and `indexOf` resume their walk. |
+| `cursorpin_std.go` / `cursorpin_tiny.go` | How long the cursor table may keep a long string alive: until the next garbage collection (`!tinygo`), or in one shared set (`tinygo`). |
 | `doc.go` | Package overview. |
 
 ## Interpreter (`internal/interpreter/`)
@@ -138,7 +142,7 @@ interpreter.
 | `closure.go` | Func literals (M32.4): `evalFuncLit` (the captured copies), the `closure` value, `bindCaptured` (binds them into a call frame). |
 | `optional.go` | An optional last parameter (M32.13): `checkOptionalParams` (a struct type, at load), `omittedArg` / `withOmitted` (the struct made without fields for a left-out argument). |
 | `variadic.go` | A variadic last parameter (M33.2): `bindRest` / `collectArgs` build the list of a call's remaining arguments, `collectValues` the one of a call that arrives as an argument slice (a callback, `meta.call`). |
-| `generics.go` | Calls of generic functions (M33.1): evaluates the arguments, binds the type parameters and picks the instance to run. |
+| `generics.go` | Calls of generic functions (M33.1): evaluates the arguments, binds the type parameters and picks the instance to run, or the one an earlier call with arguments of the same recorded types took. |
 | `nullfunc.go` | An optional callback (M32.35): `nullToFunc` turns a null bound to a func type into the null func; `funcExprName` names a callee for the null-call error. |
 | `fielddefault.go` | Struct field defaults (M32.12): `checkFieldDefaults` (constant forms, at load), `fieldDefault` (evaluated once in the declaring module, memoised on the field), `libraryDefault` (a Go library's `types.Field.Default`). |
 | `nesting.go` | Value-nesting cap (M28.37): list / map / struct / enum literals and index / field / append writes check that the value they build stays within `limits.MaxNestingDepth` levels (`runtime.NestHeight`, cached in `Value.Nest`) and raise a catchable `"limit"` error. |
@@ -219,7 +223,7 @@ interpreter.
 | `crypto/mtwei.go` | `crypto` EC-SRP over Curve25519 (`mtweiKeygen` / `mtweiId` / `mtweiClientKey`) for the `@deckyard/mactelnet` deck, over `math/big`. |
 | `intl/intllib.go` | `intl`: locale catalogs - `load(lang, catalog)`, `setLocale` / `locale`, `tr(key[, params])` with `%name%` interpolation; `formatNumber` (`number.go`). |
 | `term/termlib.go`, `term/termlib_std.go`, `term/termlib_tinygo.go` | `term`: raw mode (`makeRaw` / `restore` -> `term.State`), `size`, raw byte reads; `!tinygo` real termios (+ `RestoreAll` for the CLI signal path), `tinygo` stubs. |
-| `httpd/httpdlib.go`, `httpd/httpdlib_std.go`, `httpd/httpdlib_tinygo.go`, `httpd/httpdlib_memlimit.go` | `httpd`: HTTP/1.1 server engine over `net/http` (TLS, graceful shutdown) - pull loop `listen` / `accept` / `respond` + request accessors; the buffer budget sized from `internal/memlimit` (`httpdlib_memlimit.go`); `tinygo` stubs. |
+| `httpd/httpdlib.go`, `httpd/httpdlib_std.go`, `httpd/conn_std.go`, `httpd/httpdlib_tinygo.go`, `httpd/httpdlib_memlimit.go` | `httpd`: HTTP/1.1 server engine over `net/http` (TLS, graceful shutdown) - pull loop `listen` / `accept` / `respond` + request accessors; the connection cap and the check of each request head (`conn_std.go`); the buffer budget sized from `internal/memlimit` (`httpdlib_memlimit.go`); `tinygo` stubs. |
 | `xml/xmllib.go`, `xml/xmldecode.go`, `xml/xmlaccess.go`, `xml/xmlnode.go` | `xml`: `decode` / `encode` / `encodePretty` over an opaque `xml.Value` element tree (ordered attributes, children, mixed text); `xmlnode.go` is the compact native tree (a `NativeObject` payload, names and plain text sliced from the input). |
 | `yaml/yamllib.go`, `yaml/yamldecode.go`, `yaml/yamlencode.go`, `yaml/yamlguard.go` | `yaml`: YAML 1.2 `decode` / `decodeAll` / `encode` / `encodePretty` over an opaque `yaml.Value` (on `gopkg.in/yaml.v3`, converted into a `doctree` tree with bytes and timestamp nodes); the read / walk / write surface is `doctree`'s; `yamlguard.go` bounds collection nesting before `yaml.v3` parses (a scan that follows its scanner token by token, so the bound holds for hostile input). |
 | `toml/tomllib.go`, `toml/tomldecode.go` | `toml`: TOML 1.0 `encode` / `encodePretty` / `decode` into a `doctree` tree (tables grown with a `doctree.Builder`, date-times as datetime nodes tagged with their form); the read / walk / write surface, plus `asDatetime`, is `doctree`'s. |
@@ -251,6 +255,7 @@ interpreter.
 | `internal/lint/typecheck.go` | L110 argument-type and L111 binding-type checks over the typer. |
 | `internal/lint/members.go` | L114 unknown-member: a `ns.name` checked against its library's signature table and registered constants / types, or its module's exported surface, with a "did you mean" hint. L115 unknown-library: each `use NAME;` checked against the installed library names. |
 | `internal/lint/returns.go` | L118 missing-return-type and L119 return-tag. |
+| `internal/lint/sourcetext.go` | L127 bidi-control and L304 misplaced-requirement-header, over the source text and the comment tokens. |
 | `internal/lint/noeffect.go` | L120 no-effect: a statement that is only a name or a literal. |
 | `internal/lint/deprecated_exports.go`, `deprecated_fields.go`, `deprecated_shapes.go` | L301 and L302 inputs: `@deprecated` tags of imported modules' exported functions; the fields of bundled modules' structs and the call shapes of `internal/fix`'s rule table, deprecated (L301) or removed (L302). |
 | `internal/lint/fixsites.go` | `FixSites`: the calls, literal fields and field accesses a `jennifer fix` rule matches, resolved as lint resolves them. |
@@ -266,7 +271,7 @@ interpreter.
 | `internal/lint/typepos.go` | `eachDeclType`: every type written in a program, nested ones included, for L112 / L114 / L121. |
 | `internal/lint/config.go` | `--checks` / `.jennifer-lint` selection parsing (selectable IDs only). |
 | `internal/lint/suppress.go` | `# lint-disable` directive parsing + application (a line directive also covers a multi-line string / block comment ending on its line, or a docblock right below a lone directive; a line comment may end in one); a malformed / unknown-ID directive becomes an L004 finding. |
-| `internal/termtext/termtext.go` | Control characters of a source line shown as `\uXXXX` (error, lint and debugger context, profile table). |
+| `internal/termtext/termtext.go` | Control characters and bidirectional controls of a source line shown as `\uXXXX` (error, lint and debugger context, profile table). |
 | `internal/profile/profile.go` | `profile` collector: per-position hit counts + wall-clock (+ optional alloc counting). |
 | `internal/profile/table.go` | `Table`: the human-readable report (statement or function rows, max call depth, allocs) with `--top` / `--focus` and a run header. |
 | `internal/profile/view.go` | The report views: position -> enclosing-function index, per-function row aggregation, path display, `--focus` filter, source-line excerpts. |
@@ -328,7 +333,7 @@ is the full catalog; the table below is a representative selection.
 | `myst.j` (+ `myst_directives.inc.j`) | MyST -> a `doctree` document, on `markdown` (and `rst` for `eval-rst`). |
 | `rst.j` (+ `rst_inline` / `rst_refs` / `rst_tables` / `rst_directives` `.inc.j`) | reStructuredText -> a `doctree` document. |
 | `mime.j` | Build + parse MIME messages (RFC 5322 / 2045, RFC 2047 encoded-words). |
-| `smtp.j` / `pop.j` / `imap.j` (+ `mail_shared.inc.j`, also in `ldap.j`) | Mail clients over `net`: send (SMTP), receive (POP3 / IMAP4rev1). |
+| `smtp.j` / `pop.j` / `imap.j` (+ `mail_shared.inc.j`, also in `ldap.j`; `server_text.inc.j`, server text for an error message, also in `ldap.j`, `acme.j`, `s3.j`, `soap.j`, `webdav.j`) | Mail clients over `net`: send (SMTP), receive (POP3 / IMAP4rev1). |
 | `sasl.j` | SASL auth encoders (`plain` / `login` / `bearer` XOAUTH2), pure base64. |
 | `idna.j` | Internationalized domain names (Punycode `toAscii` / `toUnicode`). |
 | `redis.j` | Redis RESP2 client over `net`. |

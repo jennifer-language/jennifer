@@ -260,7 +260,8 @@ $x = 7;                       # assignment uses the $ sigil
 
 ## Operators
 
-- Arithmetic: `+  -  *  /  //  %`. `/` is float division; `//` is floor.
+- Arithmetic: `+  -  *  /  //  %`. `/` is float division; `//` is floor (with a
+  float, of the rounded quotient: `1.0 // 0.1` is `10.0`).
 - Unary `-` (negation). `+` also concatenates two strings.
 - Comparison: `<  >  <=  >=  ==  !=` -> `bool` (`!=` is `not (a == b)`).
   Ordering (`<  >  <=  >=`) takes two numbers or two strings (UTF-8 byte order);
@@ -460,7 +461,8 @@ $grid[0][] = 6;    # ... or a nested list - in place, like the bare form
 # updates" below); `$other = lists.push($box.items, v)` copies the list.
 
 def m as map of string to int init {"a": 1};
-$m["a"];           # read (missing key is an error - test with maps.has)
+$m["a"];           # read (missing key is an error - test with maps.has;
+                   # so is a key of another type, an int in a float map)
 $m["b"] = 2;       # write
 
 def p as Point init Point{x: 1, y: 2};
@@ -479,7 +481,9 @@ bounds (`0 <= a <= b <= len`). **Read-only**: `$xs[a..b] = ...` is a parse
 error.
 
 **In-place updates.** `$xs[] = item;` (lists, bytes) appends in place
-(amortized O(N) for N items). So does the update shape `$v = f(..., $v, ...)`
+(amortized O(N) for N items), and so do `$s = $s + a + b;` and `$s = "{$s}a";`
+on a string, its own target read first (also `$r.text = $r.text + a`); any
+other `+` copies both sides. So does the update shape `$v = f(..., $v, ...)`
 for `lists.push`, `binary.concat`, `binary.setInt` / `setUint` / `setFloat` and
 `maps.delete` (also `$s.a = f(..., $s.a, ...)` through fields): `$v` named once
 on the right, a function local or a top-level variable assigned at top level,
@@ -513,8 +517,8 @@ what it reads of its enclosing scope at launch: no shared-memory data races.
 
 **Cancellation + timeouts.** `task.cancel($t)` is cooperative: the body gets a
 catchable "task cancelled" at its next loop checkpoint, and `time.sleep`,
-`channel` operations, `task` waits and socket reads wake with it (module code
-too). Loops in deferred calls run on, so cleanup completes; blocking calls there
+`channel` operations, `task` waits, `os.wait`, `os.run` (its child is killed),
+`fs.next` and socket reads wake with it (module code too). Loops in deferred calls run on, so cleanup completes; blocking calls there
 still throw. Another blocking call (`net.accept`, `term.readByte`) sees it only when
 it returns: close its socket from another task (`"closed"`) or `task.discard`
 it (`cancel` + `discard` = stop and forget). `task.cancelled()` polls. A
@@ -581,8 +585,8 @@ import "./util.j" as u; # load util.j as a module, addressed u.fn(...) / u.CONST
   (`>=0.25.0 <0.26.0`), one per file, no `-rc` / `+build` on a bound; a `-dev`
   build passes every floor and fails every cap.
   `# pragma-jennifer-capability: net` (`net` `exec` `sql`, none on
-  `jennifer-tiny`) accumulates. A mismatch or malformed directive aborts. At
-  runtime: `meta.hasCapability("net")` / `meta.CAPABILITIES`.
+  `jennifer-tiny`) accumulates. A mismatch, a malformed directive or one below
+  the first statement aborts. At runtime: `meta.hasCapability("net")` / `meta.CAPABILITIES`.
 
 ### Decks (packages)
 
@@ -697,14 +701,14 @@ result, errors and examples (a unique prefix is enough).
   Stream. `equal` is constant-time: compare MACs with it.
 - **`heap`** - new peek pop push size; structs: Options; types: Heap. A value,
   not a handle: `$h = heap.push($h, x)`.
-- **`httpd`** `[full]` - accept address body close etag flush formParts header
-  host isOpen listen maxInFlight method path query rawQuery remoteAddr
-  removeHeader requestValue respond respondStream serveDir serveFile setHeader
-  setIdleTimeout setMaxBufferBudget setMaxBufferBudgetFromRAM setRequestValue
-  setWriteDeadline shutdown timedOut upgrade write; structs: Options Request
-  Server Stream. A pull loop: `accept` a Request, `respond` to it; `spawn`
-  several loops for a pool. After `shutdown`, and on a finished request, calls
-  throw "closed".
+- **`httpd`** `[full]` - accept address body close etag flush formFields
+  formParts header host isOpen listen maxInFlight method path query rawQuery
+  remoteAddr removeHeader requestValue respond respondStream serveDir serveFile
+  setHeader setIdleTimeout setMaxBufferBudget setMaxBufferBudgetFromRAM
+  setRequestValue setWriteDeadline shutdown timedOut upgrade write; structs:
+  Options Request Server Stream. A pull loop: `accept` a Request, `respond` to
+  it; `spawn` several loops for a pool. After `shutdown`, and on a finished
+  request, calls throw "closed".
 - **`i2c`** `[full]` - close open read readReg write writeRead writeReg;
   structs: Bus. Linux only.
 - **`images`** - alphaPixels colorPixels create crop decode dither draw encode
@@ -737,8 +741,8 @@ result, errors and examples (a unique prefix is enough).
   regGammaP regGammaQ round sign sin sinh sqrt tan tanh trunc; constants: E
   MAX_INT MIN_INT PI TAU. `rand` is not crypto-grade (`crypto.randInt`); `floor
   ceil round trunc` return int; no NaN: undefined results throw.
-- **`meta`** - call callMain defined definedMain hasCapability; constants: BUILD
-  CAPABILITIES SYSMODDIR TOOLCHAIN VERSION.
+- **`meta`** - call callMain defined definedMain hasCapability signatureMain;
+  constants: BUILD CAPABILITIES SYSMODDIR TOOLCHAIN VERSION.
 - **`ml`** - accuracy centroids coefficients components confusionMatrix
   decisionTree decisionTreeRegressor explainedVariance f1 featureImportances
   intercept kFold kMeans kNN kNNRegressor lasso linearRegression logLoss
@@ -811,11 +815,12 @@ result, errors and examples (a unique prefix is enough).
   structs: Result.
 - **`time`** - add after before day equal format fromHours fromIso
   fromMilliseconds fromMinutes fromSeconds fromUnix fromUnixMilliseconds
-  fromUnixNanos hasZone hour hours inZone iso local milliseconds minute minutes
-  month nanosecond now parse parseIn second seconds sleep sub unix
-  unixMilliseconds unixNanos utc weekday year zone; structs: Duration Time Zone;
-  constants: PROGRAM_START UTC. A `Time` keeps its offset, not its zone
-  (`inZone(t, "Europe/Vienna")` for DST); `sleep` takes a `Duration`.
+  fromUnixNanos hasZone hour hours inZone iso isoWeek isoWeekYear local
+  milliseconds minute minutes month nanosecond now parse parseIn second seconds
+  sleep sub unix unixMilliseconds unixNanos utc weekday year zone; structs:
+  Duration Time Zone; constants: PROGRAM_START UTC. A `Time` keeps its offset,
+  not its zone (`inZone(t, "Europe/Vienna")` for DST); `sleep` takes a
+  `Duration`.
 - **`toml`** - append asBool asDatetime asDecimal asFloat asFloats asInt asInts
   asLocal asString asStrings decode encode encodePretty get has insert
   isDatetime keys length list map move remove scalar set typeOf; structs:
@@ -858,6 +863,8 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   options), `allowInsecureHttp` (`rest` `graphql` `jsonrpc` `soap` `mcp` `s3`
   `webdav` clients, `acme.connect` options). 8-bit mail as bytes:
   `imap.fetchBytes pop.retrieveBytes mime.parseBytes`.
+- **Waits:** a client's `timeoutMs` bounds a stall; `deadlineMs` (`http` `redis`
+  `amqp` `memcache` options, 0 none) bounds the whole call.
 - Keyword names avoided: `listObjects readDir`, not `list`.
 
 - **`acme`** `[full]` - accept authorization challenge connect dnsRecord
@@ -930,14 +937,15 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `href` / `src` through `safeUrl`. Selector steps match direct children; there
   is no `//`.
 - **`http`** `[full]` - basic close closeStream connect connectOver
-  defaultOptions delete digestAuthorization exchange get getBytes head header
-  isCleartextRemote openStream options patch post put readStream request send
-  sendBytes sendDigestAuth sendFile sendParts; structs: BytesResponse Exchange
-  HttpError Options Response Session Stream StreamRead. Only `send` and
-  `sendBytes` follow redirects and retry; a text body must be UTF-8 (`getBytes`
-  for binary), else an `HttpError` with the `status` (0 without a response).
-  Transport failures are `net.NetError`. `Options.socket` (`unix:/path`)
-  replaces the URL's host; `connectOver` takes an open `net.Conn`.
+  defaultOptions delete digestAuthorization exchange exchangeBytes get getBytes
+  head header isCleartextRemote openStream options patch post put readStream
+  request send sendBytes sendDigestAuth sendFile sendParts; structs:
+  BytesExchange BytesResponse Exchange HttpError Options Response Session Stream
+  StreamRead. Only `send` and `sendBytes` follow redirects and retry; a text
+  body must be UTF-8 (`getBytes` for binary), else an `HttpError` with the
+  `status` (0 without a response). Transport failures are `net.NetError`.
+  `Options.socket` (`unix:/path`) replaces the URL's host; `connectOver` takes
+  an open `net.Conn`.
 - **`ical`** - add addAlarm addAttendee addExdate addRdate addTodo alarm
   attendee describe describeTodo encode event instantOf locate occurrences parse
   recur rule todo withAllDay withDue withOrganizer withStatus withZone; structs:
@@ -956,10 +964,11 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
 - **`jsonl`** - appendFile closeReader closeWriter decode encode hasMore
   openReader readFile readRecord readValue reader writeFile writeValue writer;
   structs: Reader Record Writer.
-- **`jsonrpc`** `[full]` - call client handle notify parseReply withHeader;
-  structs: Client RpcError; constants: INTERNAL_ERROR INVALID_PARAMS
-  INVALID_REQUEST METHOD_NOT_FOUND PARSE_ERROR. `handle` dispatches to top-level
-  `func NAME(params as json.Value)`.
+- **`jsonrpc`** `[full]` - call client dispatch handle notify parseReply
+  withHeader; structs: Client RpcError; constants: INTERNAL_ERROR INVALID_PARAMS
+  INVALID_REQUEST METHOD_NOT_FOUND PARSE_ERROR. `dispatch` takes the methods as
+  a `map of string to func(json.Value)`; `handle` instead lets a client call
+  every top-level function.
 - **`jwt`** - decode header jwksKeys sign signWithKid verify verifyJwks
   verifyWithKeys; structs: Policy. `decode` / `header` do not verify. Without a
   `Policy`, `iss` / `aud` go unchecked and a token without `exp` passes. RS, PS,
@@ -971,14 +980,15 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   structs: BarcodeOptions CabSetup Device Field Label SendOptions TextOptions.
   Units are mm; `send` (port 9100) needs the default binary.
 - **`ldap`** `[full]` - add addEntry allOf anyOf approx bind bindSasl change
-  close connect delete deleteEntry directory entry equals escapeFilterValue
-  firstValue getEntry greaterOrEqual group hasEntry lessOrEqual listEntries
-  listen modify modifyDn modifyEntry negate openDirectory parseFilter password
-  passwordModify present search searchPaged serve serveOn setAttribute startTls
-  substrings unbind values; structs: Attribute Change Conn Directory Entry
-  LdapError Result; constants: INVALID_CREDENTIALS MOD_ADD MOD_DELETE
-  MOD_REPLACE SCOPE_BASE SCOPE_ONE SCOPE_SUB SUCCESS. Escape filter values with
-  `escapeFilterValue`; an empty bind password is refused.
+  close connect delete deleteEntry directory entry equals escapeDnValue
+  escapeFilterValue firstValue getEntry greaterOrEqual group hasEntry
+  lessOrEqual listEntries listen modify modifyDn modifyEntry negate
+  openDirectory parseFilter password passwordModify present search searchPaged
+  serve serveOn setAttribute startTls substrings unbind values; structs:
+  Attribute Change Conn Directory Entry LdapError Result; constants:
+  INVALID_CREDENTIALS MOD_ADD MOD_DELETE MOD_REPLACE SCOPE_BASE SCOPE_ONE
+  SCOPE_SUB SUCCESS. Escape untrusted text: `escapeFilterValue` in a filter,
+  `escapeDnValue` in a DN; an empty bind password is refused.
 - **`log`** - at debug error fatal info new toFile toStderr toSyslog warn with;
   structs: Logger. `toSyslog` needs the default binary; `fatal` exits 1.
 - **`markdown`** - bullets codeBlock frontMatterMeta header link numbered parse
@@ -1126,8 +1136,9 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   verify verifyAt verifyWindow verifyWindowAt; structs: Options; enums:
   Algorithm. Zero `Options` = 6 digits, 30 s, SHA-1; secrets of at least 10
   bytes.
-- **`transport`** - checkReceiveSize encrypted isLoopback; enums: Security;
-  constants: MAX_RECEIVED_BYTES. `redis`, `amqp` and `mqtt` refuse `Starttls`.
+- **`transport`** - checkReceiveSize deadlineIn encrypted isLoopback timeLeft;
+  structs: Deadline; enums: Security; constants: MAX_RECEIVED_BYTES. `redis`,
+  `amqp` and `mqtt` refuse `Starttls`.
 - **`uri`** - build buildQuery decode decodeForm encode encodeForm parse
   parseQuery resolve; structs: Uri. `parse` splits without validating; bad `%`
   escapes throw.
@@ -1167,11 +1178,11 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   empty secret throws.
 - **`websocket`** `[full]` - close connect defaultOptions ping receive send
   sendBytes; structs: Conn Message Options.
-- **`zmq`** `[full]` - accept address close closeListener connect defaultOptions
-  listen poll receive reply send sendText subscribe text unsubscribe; structs:
-  Listener Message Options Socket ZmqError. One socket per peer connection; SUB
-  receives nothing until `$s = zmq.subscribe($s, prefix)`; no CURVE, ipc, inproc
-  or reconnect.
+- **`zmq`** `[full]` - accept acceptConn address close closeListener connect
+  defaultOptions handshakeOn listen poll receive reply send sendText subscribe
+  text unsubscribe; structs: Listener Message Options Socket ZmqError. One
+  socket per peer connection; SUB receives nothing until `$s = zmq.subscribe($s,
+  prefix)`; no CURVE, ipc, inproc or reconnect.
 - **Decks since 0.28.0, no longer bundled** - `discord`, `gotify`, `influxdb`,
   `mactelnet`, `mikrotik`, `prometheus`, `slack`, `statsd`, `telegram`: `jvc add
   "@deckyard/NAME" ...`, `import "@deckyard/NAME/" as NAME;`

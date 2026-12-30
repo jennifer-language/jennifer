@@ -158,7 +158,7 @@ authoritative.
 | [`hash`](hash.md)`.finalize($s)`                      | Final digest as bytes; consumes the handle (later calls error).                                                                     |
 | [`hash`](hash.md)`.stream(algo)`                      | Allocate a `hash.Stream` for `algo`; feed chunks via `hash.update` then close with `hash.finalize`.                                 |
 | [`hash`](hash.md)`.update($s, $bytes)`                | Feed one chunk into a `hash.Stream` (mutates by side effect).                                                                       |
-| [`httpd`](httpd.md)`.listen(addr[, opts])` | Start an HTTP server -> `httpd.Server`; `httpd.Options{maxBodyBytes, maxInFlight, respondTimeoutMs, bodyTimeoutMs, writeTimeoutMs, maxHeaderBytes, dirListing, followSymlinks, etag, certPem, keyPem, minVersion, keyExchange, maxStreams}` (`certPem` + `keyPem`: HTTPS; `minVersion` `"auto"`/`"1.2"`/`"1.3"`, `keyExchange` `"default"`/`"hybrid"`/`"classical"`; `etag`: content-hash ETags from `serveFile` / `serveDir`; `0` = default). |
+| [`httpd`](httpd.md)`.listen(addr[, opts])` | Start an HTTP server -> `httpd.Server`; `httpd.Options{maxBodyBytes, maxInFlight, respondTimeoutMs, bodyTimeoutMs, writeTimeoutMs, maxHeaderBytes, dirListing, followSymlinks, etag, certPem, keyPem, minVersion, keyExchange, maxStreams, maxQueued, maxConnections}` (`certPem` + `keyPem`: HTTPS; `minVersion` `"auto"`/`"1.2"`/`"1.3"`, `keyExchange` `"default"`/`"hybrid"`/`"classical"`; `etag`: content-hash ETags from `serveFile` / `serveDir`; `0` = default). |
 | [`httpd`](httpd.md)`.setMaxBufferBudget(bytes)` | Move the process-wide memory-guard ceiling (default 4 GiB) `listen` enforces; raise it for a big-RAM host, lower it for a small one (floored at 10 MiB). |
 | [`httpd`](httpd.md)`.setMaxBufferBudgetFromRAM(fraction)` | Opt-in, cgroup-aware: set the budget to `fraction` of the detected machine limit (min of host RAM and cgroup limit) -> the bytes set; errors if undeterminable. |
 | [`httpd`](httpd.md)`.address($srv)` / `.shutdown($srv)`  | Bound address of a server / graceful drain (unblocks parked `accept`).                                                            |
@@ -541,7 +541,7 @@ authoritative.
 | [`time`](time.md)`.before($a, $b)`                    | True if `$a` is strictly earlier than `$b`.                                                                                         |
 | [`time`](time.md)`.day($t)`                           | Day of month, 1-31.                                                                                                                 |
 | [`time`](time.md)`.equal($a, $b)`                     | True if `$a` and `$b` are the same UTC instant.                                                                                     |
-| [`time`](time.md)`.format($t, layout)`                | Strftime-style format. Codes: `%Y %m %d %H %I %p %M %S %z %a %A %b %B %j %u %%`; numeric ones take `\|pad=N` (`%d\|pad=0` unpadded). |
+| [`time`](time.md)`.format($t, layout)`                | Strftime-style format. Codes: `%Y %m %d %H %I %p %M %S %z %a %A %b %B %j %u %V %G %%`; numeric ones take `\|pad=N` (`%d\|pad=0` unpadded). |
 | [`time`](time.md)`.fromHours(n)`                      | `time.Duration` of `n` hours.                                                                                                       |
 | [`time`](time.md)`.fromIso(s)`                        | Parse RFC 3339; accepts `Z` or `+HH:MM`; optional fractional seconds.                                                               |
 | [`time`](time.md)`.fromMilliseconds(n)`               | `time.Duration` of `n` milliseconds.                                                                                                |
@@ -555,6 +555,7 @@ authoritative.
 | [`time`](time.md)`.inZone($t, $z)`                    | Re-render `$t` in `$z`'s wall-clock; UTC instant is preserved. `$z` is a `time.Zone` or an IANA name (`"Europe/Vienna"`, daylight saving at that instant). |
 | [`time`](time.md)`.hasZone(name)`                     | Whether `name` is an IANA zone `inZone` / `parseIn` accept.                                                   |
 | [`time`](time.md)`.iso($t)`                           | RFC 3339 string: `Z` for UTC, `+HH:MM` otherwise; fractional seconds when non-zero.                                                 |
+| [`time`](time.md)`.isoWeek($t)`                       | ISO 8601 week, 1 to 53; `isoWeekYear($t)` is the year it belongs to.                                                                |
 | [`time`](time.md)`.local()`                           | Host's current `time.Zone` (name + offset).                                                                                         |
 | [`time`](time.md)`.milliseconds($d)`                  | Span as whole milliseconds (int).                                                                                                   |
 | [`time`](time.md)`.minute($t)`                        | Minute 0-59.                                                                                                                        |
@@ -562,7 +563,7 @@ authoritative.
 | [`time`](time.md)`.month($t)`                         | Calendar month, January = 1.                                                                                                        |
 | [`time`](time.md)`.nanosecond($t)`                    | Fractional second, 0-999_999_999.                                                                                                   |
 | [`time`](time.md)`.now()`                             | Current instant in the host's local zone (`time.Time`).                                                                             |
-| [`time`](time.md)`.parse(s, layout)`                  | Strict strftime-style parse. Same code set as format (`%j` / `%u` are format-only).                                                 |
+| [`time`](time.md)`.parse(s, layout)`                  | Strict strftime-style parse. Same code set as format (`%j %u %V %G` are format-only).                                                 |
 | [`time`](time.md)`.parseIn(s, layout, name)`         | `parse` of wall-clock text in an IANA zone; a daylight-saving gap takes the offset before it, an overlap the earlier instant. No `%z`. |
 | [`time`](time.md)`.second($t)`                        | Second 0-59.                                                                                                                        |
 | [`time`](time.md)`.seconds($d)`                       | Span as whole seconds (int).                                                                                                        |

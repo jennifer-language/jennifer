@@ -260,7 +260,8 @@ $x = 7;                       # assignment uses the $ sigil
 
 ## Operators
 
-- Arithmetic: `+  -  *  /  //  %`. `/` is float division; `//` is floor.
+- Arithmetic: `+  -  *  /  //  %`. `/` is float division; `//` is floor (with a
+  float, of the rounded quotient: `1.0 // 0.1` is `10.0`).
 - Unary `-` (negation). `+` also concatenates two strings.
 - Comparison: `<  >  <=  >=  ==  !=` -> `bool` (`!=` is `not (a == b)`).
   Ordering (`<  >  <=  >=`) takes two numbers or two strings (UTF-8 byte order);
@@ -460,7 +461,8 @@ $grid[0][] = 6;    # ... or a nested list - in place, like the bare form
 # updates" below); `$other = lists.push($box.items, v)` copies the list.
 
 def m as map of string to int init {"a": 1};
-$m["a"];           # read (missing key is an error - test with maps.has)
+$m["a"];           # read (missing key is an error - test with maps.has;
+                   # so is a key of another type, an int in a float map)
 $m["b"] = 2;       # write
 
 def p as Point init Point{x: 1, y: 2};
@@ -479,7 +481,9 @@ bounds (`0 <= a <= b <= len`). **Read-only**: `$xs[a..b] = ...` is a parse
 error.
 
 **In-place updates.** `$xs[] = item;` (lists, bytes) appends in place
-(amortized O(N) for N items). So does the update shape `$v = f(..., $v, ...)`
+(amortized O(N) for N items), and so do `$s = $s + a + b;` and `$s = "{$s}a";`
+on a string, its own target read first (also `$r.text = $r.text + a`); any
+other `+` copies both sides. So does the update shape `$v = f(..., $v, ...)`
 for `lists.push`, `binary.concat`, `binary.setInt` / `setUint` / `setFloat` and
 `maps.delete` (also `$s.a = f(..., $s.a, ...)` through fields): `$v` named once
 on the right, a function local or a top-level variable assigned at top level,
@@ -513,8 +517,8 @@ what it reads of its enclosing scope at launch: no shared-memory data races.
 
 **Cancellation + timeouts.** `task.cancel($t)` is cooperative: the body gets a
 catchable "task cancelled" at its next loop checkpoint, and `time.sleep`,
-`channel` operations, `task` waits and socket reads wake with it (module code
-too). Loops in deferred calls run on, so cleanup completes; blocking calls there
+`channel` operations, `task` waits, `os.wait`, `os.run` (its child is killed),
+`fs.next` and socket reads wake with it (module code too). Loops in deferred calls run on, so cleanup completes; blocking calls there
 still throw. Another blocking call (`net.accept`, `term.readByte`) sees it only when
 it returns: close its socket from another task (`"closed"`) or `task.discard`
 it (`cancel` + `discard` = stop and forget). `task.cancelled()` polls. A
@@ -581,8 +585,8 @@ import "./util.j" as u; # load util.j as a module, addressed u.fn(...) / u.CONST
   (`>=0.25.0 <0.26.0`), one per file, no `-rc` / `+build` on a bound; a `-dev`
   build passes every floor and fails every cap.
   `# pragma-jennifer-capability: net` (`net` `exec` `sql`, none on
-  `jennifer-tiny`) accumulates. A mismatch or malformed directive aborts. At
-  runtime: `meta.hasCapability("net")` / `meta.CAPABILITIES`.
+  `jennifer-tiny`) accumulates. A mismatch, a malformed directive or one below
+  the first statement aborts. At runtime: `meta.hasCapability("net")` / `meta.CAPABILITIES`.
 
 ### Decks (packages)
 
@@ -673,6 +677,8 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   options), `allowInsecureHttp` (`rest` `graphql` `jsonrpc` `soap` `mcp` `s3`
   `webdav` clients, `acme.connect` options). 8-bit mail as bytes:
   `imap.fetchBytes pop.retrieveBytes mime.parseBytes`.
+- **Waits:** a client's `timeoutMs` bounds a stall; `deadlineMs` (`http` `redis`
+  `amqp` `memcache` options, 0 none) bounds the whole call.
 - Keyword names avoided: `listObjects readDir`, not `list`.
 
 <!-- jennifer-md: module-index -->
