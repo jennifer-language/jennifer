@@ -1444,6 +1444,21 @@ func releaseSpans(ivs as list of Interval) {
     return $out;
 }
 
+# releaseTiles are the releases the intervals hold, as intervals from X.Y.Z-0 to
+# below X.Y.Z-0: ranges that hold the same releases (`<2.0.0` and `<2.0.0-0`,
+# `<=1.2.3` and `<1.2.4`) then have the same bounds, and neighbours touch.
+func releaseTiles(ivs as list of Interval) {
+    def out as list of Interval init [];
+    for (def iv in releaseSpans($ivs)) {
+        def hi as Version init preFloor($iv.hi);
+        if ($iv.hiIncl and $iv.hi.prerelease == "" and not isInf($iv.hi)) {
+            $hi = preFloor(nextRelease($iv.hi));
+        }
+        $out[] = span(preFloor($iv.lo), true, $hi, isInf($hi));
+    }
+    return $out;
+}
+
 # preSpans are, per pinned tuple, the parts of the intervals that hold its
 # prereleases, each from its first one.
 func preSpans(ivs as list of Interval) {
@@ -1529,7 +1544,9 @@ export func intersects(rangeA as string, rangeB as string) as bool {
 
 /**
  * Report whether every version allowed by `inner` is also allowed by `outer`
- * (inner is the tighter / implied constraint), prereleases included.
+ * (inner is the tighter / implied constraint), prereleases included. Only what the
+ * ranges allow counts, not their spelling: `>=1.0.0 <2.0.0` and `^1.0.0` are subsets
+ * of each other. A range that allows no version is a subset of every range.
  * `subset("^1.5.0", "^1.0.0")` is true; `subset("^1.0.0", "^1.5.0")` is false.
  * @param inner {string} the candidate subset range
  * @param outer {string} the superset range
@@ -1543,20 +1560,25 @@ export func subset(inner as string, outer as string) as bool {
     if (len($innerIvs) == 0) {
         return true;
     }
+    # What the ranges admit is compared, not their bounds: the releases, then
+    # the prereleases of each tuple inner pins.
     def outerIvs as list of Interval init rangeToIntervals($outer);
-    def cover as Cover init coverOf($outerIvs);
-    for (def s in $innerIvs) {
-        if (not coveredByCover($s, $cover.all)) {
+    def releases as list of Interval init mergeCover(releaseTiles($outerIvs));
+    for (def s in mergeCover(releaseTiles($innerIvs))) {
+        if (not coveredByCover($s, $releases)) {
             return false;
         }
-        for (def t in $s.pins) {
-            def preSpan as Interval init span(preMin($t), true, releaseCore(parse($t)), false);
-            def sPre as Interval init intersectIntervals($s, $preSpan);
-            if (not intervalEmpty($sPre)) {
-                if (not maps.has($cover.pre, $t) or
-                    not coveredByCover($sPre, $cover.pre[$t])) {
-                    return false;
-                }
+    }
+    def innerPre as map of string to list of Interval init preSpans($innerIvs);
+    def outerPre as map of string to list of Interval init preSpans($outerIvs);
+    for (def t in maps.keys($innerPre)) {
+        if (not maps.has($outerPre, $t)) {
+            return false;
+        }
+        def pre as list of Interval init mergeCover($outerPre[$t]);
+        for (def s in mergeCover($innerPre[$t])) {
+            if (not coveredByCover($s, $pre)) {
+                return false;
             }
         }
     }
@@ -1582,9 +1604,15 @@ export func gtr(version as string, range as string) as bool {
     def maxHi as Version init floorVersion();
     def maxIncl as bool init false;
     for (def iv in $ivs) {
-        def c as int init compare($iv.hi, $maxHi);
+        def hi as Version init $iv.hi;
+        if (not $iv.hiIncl and $hi.prerelease == "" and
+            not lists.contains($iv.pins, tupleStr($hi))) {
+            # `<1.2.4` admits no prerelease of 1.2.4 unless it pins that tuple.
+            $hi = preFloor($hi);
+        }
+        def c as int init compare($hi, $maxHi);
         if ($c > 0) {
-            $maxHi = $iv.hi;
+            $maxHi = $hi;
             $maxIncl = $iv.hiIncl;
         } elseif ($c == 0) {
             $maxIncl = $maxIncl or $iv.hiIncl;
@@ -1608,23 +1636,8 @@ export func ltr(version as string, range as string) as bool {
     if (not isValid($version) or not validRange($range)) {
         return false;
     }
-    def ivs as list of Interval init rangeToIntervals($range);
-    if (len($ivs) == 0) {
-        return false;
-    }
-    def minLo as Version init infVersion();
-    def minIncl as bool init false;
-    for (def iv in $ivs) {
-        def c as int init compare($iv.lo, $minLo);
-        if ($c < 0) {
-            $minLo = $iv.lo;
-            $minIncl = $iv.loIncl;
-        } elseif ($c == 0) {
-            $minIncl = $minIncl or $iv.loIncl;
-        }
-    }
-    def c as int init compare(parse($version), $minLo);
-    return $c < 0 or ($c == 0 and not $minIncl);
+    def floor as string init minVersion($range);
+    return $floor != "" and compare(parse($version), parse($floor)) < 0;
 }
 
 /**

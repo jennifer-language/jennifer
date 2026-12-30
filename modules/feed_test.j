@@ -612,3 +612,51 @@ func testBuildRefusesBadTypesAndLength() {
     testing.assertThrowsArgs("buildNegativeLength", ["rss"], "feed");
     testing.assertThrowsArgs("buildNegativeLength", ["atom"], "feed");
 }
+
+func atomWith(parts as string) as string {
+    return '<feed xmlns="http://www.w3.org/2005/Atom"><id>i</id>' +
+        '<updated>2026-01-01T00:00:00Z</updated><entry><id>1</id>' +
+        '<updated>2026-01-01T00:00:00Z</updated>' + $parts + '</entry></feed>';
+}
+
+# Markup in a text or html construct must be escaped: an element there is
+# refused, not dropped from the text. So is a type the construct cannot have.
+func testAtomTextHoldsNoElements() {
+    for (def bad in [
+        '<title type="html">a<b>bold</b>c</title>',
+        '<title>a<b>bold</b>c</title>',
+        '<summary type="text"><p>x</p></summary>',
+        '<content type="html"><p>x</p></content>',
+        '<title type="bogus">a</title>',
+        '<summary type="text/markdown">a</summary>'
+    ]) {
+        testing.assertEqual(parseKind(atomWith($bad)), "feed");
+    }
+    testing.assertEqual(parse(atomWith('<title>a <!-- c -->b</title>')).entries[0].title, "a b");
+}
+
+# An XML media type holds one element, returned as its markup; elements anywhere
+# a text belongs are refused.
+func testContentOfAnXmlType() {
+    def head as string init '<feed xmlns="http://www.w3.org/2005/Atom"><title>t</title><entry>';
+    def svg as string init '<content type="image/svg+xml"><svg xmlns="http://www.w3.org/2000/svg">' +
+        '<g/></svg></content>';
+    def got as string init parse($head + $svg + "</entry></feed>").entries[0].content;
+    testing.assertContains($got, "<svg");
+    testing.assertContains($got, "<g");
+    for (def bad in [
+        '<content type="application/xml"><a/><b/></content>',
+        '<content type="application/xml">x<a/></content>',
+        '<content type="text/plain">x<a/></content>',
+        '<content type="nonsense">x</content>',
+        '<id>1<b/></id>'
+    ]) {
+        testing.assertEqual(parseKind($head + $bad + "</entry></feed>"), "feed");
+    }
+    for (def bad in ['<title>a <b>c</b></title>', '<guid>1<b/></guid>', '<author>x<b/></author>']) {
+        testing.assertEqual(
+            parseKind('<rss version="2.0"><channel><title>t</title><item>' + $bad +
+                "</item></channel></rss>"),
+            "feed");
+    }
+}

@@ -618,3 +618,40 @@ func testBufferTakesColsFirst() {
     testing.assertEqual(buffer(5, 2).rows, 2);
     testing.assertEqual(buffer(5, 2).cols, 5);
 }
+
+func hugeBuffer(rows as int) {
+    buffer(4096, $rows);
+}
+func hugeBufferMessage() as string {
+    try {
+        hugeBuffer(1025);
+    } catch (e) {
+        return $e.message;
+    }
+    return "";
+}
+
+# The refusal comes from the module, at the size it documents.
+func testBufferLimit() {
+    testing.assertThrowsArgs("hugeBuffer", [1025], "limit");
+    testing.assertEqual(hugeBufferMessage(), "screen.buffer: dimensions too large");
+}
+
+# An encoded C1 control is no character: U+009B alone starts a sequence.
+func testC1ControlIsNoCharacter() {
+    testing.assertEqual(decodeKey([194, 155]), Key{name: "unknown", char: ""});
+    testing.assertEqual(decodeKey([27, 194, 155]), Key{name: "unknown", char: ""});
+    testing.assertEqual(decodeKey([194, 160]).name, "char");
+}
+
+# A sequence that never ends is cut off; what follows is read as its own keys.
+func testEndlessSequenceIsBounded() {
+    def q as channel of int init channel.make(200);
+    channel.send($q, 27);
+    channel.send($q, 91);
+    for (def i in 0..MAX_SEQUENCE + 1) {
+        channel.send($q, 49);
+    }
+    testing.assertEqual(keyFrom($q).name, "unknown");
+    testing.assertEqual(keyFrom($q), Key{name: "char", char: "1"});
+}

@@ -38,9 +38,9 @@ Runnable: [`examples/modules/ansi_demo.j`](https://github.com/jennifer-language/
 Wrappers nest: each ends with the reset for its own attribute only (`39`
 foreground, `49` background, `22` bold and dim, `23` italic, `24` underline,
 `27` reverse, `29` strike), so in `ansi.bold("a " + ansi.red("b") + " c")` the
-" c" stays bold. Two wrappers of the same attribute do not stack: a colour
-inside another colour, or bold inside dim, ends at the default, not the outer
-value.
+" c" stays bold. A wrapper sets its own code again after such a reset inside its
+text, so `ansi.red("a " + ansi.blue("b") + " c")` returns to red, and bold inside
+dim returns to dim.
 
 ### Colour and style names
 

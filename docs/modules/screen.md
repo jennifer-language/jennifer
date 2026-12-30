@@ -35,7 +35,7 @@ colour). It is value-semantic like any struct, so every drawing call returns a
 
 | Call                                   | Returns          | Notes                                                                     |
 | -------------------------------------- | ---------------- | ------------------------------------------------------------------------- |
-| `screen.buffer(cols, rows)`            | `screen.Buffer`  | A blank buffer, every cell a space. Non-positive dimensions throw kind `"value"`; either over 65535 or more than 16777216 cells throw kind `"limit"`. |
+| `screen.buffer(cols, rows)`            | `screen.Buffer`  | A blank buffer, every cell a space. Non-positive dimensions throw kind `"value"`; either over 65535 or more than 4194304 cells throw kind `"limit"`. |
 | `screen.set(buf, x, y, cell)`          | `screen.Buffer`  | Set one cell (one column). Out-of-range is a no-op (clipped).             |
 | `screen.get(buf, x, y)`                | `string`         | The cell contents, or `""` out of range.                                  |
 | `screen.text(buf, x, y, s)`            | `screen.Buffer`  | Write `s` one rune per cell from `(x, y)`, clipped at the row's edge.     |
@@ -177,7 +177,8 @@ nothing follows (`alt-[` or `alt-O` when only that byte does). A key pressed wit
 is `alt-q`, the way terminals encode Alt). A multi-byte UTF-8
 character (an accented letter, a symbol, an emoji) is read whole and decodes to a
 single `"char"` key with the full rune in `char`; malformed or truncated bytes
-decode to `"unknown"` (never a throw).
+decode to `"unknown"` (never a throw), and so does an encoded C1 control
+(U+0080 to U+009F), so `char` is always printable.
 
 ### Free-running loops (non-blocking input)
 

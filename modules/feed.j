@@ -46,6 +46,7 @@ use convert;
 use regex;
 use strings;
 use maps;
+use lists;
 
 # DC_NAMESPACE is the Dublin Core elements namespace (RSS <dc:creator>).
 def const DC_NAMESPACE as string init "http://purl.org/dc/elements/1.1/";
@@ -419,7 +420,7 @@ func dateOf(node as xml.Value, name as string, ns as map of string to string, rs
     if (not xml.has($node, $name, $ns)) {
         return epoch();
     }
-    def text as string init xml.text(xml.get($node, $name, $ns));
+    def text as string init plainText(xml.get($node, $name, $ns));
     if ($rss) {
         return parseRssDate($text);
     }
@@ -465,26 +466,39 @@ func el(tag as string, content as string) {
 func withAttr(node as xml.Value, name as string, value as string) {
     return xml.setAttr($node, $name, xmlSafe($value, "attribute " + $name));
 }
+# plainText is the text of an element whose value is text alone: one that holds
+# elements (markup that should have been escaped) would lose their words.
+func plainText(el as xml.Value) as string {
+    if (len(xml.children($el)) > 0) {
+        throw malformed("a <" + xml.localName($el) + "> must not hold elements");
+    }
+    return xml.text($el);
+}
 # textOf returns the text of the first child element at `path`, or "" if absent.
 func textOf(node as xml.Value, path as string, ns as map of string to string) {
     if (xml.has($node, $path, $ns)) {
-        return xml.text(xml.get($node, $path, $ns));
+        return plainText(xml.get($node, $path, $ns));
     }
     return "";
 }
 # atomTextOf reads an Atom Text construct (RFC 4287 3.1) - title, summary,
 # content: `type="text"` / `"html"` (or none) is the element's text, the
-# HTML still escaped as markup; `type="xhtml"` is the serialised children of
+# HTML still escaped as markup, and no element may stand in it (3.1.1.1, 3.1.1.2);
+# `type="xhtml"` is the serialised children of
 # its single XHTML <div> (3.1.1.3), the div itself left out. "" when absent.
 func atomTextOf(node as xml.Value, path as string, ns as map of string to string) {
     if (not xml.has($node, $path, $ns)) {
         return "";
     }
     def el as xml.Value init xml.get($node, $path, $ns);
-    if (attrOr($el, "type") != "xhtml") {
-        return xml.text($el);
-    }
     def kids as list of xml.Value init xml.children($el);
+    def type as string init attrOr($el, "type");
+    if ($type != "xhtml") {
+        if (len($kids) > 0 and lists.contains(["", "text", "html"], $type)) {
+            throw malformed("a text or html <" + xml.localName($el) + "> must not hold elements");
+        }
+        return mediaText($el, $kids, $type);
+    }
     if (len($kids) != 1 or xml.localName($kids[0]) != "div" or
         xml.namespace($kids[0]) != XHTML_NAMESPACE or strings.trim(xml.text($el)) != "") {
         throw malformed("an xhtml <" + xml.localName($el) + "> must hold exactly one XHTML <div>");
@@ -492,14 +506,36 @@ func atomTextOf(node as xml.Value, path as string, ns as map of string to string
     return innerXml(xml.encode($kids[0]));
 }
 
+# mediaText is the content of an element of the given type but xhtml: its text,
+# or for an XML media type the one element it holds, serialised (RFC 4287
+# 4.1.3.3). Elements in any other media type are refused.
+func mediaText(el as xml.Value, kids as list of xml.Value, type as string) as string {
+    if (len($kids) == 0) {
+        return xml.text($el);
+    }
+    if (not isXmlMedia($type) or len($kids) > 1 or strings.trim(xml.text($el)) != "") {
+        throw malformed("a <" + xml.localName($el) + "> of the type " + shownValue($type) +
+            " must hold text, or one element for an XML type");
+    }
+    return xml.encode($kids[0]);
+}
+
 # typeOf is the type of the Atom text construct or content at `path` as an Entry
 # keeps it: "" for plain text (or none), "html" for markup - an xhtml one too,
 # whose text atomTextOf returns as markup - and a content's media type as it is.
+# A title or summary cannot have a media type.
 func typeOf(node as xml.Value, path as string, ns as map of string to string) {
     if (not xml.has($node, $path, $ns)) {
         return "";
     }
     def t as string init attrOr(xml.get($node, $path, $ns), "type");
+    if ($path != "content" and not lists.contains(["", "text", "html", "xhtml"], $t)) {
+        throw malformed("a <" + $path + "> cannot have the type " + shownValue($t));
+    }
+    if (not lists.contains(["", "text", "html", "xhtml"], $t) and
+        not regex.matches(MEDIA_TYPE, $t)) {
+        throw malformed("a <content> cannot have the type " + shownValue($t));
+    }
     if ($t == "text") {
         return "";
     }
@@ -524,8 +560,16 @@ func typedEl(tag as string, text as string, type as string) {
 # isTextMedia reports whether a content of the media type is written as text
 # (RFC 4287 4.1.3.3): any but an XML one, whose content is elements.
 func isTextMedia(type as string) {
-    return regex.matches('^[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+$', $type) and
-        not regex.matches('(?i)[/+]xml$', $type);
+    return regex.matches('^' + MEDIA_NAME + '$', $type) and not isXmlMedia($type);
+}
+
+def const MEDIA_NAME as string init '[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+';
+
+# A media type as `parse` takes it, parameters such as a charset included.
+def const MEDIA_TYPE as string init '^' + MEDIA_NAME + '\s*(?:;.*)?$';
+
+func isXmlMedia(type as string) as bool {
+    return regex.matches('(?i)[/+]xml\s*(?:;.*)?$', $type);
 }
 
 # innerXml cuts the start and end tag off an encoded element, leaving its
@@ -583,10 +627,10 @@ func atomAuthor(name as string) {
 # puts the name directly in <author>; "" when absent.
 func atomAuthorOf(node as xml.Value, ns as map of string to string) {
     if (xml.has($node, "author/name", $ns)) {
-        return xml.text(xml.get($node, "author/name", $ns));
+        return plainText(xml.get($node, "author/name", $ns));
     }
     if (xml.has($node, "author", $ns)) {
-        return xml.text(xml.get($node, "author", $ns));
+        return plainText(xml.get($node, "author", $ns));
     }
     return "";
 }
@@ -596,13 +640,13 @@ func atomAuthorOf(node as xml.Value, ns as map of string to string) {
 # a channel-level <managingEditor> is a third fallback. "" when none present.
 func rssAuthorOf(node as xml.Value, ns as map of string to string) {
     if (xml.has($node, "author", $ns)) {
-        return xml.text(xml.get($node, "author", $ns));
+        return plainText(xml.get($node, "author", $ns));
     }
     if (xml.has($node, "dc:creator", $ns)) {
-        return xml.text(xml.get($node, "dc:creator", $ns));
+        return plainText(xml.get($node, "dc:creator", $ns));
     }
     if (xml.has($node, "managingEditor", $ns)) {
-        return xml.text(xml.get($node, "managingEditor", $ns));
+        return plainText(xml.get($node, "managingEditor", $ns));
     }
     return "";
 }
@@ -611,7 +655,7 @@ func categoriesText(node as xml.Value, ns as map of string to string) {
     def out as list of string init [];
     def cats as list of xml.Value init xml.findAll($node, "category", $ns);
     for (def c in $cats) {
-        def t as string init xml.text($c);
+        def t as string init plainText($c);
         if (len($t) > 0) {
             $out[] = $t;
         }

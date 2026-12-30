@@ -645,8 +645,8 @@ func testParseRejectsRepeatedProperty() {
     # Two events, two alarms and two calendars each hold their own UID / ACTION / PRODID.
     def two as string init "BEGIN:VCALENDAR\r\nPRODID:a\r\nBEGIN:VEVENT\r\nUID:x\r\n" +
         "DTSTART:20240101T090000Z\r\n" +
-        "BEGIN:VALARM\r\nACTION:DISPLAY\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:AUDIO\r\n" +
-        "END:VALARM\r\n" +
+        "BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\n" +
+        "BEGIN:VALARM\r\nACTION:AUDIO\r\nTRIGGER:-PT1M\r\nEND:VALARM\r\n" +
         "END:VEVENT\r\nBEGIN:VEVENT\r\nUID:y\r\nDTSTART:20240101T090000Z\r\nEND:VEVENT\r\n" +
         "END:VCALENDAR\r\n" +
         "BEGIN:VCALENDAR\r\nPRODID:b\r\nEND:VCALENDAR\r\n";
@@ -1051,4 +1051,68 @@ func testEncodeRefusesControls() {
     testing.assertThrowsArgs("encodeSummary", ["a\u0000b"], "ical");
     testing.assertThrowsArgs("encodeSummary", ["a\u001bb"], "ical");
     encodeSummary("a\tb\nc");
+}
+
+func encodeEventWith(rrule as string, organizer as string, action as string) as string {
+    def ev as Event init event("u", at("2026-07-01T09:00:00Z"), at("2026-07-01T10:00:00Z"), "s");
+    $ev = recur($ev, $rrule);
+    $ev = withOrganizer($ev, $organizer);
+    $ev = addAlarm($ev, alarm($action, "PT0S", "d"));
+    return encode(add(emptyCalendar(), $ev));
+}
+
+# A value that is not text cannot hold a line break; it is refused, not joined.
+func testEncodeRefusesLineBreaks() {
+    testing.assertContains(
+        encodeEventWith("FREQ=DAILY", "mailto:a@b", "AUDIO"),
+        "ORGANIZER:mailto:a@b");
+    testing.assertThrowsArgs(
+        "encodeEventWith",
+        ["FREQ=DAILY\r\nX:1", "mailto:a@b", "AUDIO"],
+        "ical");
+    testing.assertThrowsArgs("encodeEventWith", ["FREQ=DAILY", "mailto:a@b\nX:1", "AUDIO"], "ical");
+    testing.assertThrowsArgs("encodeEventWith", ["FREQ=DAILY", "mailto:a@b", ""], "ical");
+}
+
+func testAlarmIsComplete() {
+    for (def bad in ["soon", "20260701T080000Z", "P1", ""]) {
+        testing.assertThrowsArgs("alarmEvent", ["TRIGGER:" + $bad], "ical");
+    }
+    testing.assertThrowsArgs("alarmEvent", ["TRIGGER;VALUE=DURATION:20260701T080000Z"], "ical");
+    testing.assertThrowsArgs("alarmEvent", ["X-NOTE:no trigger"], "ical");
+    testing.assertThrowsArgs("encodeAlarm", ["soon", ""], "ical");
+    testing.assertEqual(alarmEvent("TRIGGER;VALUE=DURATION:P1DT2H").alarms[0].trigger, "P1DT2H");
+    testing.assertEqual(
+        parseFault(wrapEvent("DTSTART:20240101T090000Z\r\nBEGIN:VALARM\r\nTRIGGER:PT1M\r\n" +
+            "END:VALARM\r\n")),
+        "ical@4");
+}
+
+func testParseRefusesWhatEncodeCannotWrite() {
+    def start as string init "DTSTART:20240101T090000Z\r\n";
+    for (def bad in [
+        "SUMMARY:a\u0000b",
+        "X-NOTE:a\u007f",
+        "DTEND;VALUE=FOO:20240101T100000Z",
+        "RRULE:FREQ=WEEKLY;BYDAY=XX",
+        "RRULE:FREQ=WEEKLY;BYDAY=54MO",
+        "RRULE:FREQ=WEEKLY;BYDAY=MO,",
+        "RRULE:FREQ=YEARLY;BYMONTH=13",
+        "RRULE:FREQ=YEARLY;BYYEARDAY=367",
+        "RRULE:FREQ=YEARLY;BYMONTHDAY=0",
+        "ATTENDEE;CN=\"a\"\"b\":mailto:a@b",
+        "ATTENDEE;CN=a\"b\":mailto:a@b"
+    ]) {
+        testing.assertEqual(parseFault(wrapEvent($start + $bad + "\r\n")), "ical@4");
+    }
+    for (def ok in [
+        "SUMMARY:a\tb",
+        "DTEND;VALUE=DATE-TIME:20240101T100000Z",
+        "RRULE:FREQ=MONTHLY;BYDAY=-1FR,+2mo,SU;BYSETPOS=-366,1",
+        "RRULE:FREQ=YEARLY;BYMONTH=1,12;BYMONTHDAY=-31,31;BYYEARDAY=100,366;BYWEEKNO=53",
+        "RRULE:FREQ=DAILY;BYHOUR=0,23;BYMINUTE=59;BYSECOND=60",
+        "ATTENDEE;CN=\"a;b\";DELEGATED-TO=\"mailto:x\",\"mailto:y\":mailto:a@b"
+    ]) {
+        testing.assertEqual(parseFault(wrapEvent($start + $ok + "\r\n")), "ok");
+    }
 }

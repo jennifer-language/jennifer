@@ -29,7 +29,7 @@
 use encoding;
 use regex;
 use strings;
-use lists;
+use maps;
 use binary;
 
 # NEWLINE is the one-byte needle the comment scanner searches for.
@@ -286,6 +286,9 @@ def struct Parsed {
 # WINDOW is the number of bytes after a doc comment its construct is looked for
 # in.
 def const WINDOW as int init 4096;
+# MAX_STRUCT_BYTES bounds the source read for one struct's fields: past it the
+# struct is reported, so a hostile file cannot make every struct read the rest.
+def const MAX_STRUCT_BYTES as int init 65536;
 
 # windowEnd is the end of the window of `size` bytes from `from`, backed off a
 # trailing continuation byte (0x80..0xBF) so it does not split a UTF-8 sequence.
@@ -398,7 +401,8 @@ export func parse(source as string) as FileDoc {
             } elseif (not ($sm.start == -1)) {
                 def found as Fields init fieldParts($tail[$sm.end..]);
                 def size as int init WINDOW;
-                while (not $found.closed and not $unclosed and $tailEnd < len($sb)) {
+                while (not $found.closed and not $found.cut and not $unclosed and
+                    $tailEnd < len($sb) and $size < MAX_STRUCT_BYTES) {
                     # The struct runs past the window: read it from a wider one.
                     $size = $size * 4;
                     $tailEnd = windowEnd($sb, $raw.after, $size);
@@ -406,7 +410,21 @@ export func parse(source as string) as FileDoc {
                         encoding.decode("utf-8", $sb[$raw.after..$tailEnd]));
                     $found = fieldParts($wide[$sm.end..]);
                 }
-                $unclosed = $unclosed or not $found.closed;
+                if (not $found.closed) {
+                    def why as string init "has no closing brace before the next declaration";
+                    if (not $found.cut and $tailEnd < len($sb)) {
+                        $why = "has no closing brace within {$size} bytes; the fields after them " +
+                            "are not read";
+                    } elseif (not $found.cut) {
+                        $why = "has no closing brace";
+                        $unclosed = true;
+                    }
+                    $diags[] = Diagnostic{
+                        severity: "warning",
+                        line: $line,
+                        message: "struct " + $sm.groups[1] + " " + $why
+                    };
+                }
                 def fields as list of string init $found.parts;
                 $structs[] = buildStruct($p, $sm.groups[1], not ($sm.groups[0] == ""), $fields);
                 for (def d in crossCheck(
@@ -491,12 +509,14 @@ func buildFunc(
 # buildStruct adds each documented field's declared default (`init ...`) from
 # the declaration's fields.
 func buildStruct(p as Parsed, name as string, exported as bool, decl as list of string) {
+    def declared as map of string to string init {};
+    for (def part in $decl) {
+        $declared[firstWord($part)] = $part;
+    }
     def fields as list of ParamDoc init $p.params;
     for (def k in 0..len($fields)) {
-        for (def part in $decl) {
-            if (firstWord($part) == $fields[$k].name) {
-                $fields[$k].default = fieldDefault($part);
-            }
+        if (maps.has($declared, $fields[$k].name)) {
+            $fields[$k].default = fieldDefault($declared[$fields[$k].name]);
         }
     }
     return StructDoc{
@@ -706,8 +726,12 @@ func slotEnd(b as bytes, n as int, i as int) as int {
 func blockNestEnd(b as bytes, n as int, start as int, openLen as int) as int {
     def i as int init $start + $openLen;
     def depth as int init 1;
+    # The next `*/`, searched again only once the walk has passed it.
+    def close as int init -1;
     while ($i < $n) {
-        def close as int init binary.indexOf($b, BLOCK_CLOSE, $i);
+        if ($close < $i) {
+            $close = binary.indexOf($b, BLOCK_CLOSE, $i);
+        }
         if ($close < 0) {
             return $n;
         }
@@ -1030,88 +1054,73 @@ func stripComments(sig as string) as string {
 }
 
 # Fields is a struct body's field declarations; `closed` is false when the
-# source ended before the closing brace.
+# source ended before the closing brace, `cut` true when another declaration
+# starts before it.
 def struct Fields {
     parts as list of string,
-    closed as bool
+    closed as bool,
+    cut as bool
 };
+
+# FIELD_TOKEN is what matters between a struct's braces: a string, a comment
+# (either may be cut off by the end of the text), a bracket, a comma, or a word
+# no field declaration holds.
+def const FIELD_TOKEN as string init '"(?:[^"\\]|\\(?s:.)?)*(?:"|$)|' + "'[^']*(?:'|$)|" +
+    '#[^\n]*|/\*(?s:.)*?(?:\*/|$)|[(){}\[\],]|' +
+    '\b(?:def\s+struct|def|export|import)\b';
 
 # fieldParts splits a struct body, the source after its `{`, into its field
 # declarations up to the closing `}` ("level as int init 6"), comments
 # dropped. A default may hold brackets, braces, strings and commas of its own
 # (`init ["a", "b"]`, `init Inner{name: "}"}`), so only a comma or brace
-# outside all of them counts.
+# outside all of them counts. A declaration that can only stand at the top level
+# ends the body: its closing brace is missing.
 func fieldParts(body as string) as Fields {
     def out as list of string init [];
     def closed as bool init false;
-    def chars as list of string init strings.chars($body);
+    def cut as bool init false;
     def cur as list of string init [];
+    def from as int init 0; # the text up to here is in cur or dropped
     def depth as int init 0;
-    def k as int init 0;
-    while ($k < len($chars)) {
-        def c as string init $chars[$k];
-        if ($c == "#") {
-            while ($k < len($chars) and $chars[$k] != "\n") {
-                $k = $k + 1;
-            }
-            continue;
-        }
-        if ($c == "/" and $k + 1 < len($chars) and $chars[$k + 1] == "*") {
-            $k = $k + 2;
-            while ($k + 1 < len($chars) and not ($chars[$k] == "*" and $chars[$k + 1] == "/")) {
-                $k = $k + 1;
-            }
-            $k = $k + 2;
-            continue;
-        }
-        if ($c == "\"" or $c == "'") {
-            # a string literal, copied whole
-            def from as int init $k;
-            $k = stringEnd($chars, $k);
-            for (def s in $chars[$from..$k]) {
-                $cur[] = $s;
-            }
-            continue;
-        }
-        if ($c == "(" or $c == "[" or $c == '{') {
+    for (def m in regex.findAll(FIELD_TOKEN, $body)) {
+        def t as string init $m.text;
+        if ($t == "(" or $t == "[" or $t == '{') {
             $depth = $depth + 1;
-        } elseif ($c == ")" or $c == "]" or $c == '}') {
+        } elseif ($t == ")" or $t == "]" or $t == '}') {
             if ($depth == 0) {
                 $closed = true;
+                $cur[] = $body[$from..$m.start];
                 break;
             }
             $depth = $depth - 1;
-        } elseif ($c == "," and $depth == 0) {
-            $out[] = strings.trim(strings.join($cur, ""));
-            $cur = [];
-            $k = $k + 1;
-            continue;
+        } elseif ($t == ",") {
+            if ($depth == 0) {
+                $cur[] = $body[$from..$m.start];
+                $out[] = strings.trim(strings.join($cur, ""));
+                $cur = [];
+                $from = $m.end;
+            }
+        } elseif (strings.startsWith($t, "#") or strings.startsWith($t, "/*")) {
+            $cur[] = $body[$from..$m.start];
+            $from = $m.end;
+        } elseif (not strings.startsWith($t, "\"") and not strings.startsWith($t, "'")) {
+            # A lone `def` may stand in a function literal, and a word at the
+            # end of the text may be the start of a longer one.
+            if (($depth == 0 or $t != "def") and $m.end < len($body)) {
+                $cut = true;
+                $cur[] = $body[$from..$m.start];
+                break;
+            }
         }
-        $cur[] = $c;
-        $k = $k + 1;
+    }
+    if (not $closed and not $cut) {
+        $cur[] = $body[$from..];
     }
     def last as string init strings.trim(strings.join($cur, ""));
     if ($last != "") {
         $out[] = $last;
     }
-    return Fields{parts: $out, closed: $closed};
-}
-
-# stringEnd is the index just past the string literal opening at chars[k]
-# (`"` with backslash escapes, `'` raw), or len(chars) when it is unterminated.
-func stringEnd(chars as list of string, k as int) as int {
-    def q as string init $chars[$k];
-    def i as int init $k + 1;
-    while ($i < len($chars) and $chars[$i] != $q) {
-        if ($q == "\"" and $chars[$i] == "\\") {
-            $i = $i + 1;
-        }
-        $i = $i + 1;
-    }
-    if ($i >= len($chars)) {
-        return len($chars);
-    }
-    return $i + 1;
+    return Fields{parts: $out, closed: $closed, cut: $cut};
 }
 
 # fieldNames is the declared name of each field declaration.
@@ -1170,21 +1179,26 @@ func crossCheck(
     docParams as list of ParamDoc,
     realNames as list of string) {
     def diags as list of Diagnostic init [];
-    def docNames as list of string init [];
+    def documented as map of string to bool init {};
     for (def d in $docParams) {
-        $docNames[] = $d.name;
+        $documented[$d.name] = true;
     }
     # A declared `opts?` is an optional parameter and `...xs` a variadic one:
     # the tag must say the same, `@param opts? {T}`, `@param ...xs {list of T}`.
     def bare as list of string init [];
+    def firstAt as map of string to int init {};
     for (def rn in $realNames) {
-        $bare[] = bareName($rn);
+        def name as string init bareName($rn);
+        if (not maps.has($firstAt, $name)) {
+            $firstAt[$name] = len($bare);
+        }
+        $bare[] = $name;
     }
     for (def d in $docParams) {
-        def at as int init lists.indexOf($bare, $d.name);
-        if ($at == -1) {
+        if (not maps.has($firstAt, $d.name)) {
             continue;
         }
+        def at as int init $firstAt[$d.name];
         def said as string init paramKind($d.optional, $d.variadic);
         def decl as string init paramKind(
             strings.endsWith($realNames[$at], "?"),
@@ -1198,9 +1212,9 @@ func crossCheck(
             };
         }
     }
-    $realNames = $bare;
-    for (def dn in $docNames) {
-        if (not lists.contains($realNames, $dn)) {
+    for (def d in $docParams) {
+        def dn as string init $d.name;
+        if (not maps.has($firstAt, $dn)) {
             $diags[] = Diagnostic{
                 severity: "warning",
                 line: $line,
@@ -1208,8 +1222,8 @@ func crossCheck(
             };
         }
     }
-    for (def rn in $realNames) {
-        if (not lists.contains($docNames, $rn)) {
+    for (def rn in $bare) {
+        if (not maps.has($documented, $rn)) {
             $diags[] = Diagnostic{
                 severity: "warning",
                 line: $line,

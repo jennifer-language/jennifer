@@ -168,12 +168,19 @@ empty fields or 1970 dates. That covers:
   (the epoch sentinel), not an error;
 - an enclosure `length` that is not a non-negative integer;
 - an Atom `type="xhtml"` text construct (`title`, `summary`, `content`) that
-  does not hold exactly one XHTML `<div>`.
+  does not hold exactly one XHTML `<div>`, or one of `type="text"`, `"html"` or
+  none that holds elements (markup there must be escaped);
+- an Atom `title` or `summary` whose `type` is not `text`, `html` or `xhtml`,
+  or a `content` whose `type` is neither one of these nor a media type;
+- any other text element that holds elements, in RSS too (`<title>a <b>c</b>`),
+  and an Atom `content` of a media type that does, unless it is an XML type
+  with exactly one element.
 
 An Atom `type="xhtml"` construct reads as the serialised markup inside its
 `<div>` (RFC 4287 3.1.1.3; the div itself is left out, prefixes as written);
 `type="html"` reads as the HTML text, unescaped once by XML as usual
-(`&lt;p&gt;` is `<p>`); `type="text"` or none as the text.
+(`&lt;p&gt;` is `<p>`); `type="text"` or none as the text. A `content` of an XML media type
+(`image/svg+xml`) reads as the markup of its element.
 
 ### Reading a feed off the web
 

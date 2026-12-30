@@ -559,3 +559,58 @@ func testGenericFunction() {
     def plain as FileDoc init parse("/** P. */\nfunc p() \{\n\}\n");
     testing.assertEqual(len($plain.funcs[0].typeParams), 0);
 }
+
+# A struct whose closing brace is missing is reported and read up to the next
+# declaration, which is read on its own.
+func testStructNotClosed() {
+    def d as FileDoc init parse(
+        "/**\n * S.\n * @field a \{int\} x\n */\ndef struct S \{\n    a as int, # one\n" +
+            "/**\n * T.\n * @field b \{int\} x\n */\nexport def struct T \{\n    b as int init 1\n\};\n");
+    testing.assertEqual(len($d.structs), 2);
+    testing.assertEqual($d.structs[1].fields[0].default, "1");
+    testing.assertEqual(len($d.diagnostics), 1);
+    testing.assertContains($d.diagnostics[0].message, "struct S has no closing brace");
+    # Without another declaration it is the end of the source.
+    def last as FileDoc init parse("/** S. */\ndef struct S \{ a as int init [1, 2");
+    testing.assertContains($last.diagnostics[0].message, "struct S has no closing brace");
+    # A field may be named after a word like `def`, or hold a function literal.
+    def ok as FileDoc init parse(
+        "/**\n * S.\n * @field defs \{int\} x\n * @field f \{func()\} y\n */\ndef struct S \{\n" +
+            "    defs as int, f as func() init func() \{ def x as int init 1; \}\n\};\n");
+    testing.assertEqual(len($ok.diagnostics), 0);
+}
+
+func testStructBodyIsBounded() {
+    def fields as string init strings.replicate("    # pad\n", 10000);
+    def d as FileDoc init parse("/** S. */\ndef struct S \{\n" + $fields + "    a as int\n\};\n");
+    testing.assertEqual(len($d.structs), 1);
+    testing.assertEqual(len($d.diagnostics), 1);
+    testing.assertContains($d.diagnostics[0].message, "within 65536 bytes");
+}
+
+# Structs opened inside one another, and one struct of many fields.
+func nestedStructs() as int {
+    task.setAllocBudget(400000000);
+    def open as string init "/** S. */\nexport def struct S \{\n    a as int,\n";
+    return len(parse(strings.replicate($open, 500) + strings.replicate("\}\n", 500)).structs);
+}
+func testNestedStructsLinear() {
+    def t as task of int init spawn {
+        return nestedStructs();
+    };
+    testing.assertEqual(task.wait($t), 500);
+}
+
+func testManyFields() {
+    def tags as list of string init [];
+    def decl as list of string init [];
+    for (def i in 0..1500) {
+        $tags[] = " * @field f{$i} \{int\} x\n";
+        $decl[] = "    f{$i} as int init {$i},\n";
+    }
+    def d as FileDoc init parse(
+        "/**\n * S.\n" + strings.join($tags, "") + " */\ndef struct S \{\n" +
+            strings.join($decl, "") + "\};\n");
+    testing.assertEqual(len($d.diagnostics), 0);
+    testing.assertEqual($d.structs[0].fields[1499].default, "1499");
+}

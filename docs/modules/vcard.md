@@ -121,7 +121,9 @@ backslash in a 3.0 / 4.0 text value (`FN`, `N`, `NICKNAME`, `ORG`, `TITLE`,
 `\;` `\,` `\n` `\N` (2.1 has no such escapes and is not checked), a 3.0 / 4.0 card
 (or one without `VERSION`) that has no `FN`, and a quoted-printable value with a
 bad `=XX` escape, an unknown `CHARSET`, or bytes invalid in it. An inline photo
-that is not base64, or whose `TYPE` is no image format, throws too.
+that is not base64, or whose `TYPE` is no image format, throws too, and so does a
+control character other than tab, or a double quote in a 3.0 / 4.0 card that does
+not surround a whole parameter value (`TYPE=a"b"`).
 
 `encode` throws the same struct with `line` 0, and no `line N: ` in the message,
 for a value vCard cannot hold: a control character other than tab (a line break in

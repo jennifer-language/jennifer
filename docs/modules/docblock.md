@@ -133,7 +133,7 @@ is `""`; a file with no preamble has an empty `module`.
 ## Diagnostics: it reports, it never enforces
 
 `docblock` never fails on a documentation error: problems come back as
-`Diagnostic` values and the caller decides what is fatal. Five are reported:
+`Diagnostic` values and the caller decides what is fatal. Six are reported:
 
 | Diagnostic | Meaning |
 | ---------- | ------- |
@@ -141,6 +141,7 @@ is `""`; a file with no preamble has an empty `module`.
 | real parameter / field with no `@param` / `@field` | docs drifting behind the code, the commonest doc bug; names are cross-checked against the declaration |
 | orphaned doc comment | it precedes neither a documentable construct nor a preamble |
 | enum doc with `@param` / `@field` / `@return` | see [Documenting an enum](#documenting-an-enum-variants-in-prose) |
+| struct without a closing brace | another top-level declaration or the end of the source comes first, or its body is longer than 65,536 bytes; the fields up to there are read |
 | `@note` outside the preamble | a module's note goes in the doc comment that carries `@module` |
 
 ```text

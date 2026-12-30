@@ -320,23 +320,70 @@ func paramValue(nameSection as string, param as string) {
     return "";
 }
 
+# CONTROL_CHARS are the characters no content line may hold: every control
+# character but tab.
+def const CONTROL_CHARS as string init '[\x00-\x08\x0A-\x1F\x7F]';
+
+# controlIn describes the first such character in s ("" for none).
+func controlIn(s as string) as string {
+    def bad as regex.Match init regex.find(CONTROL_CHARS, $s);
+    if ($bad.start < 0) {
+        return "";
+    }
+    if ($bad.text == "\n" or $bad.text == "\r") {
+        return "a line break";
+    }
+    def cp as int init convert.toCodepoint($bad.text);
+    return "the control character {$cp}";
+}
+
+# quotesOk reports whether each quoted string in a line's name section is a
+# whole parameter value or list item: it follows a `=` or `,`, and a `,`, a `;` or
+# the end follows it.
+func quotesOk(nameSection as string) as bool {
+    if (not strings.contains($nameSection, "\"")) {
+        return true;
+    }
+    # The even pieces between quotes are outside them.
+    def pieces as list of string init strings.split($nameSection, "\"");
+    def last as int init len($pieces) - 1;
+    def i as int init 0;
+    while ($i <= $last) {
+        def p as string init $pieces[$i];
+        if ($i > 0 and not ($i == $last and $p == "") and not strings.startsWith($p, ",") and
+            not strings.startsWith($p, ";")) {
+            return false;
+        }
+        if ($i < $last and not strings.endsWith($p, "=") and not strings.endsWith($p, ",")) {
+            return false;
+        }
+        $i = $i + 2;
+    }
+    return $last % 2 == 0;
+}
+
+# valueColon returns the index of the value-separating colon, the first one
+# outside a quoted parameter value, or -1 when there is none.
+func valueColon(line as string) {
+    def m as regex.Match init regex.find('^(?:[^":]|"[^"]*")*:', $line);
+    if ($m.start < 0) {
+        return -1;
+    }
+    return $m.end - 1;
+}
+
 # emitLine returns a folded `NAME:VALUE` content line. Callers append it
 # directly (`$lines[] = emitLine(...)`), which mutates their own list in place -
 # `emit`'s `lists.push` copied the whole growing line list on every call
 # (O(L^2) over a large calendar / contact).
 func emitLine(name as string, value as string) {
-    # Strip CR / LF from the name section (which carries the parameters) and the
-    # value: a bare CR / LF would end the line and inject a forged property into
-    # the .ics / .vcf stream. A text value that needs a newline carries the `\n`
-    # escape (escapeText), a parameter the `^n` one (quoteParam), so a legitimate
-    # line never holds a bare CR / LF - only an injection attempt does.
-    def line as string init strings.replace($name + ":" + $value, "\r", "");
-    $line = strings.replace($line, "\n", "");
-    # Neither RFC allows another control character than tab in a content line.
-    def bad as regex.Match init regex.find('[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]', $line);
-    if ($bad.start >= 0) {
-        def cp as int init convert.toCodepoint($bad.text);
-        failEncode(propName($name) + " holds the control character {$cp}");
+    # A bare CR / LF would end the line and inject a forged property. A text
+    # value that needs a line break carries the `\n` escape (escapeText), a
+    # parameter the `^n` one (quoteParam), so any left here is a bad value.
+    def line as string init $name + ":" + $value;
+    def bad as string init controlIn($line);
+    if ($bad != "") {
+        failEncode(propName($name) + " holds " + $bad);
     }
     return fold($line);
 }

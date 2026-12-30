@@ -479,34 +479,6 @@ export func addTodo(cal as Calendar, td as Todo) as Calendar {
 
 # --- date-time (private) ----------------------------------------------------
 
-# valueColon returns the index of the value-separating colon, scanning the
-# name/parameter section while tracking double-quote state so a colon inside a
-# quoted parameter value is not mistaken for the separator. Returns -1 when
-# there is no unquoted colon.
-func valueColon(line as string) {
-    # Fast path: no quote before the first colon (the usual line).
-    def first as int init strings.indexOf($line, ":");
-    if ($first < 0) {
-        return -1;
-    }
-    if (not strings.contains($line[..$first], "\"")) {
-        return $first;
-    }
-    def cs as list of string init strings.chars($line);
-    def inQuote as bool init false;
-    def i as int init 0;
-    while ($i < len($cs)) {
-        def ch as string init $cs[$i];
-        if ($ch == "\"") {
-            $inQuote = not $inQuote;
-        } elseif ($ch == ":" and not $inQuote) {
-            return $i;
-        }
-        $i = $i + 1;
-    }
-    return -1;
-}
-
 # formatDateTime renders an instant as a UTC iCalendar DATE-TIME (`...Z`),
 # normalising to UTC first so a non-UTC time.Time still emits a correct value.
 func formatDateTime(t as time.Time) {
@@ -600,6 +572,7 @@ func isUtcDateTime(v as string) {
 
 # triggerName builds the `TRIGGER` name section: `VALUE=DATE-TIME` for an
 # absolute time (the default type is a duration), RELATED when the alarm has one.
+# A trigger that is neither is refused.
 func triggerName(al as Alarm) {
     def related as string init strings.upper($al.related);
     if (not lists.contains(["", "START", "END"], $related)) {
@@ -611,6 +584,7 @@ func triggerName(al as Alarm) {
         }
         return "TRIGGER;VALUE=DATE-TIME";
     }
+    parseDuration($al.trigger, 0, "TRIGGER");
     if ($related == "") {
         return "TRIGGER";
     }
@@ -625,8 +599,7 @@ func readTrigger(nameSection as string, value as string, line as int) {
         throw icalError($line, "TRIGGER: RELATED={$related} is not START or END");
     }
     match (strings.upper(paramValue($nameSection, "VALUE"))) {
-        when "", "DURATION" {
-        }
+        when "", "DURATION" { parseDuration($value, $line, "TRIGGER"); }
         when "DATE-TIME" {
             parseDt($value, false, $line, "TRIGGER");
             if (not isUtcDateTime($value)) {
@@ -675,6 +648,9 @@ func encodeEvent(ev as Event) {
     }
     for (def al in $ev.alarms) {
         $lines[] = "BEGIN:VALARM";
+        if ($al.action == "") {
+            failEncode("an alarm has no ACTION");
+        }
         $lines[] = emitLine("ACTION", $al.action);
         $lines[] = emitLine(triggerName($al), $al.trigger);
         if (not ($al.description == "")) {
@@ -715,9 +691,11 @@ func encodeTodo(td as Todo) {
  * recurrence / organizer / attendees / alarms) are emitted only when set.
  * @param cal {Calendar} the calendar to encode
  * @return {string} the iCalendar text (CRLF-terminated)
- * @throws {IcalError} kind "ical" for a control character other than tab (and a
- *     line break in a text value), or an alarm whose `related` is not `START` or
- *     `END` or is set on a DATE-TIME trigger
+ * @throws {IcalError} kind "ical" for a control character other than tab, or a
+ *     line break in a value that is not text (`rrule`, `organizer`, ...); for an
+ *     alarm without an action, whose trigger is neither a duration nor a UTC
+ *     DATE-TIME, or whose `related` is not `START` or `END` or is set on a
+ *     DATE-TIME trigger
  */
 export func encode(cal as Calendar) as string {
     def lines as list of string init [];
@@ -821,8 +799,13 @@ func splitCommaDates(nameSection as string, value as string, line as int, prop a
 # valueBasis names the time basis a DATE / DATE-TIME value is in: "DATE" for
 # `VALUE=DATE`, "TZID=<name>" for a wall clock in a named zone, "UTC" for a
 # `...Z` value and "" for a floating one. A `...Z` value with a TZID is an
-# error (RFC 5545 3.3.5: TZID does not apply to a UTC time).
+# error (RFC 5545 3.3.5: TZID does not apply to a UTC time), and so is any other
+# VALUE type.
 func valueBasis(nameSection as string, value as string, line as int, prop as string) {
+    def vt as string init strings.upper(paramValue($nameSection, "VALUE"));
+    if (not lists.contains(["", "DATE", "DATE-TIME"], $vt)) {
+        throw icalError($line, "{$prop}: VALUE={$vt} is not supported");
+    }
     if (isDateValue($nameSection)) {
         return "DATE";
     }
@@ -964,12 +947,12 @@ func durationDigitsEnd(cs as list of string, i as int) {
 # with an optional time part, or a time part `T` `nH` [`nM` [`nS`]] / `nM` [`nS`]
 # / `nS`) into signed seconds. A day counts as 86400 seconds (the module's
 # instants are UTC). Anything off the grammar is an IcalError.
-func parseDuration(v as string, line as int) {
+func parseDuration(v as string, line as int, prop as string) {
     def cs as list of string init strings.chars($v);
     def n as int init len($cs);
     def i as int init 0;
     def sign as int init 1;
-    def bad as IcalError init icalError($line, "DURATION: \"{$v}\" is not a valid duration");
+    def bad as IcalError init icalError($line, "{$prop}: \"{$v}\" is not a valid duration");
     if ($i < $n and ($cs[$i] == "+" or $cs[$i] == "-")) {
         if ($cs[$i] == "-") {
             $sign = -1;
@@ -1166,7 +1149,7 @@ func eventEnd(a as EventAcc, start as time.Time) {
     }
     def secs as int init 0;
     if (not ($a.durStr == "")) {
-        $secs = parseDuration($a.durStr, $a.durLine);
+        $secs = parseDuration($a.durStr, $a.durLine, "DURATION");
         if ($secs < 0) {
             throw icalError($a.durLine, "DURATION is negative");
         }
@@ -1328,7 +1311,10 @@ func checkBegin(stack as list of string, comp as string, line as int) {
  *     the start; and for input it cannot convert: a `DTEND` / `RDATE` /
  *     `EXDATE` in another zone than `DTSTART` (UTC against a `TZID`, or two
  *     `TZID`s), or a `DUE` / `DTSTAMP` with a `TZID`, when a name is no IANA zone;
- *     a `VERSION` other than 2.0; a `VTODO` with neither `UID` nor `SUMMARY`
+ *     a `VERSION` other than 2.0; a `VTODO` with neither `UID` nor `SUMMARY`; an
+ *     alarm without `ACTION` or `TRIGGER` or with a malformed trigger; a `VALUE`
+ *     type the property cannot have; a malformed `RRULE`; a control character
+ *     other than tab; a quote inside a parameter value
  * @throws {Error} kind "limit" for components nested deeper than `MAX_DEPTH`
  */
 export func parse(text as string) as Calendar {
@@ -1361,6 +1347,13 @@ export func parse(text as string) as Calendar {
             throw icalError($ln, "content line has no property name");
         }
         def nameSection as string init $line[..$colon];
+        def bad as string init controlIn($line);
+        if ($bad != "") {
+            throw icalError($ln, propName($nameSection) + " holds " + $bad);
+        }
+        if (not quotesOk($nameSection)) {
+            throw icalError($ln, propName($nameSection) + ": misplaced quote in a parameter");
+        }
         def name as string init propName($nameSection);
         def value as string init $line[$colon + 1..];
         def depth as int init len($stack);
@@ -1403,6 +1396,9 @@ export func parse(text as string) as Calendar {
             $stack = $stack[..$depth - 1];
             $stackLines = $stackLines[..$depth - 1];
             if ($depth == 3 and $stack[1] == "VEVENT" and $comp == "VALARM") {
+                if ($ev.alAction == "" or $ev.alTrigger == "") {
+                    throw icalError($beginLine, "VALARM without an ACTION and a TRIGGER");
+                }
                 $ev.alarms[] = Alarm{
                     action: $ev.alAction,
                     trigger: $ev.alTrigger,
@@ -1541,11 +1537,29 @@ func positiveRulePart(key as string, v as string, line as int) {
     return convert.toInt($v);
 }
 
+# YEAR_DAY is 1 to 366, signed.
+def const YEAR_DAY as string init
+    '[+-]?(?:0{0,2}[1-9]|0?[1-9][0-9]|[12][0-9][0-9]|3[0-5][0-9]|36[0-6])';
+
+# BY_ITEM is, per BY* part, the pattern of one item of its list (RFC 5545 3.3.10).
+def const BY_ITEM as map of string to string init {
+    "BYSECOND": "(?:[0-5]?[0-9]|60)",
+    "BYMINUTE": "[0-5]?[0-9]",
+    "BYHOUR": "(?:[01]?[0-9]|2[0-3])",
+    "BYDAY": "(?:[+-]?(?:0?[1-9]|[1-4][0-9]|5[0-3]))?(?:MO|TU|WE|TH|FR|SA|SU)",
+    "BYMONTHDAY": "[+-]?(?:0?[1-9]|[12][0-9]|3[01])",
+    "BYYEARDAY": YEAR_DAY,
+    "BYWEEKNO": "[+-]?(?:0?[1-9]|[1-4][0-9]|5[0-3])",
+    "BYMONTH": "(?:0?[1-9]|1[0-2])",
+    "BYSETPOS": YEAR_DAY
+};
+
 # parseRule validates an event's RRULE: `KEY=VALUE` parts, each key once, a
 # known FREQ, positive INTERVAL / COUNT, an UNTIL of the DTSTART's value type and
 # never together with COUNT. `occurrences` does not expand the BY* parts, so
 # for it (`expand`) they are rejected rather than ignored (ignoring one yields
-# wrong instants); `parse` (`expand` false) accepts them for the round trip.
+# wrong instants); `parse` (`expand` false) checks them and keeps them for the
+# round trip.
 # `line` is the RRULE's input line (0 outside `parse`).
 func parseRule(ev as Event, expand as bool, line as int) {
     def r as Rule init Rule{
@@ -1596,6 +1610,10 @@ func parseRule(ev as Event, expand as bool, line as int) {
                  "BYWEEKNO", "BYMONTH", "BYSETPOS" {
                 if ($expand) {
                     throw icalError($line, "RRULE: {$key} is not supported by occurrences");
+                }
+                def item as string init BY_ITEM[$key];
+                if (not regex.matches("^(?i:{$item})(?:,(?i:{$item}))*$", $v)) {
+                    throw icalError($line, "RRULE: {$key}={$v} is not a valid list");
                 }
             }
             else { throw icalError($line, "RRULE: unknown part {$key}"); }

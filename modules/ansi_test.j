@@ -162,6 +162,13 @@ func testWrappersNest() {
     testing.assertEqual(
         bold("a " + red("b") + " c"),
         $e + "[1ma " + $e + "[31mb" + $e + "[39m c" + $e + "[22m");
+    # A wrapper of the same attribute inside gives way to the outer one again.
+    testing.assertEqual(
+        red("a " + blue("b") + " c"),
+        $e + "[31ma " + $e + "[34mb" + $e + "[39m" + $e + "[31m c" + $e + "[39m");
+    testing.assertEqual(
+        bold("a " + dim("b") + " c"),
+        $e + "[1ma " + $e + "[2mb" + $e + "[22m" + $e + "[1m c" + $e + "[22m");
     testing.assertEqual(bgColor("x", "blue"), $e + "[44mx" + $e + "[49m");
     testing.assertEqual(italic("x"), $e + "[3mx" + $e + "[23m");
     testing.assertEqual(color256("x", 200), $e + "[38;5;200mx" + $e + "[39m");

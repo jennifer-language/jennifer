@@ -450,12 +450,24 @@ func renderNode(node as Node, xhtml as bool) {
 }
 
 # xmlScript is the raw text of a `script` / `style` element for XHTML, where it
-# is ordinary character data: escaped, unless a CDATA section already guards it.
+# is ordinary character data: escaped, unless it is one CDATA section already.
 func xmlScript(s as string) as string {
-    if (strings.contains($s, "<![CDATA[")) {
+    if (isCdata($s)) {
         return xmlChars($s);
     }
     return escapeText(xmlChars($s));
+}
+
+# isCdata reports whether s is exactly one CDATA section, alone or behind the
+# script comment that hides its marks (`/*<![CDATA[*/ ... /*]]>*/` or `//`). The
+# section ends at the first `]]>`, so nothing else may follow that one.
+func isCdata(s as string) as bool {
+    def open as regex.Match init regex.find('^\s*(?:/\*|//)?\s*<!\[CDATA\[', $s);
+    if ($open.start < 0) {
+        return false;
+    }
+    def end as int init strings.indexOf($s, "]]>", $open.end);
+    return $end >= 0 and regex.matches('^\s*(?:\*/)?\s*$', $s[$end + 3..]);
 }
 
 # renderAllMode serializes a fragment in either mode.
@@ -557,6 +569,127 @@ def struct ScanEnd {
     tag as string,
     i as int
 };
+
+# Flat is one node of the document in source order: an element without its
+# children, which are the entries after it up to end (exclusive).
+def struct Flat {
+    node as Node,
+    end as int
+};
+
+# Open is an open element: its tag, its entry in the flat list, and for each
+# kind of element an end tag may be left out of the level of the innermost one a
+# start tag here would close (-1 for none). A new level takes them over from its
+# parent, so finding that element needs no walk up the levels.
+def struct Open {
+    tag as string,
+    at as int,
+    item as int init -1,
+    term as int init -1,
+    cell as int init -1,
+    row as int init -1,
+    option as int init -1
+};
+
+# ITEM_SCOPE are the elements that keep a `li`, `dt`, `dd` or `option` around
+# them open: HTML's "special" elements but `address`, `div` and `p`.
+def const ITEM_SCOPE as map of string to bool init elementSet(
+    "applet article aside blockquote body button caption center colgroup dd details dir dl dt" +
+        " fieldset figcaption figure footer form frameset h1 h2 h3 h4 h5 h6 head header hgroup" +
+        " html iframe li listing main marquee menu nav noembed noframes noscript object ol" +
+        " plaintext pre search section select summary table tbody td template textarea tfoot" +
+        " th thead title tr ul xmp");
+# TABLE_SCOPE are the elements that keep a cell or row around them open.
+def const TABLE_SCOPE as map of string to bool init elementSet("html table template");
+# CLOSES_PARA are the start tags that end a `p` they directly follow. Inside an
+# inline element of the `p` (`<p><a><div>`) they end nothing: that is not a
+# left-out end tag, and closing the `p` would cut the link short.
+def const CLOSES_PARA as map of string to bool init elementSet(
+    "address article aside blockquote center dd details dialog dir div dl dt fieldset" +
+        " figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr li listing main" +
+        " menu nav ol p plaintext pre search section summary table ul xmp");
+
+# elementSet is a space-separated list of element names as a set.
+func elementSet(names as string) as map of string to bool {
+    def out as map of string to bool init {};
+    for (def name in strings.split($names, " ")) {
+        $out[$name] = true;
+    }
+    return $out;
+}
+
+# openIn is the entry for a new element inside parent, at the given level.
+func openIn(parent as Open, tag as string, at as int, level as int) as Open {
+    def o as Open init $parent;
+    $o.tag = $tag;
+    $o.at = $at;
+    if (maps.has(ITEM_SCOPE, $tag)) {
+        $o.item = -1;
+        $o.term = -1;
+        $o.option = -1;
+    }
+    if (maps.has(TABLE_SCOPE, $tag)) {
+        $o.cell = -1;
+        $o.row = -1;
+    }
+    match ($tag) {
+        when "li" { $o.item = $level; }
+        when "dt", "dd" { $o.term = $level; }
+        when "td", "th" { $o.cell = $level; }
+        when "tr" { $o.row = $level; }
+        when "option" { $o.option = $level; }
+        else {
+        }
+    }
+    return $o;
+}
+
+# impliedEnd is the level of the open element whose left-out end tag the start
+# tag `tag` stands for, or -1; everything inside that element ends with it. top
+# is the innermost open element, at the given level.
+func impliedEnd(top as Open, tag as string, level as int) as int {
+    def found as int init -1;
+    match ($tag) {
+        when "li" { $found = $top.item; }
+        when "dt", "dd" { $found = $top.term; }
+        when "option", "optgroup" { $found = $top.option; }
+        when "td", "th" { $found = $top.cell; }
+        when "tr", "thead", "tbody", "tfoot" {
+            $found = $top.row;
+            if ($found < 0) {
+                $found = $top.cell;
+            }
+        }
+        else {
+        }
+    }
+    if ($found < 0 and $top.tag == "p" and maps.has(CLOSES_PARA, $tag)) {
+        return $level;
+    }
+    return $found;
+}
+
+# treeOf is the node of flat entry i with its children in place. It returns a
+# literal in every case, which the caller stores without copying the subtree.
+func treeOf(flat as list of Flat, i as int) as Node {
+    def end as int init $flat[$i].end;
+    def kids as list of Node init [];
+    def k as int init $i + 1;
+    while ($k < $end) {
+        $kids[] = treeOf($flat, $k);
+        $k = $flat[$k].end;
+    }
+    if (len($kids) == 0) {
+        $kids = $flat[$i].node.children; # the raw text of a `script` / `style`
+    }
+    return Node{
+        kind: $flat[$i].node.kind,
+        tag: $flat[$i].node.tag,
+        attrs: $flat[$i].node.attrs,
+        children: $kids,
+        text: $flat[$i].node.text
+    };
+}
 
 # A parsed selector step: a tag name (or "*"), and a 1-based index (0 = all).
 def struct Step {
@@ -1121,7 +1254,10 @@ func quickStartTag(seg as string, next as int) {
  * element whose `children` are the document's top-level nodes; walk it with
  * `.children` / `get` / `findAll`, and re-serialize any node with `render`.
  * Tolerant of real-world HTML (void / self-closing tags, unquoted attributes,
- * mismatched nesting, comments, DOCTYPE, `script` / `style` raw text).
+ * mismatched nesting, comments, DOCTYPE, `script` / `style` raw text). An end
+ * tag HTML lets a document leave out (`li`, `dt`, `dd`, `p`, `td`, `th`, `tr`,
+ * `option`) is implied by the start tag that ends the element, so `<li>a<li>b`
+ * is two items.
  * Character references in text and attribute values are decoded: numeric ones,
  * and the named ones of Latin-1, the markup set and the common typographic,
  * Greek and maths names (with their `;`); an unknown one stays as written. So
@@ -1140,29 +1276,21 @@ export func parse(src as string) as Node {
     # so the interpreter's rune cursor makes each position step cheap on
     # non-ASCII text too, and no per-character copy of the source is made.
     def n as int init len($src);
-    # The tree is built with a flat sibling buffer, not a stack of Frames whose
-    # children lists were re-copied on every append. A value-semantic
-    # `$stack[top] = appendChild(...)` copied the whole growing subtree per
-    # sibling, so N siblings under one parent cost O(N^2). Here `output` is a flat
-    # top-level list of completed sibling nodes - a leaf / closed-child append is
-    # O(1) - and each open element records where its children begin (`baseStack`).
-    # On close, that element's children are lifted out of `output` as one window
-    # and folded into a single node, so every node is copied into its parent
-    # exactly once (O(total nodes), not O(siblings^2)). `outLen` is a
-    # logical top: nothing is ever physically truncated (a `lists.slice` would copy
-    # the kept prefix and its subtrees), so push / pop / close stay O(1) amortised.
-    # The ancestor stacks (tag / attrs / base) are indexed by `sp` and never
-    # sliced for the same reason. A `#root` sentinel sits at depth 0 so the close
-    # path also produces the document node.
-    def output as list of Node init [];
-    def outLen as int init 0;
-    def tagStack as list of string init [];
-    def attrStack as list of list of Attr init [];
-    def baseStack as list of int init [];
-    $tagStack[] = "#root";
-    $attrStack[] = [];
-    $baseStack[] = 0;
+    # The nodes are kept flat, in source order, while the document is read; an
+    # element's entry gets its end when it closes, and treeOf nests them once.
+    # `open` holds the open elements, `#root` at level 0, and `sp` their number:
+    # it is never cut, a level is written again.
+    def flat as list of Flat init [
+        Flat{
+            node: Node{kind: NodeKind.Element, tag: "#root", attrs: [], children: [], text: ""},
+            end: 0
+        }
+    ];
+    def open as list of Open init [Open{tag: "#root", at: 0}];
     def sp as int init 1;
+    # How many open elements have a tag: an end tag that closes none of them
+    # needs no walk up the levels.
+    def openTags as map of string to int init {};
     def budget as int init 0;
     # The next `-->` and `--!>` found so far (n for none left): searched again
     # only once the scan has passed them, or each comment would walk the rest.
@@ -1218,14 +1346,14 @@ export func parse(src as string) as Node {
             }
             $i = $et.i;
             # Close the nearest open element matching the end tag; mismatched
-            # nesting is tolerated by folding every open element above the match
-            # closed too, and an end tag with no open match is ignored. #root
+            # nesting is tolerated by closing every open element inside it
+            # too, and an end tag with no open match is ignored. #root
             # (index 0) is never closed by a name.
             def target as int init -1;
-            if ($et.tag != "") {
+            if ($et.tag != "" and maps.has($openTags, $et.tag) and $openTags[$et.tag] > 0) {
                 def k as int init $sp - 1;
                 while ($k >= 1) {
-                    if ($tagStack[$k] == $et.tag) {
+                    if ($open[$k].tag == $et.tag) {
                         $target = $k;
                         $k = 0;
                     } else {
@@ -1235,22 +1363,8 @@ export func parse(src as string) as Node {
             }
             while ($target >= 0 and $sp > $target) {
                 $sp = $sp - 1;
-                def base as int init $baseStack[$sp];
-                def kids as list of Node init $output[$base..$outLen];
-                $outLen = $base;
-                def elem as Node init Node{
-                    kind: NodeKind.Element,
-                    tag: $tagStack[$sp],
-                    attrs: $attrStack[$sp],
-                    children: $kids,
-                    text: ""
-                };
-                if ($outLen < len($output)) {
-                    $output[$outLen] = $elem;
-                } else {
-                    $output[] = $elem;
-                }
-                $outLen = $outLen + 1;
+                $flat[$open[$sp].at].end = len($flat);
+                $openTags[$open[$sp].tag] = $openTags[$open[$sp].tag] - 1;
             }
         } elseif ($c2 != "" and validName($c2)) {
             # The tag's text runs to the next ">"; quickStartTag reads it unless
@@ -1268,6 +1382,13 @@ export func parse(src as string) as Node {
             if ($budget > MAX_PARSE_NODES) {
                 throw Error{kind: "limit", message: "html: document exceeds the node budget"};
             }
+            # A start tag may end an element whose end tag was left out.
+            def implied as int init impliedEnd($open[$sp - 1], $st.tag, $sp - 1);
+            while ($implied >= 0 and $sp > $implied) {
+                $sp = $sp - 1;
+                $flat[$open[$sp].at].end = len($flat);
+                $openTags[$open[$sp].tag] = $openTags[$open[$sp].tag] - 1;
+            }
             if ($st.selfClose or isVoidTag($st.tag)) {
                 def leaf as Node init Node{
                     kind: NodeKind.Element,
@@ -1276,12 +1397,7 @@ export func parse(src as string) as Node {
                     children: [],
                     text: ""
                 };
-                if ($outLen < len($output)) {
-                    $output[$outLen] = $leaf;
-                } else {
-                    $output[] = $leaf;
-                }
-                $outLen = $outLen + 1;
+                $flat[] = Flat{node: $leaf, end: len($flat) + 1};
             } elseif ($st.tag == "script" or $st.tag == "style") {
                 def close as string init "</" + $st.tag;
                 def end as int init findLitCI($src, $i, $close);
@@ -1303,12 +1419,7 @@ export func parse(src as string) as Node {
                     children: $body,
                     text: ""
                 };
-                if ($outLen < len($output)) {
-                    $output[$outLen] = $se;
-                } else {
-                    $output[] = $se;
-                }
-                $outLen = $outLen + 1;
+                $flat[] = Flat{node: $se, end: len($flat) + 1};
                 $i = findLit($src, $n, $end, ">");
                 if ($i < $n) {
                     $i = $i + 1;
@@ -1317,16 +1428,28 @@ export func parse(src as string) as Node {
                 if ($sp + 1 > MAX_PARSE_DEPTH) {
                     throw Error{kind: "limit", message: "html: document exceeds the nesting depth"};
                 }
-                if ($sp < len($tagStack)) {
-                    $tagStack[$sp] = $st.tag;
-                    $attrStack[$sp] = $st.attrs;
-                    $baseStack[$sp] = $outLen;
+                def level as Open init openIn($open[$sp - 1], $st.tag, len($flat), $sp);
+                if ($sp < len($open)) {
+                    $open[$sp] = $level;
                 } else {
-                    $tagStack[] = $st.tag;
-                    $attrStack[] = $st.attrs;
-                    $baseStack[] = $outLen;
+                    $open[] = $level;
                 }
+                $flat[] = Flat{
+                    node: Node{
+                        kind: NodeKind.Element,
+                        tag: $st.tag,
+                        attrs: $st.attrs,
+                        children: [],
+                        text: ""
+                    },
+                    end: 0
+                };
                 $sp = $sp + 1;
+                if (maps.has($openTags, $st.tag)) {
+                    $openTags[$st.tag] = $openTags[$st.tag] + 1;
+                } else {
+                    $openTags[$st.tag] = 1;
+                }
             }
         } else {
             # A text run ends at the next "<" (or EOF).
@@ -1351,38 +1474,16 @@ export func parse(src as string) as Node {
                     children: [],
                     text: decodeRefs($content)
                 };
-                if ($outLen < len($output)) {
-                    $output[$outLen] = $tnode;
-                } else {
-                    $output[] = $tnode;
-                }
-                $outLen = $outLen + 1;
+                $flat[] = Flat{node: $tnode, end: len($flat) + 1};
             }
         }
     }
-    # EOF: fold every still-open element closed (innermost first), including the
-    # #root sentinel, whose folded node is the document root. Mirrors the close
-    # loop above (no shared helper, since it would copy the whole output buffer).
+    # What is still open ends with the input, `#root` last.
     while ($sp > 0) {
         $sp = $sp - 1;
-        def base as int init $baseStack[$sp];
-        def kids as list of Node init $output[$base..$outLen];
-        $outLen = $base;
-        def elem as Node init Node{
-            kind: NodeKind.Element,
-            tag: $tagStack[$sp],
-            attrs: $attrStack[$sp],
-            children: $kids,
-            text: ""
-        };
-        if ($outLen < len($output)) {
-            $output[$outLen] = $elem;
-        } else {
-            $output[] = $elem;
-        }
-        $outLen = $outLen + 1;
+        $flat[$open[$sp].at].end = len($flat);
     }
-    return $output[0];
+    return treeOf($flat, 0);
 }
 
 # --- node queries (exported) --------------------------------------------------

@@ -16,12 +16,13 @@ import (
 	mapslib "jennifer-lang.dev/jennifer/internal/lib/maps"
 	oslib "jennifer-lang.dev/jennifer/internal/lib/os"
 	regexlib "jennifer-lang.dev/jennifer/internal/lib/regex"
+	stringslib "jennifer-lang.dev/jennifer/internal/lib/strings"
 )
 
 // runWithAnsiModule runs mainSrc with the real modules/ansi.j on the module
 // search path, so `import "ansi.j" as ansi;` resolves the shipped file. It
 // installs exactly the libraries ansi.j depends on (os / maps / convert /
-// regex) plus io for output.
+// regex / strings) plus io for output.
 func runWithAnsiModule(t *testing.T, mainSrc string) (string, error) {
 	t.Helper()
 	dir := t.TempDir()
@@ -40,6 +41,7 @@ func runWithAnsiModule(t *testing.T, mainSrc string) (string, error) {
 		mapslib.Install(s)
 		convertlib.Install(s)
 		regexlib.Install(s)
+		stringslib.Install(s)
 	}
 	in := interpreter.New()
 	setup(in)

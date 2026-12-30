@@ -5,7 +5,8 @@
 /**
  * Terminal styling as string wrappers (SGR escapes). Each wrapper ends with the
  * reset for its own attribute only (39 foreground, 49 background, 22 bold/dim,
- * ...), so wrappers nest: `bold("a " + red("b") + " c")` keeps " c" bold.
+ * ...) and sets it again after an inner wrapper of the same one, so wrappers
+ * nest: `bold("a " + red("b") + " c")` keeps " c" bold.
  * Colour is gated on stdout being a terminal, with the NO_COLOR / FORCE_COLOR
  * overrides, so redirected output stays clean.
  * @module ansi
@@ -18,6 +19,7 @@
 use os;
 use maps;
 use regex;
+use strings;
 use convert;
 
 # The ESC control byte (27). One SGR sequence is ESC + "[" + code + "m".
@@ -90,12 +92,15 @@ func enabled() {
 }
 
 # wrap puts SGR code `on` before s and `off` (the reset for that attribute
-# alone) after it - but only when colour is on.
+# alone) after it - but only when colour is on. A reset inside s, from a wrapper
+# of the same attribute, is followed by `on` again.
 func wrap(s as string, on as string, off as string) {
     if (not enabled()) {
         return $s;
     }
-    return ESC + "[" + $on + "m" + $s + ESC + "[" + $off + "m";
+    def open as string init ESC + "[" + $on + "m";
+    def close as string init ESC + "[" + $off + "m";
+    return $open + strings.replace($s, $close, $close + $open) + $close;
 }
 
 # lookup returns the SGR code for name in table, or throws on an unknown name.

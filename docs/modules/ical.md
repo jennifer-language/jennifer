@@ -126,23 +126,30 @@ not tied to one; when `line` is set, the `message` starts `line N: `. It throws 
   `TRIGGER`, `DESCRIPTION`), instead of the last one winning;
 - a backslash in a TEXT value (`SUMMARY`, `DESCRIPTION`, `LOCATION`, `UID`,
   `PRODID`) that is not one of the escapes `\\` `\;` `\,` `\n` `\N`;
+- a control character other than tab anywhere in a line; a double quote that does
+  not surround a whole parameter value (`CN=a"b"`, `CN="a""b"`);
 - a date of the wrong shape or an impossible one (February 31, hour 25), a
-  `VALUE=DATE` value that is not a bare date, `VALUE=PERIOD` in `RDATE`;
+  `VALUE=DATE` value that is not a bare date, a `VALUE` other than `DATE` or
+  `DATE-TIME` on a date property (`VALUE=PERIOD` in `RDATE` included);
 - a malformed or negative `DURATION`, `DTEND` together with `DURATION`, a
   `DTEND` before `DTSTART` or of another value type;
 - a `DTEND` / `RDATE` / `EXDATE` of another value type than `DTSTART`, or in
   another zone when a `TZID` is no IANA name (see
   [Dates and times](#dates-and-times)); a UTC value with a `TZID`;
-- a `DUE` / `DTSTAMP` in a `TZID` that is no IANA name; an alarm `TRIGGER` whose
-  `RELATED` is not `START` / `END`, or whose `VALUE=DATE-TIME` is not a UTC time;
-- a malformed `RRULE` (see [Recurrence](#recurrence)).
+- a `DUE` / `DTSTAMP` in a `TZID` that is no IANA name;
+- an alarm without `ACTION` or `TRIGGER`; a `TRIGGER` that is neither a duration
+  nor, with `VALUE=DATE-TIME`, a UTC time, or whose `RELATED` is not `START` /
+  `END`;
+- a malformed `RRULE`, its `BY*` lists included (see [Recurrence](#recurrence)).
 
 Components nested deeper than `ical.MAX_DEPTH` (64) throw a generic `"limit"`
 error.
 
-`encode` throws an `IcalError` (line 0) for a control character other than tab (a
-line break in a text value is escaped) and for an alarm whose `related` is not
-`START` / `END` or is set on a DATE-TIME trigger; `rule` for an unknown frequency,
+`encode` throws an `IcalError` (line 0) for a control character other than tab,
+for a line break in a value that is not text (`rrule`, `organizer`, an attendee's
+address, a to-do's `status`; in a text value it is escaped), and for an alarm
+without an action, whose trigger is neither a duration nor a UTC DATE-TIME, or
+whose `related` is not `START` / `END` or is set on a DATE-TIME trigger; `rule` for an unknown frequency,
 an interval below 1 or a negative count.
 
 `occurrences` throws an `IcalError` (line 0) for a malformed or unsupported
@@ -229,7 +236,8 @@ for (def t in ical.occurrences($ev, 10)) {
 
 `parse` checks an `RRULE`'s syntax: `KEY=VALUE` parts, each key once, a known
 `FREQ`, a positive `INTERVAL` / `COUNT`, an `UNTIL` of `DTSTART`'s value type
-and not together with `COUNT`, a weekday `WKST`.
+and not together with `COUNT`, a weekday `WKST`, `BY*` lists whose items are in
+range (`BYMONTH` 1 to 12, `BYDAY` weekdays with an optional ordinal up to 53, ...).
 
 With a `TZID` start RFC 5545 requires `UNTIL` in UTC, while the instances are
 wall-clock values in the zone: `occurrences` reads each instance in the zone

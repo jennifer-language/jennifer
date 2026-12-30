@@ -215,13 +215,16 @@ func testParseEmptyYieldsNoCards() {
     testing.assertEqual(len(parse("\r\n\r\n")), 0);
 }
 
-# A CR/LF in a property value is stripped, so it cannot terminate the folded line
-# and inject a forged property into the .vcf / .ics stream.
-func testEmitLineStripsCRLF() {
-    def out as string init emitLine("BDAY", "1990\r\nXEVIL:injected");
-    testing.assertFalse(strings.contains($out, "\n"));
-    testing.assertFalse(strings.contains($out, "\r"));
-    testing.assertTrue(strings.contains($out, "1990"));
+func emitBday(value as string) as string {
+    return emitLine("BDAY", $value);
+}
+
+# A CR / LF in a property value is refused, so it cannot end the line and inject
+# a forged property into the .vcf / .ics stream.
+func testEmitLineRefusesLineBreaks() {
+    testing.assertEqual(emitBday("1990"), "BDAY:1990");
+    testing.assertThrowsArgs("emitBday", ["1990\r\nXEVIL:injected"], "vcard");
+    testing.assertThrowsArgs("emitBday", ["1990\r"], "vcard");
 }
 
 # A TYPE parameter holding a quote cannot inject a parameter.
@@ -451,4 +454,26 @@ func testInlinePhotoBecomesDataUri() {
     testing.assertEqual(
         parseFault(crlf("BEGIN:VCARD\nVERSION:3.0\nFN:x\nPHOTO;ENCODING=b:/9j*\nEND:VCARD\n")),
         "vcard@4");
+}
+
+# What encode refuses to write, parse refuses to read; a quote belongs around a
+# whole parameter value.
+func testParseRefusesControlsAndStrayQuotes() {
+    for (def bad in [
+        "4.0\nFN:x\nNOTE:a\u0000b",
+        "4.0\nFN:x\nTEL;TYPE=\"a\"\"b\":1",
+        "3.0\nFN:x\nTEL;TYPE=a\"b\":1",
+        "2.1\nFN:x\nNOTE;ENCODING=QUOTED-PRINTABLE:a=00"
+    ]) {
+        testing.assertEqual(
+            parseFault(crlf("BEGIN:VCARD\nVERSION:" + $bad + "\nEND:VCARD\n")),
+            "vcard@4");
+    }
+    testing.assertEqual(oneCard("2.1", "NOTE;ENCODING=QUOTED-PRINTABLE:a=0D=0Ab\n").note, "a\r\nb");
+}
+
+# A 2.1 value of many escaped semicolons is read in time linear in its length.
+func testManyEscapedSemicolons() {
+    def c as Card init oneCard("2.1", "ORG:" + strings.replicate("a\\;", 50000) + "\n");
+    testing.assertEqual(len($c.organization), 100000);
 }

@@ -153,7 +153,7 @@ document or a request cannot forge lines in a log.
 | In the tree | Written |
 | ----------- | ------- |
 | a void element, a boolean attribute | `<hr />`, `disabled="disabled"` |
-| the raw text of a `script` or `style` | escaped, unless it holds a `<![CDATA[` section |
+| the raw text of a `script` or `style` | escaped, unless it is exactly one `<![CDATA[ ... ]]>` section (alone, or with its marks behind `/* */` or `//`) |
 | a character XML forbids (U+0001, a form feed, ...) in text or a value | U+FFFD |
 | two attributes of one name, or a tag or attribute name XML does not allow (`@click`) | an `"html"` error |
 | any other `raw` node | as written; it must be XML already |
@@ -254,6 +254,20 @@ prologue) is skipped like a comment. The tokenizer follows HTML on comments
 followed by a non-letter close nothing) and raw text (only `</script` or `</style`
 followed by a space, `/` or `>` ends it, so `</scripts>` is script text).
 
+An end tag that HTML lets a document leave out is implied by the start tag that
+ends the element, so `<ul><li>a<li>b</ul>` holds two items:
+
+| Open element | Ended by the start tag |
+| ------------ | ---------------------- |
+| `li` | `li`, in the same list |
+| `dt`, `dd` | `dt`, `dd`, in the same list |
+| `td`, `th` | `td`, `th`, `tr`, `thead`, `tbody`, `tfoot`, in the same table |
+| `tr` | `tr`, `thead`, `tbody`, `tfoot`, in the same table |
+| `option` | `option`, `optgroup` |
+| `p`, when nothing inside it is still open | a block element (`p`, `div`, `ul`, `table`, `h1`, `hr`, ...) |
+
+A block inside an open inline element of a `p` (`<p><a><div>`) stays inside it.
+
 Character references in text and attribute values decode:
 
 | Reference | Result |
@@ -289,7 +303,9 @@ It lives in `doctree`, as doctree's renderer builds on `html`; see
 ## Out of scope
 
 The parser handles the common real-world syntax listed under
-[Parsing](#parsing), not the whole HTML5 tree-construction algorithm. There is
+[Parsing](#parsing), not the whole HTML5 tree-construction algorithm: the end tags of `thead`, `tbody`,
+`tfoot`, `caption`, `colgroup`, `optgroup`, `rt` and `rp` are not implied, no
+missing `tbody` or `html` is added, and misnested inline elements are not reopened. There is
 no pretty-printing / indentation pass; output is compact, which round-trips and
 diffs predictably. A `<!DOCTYPE html>` prologue is not emitted; prepend
 `html.raw("<!DOCTYPE html>")` (or a literal string) when you need a full

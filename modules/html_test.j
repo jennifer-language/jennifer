@@ -634,3 +634,64 @@ func testSelectorSteps() {
     testing.assertTrue(has(element("x", [], [element("DIV", [], [])]), "div"));
     testing.assertTrue(has(element("x", [], [element("DIV", [], [])]), "DIV"));
 }
+
+# A script / style text is written as it is only when it is one CDATA section;
+# what follows the section's end would be markup in XML.
+func testXhtmlCdataHoldsNoMarkup() {
+    for (def ok in [
+        "<style><![CDATA[a>b]]></style>",
+        "<script>//<![CDATA[\nif (a < b) \{\}\n//]]>\n</script>"
+    ]) {
+        testing.assertEqual(renderXhtml(parse($ok)), $ok);
+    }
+    for (def bad in [
+        "<![CDATA[x]]><img src=\"x\" onerror=\"alert(1)\"/>",
+        "<![CDATA[x]]><b/><![CDATA[y]]>",
+        "var a = \"<![CDATA[\"; ",
+        "<![CDATA[x",
+        "<i/><![CDATA[x]]>"
+    ]) {
+        testing.assertEqual(
+            renderXhtml(parse("<style>" + $bad + "</style>")),
+            "<style>" + escapeText($bad) + "</style>");
+    }
+}
+
+# An end tag HTML lets a document leave out is implied by the next start tag.
+func testOptionalEndTags() {
+    def cases as map of string to string init {
+        "<ul><li>a<li>b<li>c</ul>": "<ul><li>a</li><li>b</li><li>c</li></ul>",
+        "<ul><li>a<ul><li>b<li>c</ul><li>d</ul>": "<ul><li>a<ul><li>b</li><li>c</li></ul></li><li>d</li></ul>",
+        "<ul><li><div><b>a<li>c</ul>": "<ul><li><div><b>a</b></div></li><li>c</li></ul>",
+        "<dl><dt>a<dd>b<dd><p>c<dt>d</dl>": "<dl><dt>a</dt><dd>b</dd><dd><p>c</p></dd><dt>d</dt></dl>",
+        "<p>a<p>b<div>c</div>d": "<p>a</p><p>b</p><div>c</div>d",
+        "<p>a<b>b</b><hr>c": "<p>a<b>b</b></p><hr>c",
+        "<p><a><div>b</div></a>c</p>": "<p><a><div>b</div></a>c</p>",
+        "<p><button><p>a</button>b": "<p><button><p>a</p></button>b</p>",
+        "<table><tr><td>a<td>b<tr><th>c<th><p>d</table>": "<table><tr><td>a</td><td>b</td></tr><tr><th>c</th><th><p>d</p></th></tr></table>",
+        "<table><tr><td>a<table><tr><td>b</table>c<td>d</table>": "<table><tr><td>a<table><tr><td>b</td></tr></table>c</td><td>d</td></tr></table>",
+        "<table><tbody><tr><td>a</tbody></table>": "<table><tbody><tr><td>a</td></tr></tbody></table>",
+        "<select><option>a<option selected>b</select>": "<select><option>a</option><option selected>b</option></select>",
+        "<li>a<ol>b<li>c": "<li>a<ol>b<li>c</li></ol></li>",
+        "<div>a<div>b": "<div>a<div>b</div></div>"
+    };
+    for (def src in maps.keys($cases)) {
+        testing.assertEqual(render(parse($src)), $cases[$src]);
+    }
+    # More items than the nesting cap has levels.
+    def items as Node init parse("<ul>" + strings.replicate("<li>item", 1000) + "</ul>");
+    testing.assertEqual(len(findAll($items, "ul/li")), 1000);
+}
+
+# A wide document under a deep chain costs about what it costs at the top.
+func testDeepAndWide() {
+    def depth as int init 200;
+    if (meta.BUILD == "tinygo") {
+        $depth = 20;
+    }
+    def d as Node init parse(strings.replicate("<div>", $depth) + strings.replicate("<br>", 3000));
+    for (def i in 0..$depth) {
+        $d = $d.children[0];
+    }
+    testing.assertEqual(len($d.children), 3000);
+}

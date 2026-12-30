@@ -378,34 +378,6 @@ export func addCategory(c as Card, category as string) as Card {
 
 # --- structured values (private) --------------------------------------------
 
-# valueColon returns the index of the value-separating colon, scanning the
-# name/parameter section while tracking double-quote state so a colon inside a
-# quoted parameter value (`ADR;LABEL="HQ: entrance":...`) is not mistaken for
-# the separator. Returns -1 when there is no unquoted colon.
-func valueColon(line as string) {
-    # Fast path: no quote before the first colon (the usual line).
-    def first as int init strings.indexOf($line, ":");
-    if ($first < 0) {
-        return -1;
-    }
-    if (not strings.contains($line[..$first], "\"")) {
-        return $first;
-    }
-    def cs as list of string init strings.chars($line);
-    def inQuote as bool init false;
-    def i as int init 0;
-    while ($i < len($cs)) {
-        def ch as string init $cs[$i];
-        if ($ch == "\"") {
-            $inQuote = not $inQuote;
-        } elseif ($ch == ":" and not $inQuote) {
-            return $i;
-        }
-        $i = $i + 1;
-    }
-    return -1;
-}
-
 # encodeAdr renders an Address as the 7-component ADR value
 # (POBox;Ext;Street;Locality;Region;Postal;Country), leaving PO box and extended
 # empty and escaping each modelled component.
@@ -960,8 +932,9 @@ func cardVersion(lines as list of ContentLine, from as int) {
  *     `BEGIN:VCARD` ... `END:VCARD`, a card without `END:VCARD`, a nested
  *     `BEGIN`, a line without a `:`, an unknown `VERSION`, a repeated
  *     `VERSION` / `N` / `BDAY`, an invalid backslash escape in a 3.0 / 4.0 text
- *     value, a 3.0 / 4.0 card without `FN`, a bad quoted-printable value, or an
- *     inline photo that is not base64
+ *     value, a 3.0 / 4.0 card without `FN`, a bad quoted-printable value, an
+ *     inline photo that is not base64, a control character other than tab, or a
+ *     quote inside a 3.0 / 4.0 parameter value
  */
 export func parse(text as string) as list of Card {
     def cards as list of Card init [];
@@ -985,10 +958,19 @@ export func parse(text as string) as list of Card {
             throw vcardError($ln, "content line has no property name and ':' separator");
         }
         def nameSection as string init $line[..$colon];
+        def bad as string init controlIn($line);
+        if ($bad != "") {
+            throw vcardError($ln, propName($nameSection) + " holds " + $bad);
+        }
         def name as string init stripGroup(propName($nameSection), $ln);
         def value as string init $line[$colon + 1..];
         if (isQuotedPrintable($nameSection)) {
             $value = decodeQuotedPrintable($nameSection, $value, $ln);
+            # A decoded value may hold line breaks, but no other control.
+            $bad = controlIn(regex.replace('[\r\n]', $value, " "));
+            if ($bad != "") {
+                throw vcardError($ln, "{$name} holds {$bad}");
+            }
         }
         if (not $inCard) {
             if (not ($name == "BEGIN" and strings.upper($value) == "VCARD")) {
@@ -1037,6 +1019,10 @@ export func parse(text as string) as list of Card {
             if (not ($esc == "")) {
                 throw vcardError($ln, "{$name}: invalid escape \"{$esc}\"");
             }
+        }
+        # vCard 2.1 has no quoted parameter values.
+        if ($version != "2.1" and not quotesOk($nameSection)) {
+            throw vcardError($ln, "{$name}: misplaced quote in a parameter");
         }
         $cur = applyProperty($cur, $name, $nameSection, $value, $version, $ln);
     }

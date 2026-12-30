@@ -240,13 +240,16 @@ export func exitAlt() as string {
 
 # ---- Stage 1: the cell buffer ----
 
+# MAX_CELLS is the largest grid: as many characters as strings.chars takes.
+def const MAX_CELLS as int init 4194304;
+
 /**
  * A new blank `Buffer` of `cols` by `rows` cells, width first, every cell a space.
  * @param cols {int} the number of columns (must be positive)
  * @param rows {int} the number of rows (must be positive)
  * @return {Buffer} the blank buffer
  * @throws {Error} kind "value" when `rows` or `cols` is not positive; kind
- * "limit" when either is above 65535 or the grid above 16777216 cells
+ * "limit" when either is above 65535 or the grid above 4194304 cells
  */
 export func buffer(cols as int, rows as int) as Buffer {
     if ($rows <= 0 or $cols <= 0) {
@@ -254,7 +257,7 @@ export func buffer(cols as int, rows as int) as Buffer {
     }
     # Bound the grid so a huge rows*cols cannot overflow the product or allocate a
     # multi-gigabyte cell list (a real terminal is far below this ceiling).
-    if ($rows > 65535 or $cols > 65535 or $rows * $cols > 16777216) {
+    if ($rows > 65535 or $cols > 65535 or $rows * $cols > MAX_CELLS) {
         throw Error{kind: "limit", message: "screen.buffer: dimensions too large"};
     }
     # One native repeat + split instead of rows*cols appends from .j.
@@ -770,7 +773,7 @@ export func decodeKey(seq as list of int) as Key {
         # So is ESC then a UTF-8 encoded character.
         if ($c >= 192) {
             def ch as string init utf8Char($seq, 1);
-            if ($ch == "") {
+            if ($ch == "" or regex.matches(CONTROL_CHARS, $ch)) {
                 return Key{name: "unknown", char: ""};
             }
             return Key{name: "alt-" + $ch, char: $ch};
@@ -792,7 +795,8 @@ export func decodeKey(seq as list of int) as Key {
     # to "unknown" rather than throwing.
     if ($b >= 192) {
         def ch as string init utf8Char($seq, 0);
-        if ($ch != "") {
+        # A C1 control (U+0080 to U+009F) is no character a program may echo.
+        if ($ch != "" and not regex.matches(CONTROL_CHARS, $ch)) {
             return Key{name: "char", char: $ch};
         }
     }
@@ -899,22 +903,26 @@ func readRaw(waitMs as int) {
     }
 }
 
+# MAX_SEQUENCE is the most bytes read as one escape sequence; a key's has under
+# 16.
+def const MAX_SEQUENCE as int init 64;
+
 # readSequenceTail reads the rest of a CSI / SS3 sequence after its `ESC [` or
 # `ESC O` opener: bytes up to and including the final byte (a letter, or `~` for
 # the numeric-parameter forms), or until no byte follows in time (Alt+[ and
-# Alt+O send only the opener) or the input ends.
+# Alt+O send only the opener), the input ends or MAX_SEQUENCE bytes are read.
 func readSequenceTail(read as func(int)) {
     def tail as list of int init [];
-    repeat {
+    while (len($tail) < MAX_SEQUENCE) {
         def d as int init $read(ESCAPE_WAIT_MS);
         if ($d < 0) {
-            return $tail;
+            break;
         }
         $tail[] = $d;
         if (($d >= 65 and $d <= 90) or ($d >= 97 and $d <= 122) or $d == 126) {
-            return $tail;
+            break;
         }
-    } until (false);
+    }
     return $tail;
 }
 

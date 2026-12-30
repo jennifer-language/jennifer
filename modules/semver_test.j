@@ -723,3 +723,37 @@ func testManyClauses() {
     };
     testing.assertTrue(task.wait($t) < 250000000);
 }
+
+# Ranges that allow the same versions are subsets of each other, however their
+# bounds are written.
+func testSubsetComparesWhatIsAllowed() {
+    for (def pair in [
+        [">=1.0.0 <2.0.0", "^1.0.0"],
+        [">=1.0.0 <1.5.0 || >=1.5.0 <2.0.0", "^1.0.0"],
+        [">=1.0.0 <3.0.0", "1.x || 2.x"],
+        [">=1.0.0 <=1.5.0 || >1.5.0 <2.0.0", "1.x"],
+        [">=1.2.3 <=1.2.5", "1.2.3 || 1.2.4 || 1.2.5"],
+        [">=1.2.3-rc.1 <2.0.0", ">=1.2.3-rc.1 <2.0.0-0"]
+    ]) {
+        testing.assertTrue(subset($pair[0], $pair[1]));
+        testing.assertTrue(subset($pair[1], $pair[0]));
+    }
+    testing.assertTrue(subset(">1.2.3 <1.2.4", "^9.0.0")); # allows nothing
+    testing.assertFalse(subset(">=1.0.0 <=2.0.0", "^1.0.0"));
+    testing.assertFalse(subset(">=1.0.0 <3.0.0", "1.x || >2.0.0"));
+    testing.assertFalse(subset(">=1.2.3-rc.1 <1.2.3", "^1.0.0"));
+    testing.assertFalse(subset(">=2.0.0-rc.1 <2.0.1", ">=1.0.0"));
+    testing.assertFalse(subset("*", "<9.0.0"));
+}
+
+# A prerelease the range does not admit is outside it at either end.
+func testOutsidePrereleases() {
+    testing.assertTrue(gtr("1.2.4-rc", "<1.2.4"));
+    testing.assertTrue(gtr("1.2.4", "<1.2.4"));
+    testing.assertFalse(gtr("1.2.3", "<1.2.4"));
+    testing.assertFalse(gtr("1.2.4-rc", ">=1.2.4-alpha <1.2.4"));
+    testing.assertFalse(gtr("1.2.4-rc", "<1.2.4 || 2.0.0"));
+    testing.assertTrue(ltr("1.2.3-rc", ">1.2.2"));
+    testing.assertFalse(ltr("1.2.3", ">1.2.2"));
+    testing.assertTrue(outside("1.2.4-rc", "<1.2.4"));
+}
