@@ -149,6 +149,8 @@ def struct PeerInfo {
 def const FLAG_MORE as int init 1;
 def const FLAG_LONG as int init 2;
 def const FLAG_COMMAND as int init 4;
+# The flag bits ZMTP reserves; a frame that sets one is refused.
+def const FLAG_RESERVED as int init 0xf8;
 def const DEFAULT_TIMEOUT_MS as int init 5000;
 def const DEFAULT_MAX_MESSAGE_BYTES as int init 67108864;
 # WRITE_UNIT is the part of a message that gets one timeout of its own on a
@@ -158,6 +160,9 @@ def const WRITE_UNIT as int init 1048576;
 def const MAX_WRITE_MS as int init 1099511627776;
 # The most frames one message may carry, so a peer cannot pile up empty frames.
 def const MAX_FRAMES as int init 65536;
+# The largest command read from a peer, and the longest context of a PING (RFC 37).
+def const MAX_COMMAND_BYTES as int init 65536;
+def const MAX_PING_CONTEXT as int init 16;
 
 # The peer types each socket type may talk to (RFC 37, "Socket semantics").
 def const PEERS as map of string to list of string init {
@@ -412,6 +417,12 @@ func writeWire(conn as net.Conn, wire as bytes, timeoutMs as int) {
 # readFrameAfter reads the rest of a frame whose flags byte has been read.
 # `budget` is how many body bytes the message may still take.
 func readFrameAfter(conn as net.Conn, flags as int, budget as int) {
+    if (($flags & FLAG_RESERVED) != 0) {
+        fail("a frame with reserved flag bits set ({$flags})");
+    }
+    if (($flags & FLAG_COMMAND) != 0 and ($flags & FLAG_MORE) != 0) {
+        fail("a command frame with the MORE flag");
+    }
     def size as int init 0;
     if (($flags & FLAG_LONG) != 0) {
         $size = beInt(net.readN($conn, 8));
@@ -458,7 +469,7 @@ func parseCommand(f as Frame) {
 
 # expectCommand reads the next command, turning a peer ERROR into a zmq error.
 func expectCommand(conn as net.Conn, want as string) {
-    def c as Command init parseCommand(readFrame($conn, 65536));
+    def c as Command init parseCommand(readFrame($conn, MAX_COMMAND_BYTES));
     if ($c.name == "ERROR") {
         throw handshakeRefusal($c.data);
     }
@@ -731,13 +742,46 @@ export func listen(kind as string, address as string, opts? as Options) as Liste
  * Wait for the next peer to connect, run the handshake, and return a socket for
  * it. A peer whose handshake fails (wrong mechanism, bad PLAIN credentials,
  * incompatible socket type) is disconnected and the call throws; call `accept`
- * again for the next one.
+ * again for the next one. A peer that connects and stays silent holds the call
+ * for `Options.timeoutMs`, and the peers behind it with it: a server open to
+ * many takes them with `acceptConn` and `handshakeOn`.
  * @param l {Listener} the listener
  * @return {Socket} the socket for the new peer
- * @throws {ZmqError} kind "zmq" if the peer's handshake fails
+ * @throws {ZmqError} kind "zmq" if the peer's handshake fails; a net error (kind "timeout",
+ *   "closed") if it stalls or leaves
  */
 export func accept(l as Listener) as Socket {
-    def conn as net.Conn init net.accept($l.listener);
+    return handshakeOn($l, acceptConn($l));
+}
+
+/**
+ * Wait for the next peer to connect, without its handshake: the first half of
+ * `accept`. Pass the connection to `handshakeOn` in a task of its own, so that
+ * no peer holds up the next.
+ * @param l {Listener} the listener
+ * @return {net.Conn} the peer's connection, on which nothing has been read
+ * @example
+ * while (true) {
+ *     def conn as net.Conn init zmq.acceptConn($l);
+ *     spawn {
+ *         serve(zmq.handshakeOn($l, $conn));
+ *     };
+ * }
+ */
+export func acceptConn(l as Listener) as net.Conn {
+    return net.accept($l.listener);
+}
+
+/**
+ * Run the handshake on a connection from `acceptConn` and return its socket. A
+ * handshake that fails closes the connection.
+ * @param l {Listener} the listener the connection came from
+ * @param conn {net.Conn} the connection
+ * @return {Socket} the socket for the peer
+ * @throws {ZmqError} kind "zmq" if the peer's handshake fails; a net error (kind "timeout",
+ *   "closed") if it stalls or leaves
+ */
+export func handshakeOn(l as Listener, conn as net.Conn) as Socket {
     errdefer net.close($conn);
     return handshake($conn, $l.kind, $l.opts, true);
 }
@@ -939,7 +983,7 @@ func messageCap(n as int) as int {
 
 # readRest reads the rest of a message whose first frame's flags byte is in
 # hand. A command between messages is answered (PING) or rejected (ERROR) and
-# skipped; it returns an empty list when only a command came.
+# skipped; it returns an empty list then. ZMTP allows none inside a message.
 #
 # The wait for the first byte is the caller's; from here a stall of the socket's
 # `timeoutMs` fails. Any failure (that stall, a cap, a malformed frame, a
@@ -963,25 +1007,23 @@ func readFrames(s as Socket, firstFlags as int) {
     def frames as list of bytes init [];
     def budget as int init messageCap($s.maxMessageBytes);
     def flags as int init $firstFlags;
+    if (($flags & FLAG_COMMAND) != 0) {
+        def cap as int init math.min($budget, MAX_COMMAND_BYTES);
+        handleCommand($s, parseCommand(readFrameAfter($s.conn, $flags, $cap)));
+        return $frames;
+    }
     while (true) {
+        if (($flags & FLAG_COMMAND) != 0) {
+            fail("a command inside a message from the peer");
+        }
         def f as Frame init readFrameAfter($s.conn, $flags, $budget);
-        if (($f.flags & FLAG_COMMAND) != 0) {
-            handleCommand($s, parseCommand($f));
-            if (len($frames) == 0) {
-                return $frames;
-            }
-        } else {
-            $frames[] = $f.body;
-            $budget = $budget - len($f.body);
-            if (len($frames) > MAX_FRAMES) {
-                throw Error{
-                    kind: "limit",
-                    message: "zmq: a message from the peer has too many frames"
-                };
-            }
-            if (($f.flags & FLAG_MORE) == 0) {
-                return $frames;
-            }
+        $frames[] = $f.body;
+        $budget = $budget - len($f.body);
+        if (len($frames) > MAX_FRAMES) {
+            throw Error{kind: "limit", message: "zmq: a message from the peer has too many frames"};
+        }
+        if (($f.flags & FLAG_MORE) == 0) {
+            return $frames;
         }
         $flags = net.readN($s.conn, 1)[0];
     }
@@ -992,6 +1034,9 @@ func handleCommand(s as Socket, c as Command) {
     match ($c.name) {
         when "PING" {
             # PING: a 2-byte TTL, then a context the PONG echoes back
+            if (len($c.data) > 2 + MAX_PING_CONTEXT) {
+                fail("a PING context over {MAX_PING_CONTEXT} bytes");
+            }
             def ctx as bytes;
             if (len($c.data) > 2) {
                 $ctx = $c.data[2..];

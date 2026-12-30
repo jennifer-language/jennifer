@@ -495,3 +495,49 @@ func testAWriteToAStalledServerTimesOut() {
     net.close($srv);
     net.close($listener);
 }
+
+# A negative TTL is refused by every call that takes one: the server would report
+# STORED and expire the item at once.
+func testANegativeTtlIsRefused() {
+    def s as Session;
+    testing.assertThrowsArgs("set", [$s, "k", "v", -1], "memcache");
+    testing.assertThrowsArgs("setBytes", [$s, "k", emptyBytes(), -1], "memcache");
+    testing.assertThrowsArgs("add", [$s, "k", "v", -1], "memcache");
+    testing.assertThrowsArgs("cas", [$s, "k", "v", -1, 1], "memcache");
+    testing.assertThrowsArgs("touch", [$s, "k", -1], "memcache");
+}
+
+# deadlineMs bounds a whole call: a server that keeps sending within the idle
+# timeout is cut off, and the connection closed.
+func testDeadlineBoundsTheWholeCall() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        def srv as net.Conn init net.accept($listener);
+        try {
+            while (true) { # lint-disable: L105
+                net.writeBytes($srv, encoding.encode("utf-8", "V"));
+                time.sleep(time.fromMilliseconds(20));
+            }
+        } catch (e) { # lint-disable: L103
+            # the client closed the connection
+        }
+        net.close($srv);
+    };
+    def s as Session init Session{
+        conn: net.connect(net.address($listener)),
+        timeoutMs: 2000,
+        deadlineMs: 200
+    };
+    def start as time.Time init time.now();
+    testing.assertThrowsArgs("get", [$s, "k"], "timeout");
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $start)) < 2000);
+    testing.assertThrowsArgs("get", [$s, "k"], "closed");
+    task.wait($server);
+    net.close($listener);
+    $s.deadlineMs = -1;
+    testing.assertThrowsArgs("get", [$s, "k"], "memcache");
+    testing.assertThrowsArgs(
+        "connect",
+        [Options{host: "127.0.0.1", port: 1, deadlineMs: -1}],
+        "memcache");
+}

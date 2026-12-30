@@ -35,7 +35,7 @@ A session is stateful: `connect`, issue commands, `quit`.
 
 | Call / type                          | Notes                                                                 |
 | ------------------------------------ | --------------------------------------------------------------------- |
-| `redis.Options`                      | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"redis"` before connecting), `security`, `user`, `password`, `db`, `allowInsecureAuth` (default `false`), `maxPending`, `maxPendingBytes` (see [Pub/Sub](#pubsub)). |
+| `redis.Options`                      | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"redis"` before connecting), `security`, `user`, `password`, `db`, `allowInsecureAuth` (default `false`), `maxPending`, `maxPendingBytes` (see [Pub/Sub](#pubsub)), `deadlineMs` (see [Timeouts and limits](#timeouts-and-limits)). |
 | `redis.Session`                      | A live session over one connection (from `connect`).                  |
 | `redis.Reply`                        | A parsed reply: `kind`, `str`, `num`, `items` (see below).            |
 | `redis.Message`                      | A pushed pub/sub message: `kind`, `channel`, `pattern`, `payload`.    |
@@ -328,6 +328,7 @@ without bound:
 | Size | 64 MiB |
 | Values, those in nested arrays and the arrays included | 1,048,576 |
 | Arrays inside arrays | 32 deep |
+| A simple string, an error or a length line | 64 KiB |
 
 A reply is read in time linear in its size (a 16 MiB value in tens of
 milliseconds). Read a larger collection in parts (`LRANGE` with bounds, `HSCAN`,
@@ -343,6 +344,14 @@ before the command is sent:
 def s as redis.Session init redis.connect($opts);
 $s.timeoutMs = 5000;   # fail a read that stalls for 5 s
 ```
+
+A server that keeps sending a byte now and then never stalls. `deadlineMs`
+(`Options`, then `Session`) bounds a call as a whole, from its start to the end of
+its reply, `connect` with its `AUTH` and `SELECT` included; past it kind
+`"timeout"`, and the session is closed. `0` (the default) and `math.MAX_INT` are
+none, a negative value throws `"redis"`. `receiveMessage` counts from the first
+byte of a message, not the wait for it. The wait of a blocking command (`BLPOP`)
+does count: set a longer `deadlineMs` for it.
 
 ## See also
 

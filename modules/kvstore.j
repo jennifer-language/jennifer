@@ -45,6 +45,8 @@ use net;
  * @field delete {func} `(Backend, key) -> bool`
  * @field touch {func} `(Backend, key, ttlSec) -> bool`
  * @field incrWindow {func} `(Backend, key, ttlSec) -> int`
+ * @field deadlineMs {int} the most one command may take as a whole, in milliseconds, the client
+ *   session's `deadlineMs` (0 = no such limit)
  */
 export def struct Backend {
     name as string,
@@ -54,7 +56,8 @@ export def struct Backend {
     get as func,
     delete as func,
     touch as func,
-    incrWindow as func
+    incrWindow as func,
+    deadlineMs as int init 0
 };
 
 /**

@@ -373,13 +373,6 @@ func hugeLength() {
     scenario(UPGRADE, encoding.fromText("hex", "817fff00000000000001"), defaultOptions(), true);
 }
 
-# The 64-bit length form: 127, then 8 bytes. A short payload in that form is
-# legal (RFC 6455 asks for minimal encoding but receivers accept it).
-func testReceiveSixtyFourBitLength() {
-    def frame as bytes init encoding.fromText("hex", "817f0000000000000003616263");
-    testing.assertEqual(scenario(UPGRADE, $frame, defaultOptions(), true), "abc");
-}
-
 func overCapLength() {
     # high four bytes clear, 2^32 - 1 declared: past the 64 MiB cap
     scenario(UPGRADE, encoding.fromText("hex", "817f00000000ffffffff"), defaultOptions(), true);
@@ -648,4 +641,67 @@ func testAWriteToAStalledPeerTimesOut() {
     testing.assertThrowsArgs("sendBytes", [$p.client, binary.make(33554432)], "timeout");
     testing.assertThrowsArgs("send", [$p.client, "x"], "closed");
     net.close($p.server);
+}
+
+# A close payload is empty, or a code that may be sent and a UTF-8 reason.
+func testClosePayloads() {
+    for (def ok in ["", "03e8", "03f5", "0bb8", "1387616263"]) {
+        checkClose(encoding.fromText("hex", $ok));
+    }
+    for (def bad in ["03", "03e7", "03ec", "03ed", "03ee", "03f7", "07d0", "1388", "03e8ff"]) {
+        testing.assertThrowsArgs("checkClose", [encoding.fromText("hex", $bad)], "websocket");
+    }
+}
+
+# readWire is readFrame on what a server wrote.
+func readWire(wire as bytes) {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    defer net.close($listener);
+    def c as net.Conn init net.connect(net.address($listener));
+    defer net.close($c);
+    def srv as net.Conn init net.accept($listener);
+    defer net.close($srv);
+    net.writeBytes($srv, $wire);
+    return len(readFrame($c).payload);
+}
+
+# A payload length must be in its shortest form.
+func testFrameLengthsAreMinimal() {
+    def pad as bytes init binary.make(65536, 0);
+    def min16 as bytes init encoding.fromText("hex", "827e007e");
+    testing.assertEqual(readWire(binary.concat($min16, $pad[..126])), 126);
+    def min64 as bytes init encoding.fromText("hex", "827f0000000000010000");
+    testing.assertEqual(readWire(binary.concat($min64, $pad)), 65536);
+    for (def bad in ["827e007d", "827e0000", "827f000000000000ffff", "827f0000000000000001"]) {
+        testing.assertThrowsArgs("readWire", [encoding.fromText("hex", $bad)], "websocket");
+    }
+}
+
+# rawConnect connects to a server that answers the handshake with `status`, all
+# else being right.
+func rawConnect(status as string) {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        def srv as net.Conn init net.accept($listener);
+        def req as string init readHandshakeResponse($srv);
+        def key as string init headerValue(strings.split($req, "\r\n"), "sec-websocket-key");
+        net.writeBytes(
+            $srv,
+            encoding.encode(
+                "utf-8",
+                $status + "\r\n" + UPGRADE + "Sec-WebSocket-Accept: " + acceptFor($key) +
+                    "\r\n\r\n"));
+        net.close($srv);
+    };
+    defer task.wait($server);
+    defer net.close($listener);
+    net.close(connect("ws://" + net.address($listener) + "/").socket);
+}
+
+# The handshake is answered in HTTP/1.1.
+func testTheHandshakeIsHttp11() {
+    rawConnect("HTTP/1.1 101 Switching Protocols");
+    for (def line in ["HTTP/1.0 101 x", "HTTP/2 101 x", "ICY 101 x", "HTTP/1.1 200 101"]) {
+        testing.assertThrowsArgs("rawConnect", [$line], "websocket");
+    }
 }

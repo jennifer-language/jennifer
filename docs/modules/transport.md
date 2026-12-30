@@ -63,6 +63,30 @@ def bodySize as int init 4096;                                # as the peer decl
 transport.checkReceiveSize($bodySize, "amqp message body");   # throws if > 64 MiB
 ```
 
+## Whole-call deadline
+
+An idle timeout bounds a stall; a peer that keeps sending a byte now and then never
+stalls. The clients' `deadlineMs` bounds the call as a whole, and these two calls
+turn it into the socket timeouts of the steps:
+
+| Call | Returns | |
+| ---- | ------- | - |
+| `transport.deadlineIn(ms)` | `Deadline` | the deadline `ms` milliseconds from now; none for `0` and `math.MAX_INT`; negative throws `"transport"` |
+| `transport.timeLeft(by, timeoutMs, what)` | `int` | how long the next read or write may wait: `timeoutMs` or what is left, whichever is less (`0` = no limit). Past the deadline it throws kind `"timeout"`, naming `what` |
+
+```jennifer
+use net;
+import "transport.j" as transport;
+
+func readBoth(conn as net.Conn) {
+    def by as transport.Deadline init transport.deadlineIn(10000);
+    net.setReadDeadline($conn, transport.timeLeft($by, 3000, "myclient"));
+    def head as bytes init net.readN($conn, 4);
+    net.setReadDeadline($conn, transport.timeLeft($by, 3000, "myclient"));
+    return net.readN($conn, $head[3]);
+}
+```
+
 ## Why a separate module
 
 The security mode is the one field shared verbatim across every socket client, so

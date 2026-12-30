@@ -3240,3 +3240,181 @@ func testStreamFromHttpd() {
     testing.assertTrue(readStream($st).done);
     task.wait($server);
 }
+
+# A reply that was read whole leaves the connection in step, whatever its body:
+# exchange refuses one that is not UTF-8 and the session goes on, also over a
+# given connection; exchangeBytes returns it.
+func testANonTextBodyKeepsTheSession() {
+    def png as string init "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nÿ";
+    def none as bytes;
+    for (def given in [false, true]) {
+        def listener as net.Listener init net.listen("127.0.0.1:0");
+        def server as task of bool init spawn {
+            return serveReplies(net.accept($listener), [OK_REPLY, $png, OK_REPLY, $png]);
+        };
+        def url as string init "http://" + net.address($listener);
+        def s as Session;
+        if ($given) {
+            $s = connectOver(net.connect(net.address($listener)), $url);
+        } else {
+            $s = connect($url);
+        }
+        $s = exchange($s, "GET", "/1", {}, "").session;
+        testing.assertThrowsArgs("exchange", [$s, "GET", "/2", {}, ""], "http");
+        def x as Exchange init exchange($s, "GET", "/3", {}, "");
+        testing.assertEqual($x.response.body, "ok");
+        def b as BytesExchange init exchangeBytes($x.session, "GET", "/4", {}, $none);
+        testing.assertEqual(encoding.toText("hex", $b.response.body), "ff");
+        close($b.session);
+        testing.assertTrue(task.wait($server));
+        net.close($listener);
+    }
+}
+
+# drip accepts one connection, reads the request, then writes `head` and one byte
+# every 20 ms until the client leaves.
+func drip(listener as net.Listener, head as string) {
+    def c as net.Conn init net.accept($listener);
+    defer net.close($c);
+    try {
+        readRequest($c);
+        net.writeBytes($c, encoding.encode("utf-8", $head));
+        while (true) { # lint-disable: L105
+            net.writeBytes($c, encoding.encode("utf-8", "x"));
+            time.sleep(time.fromMilliseconds(20));
+        }
+    } catch (e) { # lint-disable: L103
+        # the client closed the connection
+    }
+}
+
+func drain(s as Stream) {
+    while (not $s.done) {
+        $s = readStream($s).stream;
+    }
+}
+
+# deadlineMs ends a call whose every read comes in time: a head, a body, a
+# streamed body and a session's exchange that never end.
+func testDeadlineBoundsTheWholeCall() {
+    def o as Options;
+    $o.deadlineMs = 200;
+    def body as string init "HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n";
+    for (def how in ["head", "body", "stream", "session"]) {
+        def listener as net.Listener init net.listen("127.0.0.1:0");
+        def url as string init "http://" + net.address($listener) + "/";
+        def head as string init $body;
+        if ($how == "head") {
+            $head = "HTTP/1.1 200 ";
+        }
+        def server as task of null init spawn {
+            drip($listener, $head);
+        };
+        def start as time.Time init time.now();
+        match ($how) {
+            when "stream" {
+                testing.assertThrowsArgs("drain", [openStream("GET", $url, {}, "", $o)], "timeout");
+            }
+            when "session" {
+                def s as Session init connect($url, $o);
+                testing.assertThrowsArgs("exchange", [$s, "GET", "/", {}, ""], "timeout");
+            }
+            else { testing.assertThrowsArgs("send", ["GET", $url, {}, "", $o], "timeout"); }
+        }
+        testing.assertTrue(time.milliseconds(time.sub(time.now(), $start)) < 5000);
+        task.wait($server);
+        net.close($listener);
+    }
+    $o.deadlineMs = -1;
+    testing.assertContains(optionsError($o), "Options.deadlineMs must be >= 0");
+}
+
+# The deadline covers the retries and their waits, not each attempt.
+func testDeadlineCoversRetries() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of list of string init spawn {
+        return serveSeq(
+            $listener,
+            ["HTTP/1.1 503 Busy\r\nRetry-After: 20\r\nContent-Length: 0\r\n\r\n"]);
+    };
+    def o as Options;
+    $o.maxRetries = 5;
+    $o.deadlineMs = 200;
+    def url as string init "http://" + net.address($listener) + "/";
+    def start as time.Time init time.now();
+    testing.assertThrowsArgs("send", ["GET", $url, {}, "", $o], "timeout");
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $start)) < 5000);
+    task.wait($server);
+    net.close($listener);
+}
+
+# A session's deadline is one per exchange: it neither runs on through a pause nor
+# into the next exchange.
+func testDeadlineIsPerExchange() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of bool init spawn {
+        return serveReplies(net.accept($listener), [OK_REPLY, OK_REPLY]);
+    };
+    def o as Options;
+    $o.deadlineMs = 400;
+    def s as Session init connect("http://" + net.address($listener), $o);
+    time.sleep(time.fromMilliseconds(450));
+    def first as net.Conn init $s.conn;
+    $s = exchange($s, "GET", "/1", {}, "").session;
+    time.sleep(time.fromMilliseconds(450));
+    $s = exchange($s, "GET", "/2", {}, "").session;
+    testing.assertTrue($s.conn == $first);
+    close($s);
+    testing.assertTrue(task.wait($server));
+    net.close($listener);
+}
+
+# A chunk-size line starts with the size; blanks may stand before a ";" only.
+func testChunkSizeLineIsStrict() {
+    testing.assertEqual(chunkSize("1f"), 31);
+    testing.assertEqual(chunkSize("1f;a=b"), 31);
+    testing.assertEqual(chunkSize("1f \t;a=b"), 31);
+    for (def line in [" 5", "5 ", "\t5;a", "5 5;a", ";a", ""]) {
+        testing.assertThrowsArgs("chunkSize", [$line], "http");
+    }
+}
+
+# A capped stream takes as many chunks as a capped whole read.
+func testStreamedChunksAreCapped() {
+    def o as Options;
+    $o.maxBytes = 5000;
+    def many as string init CHUNKED_HEAD + strings.replicate("1\r\nx\r\n", MIN_CHUNKS);
+    def end as string init "0\r\n\r\n";
+    testing.assertEqual(streamRun("GET", [$many + $end], $o).kind, "");
+    testing.assertEqual(streamRun("GET", [$many + "1\r\nx\r\n" + $end], $o).kind, "limit");
+}
+
+# A redirect that turns a POST into a GET drops the headers of the body with it.
+func testARedirectDropsTheBodysHeaders() {
+    def kept as map of string to string init withoutContent({
+        "content-type": "text/plain",
+        "Content-Encoding": "gzip",
+        "Accept": "*/*"
+    });
+    testing.assertEqual($kept, {"Accept": "*/*"});
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of string init spawn {
+        serveSeq(
+            $listener,
+            ["HTTP/1.1 303 See Other\r\nLocation: /next\r\nContent-Length: 0\r\n\r\n"]);
+        def c as net.Conn init net.accept($listener);
+        def raw as bytes init readRequest($c);
+        net.writeBytes($c, encoding.encode("utf-8", OK_REPLY));
+        net.close($c);
+        return encoding.decode("utf-8", $raw);
+    };
+    def o as Options;
+    $o.maxRedirects = 1;
+    def url as string init "http://" + net.address($listener) + "/";
+    send("POST", $url, {"Content-Type": "text/plain", "X-Kept": "1"}, "hi", $o);
+    def seen as string init strings.lower(task.wait($server));
+    testing.assertTrue(strings.startsWith($seen, "get /next "));
+    testing.assertFalse(strings.contains($seen, "content-type"));
+    testing.assertContains($seen, "x-kept: 1");
+    net.close($listener);
+}

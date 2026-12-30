@@ -95,3 +95,17 @@ func testCheckReceiveSizeNegative() {
     }
     testing.assertTrue($threw);
 }
+
+func testDeadlines() {
+    testing.assertEqual(deadlineIn(0).atMs, 0);
+    testing.assertEqual(deadlineIn(math.MAX_INT).atMs, 0);
+    testing.assertThrowsArgs("deadlineIn", [-1], "transport");
+    def none as Deadline;
+    testing.assertEqual(timeLeft($none, 0, "x"), 0);
+    testing.assertEqual(timeLeft($none, 50, "x"), 50);
+    def far as Deadline init deadlineIn(100000);
+    testing.assertEqual(timeLeft($far, 50, "x"), 50);
+    testing.assertTrue(timeLeft($far, 0, "x") > 50000);
+    testing.assertTrue(timeLeft($far, 200000, "x") <= 100000);
+    testing.assertThrowsArgs("timeLeft", [Deadline{atMs: 1}, 50, "x"], "timeout");
+}

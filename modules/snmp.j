@@ -36,6 +36,8 @@ use encoding;
 use strings;
 use lists;
 use math;
+use crypto;
+use hash;
 use regex;
 use binary;
 
@@ -59,6 +61,10 @@ def const PDU_SET as int init 3;
 # The default cap on the rows one walk returns (Options.maxWalkRows).
 def const MAX_WALK as int init 400000;
 
+# The default cap on the bytes of OIDs and values one walk returns
+# (Options.maxWalkBytes).
+def const MAX_WALK_BYTES as int init 67108864;
+
 # How often the agent wakes from a blocked receive to check its shutdown channel.
 def const SHUTDOWN_POLL_MS as int init 250;
 
@@ -74,6 +80,8 @@ def const SHUTDOWN_POLL_MS as int init 250;
  * @field retries {int} the number of extra attempts after the first (negative throws "snmp")
  * @field maxWalkRows {int} the most rows a walk returns before it throws "limit" (0 or less:
  *   the 400000 default)
+ * @field maxWalkBytes {int} the most bytes of OIDs and rendered values a walk returns before it
+ *   throws "limit" (0 = the 64 MiB default; `math.MAX_INT` = unlimited; negative throws "snmp")
  */
 export def struct Client {
     address as string,
@@ -81,7 +89,8 @@ export def struct Client {
     version as int,
     timeoutMs as int,
     retries as int,
-    maxWalkRows as int
+    maxWalkRows as int,
+    maxWalkBytes as int init 0
 };
 
 /**
@@ -94,6 +103,8 @@ export def struct Client {
  *   the default 2: one retry; 1 = no retry)
  * @field maxWalkRows {int} the most rows `walk` returns (0 = the 400000 default; `math.MAX_INT` =
  *   unlimited); one more throws "limit"
+ * @field maxWalkBytes {int} the most bytes of OIDs and rendered values `walk` returns (0 = the
+ *   64 MiB default; `math.MAX_INT` = unlimited); more throws "limit"
  * @example
  * import "snmp.j" as snmp;
  * def c as snmp.Client init snmp.client("192.0.2.10", "public",
@@ -104,7 +115,8 @@ export def struct Options {
     version1 as bool,
     timeoutMs as int,
     attempts as int,
-    maxWalkRows as int
+    maxWalkRows as int,
+    maxWalkBytes as int init 0
 };
 
 /**
@@ -317,6 +329,7 @@ export func client(host as string, community as string, o? as Options) as Client
             $o.maxWalkRows,
             ">= 0 (0 = the 400000 default, math.MAX_INT = unlimited)");
     }
+    walkBytes($o.maxWalkBytes);
     def c as Client;
     $c.address = $address;
     $c.community = $community;
@@ -337,7 +350,19 @@ export func client(host as string, community as string, o? as Options) as Client
     if ($o.maxWalkRows == 0) {
         $c.maxWalkRows = MAX_WALK;
     }
+    $c.maxWalkBytes = $o.maxWalkBytes;
     return $c;
+}
+
+# walkBytes reads a maxWalkBytes: 0 is the default, a negative value throws.
+func walkBytes(n as int) as int {
+    if ($n < 0) {
+        optionFail("maxWalkBytes", $n, ">= 0 (0 = the 64 MiB default, math.MAX_INT = unlimited)");
+    }
+    if ($n == 0) {
+        return MAX_WALK_BYTES;
+    }
+    return $n;
 }
 
 /**
@@ -433,7 +458,7 @@ export func set(c as Client, varbinds as list of Varbind) as list of Varbind {
  * @param rootOid {string} the subtree root OID, dotted
  * @return {list of Varbind} every binding under the subtree, in order
  * @throws {SnmpError} kind "snmp" if the agent reports an error or does not advance; an `Error` of
- *   kind "timeout" if it does not answer
+ *   kind "timeout" if it does not answer, of kind "limit" past `maxWalkRows` or `maxWalkBytes`
  */
 export func walk(c as Client, rootOid as string) as list of Varbind {
     def results as list of Varbind;
@@ -444,6 +469,8 @@ export func walk(c as Client, rootOid as string) as list of Varbind {
     if ($maxRows <= 0) {
         $maxRows = MAX_WALK;
     }
+    def maxBytes as int init walkBytes($c.maxWalkBytes);
+    def size as int init 0;
     while (true) {
         def vbs as list of Varbind;
         def atEnd as bool init false;
@@ -476,6 +503,14 @@ export func walk(c as Client, rootOid as string) as list of Varbind {
                 kind: "limit",
                 message: "snmp.walk: more than {$maxRows} rows under {$rootOid} " +
                     "(raise Options.maxWalkRows)"
+            };
+        }
+        $size = $size + len(encoding.encode("utf-8", $vb.oid + $vb.value));
+        if ($size > $maxBytes) {
+            throw Error{
+                kind: "limit",
+                message: "snmp.walk: more than {$maxBytes} bytes under {$rootOid} " +
+                    "(raise Options.maxWalkBytes)"
             };
         }
         $results[] = $vb;
@@ -600,7 +635,9 @@ func emptyReply() {
 # after any SET. A wrong community or an unsupported PDU yields an empty reply.
 func handleRequest(mib as Mib, a as Agent, data as bytes) {
     def req as Message init decodeMessage($data);
-    if ($req.community != $a.community) {
+    if (not hash.equal(
+        encoding.encode("utf-8", $req.community),
+        encoding.encode("utf-8", $a.community))) {
         return dropRequest();
     }
     # Serve only versions up to the one configured: a v2c agent answers v1 and
@@ -872,7 +909,8 @@ func compareOid(a as string, b as string) {
 # --- transport (private) ---
 
 func request(c as Client, pduTag as int, vbs as list of Varbind) {
-    def requestId as int init math.randInt(1, 2147483647);
+    # From the system's random source: it is what tells a reply from a spoofed one.
+    def requestId as int init binary.readUint("be", crypto.randBytes(4), 0, 4) & 0x7fffffff;
     def nullValues as bool init ($pduTag != PDU_SET);
     # A malformed OID or value in a binding surfaces as an asn1 error while
     # encoding; normalise it to one snmp-kind error like the decode path.

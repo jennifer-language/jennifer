@@ -62,7 +62,7 @@ four-letter code (RFC 5905 7.4), `""` for any other failure. `RATE` means poll
 less often; `DENY` or `RSTR` mean stop querying that server.
 
 A reply is checked as RFC 4330 asks: its originate timestamp must echo the
-request's transmit timestamp, the mode must be server or broadcast, a stratum-0
+request's transmit timestamp (64 random bits, not the local time), the mode must be server or broadcast, a stratum-0
 Kiss-o'-Death is an error naming its code (checked first, since ntpd sends it
 with leap indicator 3), the server must be synchronised (leap indicator not
 3, stratum below 16), and the receive and transmit timestamps must be set. A datagram that does not answer this request (shorter than 48 bytes, or a

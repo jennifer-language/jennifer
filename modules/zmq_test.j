@@ -710,3 +710,66 @@ func testMaxIntOptions() {
     close($srv);
     closeListener($l);
 }
+
+# afterFrames is the error kind of a PULL socket's receive once its peer has sent
+# `wire`; the failure closes the connection.
+func afterFrames(wire as bytes) as string {
+    def l as Listener init listen("PULL", "127.0.0.1:0");
+    def dial as task of Socket init spawn {
+        return connect("PUSH", address($l));
+    };
+    def pull as Socket init accept($l);
+    def peer as Socket init task.wait($dial);
+    net.writeBytes($peer.conn, $wire);
+    def kind as string init "none";
+    try {
+        receive($pull);
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertThrowsArgs("receive", [$pull], "closed");
+    close($peer);
+    closeListener($l);
+    return $kind;
+}
+
+# What ZMTP does not allow after the handshake is refused: a command inside a
+# message, a command with MORE, a reserved flag bit, a PING context over 16 bytes;
+# a command is capped at 64 KiB whatever the message cap.
+func testFramesThatBreakTheGrammar() {
+    def ping as bytes init encodeCommand("PING", binary.make(18, 0));
+    testing.assertEqual(afterFrames(binary.concat(encodeFrame(FLAG_MORE, b("a")), $ping)), "zmq");
+    testing.assertEqual(afterFrames(encodeFrame(FLAG_COMMAND | FLAG_MORE, b("x"))), "zmq");
+    testing.assertEqual(afterFrames(encodeFrame(8, b("x"))), "zmq");
+    testing.assertEqual(afterFrames(encodeCommand("PING", binary.make(19, 0))), "zmq");
+    testing.assertEqual(afterFrames(encodeCommand("PING", binary.make(65536, 0))), "limit");
+}
+
+# With acceptConn and handshakeOn a silent peer holds up only its own task.
+func testASilentPeerDoesNotHoldUpTheNext() {
+    def o as Options init defaultOptions();
+    $o.timeoutMs = 300000;
+    def l as Listener init listen("PULL", "127.0.0.1:0", $o);
+    def silent as net.Conn init net.connect(address($l));
+    def first as net.Conn init acceptConn($l);
+    def stalled as task of bool init spawn {
+        try {
+            handshakeOn($l, $first);
+        } catch (e) { # lint-disable: L103
+            return true; # reset or closed by the peer
+        }
+        return false;
+    };
+    def dial as task of Socket init spawn {
+        return connect("PUSH", address($l));
+    };
+    def pull as Socket init handshakeOn($l, acceptConn($l));
+    def push as Socket init task.wait($dial);
+    send($push, [b("x")]);
+    testing.assertEqual(receive($pull).frames[0], b("x"));
+    net.close($silent);
+    testing.assertTrue(task.wait($stalled));
+    close($push);
+    close($pull);
+    closeListener($l);
+}

@@ -43,6 +43,11 @@ import "./http.j" as http;
 # so a server cannot grow either without end. kind "limit".
 def const MAX_EVENT_BYTES as int init 16777216;
 
+# MAX_EVENT_LINES caps the data lines of one event: an empty one is 5 bytes on the
+# wire and a few hundred in memory, so the byte caps alone do not bound an event.
+# kind "limit".
+def const MAX_EVENT_LINES as int init 65536;
+
 # PIECE_BYTES is the most the stream reads at a time (http.Stream.pieceBytes).
 def const PIECE_BYTES as int init 4096;
 
@@ -297,6 +302,12 @@ func scan(stream as Stream, max as int) {
         }
         def f as Field init fieldOf($line);
         if ($f.name == "data") {
+            if (len($s.data) >= MAX_EVENT_LINES) {
+                throw Error{
+                    kind: "limit",
+                    message: "sse: event has over {MAX_EVENT_LINES} data lines"
+                };
+            }
             $s.data[] = $f.value;
             $s.dataBytes = $s.dataBytes + len(encoding.encode("utf-8", $f.value)) + 1;
         } elseif ($f.name == "event") {
@@ -435,7 +446,8 @@ func refuse(source as http.Stream) {
  * connection). Redirects are not followed. `options` work as for
  * `http.openStream`: the body cap bounds the whole stream (64 MiB by default;
  * `math.MAX_INT` for a long-lived one) and the idle timeout each read, so a
- * server's keep-alive comments must come more often than it.
+ * server's keep-alive comments must come more often than it. A `deadlineMs`
+ * bounds the whole stream, from `open` to its end.
  * @param method {string} the HTTP method ("GET", or "POST" with a JSON body)
  * @param url {string} the absolute request URL
  * @param headers {map of string to string} request headers ({} for none)
@@ -481,8 +493,9 @@ export func open(
  * closed.
  * @param stream {Stream} the stream (from `open` or the last `Read`)
  * @return {Read} the event, whether the stream is done, and the stream to read on from
- * @throws {Error} kind "limit" for a line or an event's data over 16 MiB (or the body cap), "sse"
- *   (`SseError`) for invalid UTF-8, and the errors of `http.readStream` ("timeout", "closed", ...)
+ * @throws {Error} kind "limit" for a line or an event's data over 16 MiB, or over 65536 data lines
+ *   in one event (or the body cap), "sse" (`SseError`) for invalid UTF-8, and the errors of
+ *   `http.readStream` ("timeout", "closed", ...)
  */
 export func next(stream as Stream) as Read {
     # The stream is threaded as `$s = f($s)`, which moves it rather than
@@ -521,6 +534,7 @@ export func close(stream as Stream) as null {
  * dropped.
  * @param text {string} the stream text
  * @return {list of Event} the events
+ * @throws {Error} kind "limit" for a line, or an event's data, past the caps of `next`
  * @example
  * def events as list of sse.Event init sse.parse("data: a\ndata: b\n\nevent: x\ndata: c\n\n");
  * # [Event{event: "message", data: "a\nb", ...}, Event{event: "x", data: "c", ...}]

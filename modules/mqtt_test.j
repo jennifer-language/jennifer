@@ -979,7 +979,7 @@ func testATimeoutMidPacketClosesTheSession() {
     def c as Client init connect(fakeOptions($listener));
     def kind as string init "";
     try {
-        awaitPuback($c, 1, 300);
+        awaitAck($c, expectAck($c, 1, 4), 300);
     } catch (e) {
         $kind = $e.kind;
     }
@@ -1076,7 +1076,7 @@ func testAnAckWaitEndingInsideAPacketKeepsTheConnection() {
     };
     def c as Client init connect(willOptions($listener));
     channel.recv($started);
-    awaitPuback($c, 1, 100);
+    awaitAck($c, expectAck($c, 1, 4), 100);
     testing.assertEqual(receive($c).topic, "t");
     ping($c);
     task.wait($server);
@@ -1125,7 +1125,7 @@ func brokerBadTopic(listener as net.Listener, n as int) {
 }
 
 # A PUBLISH that cannot be parsed is refused before its PUBACK, so the broker
-# still owns the message.
+# still owns the message, and the connection is closed (MQTT 3.1.1, 4.8).
 func testAMalformedPublishIsNotAcknowledged() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def server as task of int init spawn {
@@ -1133,8 +1133,7 @@ func testAMalformedPublishIsNotAcknowledged() {
     };
     def c as Client init connect(willOptions($listener));
     testing.assertThrowsArgs("receive", [$c], "mqtt");
-    testing.assertThrowsArgs("poll", [$c, 5000], "mqtt");
-    net.close($c.conn);
+    testing.assertThrowsArgs("poll", [$c, 5000], "closed");
     testing.assertEqual(task.wait($server), 0);
     net.close($listener);
 }
@@ -1146,4 +1145,116 @@ func testPublishQosIsChecked() {
         "publish",
         [$c, "t", "x", PublishOptions{retain: false, qos: 2}],
         "mqtt");
+}
+
+# brokerTwoTasks acknowledges a QoS 1 PUBLISH and a SUBSCRIBE at once, then
+# sends a message. It returns how many PUBLISHes came as a DUP re-send.
+func brokerTwoTasks(listener as net.Listener) {
+    def srv as net.Conn init net.accept($listener);
+    defer net.close($srv);
+    brokerConnack($srv);
+    def dups as int init 0;
+    def pkt as Packet init brokerRead($srv, 3);
+    if (($pkt.flags & 8) != 0) {
+        $dups = $dups + 1;
+    }
+    net.writeBytes($srv, buildPuback(publishPacketId($pkt)));
+    $pkt = brokerRead($srv, 8);
+    net.writeBytes($srv, bytesOf([0x90, 3, $pkt.body[0], $pkt.body[1], 0]));
+    net.writeBytes($srv, buildPublish("t", encoding.encode("utf-8", "x"), 0, 0, false, false));
+    brokerRead($srv, 14);
+    return $dups;
+}
+
+# A receive loop in one task and a QoS 1 publish / subscribe in another share the
+# connection: each gets its own packet, and the receive keeps waiting without a
+# limit whatever the other call's wait is.
+func testReceiveAndPublishInTwoTasks() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of int init spawn {
+        return brokerTwoTasks($listener);
+    };
+    def c as Client init connect(willOptions($listener));
+    def receiver as task of string init spawn {
+        return receive($c).topic;
+    };
+    time.sleep(time.fromMilliseconds(100));
+    def start as time.Time init time.now();
+    publish($c, "a", "one", PublishOptions{qos: 1});
+    $c = subscribe($c, "t");
+    # An ack lost to the receiver would take a 5 s wait and a re-send.
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $start)) < 4000);
+    testing.assertEqual(task.waitTimeout($receiver, 5000), "t");
+    disconnect($c);
+    testing.assertEqual(task.wait($server), 0);
+    net.close($listener);
+}
+
+# A receive cancelled while it holds the reader gives it back.
+func testACancelledReceiveGivesTheReaderBack() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of int init spawn {
+        return brokerTwoTasks($listener);
+    };
+    def c as Client init connect(willOptions($listener));
+    def receiver as task of string init spawn {
+        return receive($c).topic;
+    };
+    time.sleep(time.fromMilliseconds(100));
+    task.cancel($receiver);
+    try {
+        task.wait($receiver);
+        throw Error{kind: "missed", message: "the receive went on"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "cancelled");
+    }
+    publish($c, "a", "one", PublishOptions{qos: 1});
+    $c = subscribe($c, "t");
+    testing.assertEqual(receive($c).topic, "t");
+    disconnect($c);
+    task.wait($server);
+    net.close($listener);
+}
+
+# brokerSends sends `packet` after the CONNACK and waits for the close.
+func brokerSends(listener as net.Listener, packet as bytes) {
+    def srv as net.Conn init net.accept($listener);
+    brokerConnack($srv);
+    net.writeBytes($srv, $packet);
+    net.setReadDeadline($srv, 5000);
+    net.readAll($srv);
+    net.close($srv);
+}
+
+# A packet a broker may not send this client is an MqttError and closes the
+# connection: a reserved type, a CONNECT, a second CONNACK, a QoS 2 packet, flags
+# or a length that do not fit the type, packet identifier 0, a length not in its
+# shortest form.
+func testPacketsABrokerMayNotSend() {
+    def bad as list of string init [
+        "0000",
+        "f000",
+        "1000",
+        "20020000",
+        "50020001",
+        "41020001",
+        "4003000100",
+        "40020000",
+        "9002000100",
+        "d10100",
+        "d001ff",
+        "3206000161000078",
+        "d08000"
+    ];
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    for (def hex in $bad) {
+        def server as task of null init spawn {
+            brokerSends($listener, encoding.fromText("hex", $hex));
+        };
+        def c as Client init connect(willOptions($listener));
+        testing.assertThrowsArgs("receive", [$c], "mqtt");
+        testing.assertTrue(isClosed($c.conn));
+        task.wait($server);
+    }
+    net.close($listener);
 }

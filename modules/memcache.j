@@ -37,15 +37,20 @@ use time;
 use math;
 use regex;
 import "./kvstore.j" as kvstore;
+import "./transport.j" as transport;
 
 /**
  * Connection settings (plaintext; memcached's text protocol has no auth / TLS).
  * @field host {string} the server host
  * @field port {int} the server port, 1-65535 (11211 by convention); no default
+ * @field deadlineMs {int} the most one call may take as a whole, in milliseconds
+ *   (`Session.deadlineMs`): 0 (the default) and `math.MAX_INT` are no such limit, negative throws
+ *   "memcache"
  */
 export def struct Options {
     host as string,
-    port as int
+    port as int,
+    deadlineMs as int init 0
 };
 
 # The default per-read idle timeout (ms), so a hung server fails instead of
@@ -75,10 +80,14 @@ def const INCR_ATTEMPTS as int init 5;
  * @field conn {net.Conn} the underlying socket
  * @field timeoutMs {int} idle timeout of each read and each 64 KiB written, in milliseconds
  *   (0 = the 30000 default; `math.MAX_INT` = no deadline; negative throws "memcache")
+ * @field deadlineMs {int} the most one call may take from its start to the end of its reply, in
+ *   milliseconds; past it kind "timeout", which closes the connection. 0 and `math.MAX_INT` are no
+ *   such limit (`timeoutMs` alone only bounds a stall), negative throws "memcache"
  */
 export def struct Session {
     conn as net.Conn,
-    timeoutMs as int
+    timeoutMs as int,
+    deadlineMs as int init 0
 };
 
 /**
@@ -117,21 +126,25 @@ def struct RawItem {
 
 # --- wire helpers (private) ----------------------------------------
 
-func writeCmd(session as Session, text as string) {
-    writeAll($session, encoding.encode("utf-8", $text));
+# writeCmd is writeAll for a command's text.
+func writeCmd(session as Session, text as string) as transport.Deadline {
+    return writeAll($session, encoding.encode("utf-8", $text));
 }
 
 # writeAll sends `data` in WRITE_CHUNK pieces, each under a write deadline of the
 # session's timeout, so a server that stops reading throws kind "timeout"
 # instead of blocking without limit. A failed write may have sent part of a
-# command, so it closes the connection.
-func writeAll(session as Session, data as bytes) {
-    # A bad timeoutMs throws before anything is on the wire.
+# command, so it closes the connection. The exchange starts here: it returns its
+# deadline, for the reads of the reply.
+func writeAll(session as Session, data as bytes) as transport.Deadline {
+    # A bad timeoutMs or deadlineMs throws before anything is on the wire.
     def timeoutMs as int init netTimeout($session.timeoutMs);
+    checkDeadline("Session", $session.deadlineMs);
+    def by as transport.Deadline init transport.deadlineIn($session.deadlineMs);
     def n as int init len($data);
     try {
         for (def i as int init 0; $i < $n; $i = $i + WRITE_CHUNK) {
-            net.setWriteDeadline($session.conn, $timeoutMs);
+            net.setWriteDeadline($session.conn, transport.timeLeft($by, $timeoutMs, "memcache"));
             net.writeBytes($session.conn, $data[$i..math.min($i + WRITE_CHUNK, $n)]);
         }
         net.setWriteDeadline($session.conn, 0);
@@ -139,6 +152,22 @@ func writeAll(session as Session, data as bytes) {
         net.close($session.conn);
         throw $e;
     }
+    return $by;
+}
+
+# checkDeadline refuses a negative deadlineMs of `what` (Options or Session).
+func checkDeadline(what as string, ms as int) {
+    if ($ms < 0) {
+        fail("memcache: {$what}.deadlineMs must not be negative (0 = none), got {$ms}");
+    }
+}
+
+# armRead sets the read deadline of the next socket read: the session's idle
+# timeout, or what is left of the exchange.
+func armRead(session as Session, by as transport.Deadline) {
+    net.setReadDeadline(
+        $session.conn,
+        transport.timeLeft($by, netTimeout($session.timeoutMs), "memcache"));
 }
 
 # netTimeout turns a Session.timeoutMs into net's deadline (0 = none): 0 is
@@ -174,9 +203,9 @@ func closedEarly() {
 # failure (a timeout, a peer close, the cap, a line that is no UTF-8) leaves the
 # reply partly unread, so it closes the connection: a later call throws kind
 # "closed" instead of reading the rest as its own reply.
-func recvLine(session as Session, buf as bytes) as Line {
+func recvLine(session as Session, buf as bytes, by as transport.Deadline) as Line {
     try {
-        return readLine($session, $buf);
+        return readLine($session, $buf, $by);
     } catch (e) {
         net.close($session.conn);
         throw $e;
@@ -185,7 +214,7 @@ func recvLine(session as Session, buf as bytes) as Line {
 
 # readLine is `recvLine`'s reader. Socket reads take up to READ_CHUNK bytes
 # and append in place; the CRLF scan resumes near the old end.
-func readLine(session as Session, buf as bytes) as Line {
+func readLine(session as Session, buf as bytes, by as transport.Deadline) as Line {
     def b as bytes init $buf;
     def crlf as bytes init encoding.encode("utf-8", "\r\n");
     def scanFrom as int init 0;
@@ -205,7 +234,7 @@ func readLine(session as Session, buf as bytes) as Line {
         if ($nl >= 0) {
             return Line{text: decodeLine($b[..$nl]), rest: $b[$nl + 2..]};
         }
-        net.setReadDeadline($session.conn, netTimeout($session.timeoutMs));
+        armRead($session, $by);
         def chunk as bytes init net.readBytes($session.conn, READ_CHUNK);
         if (len($chunk) == 0) {
             closedEarly();
@@ -232,20 +261,20 @@ func decodeLine(raw as bytes) as string {
 # fillBytes reads until the buffer holds at least `n` bytes, framing over the
 # raw byte stream (`n` is a byte count). A failure closes the connection, as
 # in `recvLine`.
-func fillBytes(session as Session, buf as bytes, n as int) as bytes {
+func fillBytes(session as Session, buf as bytes, n as int, by as transport.Deadline) as bytes {
     try {
-        return readAtLeast($session, $buf, $n);
+        return readAtLeast($session, $buf, $n, $by);
     } catch (e) {
         net.close($session.conn);
         throw $e;
     }
 }
 
-func readAtLeast(session as Session, buf as bytes, n as int) as bytes {
+func readAtLeast(session as Session, buf as bytes, n as int, by as transport.Deadline) as bytes {
     def parts as list of bytes init [$buf];
     def have as int init len($buf);
     while ($have < $n) {
-        net.setReadDeadline($session.conn, netTimeout($session.timeoutMs));
+        armRead($session, $by);
         def chunk as bytes init net.readBytes($session.conn, READ_CHUNK);
         if (len($chunk) == 0) {
             closedEarly();
@@ -335,8 +364,12 @@ func wireExptime(ttl as int, nowSec as int) as int {
     return $ttl;
 }
 
-# exptimeNow is wireExptime at the current time.
+# exptimeNow is wireExptime at the current time. A negative TTL is refused:
+# memcached would answer STORED and expire the item at once.
 func exptimeNow(ttl as int) as int {
+    if ($ttl < 0) {
+        fail("memcache: ttlSec must not be negative (0 = never expire), got {$ttl}");
+    }
     if ($ttl > MAX_RELATIVE_EXPTIME) {
         return wireExptime($ttl, time.unix(time.now()));
     }
@@ -405,8 +438,10 @@ func storeHeader(verb as string, key as string, value as string, exptime as int)
 # store runs a storage command and returns its reply line.
 func store(session as Session, verb as string, key as string, value as string, exptime as int) {
     checkKey($key);
-    writeCmd($session, storeHeader($verb, $key, $value, $exptime) + "\r\n" + $value + "\r\n");
-    def resp as Line init recvLine($session, emptyBytes());
+    def by as transport.Deadline init writeCmd(
+        $session,
+        storeHeader($verb, $key, $value, $exptime) + "\r\n" + $value + "\r\n");
+    def resp as Line init recvLine($session, emptyBytes(), $by);
     checkError($resp.text);
     return $resp.text;
 }
@@ -426,8 +461,10 @@ func storeBytes(
     def sent as int init exptimeNow($exptime);
     def header as string init "{$verb} {$key} 0 {$sent} {$n}{$extra}";
     def crlf as bytes init encoding.encode("utf-8", "\r\n");
-    writeAll($session, binary.join([encoding.encode("utf-8", $header + "\r\n"), $value, $crlf]));
-    def resp as Line init recvLine($session, emptyBytes());
+    def by as transport.Deadline init writeAll(
+        $session,
+        binary.join([encoding.encode("utf-8", $header + "\r\n"), $value, $crlf]));
+    def resp as Line init recvLine($session, emptyBytes(), $by);
     checkError($resp.text);
     return $resp.text;
 }
@@ -444,7 +481,7 @@ func fetchValues(session as Session, verb as string, keys as list of string, wit
         checkKey($k);
         $cmdParts[] = $k;
     }
-    writeCmd($session, strings.join($cmdParts, " ") + "\r\n");
+    def by as transport.Deadline init writeCmd($session, strings.join($cmdParts, " ") + "\r\n");
     def items as list of RawItem init [];
     def fields as int init 4;
     if ($withCas) {
@@ -453,7 +490,7 @@ func fetchValues(session as Session, verb as string, keys as list of string, wit
     # memcached answers in request order, so each VALUE names a requested key
     # at or after the previous one.
     def next as int init 0;
-    def line as Line init recvLine($session, emptyBytes());
+    def line as Line init recvLine($session, emptyBytes(), $by);
     while ($line.text != "END") {
         checkError($line.text);
         def parts as list of string init strings.split($line.text, " ");
@@ -482,13 +519,13 @@ func fetchValues(session as Session, verb as string, keys as list of string, wit
             }
         }
         # Read the value plus its trailing CRLF, framed by the byte count.
-        def data as bytes init fillBytes($session, $line.rest, $nbytes + 2);
+        def data as bytes init fillBytes($session, $line.rest, $nbytes + 2, $by);
         if ($data[$nbytes..$nbytes + 2] != CRLF) {
             outOfStep($session, "a value does not end in CRLF");
         }
         $items[] = RawItem{key: $parts[1], value: $data[..$nbytes], cas: $cas};
         # The next line (another VALUE or END) starts after the value + CRLF.
-        $line = recvLine($session, $data[$nbytes + 2..]);
+        $line = recvLine($session, $data[$nbytes + 2..], $by);
     }
     return $items;
 }
@@ -523,16 +560,21 @@ func textOf(value as bytes) as string {
  * Open a session to the memcached server.
  * @param opts {Options} the connection settings
  * @return {Session} the open session
- * @throws {MemcacheError} kind "memcache" on a `port` outside 1-65535 (before connecting)
+ * @throws {MemcacheError} kind "memcache" on a `port` outside 1-65535 or a negative `deadlineMs`
+ *   (before connecting)
  */
 export func connect(opts as Options) as Session {
     if ($opts.port < 1 or $opts.port > 65535) {
         fail("memcache: port must be 1-65535, got {$opts.port}");
     }
+    checkDeadline("Options", $opts.deadlineMs);
+    def by as transport.Deadline init transport.deadlineIn($opts.deadlineMs);
+    def dialMs as int init transport.timeLeft($by, DEFAULT_TIMEOUT_MS, "memcache");
     def addr as string init "{$opts.host}:{$opts.port}";
     return Session{
-        conn: net.connect($addr, net.ConnectOptions{timeoutMs: DEFAULT_TIMEOUT_MS}),
-        timeoutMs: DEFAULT_TIMEOUT_MS
+        conn: net.connect($addr, net.ConnectOptions{timeoutMs: $dialMs}),
+        timeoutMs: DEFAULT_TIMEOUT_MS,
+        deadlineMs: $opts.deadlineMs
     };
 }
 
@@ -542,7 +584,7 @@ export func connect(opts as Options) as Session {
  * @param session {Session} the open session
  * @param key {string} the key to write
  * @param value {string} the value to store
- * @param ttlSec {int} the TTL in seconds (0 = never expire, until evicted)
+ * @param ttlSec {int} the TTL in seconds (0 = never expire, until evicted; negative throws)
  * @throws {MemcacheError} kind "memcache" on a non-STORED reply
  */
 export func set(session as Session, key as string, value as string, ttlSec as int) as null {
@@ -560,7 +602,7 @@ export func set(session as Session, key as string, value as string, ttlSec as in
  * @param session {Session} the open session
  * @param key {string} the key to write
  * @param value {bytes} the raw value to store
- * @param ttlSec {int} the TTL in seconds (0 = never expire, until evicted)
+ * @param ttlSec {int} the TTL in seconds (0 = never expire, until evicted; negative throws)
  * @throws {MemcacheError} kind "memcache" on a non-STORED reply
  */
 export func setBytes(session as Session, key as string, value as bytes, ttlSec as int) as null {
@@ -576,7 +618,7 @@ export func setBytes(session as Session, key as string, value as bytes, ttlSec a
  * @param session {Session} the open session
  * @param key {string} the key to write
  * @param value {string} the value to store
- * @param ttlSec {int} the TTL in seconds (0 = never expire, until evicted)
+ * @param ttlSec {int} the TTL in seconds (0 = never expire, until evicted; negative throws)
  * @return {bool} whether it was stored (false when the key already exists)
  * @throws {MemcacheError} kind "memcache" on an unexpected reply
  */
@@ -665,7 +707,7 @@ export func gets(session as Session, key as string) as Item {
  * @param session {Session} the open session
  * @param key {string} the key to write
  * @param value {string} the new value
- * @param ttlSec {int} the TTL in seconds (0 = never expire, until evicted)
+ * @param ttlSec {int} the TTL in seconds (0 = never expire, until evicted; negative throws)
  * @param casId {int} the CAS token from a prior `gets`
  * @return {string} "stored", "exists", or "not_found"
  * @throws {MemcacheError} kind "memcache" on an unexpected reply
@@ -700,8 +742,8 @@ export func cas(
  */
 export func delete(session as Session, key as string) as bool {
     checkKey($key);
-    writeCmd($session, "delete " + $key + "\r\n");
-    def r as Line init recvLine($session, emptyBytes());
+    def by as transport.Deadline init writeCmd($session, "delete " + $key + "\r\n");
+    def r as Line init recvLine($session, emptyBytes(), $by);
     checkError($r.text);
     match ($r.text) {
         when "DELETED" { return true; }
@@ -714,15 +756,15 @@ export func delete(session as Session, key as string) as bool {
  * Re-arm `key`'s expiry to `ttlSec` seconds.
  * @param session {Session} the open session
  * @param key {string} the key to re-arm
- * @param ttlSec {int} the new TTL in seconds (0 = never expire, until evicted)
+ * @param ttlSec {int} the new TTL in seconds (0 = never expire, until evicted; negative throws)
  * @return {bool} whether the key existed
  * @throws {MemcacheError} kind "memcache" on an unexpected reply
  */
 export func touch(session as Session, key as string, ttlSec as int) as bool {
     checkKey($key);
     def sent as int init exptimeNow($ttlSec);
-    writeCmd($session, "touch {$key} {$sent}\r\n");
-    def r as Line init recvLine($session, emptyBytes());
+    def by as transport.Deadline init writeCmd($session, "touch {$key} {$sent}\r\n");
+    def r as Line init recvLine($session, emptyBytes(), $by);
     checkError($r.text);
     match ($r.text) {
         when "TOUCHED" { return true; }
@@ -742,8 +784,8 @@ func isCounter(text as string) as bool {
 # int; the reply was read whole, so the session stays usable.
 func counter(session as Session, verb as string, key as string, delta as int) {
     checkKey($key);
-    writeCmd($session, "{$verb} {$key} {$delta}\r\n");
-    def r as Line init recvLine($session, emptyBytes());
+    def by as transport.Deadline init writeCmd($session, "{$verb} {$key} {$delta}\r\n");
+    def r as Line init recvLine($session, emptyBytes(), $by);
     checkError($r.text);
     if ($r.text == "NOT_FOUND") {
         return -1;
@@ -821,6 +863,7 @@ export func kvStore(session as Session) as kvstore.Store {
         name: "memcache",
         conn: $session.conn,
         timeoutMs: $session.timeoutMs,
+        deadlineMs: $session.deadlineMs,
         set: kvSet,
         get: kvGet,
         delete: kvDelete,
@@ -831,7 +874,7 @@ export func kvStore(session as Session) as kvstore.Store {
 
 # kvSession is the session a kvstore.Backend was built from.
 func kvSession(b as kvstore.Backend) {
-    return Session{conn: $b.conn, timeoutMs: $b.timeoutMs};
+    return Session{conn: $b.conn, timeoutMs: $b.timeoutMs, deadlineMs: $b.deadlineMs};
 }
 
 func kvSet(b as kvstore.Backend, key as string, value as string, ttlSec as int) {

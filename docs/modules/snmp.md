@@ -27,7 +27,8 @@ Runnable: [`examples/modules/snmp_demo.j`](https://github.com/jennifer-language/
 A `Client` has `address` (`"host:port"`), `community`, `version`, `timeoutMs`
 (per attempt: 0 = 2000, `math.MAX_INT` = none, negative throws `"snmp"`), `retries` (extra attempts after the first) and
 `maxWalkRows` (0 or less: the 400000 default, so a literal without it walks
-like `client`).
+like `client`), `maxWalkBytes` (0: 64 MiB, `math.MAX_INT` = unlimited, negative
+throws `"snmp"`).
 
 | Call | Returns | |
 | ---- | ------- | - |
@@ -45,6 +46,7 @@ port (`"192.0.2.10:1161"`, `"[::1]:161"`) throws `"snmp"`: the port goes in
 | `timeoutMs` | `0`: 2000 | the receive timeout per attempt, in milliseconds; `math.MAX_INT` = none |
 | `attempts` | `0`: 2 | requests sent before a timeout, the first included (1 = no retry) |
 | `maxWalkRows` | `0`: 400000 | the most rows `walk` returns; `math.MAX_INT` = unlimited |
+| `maxWalkBytes` | `0`: 64 MiB | the most bytes of OIDs and rendered values `walk` returns; `math.MAX_INT` = unlimited |
 
 A negative field, or a `port` outside 1 to 65535, throws `"snmp"`.
 
@@ -62,7 +64,7 @@ Each call sends one PDU and returns the response bindings.
 | the agent reports an error status | `snmp.SnmpError`, kind `"snmp"`, with `errorStatus` (2 noSuchName, 6 noAccess, ...), its name as `statusName`, and the 1-based `errorIndex` of the varbind at fault (0 / `""` for other failures) |
 | a malformed reply, a binding whose `number` is out of its type's range, or a reply that does not answer the request (below) | `snmp.SnmpError`, kind `"snmp"` |
 | no answer within `timeoutMs`, after `retries` extra attempts | `Error`, generic kind `"timeout"` |
-| a `walk` of more than `maxWalkRows` rows (400000 by default) | `Error`, kind `"limit"` |
+| a `walk` of more than `maxWalkRows` rows (400000 by default) or `maxWalkBytes` bytes (64 MiB) | `Error`, kind `"limit"` |
 | a socket failure (an unresolvable address, a bind failure) | `net.NetError`, kind `"net"` |
 
 | Call | Returns | |

@@ -414,7 +414,7 @@ func handshake(socket as net.Conn, t as Target, key as string, o as Options) {
     net.writeBytes($socket, encoding.encode("utf-8", $req + "\r\n"));
     def resp as string init readHandshakeResponse($socket);
     def lines as list of string init strings.split($resp, "\r\n");
-    if (not (statusCodeOf($lines[0]) == "101")) {
+    if (not strings.startsWith($lines[0], "HTTP/1.1 ") or statusCodeOf($lines[0]) != "101") {
         fail("handshake rejected: " + regex.replace('[\x00-\x1f\x7f]', $lines[0], " "));
     }
     if (strings.lower(headerValue($lines, "upgrade")) != "websocket" or
@@ -496,6 +496,7 @@ func readFrameAfter(socket as net.Conn, first as bytes) {
     }
     if ($n == 126) {
         $n = binary.readUint("be", readN($socket, 2), 0, 2);
+        minimalLength($n, 126);
     } elseif ($n == 127) {
         def e as bytes init readN($socket, 8);
         # Anything with a high byte set is far past the cap; refuse it with the
@@ -507,6 +508,7 @@ func readFrameAfter(socket as net.Conn, first as bytes) {
             };
         }
         $n = binary.readUint("be", $e, 0, 8);
+        minimalLength($n, 65536);
     }
     if ($n > MAX_MESSAGE_BYTES) {
         throw Error{
@@ -519,6 +521,36 @@ func readFrameAfter(socket as net.Conn, first as bytes) {
         $payload = readN($socket, $n);
     }
     return Frame{opcode: $opcode, fin: $fin, payload: $payload};
+}
+
+# minimalLength refuses a payload length sent in a longer form than it needs
+# (RFC 6455 5.2): this form starts at `least`.
+func minimalLength(n as int, least as int) {
+    if ($n < $least) {
+        fail("frame length {$n} is not in its shortest form");
+    }
+}
+
+# checkClose refuses a close payload RFC 6455 does not allow (5.5.1, 7.4): it is
+# empty, or a status code that may be sent and a UTF-8 reason.
+func checkClose(payload as bytes) {
+    if (len($payload) == 0) {
+        return;
+    }
+    if (len($payload) == 1) {
+        fail("close frame has a 1-byte payload");
+    }
+    def code as int init binary.readUint("be", $payload, 0, 2);
+    # 1004 to 1006 are reserved for local use, 1012 to 1014 registered later.
+    if (not (($code >= 1000 and $code <= 1003) or ($code >= 1007 and $code <= 1014) or
+        ($code >= 3000 and $code <= 4999))) {
+        fail("close frame has the status code {$code}, which may not be sent");
+    }
+    try {
+        encoding.decode("utf-8", $payload[2..]);
+    } catch (e) {
+        fail("close frame has a reason that is not valid UTF-8");
+    }
 }
 
 # --- API (exported) ---------------------------------------------------------
@@ -739,11 +771,7 @@ func receiveAfter(c as Conn, first as bytes) as Message {
                 $done = true;
             }
         } elseif ($f.opcode == OP_CLOSE) {
-            # RFC 6455 section 5.5.1: a close body is empty or starts with a
-            # 2-byte status code.
-            if (len($f.payload) == 1) {
-                fail("close frame has a 1-byte payload");
-            }
+            checkClose($f.payload);
             $control = Message{kind: "close", text: "", data: $f.payload};
             $isControl = true;
             $done = true;

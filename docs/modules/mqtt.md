@@ -124,6 +124,25 @@ could not take.
 Any positive value is the cap. A negative value makes `connect` throw an
 `MqttError` (kind `"mqtt"`) before it dials.
 
+### One client in several tasks
+
+Tasks may share a `Client`: a `receive` or `poll` loop in one, publishes and
+subscribes in another. One task at a time reads the socket, a packet per turn,
+and hands an ack to the call that waits for it, so a QoS 1 publish returns as
+soon as its PUBACK arrives even while another task sits in `receive`. Each call
+keeps its own time limit: the publish's 5 s wait does not end the `receive`.
+`subscribe` returns the updated `Client` only in the task that called it, so
+keep the copy `reconnect` is called on there.
+
+```jennifer
+def reader as task of null init spawn {
+    while (true) { # lint-disable: L105
+        handle(mqtt.receive($c));
+    }
+};
+mqtt.publish($c, "status", "up", mqtt.PublishOptions{qos: 1});
+```
+
 ## Retained messages and the Last-Will
 
 Any publish takes a **retain** flag, `PublishOptions{retain: true}`. A retained message is stored by the broker and
@@ -210,9 +229,13 @@ cap `"limit"`, a stalled read `"timeout"` and a socket failure a `net.NetError`
 (kind `"net"`). A failure after a packet's first byte (a stall, a close, a
 cap, a malformed length) leaves the stream out of step, so the client also
 closes the connection; later calls on it fail instead of misreading the rest
-of that packet. A failed write closes it too. Reconnect with `mqtt.reconnect`. `connect` refuses a
-`keepaliveSec` outside 0 to 65535 and a `will.qos` outside 0 to 2 before it dials,
-and a PUBLISH topic that is not UTF-8 is an `MqttError`. A `poll` whose
+of that packet. A packet the broker may not send closes it as well, as MQTT 3.1.1
+(section 4.8) requires, with an `MqttError`: a type a client never gets (or one
+of the QoS 2 exchange), wrong fixed-header flags or length, a packet identifier
+of 0, a remaining length not in its shortest form, a PUBLISH topic that is not
+UTF-8. A failed write closes it too. Reconnect with `mqtt.reconnect`. `connect` refuses a
+`keepaliveSec` outside 0 to 65535 and a `will.qos` outside 0 to 2 before it dials.
+A `poll` whose
 deadline elapses is not an error; it returns an empty list.
 
 ```jennifer

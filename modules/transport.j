@@ -30,6 +30,8 @@
 
 use regex;
 use strings;
+use time;
+use math;
 
 /**
  * A connection's transport security mode.
@@ -111,4 +113,61 @@ export func checkReceiveSize(n as int, what as string) as null {
             message: "{$what} exceeds the {MAX_RECEIVED_BYTES}-byte receive limit"
         };
     }
+}
+
+# --- whole-exchange deadline (shared across the wire-client modules) ----------
+
+/**
+ * When an exchange must be over, from `deadlineIn`. The clients whose
+ * `Options` have a `deadlineMs` carry it through the reads and writes of one
+ * call: their idle timeout (`timeoutMs`) bounds a stall, so a peer that sends a
+ * byte now and then holds a call as long as it likes; this bounds the whole.
+ * @field atMs {int} the instant in Unix milliseconds; 0 is no deadline
+ */
+export def struct Deadline {
+    atMs as int init 0
+};
+
+/**
+ * The deadline `ms` milliseconds from now. 0 and `math.MAX_INT` are none.
+ * @param ms {int} the most an exchange may take, in milliseconds
+ * @return {Deadline} the deadline
+ * @throws {Error} kind "transport" for a negative `ms`
+ * @example
+ * def by as transport.Deadline init transport.deadlineIn(5000);
+ * net.setReadDeadline($conn, transport.timeLeft($by, 30000, "myclient"));
+ */
+export func deadlineIn(ms as int) as Deadline {
+    if ($ms < 0) {
+        throw Error{kind: "transport", message: "transport.deadlineIn: ms must be >= 0, got {$ms}"};
+    }
+    def now as int init time.unixMilliseconds(time.now());
+    if ($ms == 0 or $ms > math.MAX_INT - $now) {
+        return Deadline{atMs: 0};
+    }
+    return Deadline{atMs: $now + $ms};
+}
+
+/**
+ * How long the next read or write may wait: `timeoutMs`, or what is left until
+ * the deadline when that is less. 0 means no limit, both for `timeoutMs` and in the
+ * result, as `net.setReadDeadline` takes it.
+ * @param by {Deadline} the exchange's deadline
+ * @param timeoutMs {int} the idle timeout in milliseconds (0 = none)
+ * @param what {string} the client, for the message (e.g. "redis")
+ * @return {int} the milliseconds to wait, 0 for no limit
+ * @throws {Error} kind "timeout" once the deadline has passed
+ */
+export func timeLeft(by as Deadline, timeoutMs as int, what as string) as int {
+    if ($by.atMs == 0) {
+        return $timeoutMs;
+    }
+    def left as int init $by.atMs - time.unixMilliseconds(time.now());
+    if ($left <= 0) {
+        throw Error{kind: "timeout", message: "{$what}: not done within deadlineMs"};
+    }
+    if ($timeoutMs > 0 and $timeoutMs < $left) {
+        return $timeoutMs;
+    }
+    return $left;
 }

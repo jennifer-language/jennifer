@@ -116,9 +116,11 @@ fragments, throws kind `"limit"`. What RFC 6455
 tells a client to refuse throws `Error{kind: "websocket"}`: a masked server
 frame, an unknown opcode, a reserved bit set (an extension nobody negotiated),
 a control frame that is fragmented or longer than 125 bytes, a continuation
-with no message to continue, a new message inside a fragmented one, a close
-frame with a 1-byte body, and a text message that is not valid UTF-8. A
-handshake response that is not valid UTF-8 is kind `"websocket"` too.
+with no message to continue, a new message inside a fragmented one, a payload
+length not in its shortest form, a close frame with a 1-byte body, a status code
+that may not be sent (outside 1000-1003, 1007-1014 and 3000-4999) or a reason that
+is not valid UTF-8, and a text message that is not valid UTF-8. A handshake
+response that is not valid UTF-8 or not `HTTP/1.1` is kind `"websocket"` too.
 
 ```jennifer
 def m as websocket.Message init websocket.receive($ws);

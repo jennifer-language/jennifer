@@ -29,6 +29,7 @@
  */
 use net;
 use time;
+use crypto;
 use binary;
 use convert;
 use math;
@@ -87,33 +88,21 @@ func fail(msg as string) {
 
 # --- packet codec (private) -------------------------------------------------
 
-# appendUint appends a 32-bit big-endian value to a byte buffer.
-func appendUint(b as bytes, v as int) {
-    $b[] = ($v >> 24) & 0xff;
-    $b[] = ($v >> 16) & 0xff;
-    $b[] = ($v >> 8) & 0xff;
-    $b[] = $v & 0xff;
-    return $b;
-}
-
 # readUint reads a 32-bit big-endian value at a byte offset.
 func readUint(b as bytes, off as int) {
     return binary.readUint("be", $b, $off, 4);
 }
 
-# buildRequest builds a 48-byte client request (LI=0, version 4, mode 3 client)
-# with the transmit timestamp set to the given instant.
-func buildRequest(orig as time.Time) {
+# buildRequest builds a 48-byte client request (LI=0, version 4, mode 3 client).
+# Its transmit timestamp is `nonce`, 8 random bytes a reply must echo, so an
+# off-path attacker cannot guess it and the local clock is not sent out.
+func buildRequest(nonce as bytes) {
     def pkt as bytes;
     $pkt[] = 0x23;
     for (def i in 1..40) {
         $pkt[] = 0;
     }
-    def secs as int init time.unix($orig) + NTP_UNIX_OFFSET;
-    def frac as int init ((time.unixNanos($orig) % ONE_SECOND) << 32) // ONE_SECOND;
-    $pkt = appendUint($pkt, $secs);
-    $pkt = appendUint($pkt, $frac);
-    return $pkt;
+    return binary.concat($pkt, $nonce);
 }
 
 # readTimestamp decodes the 64-bit NTP timestamp at a byte offset into a Time.
@@ -287,8 +276,8 @@ export func query(host as string, o? as Options) as Result {
     defer net.close($sock); # closed however the query exits
     # Discarded datagrams do not extend the deadline.
     net.setReadDeadline($sock, $deadlineMs);
+    def req as bytes init buildRequest(crypto.randBytes(8));
     def orig as time.Time init time.now();
-    def req as bytes init buildRequest($orig);
     net.sendTo($sock, $address, $req);
     def resp as bytes;
     def dst as time.Time init $orig;

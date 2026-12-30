@@ -28,7 +28,9 @@ fans out across peers. This module keeps Jennifer's explicit model instead:
 
 - **One socket is one connection to one peer.** `connect` dials one peer;
   `listen` + `accept` take peers one at a time. To serve several clients,
-  `accept` in a loop and `spawn` a task per socket.
+  `accept` in a loop and `spawn` a task per socket; with peers that may
+  connect and stay silent, `acceptConn` in the loop and `handshakeOn` in the
+  task.
 - **Nothing happens in the background.** The program reads with `receive`
   (blocking) or `poll` (with a timeout). A peer's heartbeat PING is answered
   while a `receive` / `poll` is reading, so a peer with a heartbeat timeout
@@ -61,7 +63,9 @@ a `ZmqError` on both sides.
 | `zmq.defaultOptions()` | `Options` | NULL mechanism, no identity, 5 s timeout, 64 MiB message cap; `Options{}` means the same. |
 | `zmq.connect(kind, address, opts?)` | `Socket` | Dial `"host:port"` (a `tcp://` prefix is accepted) and run the handshake, with options when given. |
 | `zmq.listen(kind, address, opts?)` | `Listener` | Listen; `":0"` / `"127.0.0.1:0"` picks a free port. |
-| `zmq.accept(listener)` | `Socket` | Wait for the next peer and run the handshake. A failed handshake closes that connection and throws; call `accept` again. |
+| `zmq.accept(listener)` | `Socket` | Wait for the next peer and run the handshake. A failed handshake closes that connection and throws; call `accept` again. A silent peer holds the call for `timeoutMs`, and the peers behind it too. |
+| `zmq.acceptConn(listener)` | `net.Conn` | The first half of `accept`: wait for the next peer, without its handshake. |
+| `zmq.handshakeOn(listener, conn)` | `Socket` | The second half, for a task of its own per connection. A failed handshake closes the connection and throws. |
 | `zmq.address(listener)` | `string` | The bound `"host:port"`. |
 | `zmq.send(sock, frames)` | `null` | Send a message, one frame per `list of bytes` element. |
 | `zmq.sendText(sock, text)` | `null` | Send a one-frame UTF-8 message. |

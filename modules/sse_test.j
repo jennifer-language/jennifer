@@ -496,3 +496,13 @@ func timeBudget(ms as int) as int {
     testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
     return math.ceil($ms * $f);
 }
+
+# An event of more than MAX_EVENT_LINES data lines is kind "limit": an empty data
+# line counts one byte against the byte cap and costs far more in memory.
+func testDataLinesAreCapped() {
+    def lines as string init strings.replicate("data\n", MAX_EVENT_LINES);
+    def got as list of Event init parse($lines + "\ndata: x\n\n");
+    testing.assertEqual(len($got), 2);
+    testing.assertEqual(len($got[0].data), MAX_EVENT_LINES - 1);
+    testing.assertThrowsArgs("parse", [$lines + "data\n\n"], "limit");
+}

@@ -41,6 +41,7 @@ use encoding;
 use net;
 use binary;
 use maps;
+use strings;
 use channel;
 use math;
 import "./transport.j" as transport;
@@ -84,6 +85,14 @@ def const MAX_MANDATORY as int init 65536;
 
 # How many body-frame payloads readMessageBody holds before joining them.
 def const BODY_BATCH as int init 1024;
+
+# The most body frames of one message: BODY_FRAMES, and one for each KiB of the
+# body; one more is kind "limit". The smallest frame-max gives about one per
+# 4 KiB.
+def const BODY_FRAMES as int init 4096;
+
+# The smallest frame-max AMQP 0-9-1 allows (frame-min-size).
+def const FRAME_MIN_SIZE as int init 4096;
 
 # The longest AMQP short string (a 1-byte length prefix).
 def const SHORTSTR_MAX as int init 255;
@@ -170,6 +179,9 @@ def const DELIVERY_PERSISTENT as int init 2;
  *   (AMQP has no in-band upgrade)
  * @field allowInsecureAuth {bool} send the SASL PLAIN credentials over `.None` to a host that is
  *   not loopback anyway (default false: a `user` or `password` over plaintext is refused)
+ * @field deadlineMs {int} the most one call may take as a whole, in milliseconds
+ *   (`Conn.deadlineMs`): 0 (the default) and `math.MAX_INT` are no such limit, negative throws
+ *   "amqp"
  */
 export def struct Options {
     host as string,
@@ -178,7 +190,8 @@ export def struct Options {
     password as string,
     vhost as string init "/",
     security as transport.Security,
-    allowInsecureAuth as bool init false
+    allowInsecureAuth as bool init false,
+    deadlineMs as int init 0
 };
 
 # A publishMandatory publish in confirm mode, kept until waitConfirm reports
@@ -225,12 +238,17 @@ def struct ConfirmState {
  * @field channel {int} the channel number (always 1)
  * @field frameMax {int} the negotiated maximum frame size (bytes)
  * @field confirms {channel of ConfirmState} the publisher-confirm state, shared by every copy
+ * @field deadlineMs {int} the most one call may take from its start to the end of its reply, in
+ *   milliseconds; past it kind "timeout", which closes the connection. 0 and `math.MAX_INT` are no
+ *   such limit: a stall of 30 s still fails. Negative throws "amqp". `receiveDelivery` counts from
+ *   the first byte of a delivery, not the wait for it
  */
 export def struct Conn {
     socket as net.Conn,
     channel as int,
     frameMax as int,
-    confirms as channel of ConfirmState
+    confirms as channel of ConfirmState,
+    deadlineMs as int init 0
 };
 
 # newConn wraps an open socket, with confirm mode off.
@@ -428,8 +446,8 @@ func fail(msg as string) {
 }
 
 # checkFrameSize rejects a broker-declared frame size outside [0, MAX_FRAME_BYTES]
-# before it is used to size a read, and once frame-max is negotiated (`frameMax`
-# over 8; 0 before Connection.Tune and when the broker sets no limit) a payload
+# before it is used to size a read, and once frame-max is negotiated (`frameMax`;
+# 0 before Connection.Tune and when the broker sets no limit) a payload
 # over frameMax - 8 (the 7-byte header and the end octet count). Over either
 # is the generic kind "limit".
 func checkFrameSize(n as int, frameMax as int) {
@@ -442,7 +460,7 @@ func checkFrameSize(n as int, frameMax as int) {
             message: "amqp: frame size {$n} exceeds the cap of {MAX_FRAME_BYTES} bytes"
         };
     }
-    if ($frameMax > 8 and $n > $frameMax - 8) {
+    if ($frameMax > 0 and $n > $frameMax - 8) {
         throw Error{
             kind: "limit",
             message: "amqp: frame size {$n} exceeds the negotiated frame-max of {$frameMax} bytes"
@@ -865,12 +883,13 @@ func deliveryFrom(args as bytes, body as bytes) {
 # --- frame I/O (private) ----------------------------------------------------
 
 # readN reads exactly n bytes in one native loop. idleMs is the idle timeout,
-# re-armed before each internal read (0 = wait without limit). Its failures
+# re-armed before each internal read (0 = wait without limit), `by` the deadline
+# of the whole call. Its failures
 # are generic kinds and go on as net threw them: a peer closing early
 # "closed", a deadline "timeout", a socket failure (a reset: a net.NetError)
 # "net", a cancelled task "cancelled".
-func readN(socket as net.Conn, n as int, idleMs as int) {
-    net.setReadDeadline($socket, 0);
+func readN(socket as net.Conn, n as int, idleMs as int, by? as transport.Deadline) {
+    net.setReadDeadline($socket, transport.timeLeft($by, 0, "amqp"));
     net.setIdleTimeout($socket, $idleMs);
     defer net.setIdleTimeout($socket, 0);
     return net.readN($socket, $n);
@@ -880,11 +899,11 @@ func readN(socket as net.Conn, n as int, idleMs as int) {
 # a broker that stops reading throws kind "timeout" instead of blocking without
 # limit. A failed write may have sent part of a frame, so it closes the
 # connection.
-func writeAll(socket as net.Conn, data as bytes, timeoutMs as int) {
+func writeAll(socket as net.Conn, data as bytes, timeoutMs as int, by? as transport.Deadline) {
     def n as int init len($data);
     try {
         for (def i as int init 0; $i < $n; $i = $i + WRITE_CHUNK) {
-            net.setWriteDeadline($socket, $timeoutMs);
+            net.setWriteDeadline($socket, transport.timeLeft($by, $timeoutMs, "amqp"));
             net.writeBytes($socket, $data[$i..math.min($i + WRITE_CHUNK, $n)]);
         }
         net.setWriteDeadline($socket, 0);
@@ -895,14 +914,19 @@ func writeAll(socket as net.Conn, data as bytes, timeoutMs as int) {
 }
 
 # writeFrame writes one framed unit (type + channel + size + payload + 0xCE).
-func writeFrame(socket as net.Conn, ftype as int, channel as int, payload as bytes) {
+func writeFrame(
+    socket as net.Conn,
+    ftype as int,
+    channel as int,
+    payload as bytes,
+    by? as transport.Deadline) {
     def f as bytes;
     $f = putOctet($f, $ftype);
     $f = putShort($f, $channel);
     $f = putLong($f, len($payload));
     $f = appendBytes($f, $payload);
     $f = putOctet($f, FRAME_END);
-    writeAll($socket, $f, WRITE_TIMEOUT_MS);
+    writeAll($socket, $f, WRITE_TIMEOUT_MS, $by);
 }
 
 # writeMethod writes a method frame (class + method + args).
@@ -911,12 +935,13 @@ func writeMethod(
     channel as int,
     classId as int,
     methodId as int,
-    args as bytes) {
+    args as bytes,
+    by? as transport.Deadline) {
     def p as bytes;
     $p = putShort($p, $classId);
     $p = putShort($p, $methodId);
     $p = appendBytes($p, $args);
-    writeFrame($socket, FRAME_METHOD, $channel, $p);
+    writeFrame($socket, FRAME_METHOD, $channel, $p, $by);
 }
 
 # readFrame reads one framed unit off the socket. waitMs bounds the wait for its
@@ -926,36 +951,48 @@ func writeMethod(
 # A failure closes the connection: what was not read would be taken for the next
 # call's reply. Only a task cancelled while it waited for a delivery (waitMs 0),
 # with no byte of one read, leaves it open and in step.
-func readFrame(socket as net.Conn, waitMs as int, frameMax as int) {
-    def first as bytes;
+func readFrame(socket as net.Conn, waitMs as int, frameMax as int, by? as transport.Deadline) {
+    return readRest($socket, readFirst($socket, $waitMs, $by), $frameMax, $by);
+}
+
+# readFirst waits for a frame's first byte.
+func readFirst(socket as net.Conn, waitMs as int, by? as transport.Deadline) as bytes {
     try {
-        $first = readN($socket, 1, $waitMs);
+        return readN($socket, 1, $waitMs, $by);
     } catch (e) {
         if ($waitMs > 0 or $e.kind != "cancelled") {
             net.close($socket);
         }
         throw $e;
     }
+}
+
+# readRest reads the frame that starts with the byte in `first`.
+func readRest(socket as net.Conn, first as bytes, frameMax as int, by as transport.Deadline) {
     try {
-        return readFrameAfter($socket, $first, $frameMax);
+        return readFrameAfter($socket, $first, $frameMax, $by);
     } catch (e) {
         net.close($socket);
         throw $e;
     }
 }
 
-# readFrameAfter reads the rest of a frame whose first byte is in hand.
-func readFrameAfter(socket as net.Conn, first as bytes, frameMax as int) {
-    def h as bytes init binary.concat($first, readN($socket, 6, READ_TIMEOUT_MS));
+# readFrameAfter is readRest's reader.
+func readFrameAfter(socket as net.Conn, first as bytes, frameMax as int, by as transport.Deadline) {
+    def h as bytes init binary.concat($first, readN($socket, 6, READ_TIMEOUT_MS, $by));
     def ftype as int init $h[0];
     def channel as int init readShort($h, 1);
     def size as int init readLong($h, 3);
+    # Only channel 0 (the connection) and the one opened here are in use.
+    if ($channel != 0 and $channel != CHANNEL) {
+        fail("frame on channel {$channel}, which is not open");
+    }
     checkFrameSize($size, $frameMax);
     def payload as bytes;
     if ($size > 0) {
-        $payload = readN($socket, $size, READ_TIMEOUT_MS);
+        $payload = readN($socket, $size, READ_TIMEOUT_MS, $by);
     }
-    def end as bytes init readN($socket, 1, READ_TIMEOUT_MS);
+    def end as bytes init readN($socket, 1, READ_TIMEOUT_MS, $by);
     if (not ($end[0] == FRAME_END)) {
         fail("bad frame terminator");
     }
@@ -966,8 +1003,12 @@ func readFrameAfter(socket as net.Conn, first as bytes, frameMax as int) {
 # broker Connection.Close or Channel.Close (the way a broker reports an error:
 # access refused, queue not found, ...) is thrown with its reply code and text.
 # Any failure closes the connection.
-func readMethod(socket as net.Conn, waitMs as int, frameMax as int) {
-    def f as Frame init readFrame($socket, $waitMs, $frameMax);
+func readMethod(socket as net.Conn, waitMs as int, frameMax as int, by? as transport.Deadline) {
+    return methodIn($socket, readFrame($socket, $waitMs, $frameMax, $by));
+}
+
+# methodIn is the method a frame read off the socket carries.
+func methodIn(socket as net.Conn, f as Frame) {
     try {
         return methodOf($f);
     } catch (e) {
@@ -976,7 +1017,7 @@ func readMethod(socket as net.Conn, waitMs as int, frameMax as int) {
     }
 }
 
-# methodOf is readMethod's decoder.
+# methodOf is methodIn's decoder.
 func methodOf(f as Frame) {
     if (not ($f.ftype == FRAME_METHOD)) {
         fail("expected a method frame, got frame type {$f.ftype}");
@@ -1032,8 +1073,9 @@ func expectMethod(
     frameMax as int,
     classId as int,
     methodId as int,
-    what as string) {
-    def m as Method init readMethod($socket, READ_TIMEOUT_MS, $frameMax);
+    what as string,
+    by? as transport.Deadline) {
+    def m as Method init readMethod($socket, READ_TIMEOUT_MS, $frameMax, $by);
     if (not ($m.classId == $classId and $m.methodId == $methodId)) {
         net.close($socket);
         fail("expected " + $what + ", got class {$m.classId} method {$m.methodId}" +
@@ -1057,9 +1099,9 @@ func pendingHint(m as Method) {
 # readMessageBody reads a content-header frame (for the body size) and the
 # following body frame(s), assembling the whole body. Shared by get (Basic.Get-Ok)
 # and receiveDelivery (Basic.Deliver). A failure closes the connection.
-func readMessageBody(c as Conn) {
+func readMessageBody(c as Conn, by? as transport.Deadline) {
     try {
-        return assembleBody($c);
+        return assembleBody($c, $by);
     } catch (e) {
         net.close($c.socket);
         throw $e;
@@ -1067,8 +1109,8 @@ func readMessageBody(c as Conn) {
 }
 
 # assembleBody is readMessageBody's reader.
-func assembleBody(c as Conn) {
-    def hf as Frame init readFrame($c.socket, READ_TIMEOUT_MS, $c.frameMax);
+func assembleBody(c as Conn, by as transport.Deadline) {
+    def hf as Frame init readFrame($c.socket, READ_TIMEOUT_MS, $c.frameMax, $by);
     if (not ($hf.ftype == FRAME_HEADER) or len($hf.payload) < 12) {
         fail("expected a content-header frame");
     }
@@ -1079,23 +1121,34 @@ func assembleBody(c as Conn) {
     transport.checkReceiveSize($bodySize, "amqp message body");
     # Collect each frame's payload and join once (binary.join, O(N) native) rather
     # than feeding every body byte through the interpreter. Every BODY_BATCH
-    # payloads are joined into one entry of `parts`, and empty ones dropped: a
-    # list entry costs far more than a tiny payload, so a broker splitting a
-    # body into 1-byte frames would otherwise use many times the body's size.
+    # payloads are joined into one entry of `parts`: a list entry costs far more
+    # than a tiny payload, so a broker splitting a body into 1-byte frames would
+    # otherwise use many times the body's size. The frames are counted, and an
+    # empty one is refused: it brings the end of the body no nearer.
     def parts as list of bytes init [];
     def pending as list of bytes init [];
     def got as int init 0;
+    def frames as int init 0;
+    def maxFrames as int init BODY_FRAMES + $bodySize // 1024;
     while ($got < $bodySize) {
-        def bf as Frame init readFrame($c.socket, READ_TIMEOUT_MS, $c.frameMax);
+        def bf as Frame init readFrame($c.socket, READ_TIMEOUT_MS, $c.frameMax, $by);
         if (not ($bf.ftype == FRAME_BODY)) {
             fail("expected a body frame, got frame type {$bf.ftype}");
         }
-        if (len($bf.payload) > 0) {
-            $pending[] = $bf.payload;
-            if (len($pending) >= BODY_BATCH) {
-                $parts[] = binary.join($pending);
-                $pending = [];
-            }
+        if (len($bf.payload) == 0) {
+            fail("empty body frame before the end of the body");
+        }
+        $frames = $frames + 1;
+        if ($frames > $maxFrames) {
+            throw Error{
+                kind: "limit",
+                message: "amqp: a message body of {$bodySize} bytes in over {$maxFrames} frames"
+            };
+        }
+        $pending[] = $bf.payload;
+        if (len($pending) >= BODY_BATCH) {
+            $parts[] = binary.join($pending);
+            $pending = [];
         }
         $got = $got + len($bf.payload);
     }
@@ -1110,13 +1163,13 @@ func assembleBody(c as Conn) {
 # body-size, property section) then the body split into frames no larger than the
 # negotiated frame-max. `propBytes` is the encoded property-flags + property list
 # (a two-byte "0000" for no properties). Shared by publish and publishMandatory.
-func writeContentAndBody(c as Conn, body as bytes, propBytes as bytes) {
+func writeContentAndBody(c as Conn, body as bytes, propBytes as bytes, by as transport.Deadline) {
     def hdr as bytes;
     $hdr = putShort($hdr, CLS_BASIC);
     $hdr = putShort($hdr, 0); # weight (always 0)
     $hdr = putLongLong($hdr, len($body));
     $hdr = appendBytes($hdr, $propBytes); # property-flags + property list
-    writeFrame($c.socket, FRAME_HEADER, $c.channel, $hdr);
+    writeFrame($c.socket, FRAME_HEADER, $c.channel, $hdr, $by);
 
     if (len($body) > 0) {
         # A single FRAME_BODY over the broker's limit (RabbitMQ default 131072)
@@ -1124,11 +1177,11 @@ func writeContentAndBody(c as Conn, body as bytes, propBytes as bytes) {
         # carries 8 octets of overhead (1 type + 2 channel + 4 size + 1 end), so
         # the payload budget is frameMax - 8. A frameMax of 0 means no limit.
         def maxPayload as int init 0;
-        if ($c.frameMax > 8) {
+        if ($c.frameMax > 0) {
             $maxPayload = $c.frameMax - 8;
         }
         if ($maxPayload <= 0 or len($body) <= $maxPayload) {
-            writeFrame($c.socket, FRAME_BODY, $c.channel, $body);
+            writeFrame($c.socket, FRAME_BODY, $c.channel, $body, $by);
         } else {
             def off as int init 0;
             def total as int init len($body);
@@ -1137,7 +1190,7 @@ func writeContentAndBody(c as Conn, body as bytes, propBytes as bytes) {
                 if ($stop > $total) {
                     $stop = $total;
                 }
-                writeFrame($c.socket, FRAME_BODY, $c.channel, sliceBytes($body, $off, $stop));
+                writeFrame($c.socket, FRAME_BODY, $c.channel, sliceBytes($body, $off, $stop), $by);
                 $off = $stop;
             }
         }
@@ -1151,7 +1204,7 @@ func saslPlain(user as string, password as string) {
     return "\0" + $user + "\0" + $password;
 }
 
-func handshake(socket as net.Conn, opts as Options) {
+func handshake(socket as net.Conn, opts as Options, by as transport.Deadline) {
     # protocol header: "AMQP" 0 0 9 1
     def hdr as bytes;
     $hdr = appendBytes($hdr, encoding.encode("utf-8", "AMQP"));
@@ -1159,10 +1212,10 @@ func handshake(socket as net.Conn, opts as Options) {
     $hdr = putOctet($hdr, 0);
     $hdr = putOctet($hdr, 9);
     $hdr = putOctet($hdr, 1);
-    writeAll($socket, $hdr, WRITE_TIMEOUT_MS);
+    writeAll($socket, $hdr, WRITE_TIMEOUT_MS, $by);
 
     # Connection.Start (we ignore the server properties / mechanisms).
-    expectMethod($socket, 0, CLS_CONNECTION, CONN_START, "Connection.Start");
+    expectMethod($socket, 0, CLS_CONNECTION, CONN_START, "Connection.Start", $by);
 
     # Connection.Start-Ok: client-properties(table) mechanism response locale.
     def sok as bytes;
@@ -1170,33 +1223,43 @@ func handshake(socket as net.Conn, opts as Options) {
     $sok = putShortStr($sok, "PLAIN");
     $sok = putLongStr($sok, saslPlain($opts.user, $opts.password));
     $sok = putShortStr($sok, "en_US");
-    writeMethod($socket, 0, CLS_CONNECTION, CONN_STARTOK, $sok);
+    writeMethod($socket, 0, CLS_CONNECTION, CONN_STARTOK, $sok, $by);
 
     # Connection.Tune: echo channel-max / frame-max, disable heartbeat. Bad
     # credentials get Connection.Close 403 ACCESS_REFUSED here instead
     # (readMethod throws it), as Start-Ok advertised authentication_failure_close.
-    def tune as Method init expectMethod($socket, 0, CLS_CONNECTION, CONN_TUNE, "Connection.Tune");
+    def tune as Method init expectMethod(
+        $socket,
+        0,
+        CLS_CONNECTION,
+        CONN_TUNE,
+        "Connection.Tune",
+        $by);
     def channelMax as int init readShort($tune.args, 0);
     def frameMax as int init readLong($tune.args, 2);
+    if ($frameMax != 0 and $frameMax < FRAME_MIN_SIZE) {
+        fail("the broker offers a frame-max of {$frameMax} bytes, under the protocol's minimum " +
+            "of {FRAME_MIN_SIZE}");
+    }
     def tok as bytes;
     $tok = putShort($tok, $channelMax);
     $tok = putLong($tok, $frameMax);
     $tok = putShort($tok, 0);
-    writeMethod($socket, 0, CLS_CONNECTION, CONN_TUNEOK, $tok);
+    writeMethod($socket, 0, CLS_CONNECTION, CONN_TUNEOK, $tok, $by);
 
     # Connection.Open: virtual-host, reserved shortstr, reserved bit.
     def open as bytes;
     $open = putShortStr($open, $opts.vhost);
     $open = putShortStr($open, "");
     $open = putOctet($open, 0);
-    writeMethod($socket, 0, CLS_CONNECTION, CONN_OPEN, $open);
-    expectMethod($socket, $frameMax, CLS_CONNECTION, CONN_OPENOK, "Connection.Open-Ok");
+    writeMethod($socket, 0, CLS_CONNECTION, CONN_OPEN, $open, $by);
+    expectMethod($socket, $frameMax, CLS_CONNECTION, CONN_OPENOK, "Connection.Open-Ok", $by);
 
     # Channel.Open on channel 1 (reserved shortstr).
     def cho as bytes;
     $cho = putShortStr($cho, "");
-    writeMethod($socket, CHANNEL, CLS_CHANNEL, CH_OPEN, $cho);
-    expectMethod($socket, $frameMax, CLS_CHANNEL, CH_OPENOK, "Channel.Open-Ok");
+    writeMethod($socket, CHANNEL, CLS_CHANNEL, CH_OPEN, $cho, $by);
+    expectMethod($socket, $frameMax, CLS_CHANNEL, CH_OPENOK, "Channel.Open-Ok", $by);
     # Return the negotiated frame-max so publish can split large bodies (0 = no
     # limit).
     return $frameMax;
@@ -1206,17 +1269,39 @@ func handshake(socket as net.Conn, opts as Options) {
 
 # dial opens the transport per opts.security: plaintext AMQP, or AMQPS (TLS on
 # connect, broker certificate verified). A connection timeout bounds the dial.
-# connectOptions bounds the connect (and the TLS handshake) by CONNECT_TIMEOUT_MS.
-func connectOptions(tls as bool) {
-    return net.ConnectOptions{timeoutMs: CONNECT_TIMEOUT_MS, tls: $tls};
+# connectOptions bounds the connect (and the TLS handshake) by CONNECT_TIMEOUT_MS
+# and the connect call's deadline.
+func connectOptions(tls as bool, by as transport.Deadline) {
+    return net.ConnectOptions{
+        timeoutMs: transport.timeLeft($by, CONNECT_TIMEOUT_MS, "amqp"),
+        tls: $tls
+    };
 }
 
-func dial(opts as Options) {
+# callDeadline is the deadline of a call that starts now (Conn.deadlineMs).
+func callDeadline(c as Conn) as transport.Deadline {
+    checkDeadline("Conn", $c.deadlineMs);
+    return transport.deadlineIn($c.deadlineMs);
+}
+
+# checkDeadline refuses a negative deadlineMs of `what` (Options or Conn).
+func checkDeadline(what as string, ms as int) {
+    if ($ms < 0) {
+        fail("{$what}.deadlineMs must not be negative (0 = none), got {$ms}");
+    }
+}
+
+func dial(opts as Options, by as transport.Deadline) {
     if ($opts.port < 1 or $opts.port > 65535) {
         fail("port must be 1-65535, got {$opts.port}");
     }
     if ($opts.vhost == "") {
         fail("vhost must not be empty");
+    }
+    # NUL separates the fields of SASL PLAIN: in a user name it would move the
+    # rest into the password (RFC 4616 allows it in neither).
+    if (strings.contains($opts.user, "\0") or strings.contains($opts.password, "\0")) {
+        fail("user and password must not contain NUL");
     }
     if ((len($opts.user) > 0 or len($opts.password) > 0) and
         not transport.encrypted($opts.security) and
@@ -1227,8 +1312,8 @@ func dial(opts as Options) {
     }
     def addr as string init "{$opts.host}:{$opts.port}";
     match ($opts.security) {
-        when Tls { return net.connect($addr, connectOptions(true)); }
-        when None { return net.connect($addr, connectOptions(false)); }
+        when Tls { return net.connect($addr, connectOptions(true, $by)); }
+        when None { return net.connect($addr, connectOptions(false, $by)); }
         when Starttls {
             fail("STARTTLS is not supported; use transport.Security.Tls (AMQPS) or .None");
         }
@@ -1240,16 +1325,21 @@ func dial(opts as Options) {
  * @param opts {Options} the connection options
  * @return {Conn} the open connection
  * @throws {AmqpError} kind "amqp" on a handshake failure, or before connecting on a `port`
- *   outside 1-65535, an empty `vhost`, `.Starttls`, or credentials over `.None` to a host that is
+ *   outside 1-65535, an empty `vhost`, a `user` or `password` with a NUL, a negative
+ *   `deadlineMs`, `.Starttls`, or credentials over `.None` to a host that is
  *   not loopback without `allowInsecureAuth`
  */
 export func connect(opts as Options) as Conn {
-    def socket as net.Conn init dial($opts);
+    checkDeadline("Options", $opts.deadlineMs);
+    def by as transport.Deadline init transport.deadlineIn($opts.deadlineMs);
+    def socket as net.Conn init dial($opts, $by);
     # A failed AMQP handshake must not leak the socket; on success the caller
     # owns the open connection.
     errdefer net.close($socket);
-    def frameMax as int init handshake($socket, $opts);
-    return newConn($socket, $frameMax);
+    def frameMax as int init handshake($socket, $opts, $by);
+    def c as Conn init newConn($socket, $frameMax);
+    $c.deadlineMs = $opts.deadlineMs;
+    return $c;
 }
 
 /**
@@ -1299,13 +1389,15 @@ func declareQueueImpl(c as Conn, name as string, flags as int, table as bytes) {
     $args = putShortStr($args, $name);
     $args = putOctet($args, $flags);
     $args = appendBytes($args, $table); # arguments field-table
-    writeMethod($c.socket, $c.channel, CLS_QUEUE, Q_DECLARE, $args);
+    def by as transport.Deadline init callDeadline($c);
+    writeMethod($c.socket, $c.channel, CLS_QUEUE, Q_DECLARE, $args, $by);
     def ok as Method init expectMethod(
         $c.socket,
         $c.frameMax,
         CLS_QUEUE,
         Q_DECLAREOK,
-        "Queue.Declare-Ok");
+        "Queue.Declare-Ok",
+        $by);
     def qname as string init readShortStr($ok.args, 0);
     def off as int init 1 + byteLen($qname);
     def messageCount as int init readLong($ok.args, $off);
@@ -1323,8 +1415,9 @@ func declareQueueImpl(c as Conn, name as string, flags as int, table as bytes) {
  */
 export func declareExchange(c as Conn, name as string, exType as string) as null {
     def args as bytes init encodeExchangeDeclare($name, $exType, true);
-    writeMethod($c.socket, $c.channel, CLS_EXCHANGE, EX_DECLARE, $args);
-    expectMethod($c.socket, $c.frameMax, CLS_EXCHANGE, EX_DECLAREOK, "Exchange.Declare-Ok");
+    def by as transport.Deadline init callDeadline($c);
+    writeMethod($c.socket, $c.channel, CLS_EXCHANGE, EX_DECLARE, $args, $by);
+    expectMethod($c.socket, $c.frameMax, CLS_EXCHANGE, EX_DECLAREOK, "Exchange.Declare-Ok", $by);
 }
 
 /**
@@ -1339,8 +1432,9 @@ export func declareExchange(c as Conn, name as string, exType as string) as null
  */
 export func bindQueue(c as Conn, queue as string, exchange as string, pattern as string) as null {
     def args as bytes init encodeQueueBind($queue, $exchange, $pattern);
-    writeMethod($c.socket, $c.channel, CLS_QUEUE, Q_BIND, $args);
-    expectMethod($c.socket, $c.frameMax, CLS_QUEUE, Q_BINDOK, "Queue.Bind-Ok");
+    def by as transport.Deadline init callDeadline($c);
+    writeMethod($c.socket, $c.channel, CLS_QUEUE, Q_BIND, $args, $by);
+    expectMethod($c.socket, $c.frameMax, CLS_QUEUE, Q_BINDOK, "Queue.Bind-Ok", $by);
 }
 
 /**
@@ -1400,6 +1494,7 @@ func publishImpl(
     # Everything that can be refused is encoded before a byte is written.
     def args as bytes init encodeBasicPublish($exchange, $routingKey, $mandatory);
     def propBytes as bytes init encodeProperties($props);
+    def by as transport.Deadline init callDeadline($c);
     # The confirm state is held across the write, so delivery tags follow the
     # order publishes reach the wire.
     def st as ConfirmState init channel.recv($c.confirms);
@@ -1414,9 +1509,12 @@ func publishImpl(
         $st.next = $st.next + 1;
     }
     try {
-        writeMethod($c.socket, $c.channel, CLS_BASIC, B_PUBLISH, $args);
-        writeContentAndBody($c, $body, $propBytes);
+        writeMethod($c.socket, $c.channel, CLS_BASIC, B_PUBLISH, $args, $by);
+        writeContentAndBody($c, $body, $propBytes, $by);
     } catch (e) {
+        # Part of the message may be out, also when the task was cancelled
+        # between two frames.
+        net.close($c.socket);
         channel.send($c.confirms, $st);
         throw $e;
     }
@@ -1449,8 +1547,9 @@ export func publishText(c as Conn, exchange as string, key as string, text as st
  */
 export func confirmSelect(c as Conn) as null {
     def args as bytes init encodeConfirmSelect();
-    writeMethod($c.socket, $c.channel, CLS_CONFIRM, CONFIRM_SELECT, $args);
-    expectMethod($c.socket, $c.frameMax, CLS_CONFIRM, CONFIRM_SELECTOK, "Confirm.Select-Ok");
+    def by as transport.Deadline init callDeadline($c);
+    writeMethod($c.socket, $c.channel, CLS_CONFIRM, CONFIRM_SELECT, $args, $by);
+    expectMethod($c.socket, $c.frameMax, CLS_CONFIRM, CONFIRM_SELECTOK, "Confirm.Select-Ok", $by);
     def st as ConfirmState init channel.recv($c.confirms);
     $st.on = true;
     channel.send($c.confirms, $st);
@@ -1470,23 +1569,39 @@ export func confirmSelect(c as Conn) as null {
  * @throws {AmqpError} kind "amqp": scope "return" (312 NO_ROUTE) for a returned message
  */
 export func waitConfirm(c as Conn) as bool {
+    def got as Confirmed init nextConfirm($c);
+    if (len($got.returned) > 0) {
+        throw $got.returned[0];
+    }
+    return $got.ok;
+}
+
+# Confirmed is the confirm of one publish: whether the broker took it, and the
+# error of its Basic.Return, if it came back (private).
+def struct Confirmed {
+    ok as bool,
+    returned as list of AmqpError
+};
+
+# nextConfirm waits for the confirm of the oldest publish not yet reported.
+func nextConfirm(c as Conn) as Confirmed {
+    def by as transport.Deadline init callDeadline($c);
     def st as ConfirmState init channel.recv($c.confirms);
     def target as int init $st.waited + 1;
-    try {
-        if (not $st.on) {
-            fail("waitConfirm before confirmSelect");
-        }
-        if ($target >= $st.next) {
-            fail("waitConfirm with no publish awaiting a confirm");
-        }
-    } catch (e) {
+    if (not $st.on) {
         channel.send($c.confirms, $st);
-        throw $e;
+        fail("waitConfirm before confirmSelect");
     }
-    # The update shape outside a try: each step changes the state in place.
-    # confirmStep hands the state back to the channel itself when it fails.
+    if ($target >= $st.next) {
+        channel.send($c.confirms, $st);
+        fail("waitConfirm with no publish awaiting a confirm");
+    }
+    # No try around the steps: `$st = confirmStep(..., $st)` then changes the
+    # state in place. So a failure, or a cancelled task, loses it here, and the
+    # connection with it.
+    errdefer abandonConfirms($c);
     while (not confirmed($st, $target)) {
-        $st = confirmStep($c, $st);
+        $st = confirmStep($c, $st, $by);
     }
     def ok as bool init $target <= $st.covered;
     if (maps.has($st.single, $target)) {
@@ -1496,22 +1611,17 @@ export func waitConfirm(c as Conn) as bool {
     $st.waited = $target;
     $st = dropMandatory($st, $target);
     def returned as list of Returned init [];
-    def err as AmqpError;
-    def wasReturned as bool init false;
+    def mine as list of AmqpError init [];
     for (def r in $st.returned) {
         if ($r.seq == $target) {
-            $err = $r.err;
-            $wasReturned = true;
+            $mine[] = $r.err;
         } else {
             $returned[] = $r;
         }
     }
     $st.returned = $returned;
     channel.send($c.confirms, $st);
-    if ($wasReturned) {
-        throw $err;
-    }
-    return $ok;
+    return Confirmed{ok: $ok, returned: $mine};
 }
 
 # confirmed reports whether the broker has confirmed delivery tag `tag`.
@@ -1519,45 +1629,39 @@ func confirmed(st as ConfirmState, tag as int) {
     return $tag <= $st.covered or maps.has($st.single, $tag);
 }
 
+# abandonConfirms closes the connection of a waitConfirm that failed and puts a
+# confirm state in the place of the lost one, so other copies of the Conn do not
+# wait for it: with a publish outstanding, whose waitConfirm then finds the
+# connection closed.
+func abandonConfirms(c as Conn) {
+    net.close($c.socket);
+    def st as ConfirmState init newConfirmState();
+    $st.on = true;
+    $st.next = 2;
+    channel.send($c.confirms, $st);
+}
+
 # confirmStep reads one frame waitConfirm waits through - a Basic.Ack /
-# Basic.Nack, or a Basic.Return with its content - and records it. On a
-# failure it closes the connection and puts the state back on `c.confirms`
-# before throwing; nothing that can fail runs after the state starts to change.
-func confirmStep(c as Conn, st as ConfirmState) as ConfirmState {
-    def m as Method;
-    def isReturn as bool init false;
-    def err as AmqpError;
-    def exchange as string init "";
-    def routingKey as string init "";
-    def tag as int init 0;
-    try {
-        $m = readMethod($c.socket, READ_TIMEOUT_MS, $c.frameMax);
-        if ($m.classId == CLS_BASIC and $m.methodId == B_RETURN) {
-            $isReturn = true;
-            $err = returnedError($m.args);
-            def off as int init 3 + byteLen($err.replyText);
-            $exchange = readShortStr($m.args, $off);
-            $off = $off + 1 + byteLen($exchange);
-            $routingKey = readShortStr($m.args, $off);
-            readMessageBody($c);
-        } elseif ($m.classId == CLS_BASIC and ($m.methodId == B_ACK or $m.methodId == B_NACK)) {
-            if (len($m.args) < 9) {
-                fail("short publisher confirm");
-            }
-            $tag = readLongLong($m.args, 0);
-            checkConfirm($st, $tag);
-        } else {
-            fail("expected a publisher confirm (Basic.Ack / Basic.Nack), got class " +
-                "{$m.classId} method {$m.methodId}");
-        }
-    } catch (e) {
-        net.close($c.socket);
-        channel.send($c.confirms, $st);
-        throw $e;
+# Basic.Nack, or a Basic.Return with its content - and records it.
+func confirmStep(c as Conn, st as ConfirmState, by as transport.Deadline) as ConfirmState {
+    def m as Method init readMethod($c.socket, READ_TIMEOUT_MS, $c.frameMax, $by);
+    if ($m.classId == CLS_BASIC and $m.methodId == B_RETURN) {
+        def err as AmqpError init returnedError($m.args);
+        def off as int init 3 + byteLen($err.replyText);
+        def exchange as string init readShortStr($m.args, $off);
+        $off = $off + 1 + byteLen($exchange);
+        def routingKey as string init readShortStr($m.args, $off);
+        readMessageBody($c, $by);
+        return matchReturn($st, $exchange, $routingKey, $err);
     }
-    if ($isReturn) {
-        return matchReturn($c, $st, $exchange, $routingKey, $err);
+    if (not ($m.classId == CLS_BASIC and ($m.methodId == B_ACK or $m.methodId == B_NACK))) {
+        fail("expected a publisher confirm (Basic.Ack / Basic.Nack), got class " +
+            "{$m.classId} method {$m.methodId}");
     }
+    if (len($m.args) < 9) {
+        fail("short publisher confirm");
+    }
+    def tag as int init readLongLong($m.args, 0);
     return noteConfirm($st, $tag, ($m.args[8] & 1) == 1, $m.methodId == B_ACK);
 }
 
@@ -1602,10 +1706,8 @@ func noteConfirm(st as ConfirmState, tag as int, multiple as bool, ok as bool) a
 # for: the oldest unconfirmed one to the same exchange and routing key. The
 # broker returns a message before it confirms it, and returns in publish
 # order, so the entries ahead of the match can no longer be returned and leave
-# the FIFO with it. A Return that matches no entry is a protocol error: the
-# connection closes, and the FIFO it emptied goes back on `c.confirms`.
+# the FIFO with it. A Return that matches no entry is a protocol error.
 func matchReturn( # lint-disable: L205
-    c as Conn,
     st as ConfirmState,
     exchange as string,
     routingKey as string,
@@ -1622,8 +1724,6 @@ func matchReturn( # lint-disable: L205
         }
         $st = fillFront($st);
     }
-    net.close($c.socket);
-    channel.send($c.confirms, $st);
     fail("Basic.Return for exchange '{$exchange}' routing key '{$routingKey}' matches no " +
         "unconfirmed publishMandatory");
     return $st;
@@ -1658,11 +1758,12 @@ export func get(c as Conn, queue as string, autoAck as bool) as Message {
         $noAck = 1;
     }
     $args = putOctet($args, $noAck);
-    writeMethod($c.socket, $c.channel, CLS_BASIC, B_GET, $args);
+    def by as transport.Deadline init callDeadline($c);
+    writeMethod($c.socket, $c.channel, CLS_BASIC, B_GET, $args, $by);
 
-    def m as Method init readMethod($c.socket, READ_TIMEOUT_MS, $c.frameMax);
+    def m as Method init readMethod($c.socket, READ_TIMEOUT_MS, $c.frameMax, $by);
     try {
-        return messageFrom($c, $m);
+        return messageFrom($c, $m, $by);
     } catch (e) {
         # the message body may still be on the wire
         net.close($c.socket);
@@ -1672,7 +1773,7 @@ export func get(c as Conn, queue as string, autoAck as bool) as Message {
 
 # messageFrom decodes the reply `m` to Basic.Get, reading the content that
 # follows a Get-Ok.
-func messageFrom(c as Conn, m as Method) as Message {
+func messageFrom(c as Conn, m as Method, by as transport.Deadline) as Message {
     if ($m.classId == CLS_BASIC and $m.methodId == B_GETEMPTY) {
         return Message{
             empty: true,
@@ -1694,7 +1795,7 @@ func messageFrom(c as Conn, m as Method) as Message {
     def routingKey as string init readShortStr($m.args, $off);
 
     # content header frame + body frame(s) carry the message body.
-    def body as bytes init readMessageBody($c);
+    def body as bytes init readMessageBody($c, $by);
     return Message{
         empty: false,
         deliveryTag: $deliveryTag,
@@ -1713,7 +1814,8 @@ export func ack(c as Conn, deliveryTag as int) as null {
     def args as bytes;
     $args = putLongLong($args, $deliveryTag);
     $args = putOctet($args, 0); # multiple = false
-    writeMethod($c.socket, $c.channel, CLS_BASIC, B_ACK, $args);
+    def by as transport.Deadline init callDeadline($c);
+    writeMethod($c.socket, $c.channel, CLS_BASIC, B_ACK, $args, $by);
 }
 
 /**
@@ -1726,7 +1828,8 @@ export func ack(c as Conn, deliveryTag as int) as null {
  */
 export func nack(c as Conn, deliveryTag as int, requeue as bool) as null {
     def args as bytes init encodeBasicNack($deliveryTag, false, $requeue);
-    writeMethod($c.socket, $c.channel, CLS_BASIC, B_NACK, $args);
+    def by as transport.Deadline init callDeadline($c);
+    writeMethod($c.socket, $c.channel, CLS_BASIC, B_NACK, $args, $by);
 }
 
 /**
@@ -1743,8 +1846,9 @@ export func qos(c as Conn, prefetchCount as int) as null {
     if ($prefetchCount < 0 or $prefetchCount > PREFETCH_MAX) {
         fail("qos: prefetch count {$prefetchCount} outside 0..{PREFETCH_MAX}");
     }
-    writeMethod($c.socket, $c.channel, CLS_BASIC, B_QOS, encodeBasicQos($prefetchCount));
-    expectMethod($c.socket, $c.frameMax, CLS_BASIC, B_QOSOK, "Basic.Qos-Ok");
+    def by as transport.Deadline init callDeadline($c);
+    writeMethod($c.socket, $c.channel, CLS_BASIC, B_QOS, encodeBasicQos($prefetchCount), $by);
+    expectMethod($c.socket, $c.frameMax, CLS_BASIC, B_QOSOK, "Basic.Qos-Ok", $by);
 }
 
 /**
@@ -1760,13 +1864,15 @@ export func qos(c as Conn, prefetchCount as int) as null {
  */
 export func consume(c as Conn, queue as string, autoAck as bool) as string {
     def args as bytes init encodeBasicConsume($queue, "", $autoAck);
-    writeMethod($c.socket, $c.channel, CLS_BASIC, B_CONSUME, $args);
+    def by as transport.Deadline init callDeadline($c);
+    writeMethod($c.socket, $c.channel, CLS_BASIC, B_CONSUME, $args, $by);
     def ok as Method init expectMethod(
         $c.socket,
         $c.frameMax,
         CLS_BASIC,
         B_CONSUMEOK,
-        "Basic.Consume-Ok");
+        "Basic.Consume-Ok",
+        $by);
     return readShortStr($ok.args, 0);
 }
 
@@ -1782,18 +1888,21 @@ export func consume(c as Conn, queue as string, autoAck as bool) as string {
  * @throws {AmqpError} kind "amqp" on a non-delivery frame or a dropped connection
  */
 export func receiveDelivery(c as Conn) as Delivery {
-    def m as Method init readMethod($c.socket, 0, $c.frameMax);
+    def first as bytes init readFirst($c.socket, 0);
+    # The deadline starts with the delivery, not with the wait for it.
+    def by as transport.Deadline init callDeadline($c);
+    def m as Method init methodIn($c.socket, readRest($c.socket, $first, $c.frameMax, $by));
     if (not ($m.classId == CLS_BASIC and $m.methodId == B_DELIVER)) {
         net.close($c.socket);
         fail("expected Basic.Deliver, got class {$m.classId} method {$m.methodId}");
     }
-    return readDelivery($c, $m);
+    return readDelivery($c, $m, $by);
 }
 
 # readDelivery reads the content that follows the Basic.Deliver `m`. A failure
 # closes the connection.
-func readDelivery(c as Conn, m as Method) as Delivery {
-    def body as bytes init readMessageBody($c);
+func readDelivery(c as Conn, m as Method, by as transport.Deadline) as Delivery {
+    def body as bytes init readMessageBody($c, $by);
     try {
         return deliveryFrom($m.args, $body);
     } catch (e) {
@@ -1829,11 +1938,12 @@ func checkInFlight(count as int, size as int) {
  */
 export func cancelConsume(c as Conn, consumerTag as string) as list of Delivery {
     def args as bytes init encodeBasicCancel($consumerTag);
-    writeMethod($c.socket, $c.channel, CLS_BASIC, B_CANCEL, $args);
+    def by as transport.Deadline init callDeadline($c);
+    writeMethod($c.socket, $c.channel, CLS_BASIC, B_CANCEL, $args, $by);
     def late as list of Delivery init [];
     def size as int init 0;
     while (true) { # lint-disable: L105
-        def m as Method init readMethod($c.socket, READ_TIMEOUT_MS, $c.frameMax);
+        def m as Method init readMethod($c.socket, READ_TIMEOUT_MS, $c.frameMax, $by);
         if ($m.classId == CLS_BASIC and $m.methodId == B_CANCELOK) {
             return $late;
         }
@@ -1842,7 +1952,7 @@ export func cancelConsume(c as Conn, consumerTag as string) as list of Delivery 
             fail("expected Basic.Cancel-Ok, got class {$m.classId} method {$m.methodId}" +
                 pendingHint($m));
         }
-        def d as Delivery init readDelivery($c, $m);
+        def d as Delivery init readDelivery($c, $m, $by);
         $size = $size + len($d.body);
         $late[] = $d;
         try {
@@ -1886,17 +1996,18 @@ export func close(c as Conn) as null {
     $args = putShortStr($args, ""); # reply text
     $args = putShort($args, 0); # class-id
     $args = putShort($args, 0); # method-id
-    writeMethod($c.socket, 0, CLS_CONNECTION, CONN_CLOSE, $args);
+    def by as transport.Deadline init callDeadline($c);
+    writeMethod($c.socket, 0, CLS_CONNECTION, CONN_CLOSE, $args, $by);
     def done as bool init false;
     while (not $done) {
-        def m as Method init readMethod($c.socket, READ_TIMEOUT_MS, $c.frameMax);
+        def m as Method init readMethod($c.socket, READ_TIMEOUT_MS, $c.frameMax, $by);
         if ($m.classId == CLS_CONNECTION and $m.methodId == CONN_CLOSEOK) {
             $done = true;
         } elseif ($m.classId == CLS_BASIC and ($m.methodId == B_ACK or $m.methodId == B_NACK)) {
             # an unread publisher confirm
         } elseif ($m.classId == CLS_BASIC and
             ($m.methodId == B_RETURN or $m.methodId == B_DELIVER)) {
-            readMessageBody($c); # a returned message / an in-flight delivery
+            readMessageBody($c, $by); # a returned message / an in-flight delivery
         } else {
             fail("expected Connection.Close-Ok, got class {$m.classId} method {$m.methodId}");
         }

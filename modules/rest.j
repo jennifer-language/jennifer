@@ -41,6 +41,7 @@ use json;
 use regex;
 import "./http.j" as http;
 import "./uri.j" as uri;
+include "credential_headers.inc.j";
 
 /**
  * A REST client: a base URL every path joins onto, default headers sent with
@@ -157,23 +158,14 @@ func requestUrl(baseUrl as string, path as string, params as map of string to st
     return $url + "&" + $query[1..];
 }
 
-# CREDENTIAL_HEADERS (lowercase) are not sent in the clear to a remote host.
-def const CREDENTIAL_HEADERS as list of string init [
-    "authorization",
-    "proxy-authorization",
-    "cookie"
-];
-
 # checkTransport refuses a credential over plain http:// to a remote host,
 # where anyone on the path could read it.
 func checkTransport(c as Client, url as string) {
     if ($c.allowInsecureHttp or not http.isCleartextRemote($url)) {
         return;
     }
-    for (def name in $c.headers) {
-        if (lists.contains(CREDENTIAL_HEADERS, strings.lower($name))) {
-            refuse("credentials need an https:// URL (http:// only with allowInsecureHttp)");
-        }
+    if (hasCredentials($c.headers)) {
+        refuse("credentials need an https:// URL (http:// only with allowInsecureHttp)");
     }
 }
 
@@ -558,6 +550,17 @@ func originOf(url as string) {
     return $scheme + "://" + strings.lower($u.host) + ":" + $port;
 }
 
+# MAX_EXCERPT is how much of an error page an error message shows; the error's
+# `body` holds all of it.
+def const MAX_EXCERPT as int init 500;
+
+func excerpt(body as string) as string {
+    if (len($body) <= MAX_EXCERPT) {
+        return $body;
+    }
+    return $body[..MAX_EXCERPT] + "...";
+}
+
 # decodeOk decodes a body as JSON, throwing an HttpError on a non-2xx status
 # first: a 4xx / 5xx often carries an HTML error page, which would otherwise
 # throw a generic JSON-parse error and lose the status and body.
@@ -565,7 +568,7 @@ func decodeOk(fn as string, r as Response) {
     if ($r.status < 200 or $r.status >= 300) {
         throw HttpError{
             kind: "rest",
-            message: $fn + ": HTTP {$r.status}: " + $r.body,
+            message: $fn + ": HTTP {$r.status}: " + excerpt($r.body),
             status: $r.status,
             headers: $r.headers,
             body: $r.body

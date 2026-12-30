@@ -524,7 +524,7 @@ func testSubscribeErrorReplyThrows() {
     }
     def st as PubSub init channel.recv($s.pubsub);
     testing.assertEqual(len($st.buf), 0);
-    testing.assertEqual(len($st.tokens), 0);
+    testing.assertEqual(len(channel.recv($s.waiting)), 0);
     net.close($s.conn);
     task.wait($server);
     net.close($listener);
@@ -544,6 +544,7 @@ func waitHeld(s as Session) {
 # receiver reads the barrier reply and hands it over, and still gets the
 # message after it.
 func testSubscribeWhileAnotherTaskReceives() {
+    def confirmed as channel of bool init channel.make(1);
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def server as task of null init spawn {
         def srv as net.Conn init net.accept($listener);
@@ -554,8 +555,7 @@ func testSubscribeWhileAnotherTaskReceives() {
             $srv,
             b("*3\r\n$10\r\npsubscribe\r\n$6\r\nnews.*\r\n:1\r\n" +
                 "*2\r\n$4\r\npong\r\n${len($token)}\r\n{$token}\r\n"));
-        # Not held back until psubscribe returns: the receiver may take the
-        # read state back first and wait on the socket for this message.
+        channel.recvTimeout($confirmed, 10000);
         net.writeBytes($srv, b(encodeCommand(["pmessage", "news.*", "news.tech", "hi"])));
         net.readBytes($srv, 1);
         net.close($srv);
@@ -568,7 +568,10 @@ func testSubscribeWhileAnotherTaskReceives() {
         return "{$m.kind} {$m.pattern} {$m.channel} {$m.payload}";
     };
     waitHeld($s);
+    # It returns with its confirmation, though the receiver may be waiting on the
+    # socket with the read state again by then: the message comes only after it.
     psubscribe($s, ["news.*"]);
+    channel.send($confirmed, true);
     testing.assertEqual(task.wait($receiver), "pmessage news.* news.tech hi");
     net.close($s.conn);
     task.wait($server);
@@ -1142,6 +1145,112 @@ func testCommandBytes() {
     testing.assertThrowsArgs("commandBytes", [$s, ["X"]], "redis");
     testing.assertThrowsArgs("commandBytes", [$s, ["X"]], "redis");
     testing.assertEqual(commandBytes($s, ["PING"]), [b("OK")]);
+    net.close($s.conn);
+    task.wait($server);
+    net.close($listener);
+}
+
+# serveChunks answers the first command with `chunks`, `pauseMs` apart, and stops
+# when the client closes.
+func serveChunks(listener as net.Listener, chunks as list of bytes, pauseMs as int) {
+    def srv as net.Conn init net.accept($listener);
+    try {
+        net.readBytes($srv, 4096);
+        for (def c in $chunks) {
+            net.writeBytes($srv, $c);
+            time.sleep(time.fromMilliseconds($pauseMs));
+        }
+        net.readBytes($srv, 1);
+    } catch (e) { # lint-disable: L103
+        # the client closed the connection
+    }
+    net.close($srv);
+}
+
+# scanLine finds a CRLF within a chunk and across two, no bare LF, and caps the
+# line.
+func testScanLine() {
+    def at as LineScan init scanLine(
+        LineScan{size: 0, endsInCR: false, found: false},
+        b("a\nb\n\r"));
+    testing.assertFalse($at.found);
+    testing.assertFalse(scanLine($at, b("\r")).found);
+    testing.assertTrue(scanLine($at, b("\nx")).found);
+    testing.assertTrue(scanLine($at, b("x\r\n")).found);
+    def long as bytes init binary.make(MAX_LINE_BYTES - 5, 120);
+    testing.assertFalse(scanLine($at, $long).found);
+    testing.assertThrowsArgs("scanLine", [$at, binary.concat($long, b("\n"))], "limit");
+}
+
+# A reply line of LFs without a CR is refused at the line cap, by the reply reader
+# and the bulk reader; a CRLF split across two reads still ends a line.
+func testBareLineFeedsDoNotEndALine() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def lfs as bytes init binary.make(MAX_LINE_BYTES + 2, 10);
+    def server as task of null init spawn {
+        serveChunks($listener, [$lfs], 0);
+        serveChunks($listener, [$lfs], 0);
+        serveChunks($listener, [b("+O\nK\r"), b("\n")], 30);
+        serveChunks($listener, [b("$2\r"), b("\nhi\r"), b("\n")], 30);
+    };
+    def s as Session init scripted($listener, 5000);
+    testing.assertThrowsArgs("ping", [$s], "limit");
+    $s = scripted($listener, 5000);
+    testing.assertThrowsArgs("getBytes", [$s, "k"], "limit");
+    $s = scripted($listener, 5000);
+    testing.assertEqual(ping($s), "O\nK");
+    net.close($s.conn);
+    $s = scripted($listener, 5000);
+    testing.assertEqual(getBytes($s, "k"), b("hi"));
+    net.close($s.conn);
+    task.wait($server);
+    net.close($listener);
+}
+
+# deadlineMs bounds a whole call: a server that keeps sending within the idle
+# timeout is cut off, and the connection closed.
+func testDeadlineBoundsTheWholeCall() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def slow as list of bytes init [];
+    for (def i in 0..200) {
+        $slow[] = b("x");
+    }
+    def server as task of null init spawn {
+        serveChunks($listener, $slow, 20);
+    };
+    def s as Session init scripted($listener, 2000);
+    $s.deadlineMs = 200;
+    def start as time.Time init time.now();
+    testing.assertThrowsArgs("ping", [$s], "timeout");
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $start)) < 2000);
+    testing.assertThrowsArgs("ping", [$s], "closed");
+    task.wait($server);
+    net.close($listener);
+    $s.deadlineMs = -1;
+    testing.assertThrowsArgs("ping", [$s], "redis");
+    def bad as Options;
+    $bad.host = "127.0.0.1";
+    $bad.port = 1;
+    $bad.deadlineMs = -1;
+    testing.assertThrowsArgs("connect", [$bad], "redis");
+}
+
+# The wait for a pushed message does not count against deadlineMs, its reading
+# does.
+func testDeadlineStartsWithAPushedMessage() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def s as Session init scripted($listener, 5000);
+    $s.deadlineMs = 150;
+    def server as task of null init spawn {
+        def srv as net.Conn init net.accept($listener);
+        time.sleep(time.fromMilliseconds(400));
+        net.writeBytes($srv, b(push3("message", "news", "late")));
+        net.writeBytes($srv, b("*3\r\n"));
+        net.readBytes($srv, 1);
+        net.close($srv);
+    };
+    testing.assertEqual(receiveMessage($s).payload, "late");
+    testing.assertThrowsArgs("receiveMessage", [$s], "timeout");
     net.close($s.conn);
     task.wait($server);
     net.close($listener);

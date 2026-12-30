@@ -38,10 +38,10 @@ never an absolute time.
 
 | Call / type                                  | Notes                                                              |
 | -------------------------------------------- | ------------------------------------------------------------------ |
-| `memcache.Options`                           | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"memcache"` before connecting). Plaintext: the text protocol has no auth / TLS. |
-| `memcache.Session`                           | A live session over one connection (from `connect`): `conn`, `timeoutMs`. |
+| `memcache.Options`                           | `host`, `port` (1 to 65535, no default; outside it `connect` throws kind `"memcache"` before connecting), `deadlineMs` (see [Timeouts](#timeouts)). Plaintext: the text protocol has no auth / TLS. |
+| `memcache.Session`                           | A live session over one connection (from `connect`): `conn`, `timeoutMs`, `deadlineMs`. |
 | `memcache.connect(opts)`                     | Open a session.                                                    |
-| `memcache.set(session, key, value, ttlSec)` | Store `value` (replacing any existing), TTL `ttlSec` seconds.     |
+| `memcache.set(session, key, value, ttlSec)` | Store `value` (replacing any existing), TTL `ttlSec` seconds. A negative `ttlSec` throws `"memcache"` here and in the calls below: the server would drop the value at once. |
 | `memcache.setBytes(session, key, value, ttlSec)` | Store a raw `bytes` value byte-for-byte (binary counterpart to `set`). |
 | `memcache.add(session, key, value, ttlSec)` | Store only if the key is **absent**; returns whether it stored.    |
 | `memcache.get(session, key)`                 | The string value, or `""` when the key is absent / expired.        |
@@ -147,6 +147,11 @@ default, `math.MAX_INT` no deadline, and a negative value throws
 def s as memcache.Session init memcache.connect($opts);
 $s.timeoutMs = 5000;   # fail a read that stalls for 5 s
 ```
+
+`deadlineMs` (`Options`, then `Session`) bounds a call as a whole, from its start
+to the end of its reply, so a server that keeps sending a byte now and then is cut
+off as well: kind `"timeout"`, and the session is closed. `0` (the default) and
+`math.MAX_INT` are none, a negative value throws `"memcache"`.
 
 ## See also
 

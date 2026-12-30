@@ -15,7 +15,8 @@
  * can wait for a packet and send keepalives without a spawned reader, plus
  * blocking `receive`, `ping`, and `disconnect`. A PUBLISH that arrives while a
  * call waits for its PUBACK or SUBACK is acknowledged and queued on the Client,
- * and the next `receive` / `poll` returns it, in arrival order. QoS 2 and MQTT 5
+ * and the next `receive` / `poll` returns it, in arrival order. Tasks may share a
+ * Client: a `receive` loop in one, publishes and subscribes in another. QoS 2 and MQTT 5
  * properties are out of scope: subscriptions ask for QoS 1 at most, and a
  * broker that grants or delivers QoS 2 anyway is an MqttError. Needs the
  * default `jennifer` binary (uses `net`).
@@ -26,8 +27,9 @@
  * generic kinds pass as they are: a peer closing mid-packet `"closed"`, a
  * packet over the cap or a full message queue `"limit"`, a stall `"timeout"`,
  * a socket failure `"net"`. A failure in the middle of an incoming packet
- * (after its first byte) leaves the stream out of step, so it also closes the
- * connection: later calls on the Client throw instead of misreading.
+ * (after its first byte) leaves the stream out of step, and a packet the broker
+ * may not send breaks the protocol, so both also close the connection: later
+ * calls on the Client throw instead of misreading.
  * @module mqtt
  * @note Messages arriving during an ack wait queue on the `Client`; past
  *   `maxPending` / `maxPendingBytes`: "limit".
@@ -46,6 +48,7 @@ use net;
 use binary;
 use strings;
 use lists;
+use maps;
 use channel;
 use time;
 use math;
@@ -119,6 +122,18 @@ export def struct Subscription {
     qos as int
 };
 
+# Ack is an acknowledgement a call waits for: the packet type that carries it
+# (4 PUBACK, 9 SUBACK) and the channel its code goes to when it arrives (0 for a
+# PUBACK, the granted QoS byte of a SUBACK). Private.
+def struct Ack {
+    typ as int,
+    got as channel of int
+};
+# NO_ACK is the code of an ack that did not arrive, READER the value on
+# `Client.reader`; no ack has either.
+def const NO_ACK as int init -1;
+def const READER as int init -2;
+
 /**
  * An open MQTT connection. Beyond the socket it carries the settings needed to
  * re-establish the session (`opts`, `will`, `cleanSession`) and the list of
@@ -135,6 +150,9 @@ export def struct Subscription {
  *     waited for an ack; `receive` / `poll` return them first
  * @field pendingBytes {channel of int} one value: the payload bytes queued on `pending`
  * @field packetId {channel of int} one value: the last packet identifier used
+ * @field reader {channel of int} one value: the turn to read the socket (internal)
+ * @field acks {channel of map of int to Ack} one value: the acks calls wait for, by packet
+ *     identifier (internal)
  */
 export def struct Client {
     conn as net.Conn,
@@ -144,7 +162,9 @@ export def struct Client {
     subs as list of Subscription,
     pending as channel of Message,
     pendingBytes as channel of int,
-    packetId as channel of int
+    packetId as channel of int,
+    reader as channel of int,
+    acks as channel of map of int to Ack
 };
 
 /**
@@ -292,6 +312,10 @@ func decodeRemLen(buf as bytes, start as int) {
             $more = false;
         }
     } until (not $more);
+    # MQTT 3.1.1 2.2.3: a length in more bytes than it needs is malformed.
+    if ($i - $start > 1 and $buf[$i - 1] == 0) {
+        throw mqttError("mqtt: malformed remaining-length (not in its shortest form)");
+    }
     return DecodedLen{value: $value, size: $i - $start};
 }
 
@@ -475,23 +499,26 @@ func publishTopicEnd(pkt as Packet) {
     return $idx;
 }
 
+# publishTopic decodes a PUBLISH's topic, which ends at offset `end` of the body.
+func publishTopic(pkt as Packet, end as int) as string {
+    try {
+        return encoding.decode("utf-8", $pkt.body[2..$end]);
+    } catch (e) {
+        throw mqttError("mqtt: PUBLISH topic is not valid UTF-8");
+    }
+}
+
 # parsePublish turns a PUBLISH packet's body into a Message. A QoS>0 packet
 # carries a 2-byte packet identifier after the topic, which is skipped here (the
 # PUBACK is sent by the receive / poll loop, which reads the id directly).
 func parsePublish(pkt as Packet) {
-    def body as bytes init $pkt.body;
     def idx as int init publishTopicEnd($pkt);
-    def topic as string init "";
-    try {
-        $topic = encoding.decode("utf-8", $body[2..$idx]);
-    } catch (e) {
-        throw mqttError("mqtt: PUBLISH topic is not valid UTF-8");
-    }
+    def topic as string init publishTopic($pkt, $idx);
     def qos as int init ($pkt.flags >> 1) & 0x03;
     if ($qos > 0) {
         $idx = $idx + 2;
     }
-    def payload as bytes init $body[$idx..];
+    def payload as bytes init $pkt.body[$idx..];
     return Message{topic: $topic, payload: $payload};
 }
 
@@ -571,6 +598,201 @@ func readPacketRest(conn as net.Conn, hb as int, idleMs as int) {
         throw $e;
     }
     return Packet{typ: $typ, flags: $flags, body: $body};
+}
+
+# checkServerPacket throws an MqttError for a packet this client may not get: a
+# type a broker never sends (or one of the QoS 2 exchange, which is not
+# implemented), wrong fixed-header flags, a wrong length, a packet identifier of
+# 0, a PUBLISH whose topic is no UTF-8. MQTT 3.1.1 (4.8) has the client close the
+# connection then, which nextPacket does.
+func checkServerPacket(pkt as Packet) {
+    if ($pkt.typ == 3) {
+        def end as int init publishTopicEnd($pkt);
+        publishTopic($pkt, $end);
+        if ((($pkt.flags >> 1) & 0x03) > 0 and
+            binary.readUint("be", $pkt.body, $end, 2) == 0) {
+            throw mqttError("mqtt: PUBLISH with packet identifier 0");
+        }
+        return;
+    }
+    if (not maps.has(SERVER_PACKETS, $pkt.typ)) {
+        throw mqttError("mqtt: unexpected packet type {$pkt.typ} from the broker");
+    }
+    if ($pkt.flags != 0 or len($pkt.body) != SERVER_PACKETS[$pkt.typ]) {
+        throw mqttError("mqtt: malformed packet of type {$pkt.typ} (flags {$pkt.flags}, " +
+            "{len($pkt.body)} bytes)");
+    }
+    if (len($pkt.body) > 0 and binary.readUint("be", $pkt.body, 0, 2) == 0) {
+        throw mqttError("mqtt: packet of type {$pkt.typ} with packet identifier 0");
+    }
+    return;
+}
+
+# SERVER_PACKETS maps the types other than PUBLISH a connected client may get to
+# their body length: PUBACK, SUBACK (of one topic), UNSUBACK, PINGRESP.
+def const SERVER_PACKETS as map of int to int init {4: 2, 9: 3, 11: 2, 13: 0};
+
+# --- one reader at a time ----------------------------------------------------
+# Tasks may share a Client: a `receive` loop in one, publishes and subscribes in
+# another. The one holding `Client.reader` reads the socket, one packet per turn,
+# and routes what it reads: a message goes on `pending` (or to the caller, when
+# it is a receive), an ack to the call that waits for it, in `acks`. So no task
+# takes another's packet or half of one, and the read deadline is the holder's.
+
+# takeReader waits up to waitMs (0 = no limit) for the turn to read; false when
+# another task held it that long. The caller gives it back with
+# `defer channel.send($client.reader, READER);`, which a cancelled task runs too.
+func takeReader(client as Client, waitMs as int) as bool {
+    if ($waitMs == 0) {
+        channel.recv($client.reader);
+        return true;
+    }
+    try {
+        channel.recvTimeout($client.reader, $waitMs);
+        return true;
+    } catch (e) {
+        if ($e.kind == "timeout") {
+            return false;
+        }
+        throw $e;
+    }
+}
+
+# nextPacket reads the next packet, waiting up to waitMs (0 = no limit) for its
+# first byte: an empty list when none came. An ack is recorded for the call that
+# waits for it. The caller holds the reader. A packet the broker may not send
+# closes the connection.
+func nextPacket(client as Client, waitMs as int) as list of Packet {
+    def out as list of Packet init [];
+    net.setReadDeadline($client.conn, $waitMs);
+    def h as bytes;
+    try {
+        $h = readN($client.conn, 1);
+    } catch (e) {
+        if ($e.kind == "timeout") {
+            return $out;
+        }
+        throw $e;
+    }
+    def pkt as Packet init readPacketBody($client.conn, $h[0]);
+    try {
+        checkServerPacket($pkt);
+        if ($pkt.typ == 4) {
+            recordAck($client, parsePuback($pkt), 4, 0);
+        } elseif ($pkt.typ == 9) {
+            recordAck($client, binary.readUint("be", $pkt.body, 0, 2), 9, parseSubackQos($pkt));
+        }
+    } catch (e) {
+        closeQuietly($client.conn);
+        throw $e;
+    }
+    $out[] = $pkt;
+    return $out;
+}
+
+# expectAck registers a call that will wait for the ack `typ` of packet id and
+# returns the channel its code will arrive on. It runs before the packet is
+# written: another task may read the ack first. forgetAck ends it.
+func expectAck(client as Client, id as int, typ as int) as channel of int {
+    def got as channel of int init channel.make(1);
+    def acks as map of int to Ack init channel.recv($client.acks);
+    $acks[$id] = Ack{typ: $typ, got: $got};
+    channel.send($client.acks, $acks);
+    return $got;
+}
+
+# forgetAck ends the wait for id's ack.
+func forgetAck(client as Client, id as int) {
+    def acks as map of int to Ack init channel.recv($client.acks);
+    if (maps.has($acks, $id)) {
+        $acks = maps.delete($acks, $id);
+    }
+    channel.send($client.acks, $acks);
+}
+
+# recordAck hands an ack that arrived to the call that waits for it. One nobody
+# waits for (the late ack of a call that gave up, or of a DUP re-send) is dropped.
+func recordAck(client as Client, id as int, typ as int, code as int) {
+    def acks as map of int to Ack init channel.recv($client.acks);
+    channel.send($client.acks, $acks);
+    if (not maps.has($acks, $id)) {
+        return;
+    }
+    def ack as Ack init $acks[$id];
+    if ($ack.typ != $typ) {
+        throw mqttError("mqtt: packet type {$typ} acknowledges packet identifier {$id}, " +
+            "which was sent in another kind of packet");
+    }
+    if (channel.size($ack.got) == 0) {
+        channel.send($ack.got, $code);
+    }
+}
+
+# awaitAck waits up to timeoutMs for the ack that arrives on `got` (expectAck)
+# and returns its code, or NO_ACK when the wait is over before the next packet
+# starts. It waits for the ack and for the turn to read at once: the task that
+# reads the ack may be back in a read before this one looks. A packet that has
+# started is read whole, also past the wait. A timeout inside a packet is fatal
+# (readPacketBody closed the connection) and propagates, as do the other errors.
+func awaitAck(client as Client, got as channel of int, timeoutMs as int) as int {
+    def start as time.Time init time.now();
+    def code as int init NO_ACK;
+    while ($code == NO_ACK) {
+        def left as int init $timeoutMs - time.milliseconds(time.sub(time.now(), $start));
+        if ($left <= 0) {
+            return NO_ACK;
+        }
+        try {
+            $code = channel.selectTimeout([$got, $client.reader], $left);
+        } catch (e) {
+            if ($e.kind == "timeout") {
+                return NO_ACK;
+            }
+            throw $e;
+        }
+        if ($code == READER) {
+            $left = $timeoutMs - time.milliseconds(time.sub(time.now(), $start));
+            $code = ackTurn($client, $got, math.max($left, 1));
+        }
+    }
+    return $code;
+}
+
+# ackTurn is one turn of awaitAck, which has taken the reader: it reads one
+# packet, waiting up to waitMs, unless another task read the ack meanwhile, and
+# gives the reader back. An incoming PUBLISH is acknowledged and queued for the
+# next receive / poll.
+func ackTurn(client as Client, got as channel of int, waitMs as int) as int {
+    defer channel.send($client.reader, READER);
+    if (channel.size($got) == 0) {
+        for (def pkt in nextPacket($client, $waitMs)) {
+            if ($pkt.typ == 3) {
+                queuePublish($client, $pkt);
+            }
+        }
+    }
+    if (channel.size($got) > 0) {
+        return channel.recv($got);
+    }
+    return NO_ACK;
+}
+
+# messageTurn is one turn of receive / poll, which has taken the reader: the
+# oldest queued message, else one packet read, waiting up to waitMs (0 = no
+# limit) for it. Empty when it was no PUBLISH or none came. Gives the reader back.
+func messageTurn(client as Client, waitMs as int) as list of Message {
+    defer channel.send($client.reader, READER);
+    def out as list of Message init takePending($client);
+    if (len($out) > 0) {
+        return $out;
+    }
+    for (def pkt in nextPacket($client, $waitMs)) {
+        if ($pkt.typ == 3) {
+            $out[] = parsePublish($pkt);
+            ackIfQos1($client, $pkt);
+        }
+    }
+    return $out;
 }
 
 /**
@@ -659,6 +881,21 @@ func nextPacketId(client as Client) as int {
 func pendingCounter() {
     def c as channel of int init channel.make(1);
     channel.send($c, 0);
+    return $c;
+}
+
+# newReader is a new Client.reader: nobody reads.
+func newReader() as channel of int {
+    def c as channel of int init channel.make(1);
+    channel.send($c, READER);
+    return $c;
+}
+
+# newAcks is a new Client.acks: no call waits.
+func newAcks() as channel of map of int to Ack {
+    def c as channel of map of int to Ack init channel.make(1);
+    def none as map of int to Ack init {};
+    channel.send($c, $none);
     return $c;
 }
 
@@ -772,7 +1009,9 @@ export func connect(opts as Options) as Client {
     if (not ($pkt.typ == 2)) {
         throw mqttError("mqtt: expected CONNACK, got packet type {$pkt.typ}");
     }
-    requireBody($pkt, 2, "CONNACK");
+    if ($pkt.flags != 0 or len($pkt.body) != 2) {
+        throw mqttError("mqtt: malformed CONNACK packet ({len($pkt.body)} bytes)");
+    }
     def code as int init $pkt.body[1];
     if (not ($code == 0)) {
         throw connackRefusal($code);
@@ -790,7 +1029,9 @@ export func connect(opts as Options) as Client {
         subs: $subs,
         pending: $pending,
         pendingBytes: pendingCounter(),
-        packetId: pendingCounter()
+        packetId: pendingCounter(),
+        reader: newReader(),
+        acks: newAcks()
     };
 }
 
@@ -816,7 +1057,10 @@ export func reconnect(client as Client) as Client {
     $opts.resumeSession = not $client.cleanSession;
     def subs as list of Subscription init $client.subs;
     # Best-effort close of the old (likely dead) socket so its fd is not leaked.
+    # A receive loop still on it ends with that and gives the reader back.
     closeQuietly($client.conn);
+    takeReader($client, 0);
+    defer channel.send($client.reader, READER);
     def out as Client init connect($opts);
     errdefer closeQuietly($out.conn);
     # The queued messages are copied, not moved: if a re-subscribe below
@@ -842,17 +1086,6 @@ export func reconnect(client as Client) as Client {
         }
     }
     return $out;
-}
-
-# clearDeadline clears a read deadline, unless a failure mid-packet already
-# closed the connection (that failure is the one to report).
-func clearDeadline(conn as net.Conn) {
-    try {
-        net.setReadDeadline($conn, 0);
-    } catch (e) { # lint-disable: L103
-        # closed by readPacketBody
-    }
-    return null;
 }
 
 # closeQuietly closes a socket, swallowing an error (the peer may already be
@@ -935,10 +1168,12 @@ export func publish(
 func publishAcked(c as Client, topic as string, payload as bytes, retain as bool) as null {
     def pid as int init nextPacketId($c);
     def packet as bytes init buildPublish($topic, $payload, 1, $pid, false, $retain);
+    def got as channel of int init expectAck($c, $pid, 4);
+    defer forgetAck($c, $pid);
     writePacket($c.conn, $packet, HANDSHAKE_TIMEOUT_MS);
     def attempt as int init 1;
     while ($attempt <= PUBACK_RETRIES) {
-        if (awaitPuback($c, $pid, PUBACK_TIMEOUT_MS)) {
+        if (awaitAck($c, $got, PUBACK_TIMEOUT_MS) != NO_ACK) {
             return;
         }
         $attempt = $attempt + 1;
@@ -949,45 +1184,6 @@ func publishAcked(c as Client, topic as string, payload as bytes, retain as bool
         }
     }
     throw mqttError("mqtt: no PUBACK for packet id {$pid} after {PUBACK_RETRIES} attempts");
-}
-
-# awaitPuback waits up to timeoutMs for the PUBACK matching pid, returning true
-# on a match and false when the wait is over before the next packet starts. A
-# packet that has started is read whole (readPacketBody), also past the wait.
-# A PUBACK for another identifier (the late ack of an earlier publish) is
-# skipped. An incoming PUBLISH seen while waiting is acknowledged and queued for
-# the next receive / poll; other control packets (a PINGRESP) are consumed. A
-# timeout inside a packet is fatal (readPacketBody closed the connection) and
-# propagates, as do the other errors.
-func awaitPuback(client as Client, pid as int, timeoutMs as int) {
-    def start as time.Time init time.now();
-    defer clearDeadline($client.conn);
-    def waiting as bool init true;
-    def matched as bool init false;
-    while ($waiting) {
-        def left as int init $timeoutMs - time.milliseconds(time.sub(time.now(), $start));
-        if ($left <= 0) {
-            return false;
-        }
-        net.setReadDeadline($client.conn, $left);
-        def h as bytes;
-        try {
-            $h = readN($client.conn, 1);
-        } catch (e) {
-            if ($e.kind == "timeout") {
-                return false;
-            }
-            throw $e;
-        }
-        def pkt as Packet init readPacketBody($client.conn, $h[0]);
-        if ($pkt.typ == 4) {
-            $matched = parsePuback($pkt) == $pid;
-            $waiting = not $matched;
-        } elseif ($pkt.typ == 3) {
-            queuePublish($client, $pkt);
-        }
-    }
-    return $matched;
 }
 
 /**
@@ -1018,14 +1214,9 @@ export func subscribeQos1(client as Client, topic as string) as Client {
     return subscribeAt($client, $topic, 1);
 }
 
-# subscribeAt sends a SUBSCRIBE requesting the given QoS, waits for the SUBACK,
-# and returns the client with the subscription (topic + granted QoS) tracked. A
-# PUBLISH that arrives first (an earlier subscription's traffic, or a resumed
-# session's queue) is acknowledged and queued for the next receive / poll; a
-# PINGRESP (from `ping`), a PUBACK (the late ack of a DUP re-send) and a SUBACK
-# for another packet identifier (an earlier subscribe that timed out) are
-# skipped. Any other packet is a protocol error, as is a granted QoS above the
-# one asked for.
+# subscribeAt sends a SUBSCRIBE requesting the given QoS, waits for the SUBACK
+# (awaitAck), and returns the client with the subscription (topic + granted QoS)
+# tracked. A granted QoS above the one asked for is a protocol error.
 func subscribeAt(client as Client, topic as string, qos as int) {
     def pid as int init nextPacketId($client);
     def vh as bytes;
@@ -1034,26 +1225,16 @@ func subscribeAt(client as Client, topic as string, qos as int) {
     def pl as bytes;
     $pl = putString($pl, $topic);
     $pl[] = $qos & 0x03;
+    def got as channel of int init expectAck($client, $pid, 9);
+    defer forgetAck($client, $pid);
     writePacket($client.conn, frame(0x82, $vh, $pl), HANDSHAKE_TIMEOUT_MS);
-    def pkt as Packet;
-    def waiting as bool init true;
-    def start as time.Time init time.now();
-    while ($waiting) {
-        def left as int init HANDSHAKE_TIMEOUT_MS -
-            time.milliseconds(time.sub(time.now(), $start));
-        net.setReadDeadline($client.conn, math.max($left, 1));
-        def h as bytes init readN($client.conn, 1);
-        $pkt = readPacketBody($client.conn, $h[0]);
-        if ($pkt.typ == 9) {
-            requireBody($pkt, 2, "SUBACK");
-            $waiting = not (binary.readUint("be", $pkt.body, 0, 2) == $pid);
-        } elseif ($pkt.typ == 3) {
-            queuePublish($client, $pkt);
-        } elseif (not ($pkt.typ == 4 or $pkt.typ == 13)) {
-            throw mqttError("mqtt: expected SUBACK, got packet type {$pkt.typ}");
-        }
+    def granted as int init awaitAck($client, $got, HANDSHAKE_TIMEOUT_MS);
+    if ($granted == NO_ACK) {
+        throw Error{
+            kind: "timeout",
+            message: "mqtt: no SUBACK for topic {$topic} within {HANDSHAKE_TIMEOUT_MS} ms"
+        };
     }
-    def granted as int init parseSubackQos($pkt);
     if (not ($granted == 0x80) and ($granted < 0 or $granted > $qos)) {
         throw mqttError("mqtt: the broker granted QoS {$granted} for topic {$topic}, " +
             "asked for {$qos}");
@@ -1082,23 +1263,14 @@ func subscribeAt(client as Client, topic as string, qos as int) {
  * @return {Message} the next received message
  */
 export func receive(client as Client) as Message {
-    def queued as list of Message init takePending($client);
-    if (len($queued) > 0) {
-        return $queued[0];
-    }
-    net.setReadDeadline($client.conn, 0);
-    def msg as Message init Message{topic: "", payload: emptyBytes()};
-    def waiting as bool init true;
-    while ($waiting) {
-        def h as bytes init readN($client.conn, 1);
-        def pkt as Packet init readPacketBody($client.conn, $h[0]);
-        if ($pkt.typ == 3) {
-            $msg = parsePublish($pkt); # a malformed one is not acknowledged
-            ackIfQos1($client, $pkt);
-            $waiting = false;
+    while (true) {
+        takeReader($client, 0);
+        def got as list of Message init messageTurn($client, 0);
+        if (len($got) > 0) {
+            return $got[0];
         }
     }
-    return $msg;
+    return Message{topic: "", payload: emptyBytes()};
 }
 
 /**
@@ -1118,38 +1290,13 @@ export func poll(client as Client, timeoutMs as int) as list of Message {
     if ($timeoutMs < 0) {
         throw mqttError("mqtt: poll timeoutMs must be 0 or more, got {$timeoutMs}");
     }
-    def out as list of Message init takePending($client);
-    if (len($out) > 0) {
-        return $out;
+    def start as time.Time init time.now();
+    if (not takeReader($client, math.max($timeoutMs, 1))) {
+        return [];
     }
     # A deadline of 0 would clear it and block without limit.
-    def wait as int init $timeoutMs;
-    if ($wait == 0) {
-        $wait = 1;
-    }
-    net.setReadDeadline($client.conn, $wait);
-    def hb as int init 0;
-    def gotByte as bool init true;
-    try {
-        def h as bytes init readN($client.conn, 1);
-        $hb = $h[0];
-    } catch (err) {
-        net.setReadDeadline($client.conn, 0);
-        if ($err.kind == "timeout") {
-            $gotByte = false;
-        } else {
-            throw $err;
-        }
-    }
-    if (not $gotByte) {
-        return $out;
-    }
-    def pkt as Packet init readPacketBody($client.conn, $hb);
-    if ($pkt.typ == 3) {
-        $out[] = parsePublish($pkt); # a malformed one is not acknowledged
-        ackIfQos1($client, $pkt);
-    }
-    return $out;
+    def left as int init $timeoutMs - time.milliseconds(time.sub(time.now(), $start));
+    return messageTurn($client, math.max($left, 1));
 }
 
 /**

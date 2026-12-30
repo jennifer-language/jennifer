@@ -12,6 +12,22 @@
 use testing;
 use task;
 
+# appendUint appends a 32-bit big-endian value to a byte buffer.
+func appendUint(b as bytes, v as int) {
+    $b[] = ($v >> 24) & 0xff;
+    $b[] = ($v >> 16) & 0xff;
+    $b[] = ($v >> 8) & 0xff;
+    $b[] = $v & 0xff;
+    return $b;
+}
+
+# stamp is the 64-bit NTP timestamp of an instant.
+func stamp(t as time.Time) as bytes {
+    def b as bytes;
+    $b = appendUint($b, time.unix($t) + NTP_UNIX_OFFSET);
+    return appendUint($b, ((time.unixNanos($t) % ONE_SECOND) << 32) // ONE_SECOND);
+}
+
 func testAppendReadUintRoundTrip() {
     def buf as bytes;
     $buf = appendUint($buf, 0xdeadbeef);
@@ -23,18 +39,17 @@ func testAppendReadUintRoundTrip() {
 }
 
 func testBuildRequestShape() {
-    def req as bytes init buildRequest(time.fromUnix(1000000000));
+    def req as bytes init buildRequest(stamp(time.fromUnix(1000000000)));
     testing.assertEqual(len($req), 48);
     testing.assertEqual($req[0], 0x23); # LI=0, VN=4, Mode=3 client
     testing.assertEqual($req[1], 0); # stratum
     testing.assertEqual($req[2], 0); # poll
 }
 
-func testBuildRequestTransmitRoundTrip() {
-    def t as time.Time init time.fromUnix(1700000000);
-    def req as bytes init buildRequest($t);
-    # the transmit timestamp (bytes 40..47) decodes back to the same instant
-    testing.assertEqual(time.unix(readTimestamp($req, 40)), 1700000000);
+# The transmit timestamp of a request is the nonce, not the clock.
+func testBuildRequestSendsTheNonce() {
+    def nonce as bytes init crypto.randBytes(8);
+    testing.assertEqual(buildRequest($nonce)[40..], $nonce);
 }
 
 func testReadTimestampEpoch() {
@@ -82,19 +97,19 @@ func reply(req as bytes, li as int, stratum as int) {
 }
 
 func kissOfDeath() {
-    def req as bytes init buildRequest(time.now());
+    def req as bytes init buildRequest(stamp(time.now()));
     checkReply(reply($req, 0, 0), "x");
 }
 func unsynchronised() {
-    def req as bytes init buildRequest(time.now());
+    def req as bytes init buildRequest(stamp(time.now()));
     checkReply(reply($req, 3, 2), "x");
 }
 func stratum16() {
-    def req as bytes init buildRequest(time.now());
+    def req as bytes init buildRequest(stamp(time.now()));
     checkReply(reply($req, 0, 16), "x");
 }
 func zeroReceive() {
-    def req as bytes init buildRequest(time.now());
+    def req as bytes init buildRequest(stamp(time.now()));
     def r as bytes init reply($req, 0, 2);
     for (def i in 32..40) {
         $r[$i] = 0;
@@ -110,7 +125,7 @@ func testReplyChecks() {
     testing.assertThrows("unsynchronised", "ntp");
     testing.assertThrows("stratum16", "ntp");
     testing.assertThrows("zeroReceive", "ntp");
-    def req as bytes init buildRequest(time.now());
+    def req as bytes init buildRequest(stamp(time.now()));
     checkReply(reply($req, 0, 15), "x");
 }
 
@@ -195,7 +210,7 @@ func testKissOfDeathCarriesItsCode() {
 }
 
 func kissOfDeathUnsynchronised() {
-    def req as bytes init buildRequest(time.now());
+    def req as bytes init buildRequest(stamp(time.now()));
     checkReply(reply($req, 3, 0), "x");
 }
 # ntpd sends a Kiss-o'-Death with LI=3 (alarm): it is still reported as a KoD
@@ -218,7 +233,7 @@ func fakeServer(srv as net.UDPSocket, stray as int) {
         if ($i == 0) {
             net.sendTo($srv, $dg.peer, binary.make(20, 0x24));
         } else {
-            net.sendTo($srv, $dg.peer, reply(buildRequest(time.fromUnix($i)), 0, 2));
+            net.sendTo($srv, $dg.peer, reply(buildRequest(stamp(time.fromUnix($i))), 0, 2));
         }
     }
     net.sendTo($srv, $dg.peer, reply($dg.data, 0, 2));

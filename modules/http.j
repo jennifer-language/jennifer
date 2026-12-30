@@ -47,6 +47,7 @@ use math;
 use fs;
 import "./uri.j" as uri;
 import "./multipart.j" as multipart;
+import "./transport.j" as transport;
 
 # A parsed request URL.
 def struct Url {
@@ -156,24 +157,19 @@ func bytesToStr(buf as bytes, start as int, end as int) {
 def const CRLF as bytes init encoding.encode("utf-8", "\r\n");
 def const CRLF2 as bytes init encoding.encode("utf-8", "\r\n\r\n");
 
-# chunkSize reads a chunk-size line: hex digits, then an optional ";"
-# extension. Anything else is an error: read leniently, a garbled line would
-# count as the terminal 0 chunk and cut the body short without a word.
+# chunkSize reads a chunk-size line: hex digits, then an optional extension after
+# a ";", with blanks before it only (RFC 9112 7.1.1). Anything else is an error:
+# read leniently, a garbled line would count as the terminal 0 chunk and cut the
+# body short without a word.
 func chunkSize(line as string) as int {
     # The common line is the bare size.
     if (regex.matches('^[0-9A-Fa-f]{1,15}$', $line)) {
         return convert.toInt($line, 16);
     }
-    def digits as string init $line;
-    def semi as int init strings.indexOf($line, ";");
-    if ($semi >= 0) {
-        $digits = $line[..$semi];
-    }
-    $digits = strings.trim($digits);
-    if (not regex.matches('^[0-9A-Fa-f]{1,15}$', $digits)) {
+    if (not regex.matches('^[0-9A-Fa-f]{1,15}[ \t]*;', $line)) {
         throw httpError("malformed chunk size line");
     }
-    return convert.toInt($digits, 16);
+    return convert.toInt(strings.trim($line[..strings.indexOf($line, ";")]), 16);
 }
 
 # --- request / response (private) ----------------------------------
@@ -595,16 +591,17 @@ def const READ_PIECE_BYTES as int init 67108864;
 def const MAX_HEADER_BYTES as int init 1048576;
 
 # writeIdle writes b to conn in WRITE_CHUNK_BYTES pieces, re-arming the write
-# deadline timeoutMs out before each one: an idle timeout, like the reads, so a
-# large upload over a slow but live link is not cut off. 0 = no deadline.
-func writeIdle(conn as net.Conn, b as bytes, timeoutMs as int) {
+# deadline lim.timeoutMs out before each one: an idle timeout, like the reads, so
+# a large upload over a slow but live link is not cut off (0: none). lim.by bounds
+# it as a whole.
+func writeIdle(conn as net.Conn, b as bytes, lim as Limits) {
     def n as int init len($b);
-    if ($timeoutMs <= 0) {
+    if ($lim.timeoutMs <= 0 and $lim.by.atMs == 0) {
         net.writeBytes($conn, $b);
         return;
     }
     if ($n <= WRITE_CHUNK_BYTES) {
-        net.setWriteDeadline($conn, $timeoutMs);
+        net.setWriteDeadline($conn, transport.timeLeft($lim.by, $lim.timeoutMs, "http"));
         net.writeBytes($conn, $b);
         return;
     }
@@ -613,7 +610,7 @@ func writeIdle(conn as net.Conn, b as bytes, timeoutMs as int) {
         if ($end > $n) {
             $end = $n;
         }
-        net.setWriteDeadline($conn, $timeoutMs);
+        net.setWriteDeadline($conn, transport.timeLeft($lim.by, $lim.timeoutMs, "http"));
         net.writeBytes($conn, $b[$off..$end]);
     }
 }
@@ -621,13 +618,33 @@ func writeIdle(conn as net.Conn, b as bytes, timeoutMs as int) {
 # dial opens the connection. A positive timeoutMs bounds the connect (and the
 # TLS handshake) too, so a short timeout is not a 30 s wait on an unreachable
 # host; 0 (no idle timeout) connects within net's default deadline (30 s). With
-# Options.socket it goes there; TLS still verifies the URL's host.
+# Options.socket it goes there; TLS still verifies the URL's host. The reads on
+# the connection are bounded by lim.by, beside their idle timeout.
 func dial(u as Url, lim as Limits) {
     def addr as string init "{$u.host}:{$u.port}";
     if ($lim.socket != "") {
         $addr = $lim.socket;
     }
-    return net.connect($addr, connectOptionsOf($u, $lim));
+    def conn as net.Conn init net.connect($addr, connectOptionsOf($u, $lim));
+    boundReads($conn, $lim);
+    return $conn;
+}
+
+# boundReads makes the reads on conn fail once lim.by has passed. The idle timeout
+# (armIdle) stays in force beside it.
+func boundReads(conn as net.Conn, lim as Limits) {
+    if ($lim.by.atMs != 0) {
+        errdefer net.close($conn);
+        net.setReadDeadline($conn, transport.timeLeft($lim.by, 0, "http"));
+    }
+}
+
+# unbound ends what boundReads and writeIdle set, on a connection that stays open.
+func unbound(conn as net.Conn, lim as Limits) {
+    if ($lim.by.atMs != 0) {
+        net.setReadDeadline($conn, 0);
+        net.setWriteDeadline($conn, 0);
+    }
 }
 
 # connectOptionsOf is the net.ConnectOptions for the URL u: the deadline and, for
@@ -635,9 +652,11 @@ func dial(u as Url, lim as Limits) {
 # the system roots.
 func connectOptionsOf(u as Url, lim as Limits) as net.ConnectOptions {
     def opts as net.ConnectOptions;
-    if ($lim.timeoutMs > 0) {
-        $opts.timeoutMs = $lim.timeoutMs;
+    $opts.timeoutMs = $lim.timeoutMs;
+    if ($lim.timeoutMs == 0) {
+        $opts.timeoutMs = DEFAULT_TIMEOUT_MS;
     }
+    $opts.timeoutMs = transport.timeLeft($lim.by, $opts.timeoutMs, "http");
     if ($u.scheme == "https") {
         $opts.tls = true;
         $opts.tlsOptions = $lim.tls;
@@ -687,10 +706,10 @@ func roundTrip(
     lim as Limits) as Reply {
     try {
         if (len($body) <= WRITE_CHUNK_BYTES) {
-            writeIdle($conn, binary.concat($head, $body), $lim.timeoutMs);
+            writeIdle($conn, binary.concat($head, $body), $lim);
         } else {
-            writeIdle($conn, $head, $lim.timeoutMs);
-            writeIdle($conn, $body, $lim.timeoutMs);
+            writeIdle($conn, $head, $lim);
+            writeIdle($conn, $body, $lim);
         }
     } catch (e) {
         if ($e.kind != "net") {
@@ -938,6 +957,10 @@ def const MAX_BACKOFF_MS as int init 30000;
  *   URL's host and port (as curl's `--unix-socket`); the URL still gives the scheme, the `Host`
  *   header, the path and the name TLS verifies. A redirect to another origin throws an
  *   `HttpError`. "" = none
+ * @field deadlineMs {int} the most the whole call may take, in milliseconds, whatever `timeoutMs`
+ *   allows each read: connecting, redirects, retries and their waits included. Past it kind
+ *   "timeout". For a session it bounds each `exchange`, for `openStream` the stream up to its last
+ *   byte. 0 (the default) and `math.MAX_INT` are none
  */
 export def struct Options {
     timeoutMs as int,
@@ -948,16 +971,19 @@ export def struct Options {
     tlsOptions as net.TLSOptions,
     allowInsecureRedirect as bool,
     allowInsecureCrossOriginRedirect as bool,
-    socket as string
+    socket as string,
+    deadlineMs as int init 0
 };
 
 # Limits is an Options' timeout, body cap, TLS settings and socket as the wire
-# code takes them: `timeoutMs` 0 is no idle timeout, `limit` -1 no body cap.
+# code takes them: `timeoutMs` 0 is no idle timeout, `limit` -1 no body cap. `by`
+# is the deadline of the call.
 def struct Limits {
     timeoutMs as int,
     limit as int,
     tls as net.TLSOptions,
-    socket as string
+    socket as string,
+    by as transport.Deadline
 };
 
 # optionFail throws the error for an Options field out of range.
@@ -966,7 +992,8 @@ func optionFail(field as string, value as int, meaning as string) {
 }
 
 # limitsOf checks an Options (a negative number throws) and resolves its
-# timeout, cap and TLS settings: 0 is the default, math.MAX_INT none.
+# timeout, cap and TLS settings: 0 is the default, math.MAX_INT none. The call's
+# deadline starts here.
 func limitsOf(o as Options) {
     if ($o.timeoutMs < 0) {
         optionFail("timeoutMs", $o.timeoutMs, "0 = the 30000 default, math.MAX_INT = none");
@@ -983,12 +1010,16 @@ func limitsOf(o as Options) {
     if ($o.backoffMs < 0) {
         optionFail("backoffMs", $o.backoffMs, "0 = the 250 default");
     }
+    if ($o.deadlineMs < 0) {
+        optionFail("deadlineMs", $o.deadlineMs, "0 = none");
+    }
     # Only a Unix socket: a host:port would send a URL's request to another host.
     if ($o.socket != "" and
         (not strings.startsWith($o.socket, "unix:") or $o.socket == "unix:")) {
         throw httpError("http: Options.socket must be a unix: address (unix:/path)");
     }
     def lim as Limits;
+    $lim.by = transport.deadlineIn($o.deadlineMs);
     $lim.socket = $o.socket;
     $lim.timeoutMs = $o.timeoutMs;
     if ($o.timeoutMs == 0) {
@@ -1396,7 +1427,10 @@ export func sendDigestAuth(
     }
     def first as Options init $options;
     $first.maxRedirects = 0;
-    def r as Response init send($method, $url, $plain, $body, $first);
+    # One deadline for all rounds.
+    def lim as Limits init limitsOf($options);
+    def raw as bytes init encoding.encode("utf-8", $body);
+    def r as Response init textOf(sendPolicy($method, $url, $plain, $raw, $first, $lim));
     def tries as int init 0;
     while ($r.status == 401 and $tries < 2) {
         def challenge as string init header($r, "WWW-Authenticate");
@@ -1423,7 +1457,7 @@ export func sendDigestAuth(
             $user,
             $password,
             $body);
-        $r = send($method, $url, $authed, $body, $options);
+        $r = textOf(sendPolicy($method, $url, $authed, $raw, $options, $lim));
         $tries = $tries + 1;
     }
     return $r;
@@ -1703,6 +1737,19 @@ func stripCredentialHeaders(headers as map of string to string) {
     return $out;
 }
 
+# withoutContent is the headers less the ones that describe a request's body
+# (Content-Type, Content-Encoding, ...), for a redirect that drops it (RFC 9110
+# 15.4).
+func withoutContent(headers as map of string to string) {
+    def out as map of string to string init {};
+    for (def k in $headers) {
+        if (not strings.startsWith(strings.lower($k), "content-")) {
+            $out[$k] = $headers[$k];
+        }
+    }
+    return $out;
+}
+
 # sendOnce runs one request through the retry loop (no redirects): it dials,
 # sends (Connection: close), and retries a 429 / 5xx up to opts.maxRetries with
 # backoff. Returns the raw response bytes.
@@ -1719,10 +1766,8 @@ func sendOnce(
         if ($attempt >= $opts.maxRetries or not isRetryable($reply.status)) {
             return $reply;
         }
-        time.sleep(time.fromMilliseconds(retryDelayMs(
-            responseOf($reply),
-            $attempt,
-            $opts.backoffMs)));
+        def waitMs as int init retryDelayMs(responseOf($reply), $attempt, $opts.backoffMs);
+        time.sleep(time.fromMilliseconds(transport.timeLeft($lim.by, $waitMs, "http")));
         $attempt = $attempt + 1;
     }
     return sendCore($method, $url, $headers, $body, $lim);
@@ -1730,14 +1775,14 @@ func sendOnce(
 
 # sendPolicy is send / sendBytes: the request policy over a bytes body,
 # returning the final response with its raw body. Without redirects or retries
-# it is the bare one-shot request, parsed once.
+# it is the bare one-shot request, parsed once. `lim` is limitsOf($options).
 func sendPolicy(
     method as string,
     url as string,
     headers as map of string to string,
     body as bytes,
-    options as Options) {
-    def lim as Limits init limitsOf($options);
+    options as Options,
+    lim as Limits) {
     if ($options.maxRedirects == 0 and $options.maxRetries == 0) {
         return responseOf(sendCore($method, $url, $headers, $body, $lim));
     }
@@ -1792,6 +1837,7 @@ func sendPolicy(
             (($r.status == 301 or $r.status == 302) and $curMethod == "POST")) {
             $curMethod = "GET";
             $curBody = $curBody[0..0];
+            $curHeaders = withoutContent($curHeaders);
         }
         $redirectsLeft = $redirectsLeft - 1;
     }
@@ -1822,7 +1868,8 @@ export func send(
     headers as map of string to string,
     body as string,
     options? as Options) as Response {
-    return textOf(sendPolicy($method, $url, $headers, encoding.encode("utf-8", $body), $options));
+    def raw as bytes init encoding.encode("utf-8", $body);
+    return textOf(sendPolicy($method, $url, $headers, $raw, $options, limitsOf($options)));
 }
 
 /**
@@ -1849,7 +1896,7 @@ export func sendBytes(
     headers as map of string to string,
     body as bytes,
     options? as Options) as BytesResponse {
-    return sendPolicy($method, $url, $headers, $body, $options);
+    return sendPolicy($method, $url, $headers, $body, $options, limitsOf($options));
 }
 
 # --- framed read for keep-alive (private) --------------------------
@@ -1940,6 +1987,10 @@ func chunkCap(limit as int) as int {
         return MIN_CHUNKS;
     }
     return $limit // 16;
+}
+
+func chunkCapError(max as int) as Error {
+    return Error{kind: "limit", message: "http: chunked body has more than {$max} chunks"};
 }
 
 # The states of a ChunkScan.
@@ -2067,10 +2118,7 @@ func scanChunks(st as ChunkScan, b as bytes, from as int) as ChunkScan {
                     } else {
                         $chunks = $chunks + 1;
                         if ($chunks > $st.maxChunks and $st.maxChunks > 0) {
-                            throw Error{
-                                kind: "limit",
-                                message: "http: chunked body has more than {$st.maxChunks} chunks"
-                            };
+                            throw chunkCapError($st.maxChunks);
                         }
                         $mode = CHUNK_DATA;
                         $data = $data + $remaining;
@@ -2568,6 +2616,25 @@ export def struct Exchange {
 };
 
 /**
+ * The result of an `exchangeBytes`: an `Exchange` whose response has a raw
+ * `bytes` body.
+ * @field response {BytesResponse} the response
+ * @field session {Session} the session to use for the next request
+ */
+export def struct BytesExchange {
+    response as BytesResponse,
+    session as Session
+};
+
+# Exchanged is a complete exchange: the reply, the session after it, and whether
+# this call dialed the session's connection.
+def struct Exchanged {
+    response as BytesResponse,
+    session as Session,
+    dialed as bool
+};
+
+/**
  * Open a persistent connection to the origin of `url` (its scheme / host / port;
  * the path is ignored - `exchange` supplies per-request paths). The socket is
  * reused across `exchange` calls to the same origin, so a request loop pays one
@@ -2581,7 +2648,9 @@ export def struct Exchange {
 export func connect(url as string, options? as Options) as Session {
     def u as Url init parseUrl($url);
     def lim as Limits init limitsOf($options);
-    return sessionOn(dial($u, $lim), $u, $options, false);
+    def conn as net.Conn init dial($u, $lim);
+    unbound($conn, $lim);
+    return sessionOn($conn, $u, $options, false);
 }
 
 # sessionOn is the open session on conn, connected to u's origin.
@@ -2660,7 +2729,8 @@ export func connectOver(conn as net.Conn, url as string, options? as Options) as
  * @return {Exchange} the response and the session to thread onward
  * @throws {Error} kind "http" if the response or the request is malformed, "limit" past a cap,
  *   "timeout", "closed" for a reply cut short, or a `net.NetError` (kind "net") when the network
- *   fails (see the module docs, "Errors")
+ *   fails (see the module docs, "Errors"). A body that is not UTF-8 is kind "http" too, and leaves
+ *   the session usable: the reply was read whole (`exchangeBytes` returns such a body)
  */
 export func exchange(
     session as Session,
@@ -2668,12 +2738,56 @@ export func exchange(
     path as string,
     headers as map of string to string,
     body as string) as Exchange {
+    def raw as bytes init encoding.encode("utf-8", $body);
+    def x as Exchanged init exchangeRaw($session, $method, $path, $headers, $raw);
+    try {
+        return Exchange{response: textOf($x.response), session: $x.session};
+    } catch (e) {
+        # The caller has the connection it passed in, not one dialed here.
+        if ($x.dialed) {
+            closeQuietly($x.session.conn);
+        }
+        throw $e;
+    }
+}
+
+/**
+ * `exchange` with a **raw `bytes` body** both ways, for a request or a response
+ * that is not text (an image, a `.tar.gz`).
+ * @param session {Session} the session (from `connect` or a prior exchange)
+ * @param method {string} the HTTP method
+ * @param path {string} the request path on the session's origin
+ * @param headers {map of string to string} request headers ({} for none; set your own Content-Type)
+ * @param body {bytes} the raw request body (empty for none)
+ * @return {BytesExchange} the response and the session to thread onward
+ * @throws {Error} as `exchange`
+ * @example
+ * def none as bytes;
+ * def x as http.BytesExchange init http.exchangeBytes($s, "GET", "/logo.png", {}, $none);
+ * $s = $x.session;
+ */
+export func exchangeBytes(
+    session as Session,
+    method as string,
+    path as string,
+    headers as map of string to string,
+    body as bytes) as BytesExchange {
+    def x as Exchanged init exchangeRaw($session, $method, $path, $headers, $body);
+    return BytesExchange{response: $x.response, session: $x.session};
+}
+
+# exchangeRaw is exchange and exchangeBytes.
+func exchangeRaw(
+    session as Session,
+    method as string,
+    path as string,
+    headers as map of string to string,
+    payload as bytes) as Exchanged {
     def s as Session init $session;
     def u as Url init Url{scheme: $s.scheme, host: $s.host, port: $s.port, path: $path};
     def lim as Limits init limitsOf($s.options);
     # The request is built (and validated) before a socket is opened: a bad path
     # or header must not leave one behind.
-    def payload as bytes init encoding.encode("utf-8", $body);
     def head as bytes init encoding.encode(
         "utf-8",
         buildHeadConn($method, $u, withCookies($headers, $s.jar), len($payload), true));
@@ -2692,8 +2806,10 @@ export func exchange(
         $s.conn = dial($u, $lim);
         $s.open = true;
     }
+    def dialed as bool init not $reused;
     def reply as Reply;
     try {
+        boundReads($s.conn, $lim);
         $reply = roundTrip($s.conn, $head, $payload, $method, $lim);
     } catch (e) {
         # A failed write may have sent part of the request, and a timeout or bad
@@ -2716,6 +2832,7 @@ export func exchange(
         # reply: the server dropped an idle keep-alive connection, racing this
         # request. Resend once on a new connection (RFC 9112 9.3.1).
         $s.conn = dial($u, $lim);
+        $dialed = true;
         try {
             $reply = roundTrip($s.conn, $head, $payload, $method, $lim);
         } catch (e2) {
@@ -2725,14 +2842,16 @@ export func exchange(
     }
     try {
         $s.jar = jarAddAll($s.jar, $reply.fields.setCookies);
-        def r as Response init textOf(responseOf($reply));
+        def r as BytesResponse init responseOf($reply);
         if ($reply.surplus or
             responseClosesConn($r.headers, $reply.http10, $method, $r.status)) {
             closeQuietly($s.conn);
             $s.open = false;
+        } else {
+            unbound($s.conn, $lim);
         }
         $s.lastUsed = time.now();
-        return Exchange{response: $r, session: $s};
+        return Exchanged{response: $r, session: $s, dialed: $dialed};
     } catch (e) {
         # The caller never sees a socket dialed above.
         closeQuietly($s.conn);
@@ -2802,6 +2921,7 @@ def const CR as bytes init encoding.encode("utf-8", "\r");
  * @field done {bool} whether the body is complete and the connection closed
  * @field pieceBytes {int} the most one `readStream` returns, 1 to 65536 (0 = 64 KiB; outside,
  *   `readStream` throws "http"); a caller may set it
+ * @field chunks {int} the chunks of a chunked body begun so far (internal)
  */
 export def struct Stream {
     status as int,
@@ -2817,7 +2937,8 @@ export def struct Stream {
     limit as int,
     timeoutMs as int,
     done as bool,
-    pieceBytes as int
+    pieceBytes as int,
+    chunks as int init 0
 };
 
 /**
@@ -2832,10 +2953,13 @@ export def struct StreamRead {
     stream as Stream
 };
 
-# LineRead is a chunk size or trailer line and the stream after it.
+# LineRead is a chunk size or trailer line, the bytes read past it and the
+# framing bytes counted so far. It carries no Stream: passing one copies its
+# header map, which per chunk would cost more than the read.
 def struct LineRead {
     line as string,
-    stream as Stream
+    pending as bytes,
+    overhead as int
 };
 
 # singleLimits checks Options for a call that follows no redirects and makes
@@ -2856,7 +2980,8 @@ func singleLimits(o as Options, call as string) {
  * Redirects are not followed and nothing is retried (a 3xx comes back like any
  * status). `options` gives the TLS settings, the cap on the whole body (64 MiB
  * by default, checked as it arrives) and the idle timeout, which bounds each
- * read, so a stalled stream fails with kind "timeout". Closing the stream's
+ * read, so a stalled stream fails with kind "timeout"; a `deadlineMs` bounds the
+ * stream to its last byte, the time between reads included. Closing the stream's
  * connection from another task ends a read blocked on it with kind "closed".
  * @param method {string} the HTTP method
  * @param url {string} the absolute request URL
@@ -2891,7 +3016,7 @@ export func openStream(
     def conn as net.Conn init dial($u, $lim);
     errdefer net.close($conn);
     try {
-        writeIdle($conn, binary.concat($head, $payload), $lim.timeoutMs);
+        writeIdle($conn, binary.concat($head, $payload), $lim);
     } catch (e) {
         if ($e.kind != "net") {
             throw $e;
@@ -2949,46 +3074,49 @@ func finishStream(stream as Stream) {
 
 # pieceOf is the most one readStream returns: the stream's pieceBytes (1 to
 # STREAM_PIECE_BYTES, which readStream has checked), 0 meaning STREAM_PIECE_BYTES.
-func pieceOf(s as Stream) {
-    if ($s.pieceBytes > 0) {
-        return $s.pieceBytes;
+func pieceOf(pieceBytes as int) {
+    if ($pieceBytes > 0) {
+        return $pieceBytes;
     }
     return STREAM_PIECE_BYTES;
 }
 
 # fromSocket does one read of at most `want` bytes, arming the idle timeout
 # first. Empty means the server closed.
-func fromSocket(s as Stream, want as int) {
-    armIdle($s.conn, $s.timeoutMs);
-    return net.readBytes($s.conn, $want);
+func fromSocket(conn as net.Conn, timeoutMs as int, want as int) {
+    armIdle($conn, $timeoutMs);
+    return net.readBytes($conn, $want);
 }
 
-# streamLine reads a chunk size or trailer line, which must end in CRLF.
-# Its bytes count as framing, bounded as `chunkGuard` bounds them.
-func streamLine(stream as Stream) {
-    def s as Stream init $stream;
+# streamLine reads a chunk size or trailer line, which must end in CRLF, from
+# the bytes read ahead and then the socket. Its bytes count as framing, bounded
+# as `chunkGuard` bounds them.
+func streamLine(conn as net.Conn, timeoutMs as int, ahead as bytes, overhead as int, limit as int) {
+    def buf as bytes init $ahead;
     while (true) {
-        def lf as int init binary.indexOf($s.pending, LF);
-        if ($lf > MAX_CHUNK_LINE or ($lf < 0 and len($s.pending) > MAX_CHUNK_LINE)) {
+        def lf as int init binary.indexOf($buf, LF);
+        if ($lf > MAX_CHUNK_LINE or ($lf < 0 and len($buf) > MAX_CHUNK_LINE)) {
             throw Error{kind: "limit", message: "chunk size or trailer line too long"};
         }
         if ($lf >= 0) {
-            if ($lf == 0 or $s.pending[$lf - 1..$lf] != CR) {
+            if ($lf == 0 or $buf[$lf - 1..$lf] != CR) {
                 headerFail("chunk line not ended by CRLF");
             }
-            def text as string init bytesToStr($s.pending, 0, $lf - 1);
-            $s.pending = $s.pending[$lf + 1..];
-            $s.overhead = $s.overhead + $lf + 1;
-            framingGuard($s.overhead, $s.limit);
-            return LineRead{line: $text, stream: $s};
+            def used as int init $overhead + $lf + 1;
+            framingGuard($used, $limit);
+            return LineRead{
+                line: bytesToStr($buf, 0, $lf - 1),
+                pending: $buf[$lf + 1..],
+                overhead: $used
+            };
         }
-        def more as bytes init fromSocket($s, 4096);
+        def more as bytes init fromSocket($conn, $timeoutMs, 4096);
         if (len($more) == 0) {
             throw Error{kind: "closed", message: "connection closed mid chunked body"};
         }
-        $s.pending = binary.concat($s.pending, $more);
+        $buf = binary.concat($buf, $more);
     }
-    return LineRead{line: "", stream: $s};
+    return LineRead{line: "", pending: $buf, overhead: $overhead};
 }
 
 # framingGuard bounds a streamed chunked body's framing (its size lines,
@@ -3009,11 +3137,11 @@ func framingGuard(overhead as int, limit as int) {
 
 # takeBody returns up to `want` body bytes: the pending ones first, else one
 # socket read. A close before the body is complete is kind "closed".
-func takeBody(s as Stream, want as int) {
-    if (len($s.pending) > 0) {
-        return $s.pending[0..lowerOf(len($s.pending), $want)];
+func takeBody(conn as net.Conn, timeoutMs as int, ahead as bytes, want as int) {
+    if (len($ahead) > 0) {
+        return $ahead[0..lowerOf(len($ahead), $want)];
     }
-    def got as bytes init fromSocket($s, $want);
+    def got as bytes init fromSocket($conn, $timeoutMs, $want);
     if (len($got) == 0) {
         throw Error{kind: "closed", message: "connection closed mid body"};
     }
@@ -3033,43 +3161,65 @@ func streamStep(stream as Stream) {
         # A Content-Length over the cap fails on the first read, before any
         # byte of the body; the status and headers stay readable on the Stream.
         capGuard($s.received + $s.remaining, $s.limit);
-        def piece as bytes init takeBody($s, lowerOf($s.remaining, pieceOf($s)));
-        $s = consumed($s, len($piece));
+        def piece as bytes init takeBody(
+            $s.conn,
+            $s.timeoutMs,
+            $s.pending,
+            lowerOf($s.remaining, pieceOf($s.pieceBytes)));
+        $s.pending = without($s.pending, len($piece));
+        $s.received = $s.received + len($piece);
         $s.remaining = $s.remaining - len($piece);
         return StreamRead{data: $piece, done: false, stream: $s};
     }
     if ($s.framing == FRAME_CLOSE) {
         def got as bytes;
         if (len($s.pending) > 0) {
-            $got = $s.pending[0..lowerOf(len($s.pending), pieceOf($s))];
+            $got = $s.pending[0..lowerOf(len($s.pending), pieceOf($s.pieceBytes))];
         } else {
-            $got = fromSocket($s, pieceOf($s));
+            $got = fromSocket($s.conn, $s.timeoutMs, pieceOf($s.pieceBytes));
             if (len($got) == 0) {
                 return finishStream($s);
             }
         }
-        $s = consumed($s, len($got));
+        $s.pending = without($s.pending, len($got));
+        $s.received = $s.received + len($got);
         capGuard($s.received, $s.limit);
         return StreamRead{data: $got, done: false, stream: $s};
     }
     while (true) {
         if ($s.phase == PHASE_DATA) {
-            def chunk as bytes init takeBody($s, lowerOf($s.remaining, pieceOf($s)));
-            $s = consumed($s, len($chunk));
+            def chunk as bytes init takeBody(
+                $s.conn,
+                $s.timeoutMs,
+                $s.pending,
+                lowerOf($s.remaining, pieceOf($s.pieceBytes)));
+            $s.pending = without($s.pending, len($chunk));
+            $s.received = $s.received + len($chunk);
             $s.remaining = $s.remaining - len($chunk);
             if ($s.remaining == 0) {
                 $s.phase = PHASE_CRLF;
             }
             return StreamRead{data: $chunk, done: false, stream: $s};
         }
-        def lr as LineRead init streamLine($s);
-        $s = $lr.stream;
+        def lr as LineRead init streamLine(
+            $s.conn,
+            $s.timeoutMs,
+            $s.pending,
+            $s.overhead,
+            $s.limit);
+        $s.pending = $lr.pending;
+        $s.overhead = $lr.overhead;
         if ($s.phase == PHASE_SIZE) {
             def size as int init chunkSize($lr.line);
             if ($size == 0) {
                 $s.phase = PHASE_TRAILER;
             } else {
                 capGuard($s.received + $size, $s.limit);
+                $s.chunks = $s.chunks + 1;
+                # As in scanChunks; an unlimited stream may run for ever.
+                if ($s.limit > 0 and $s.chunks > chunkCap($s.limit)) {
+                    throw chunkCapError(chunkCap($s.limit));
+                }
                 $s.remaining = $size;
                 $s.phase = PHASE_DATA;
             }
@@ -3087,15 +3237,13 @@ func streamStep(stream as Stream) {
     return finishStream($s);
 }
 
-# consumed records `n` body bytes as returned: dropped from the pending ones
-# (when they came from there) and added to `received`.
-func consumed(stream as Stream, n as int) {
-    def s as Stream init $stream;
-    if (len($s.pending) > 0) {
-        $s.pending = $s.pending[$n..];
+# without is the bytes read ahead after `n` body bytes were returned; those came
+# from the socket when there were none ahead.
+func without(ahead as bytes, n as int) {
+    if (len($ahead) == 0) {
+        return $ahead;
     }
-    $s.received = $s.received + $n;
-    return $s;
+    return $ahead[$n..];
 }
 
 /**
@@ -3171,7 +3319,7 @@ func partSizes(parts as list of multipart.BodyPart) {
 # writeFileBody writes the `size` bytes of the file at `path` to conn, a piece at a
 # time. A file that ends early, or holds more than `size` bytes at the end,
 # changed size while sent: an error, the request incomplete or not trusted.
-func writeFileBody(conn as net.Conn, path as string, size as int, timeoutMs as int) {
+func writeFileBody(conn as net.Conn, path as string, size as int, lim as Limits) {
     def f as fs.File init fs.open($path, "read");
     defer fs.close($f);
     def sent as int init 0;
@@ -3180,7 +3328,7 @@ func writeFileBody(conn as net.Conn, path as string, size as int, timeoutMs as i
         if (len($piece) == 0) {
             fileChanged($path);
         }
-        writeIdle($conn, $piece, $timeoutMs);
+        writeIdle($conn, $piece, $lim);
         $sent = $sent + len($piece);
     }
     if (len(fs.readBytes($f, 1)) > 0 or fs.stat($path).size != $size) {
@@ -3252,12 +3400,12 @@ export func sendParts(
     def conn as net.Conn init dial($u, $lim);
     defer net.close($conn);
     try {
-        writeIdle($conn, $head, $lim.timeoutMs);
+        writeIdle($conn, $head, $lim);
         for (def i in 0..len($parts)) {
             if ($parts[$i].path == "") {
-                writeIdle($conn, $parts[$i].data, $lim.timeoutMs);
+                writeIdle($conn, $parts[$i].data, $lim);
             } else {
-                writeFileBody($conn, $parts[$i].path, $sizes[$i], $lim.timeoutMs);
+                writeFileBody($conn, $parts[$i].path, $sizes[$i], $lim);
             }
         }
     } catch (e) {

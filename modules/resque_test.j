@@ -246,3 +246,42 @@ func testANonUtf8PayloadIsAMalformedJob() {
     task.wait($server);
     net.close($listener);
 }
+
+# The wait of reserveBlocking does not count against the session's deadlineMs; a
+# reply that arrives after the deadline but in the window is taken.
+func testBlockingOutlastsTheDeadline() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        def srv as net.Conn init net.accept($listener);
+        for (def i in 0..2) {
+            net.readBytes($srv, 4096);
+            time.sleep(time.fromMilliseconds(300));
+            net.writeBytes($srv, encoding.encode("utf-8", "*-1\r\n"));
+        }
+        net.close($srv);
+    };
+    def addr as string init net.address($listener);
+    def o as redis.Options;
+    $o.host = "127.0.0.1";
+    $o.port = convert.toInt($addr[strings.lastIndexOf($addr, ":") + 1..]);
+    $o.deadlineMs = 100;
+    def s as redis.Session init redis.connect($o);
+    for (def sec in [5, 0]) {
+        testing.assertEqual(reserveBlocking($s, ["q"], $sec).class, "");
+    }
+    testing.assertEqual($s.deadlineMs, 100);
+    task.wait($server);
+    net.close($listener);
+}
+
+# A big payload that is not text shows its first bytes only.
+func testTheHexOfABadPayloadIsCut() {
+    try {
+        decodeRaw("q", binary.make(5000000, 255));
+        throw Error{kind: "missed", message: "a payload that is not UTF-8"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "resque");
+        testing.assertContains($e.message, "in hex: ffff");
+        testing.assertTrue(len($e.message) < 400);
+    }
+}

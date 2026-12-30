@@ -58,6 +58,7 @@ string (`""` for none).
 | `http.connect(url, options?)`               | Open a persistent `Session` to the origin of `url`. |
 | `http.connectOver(conn, url, options?)`     | A `Session` on a `net.Conn` the caller opened; see [Unix sockets and given connections](#unix-sockets-and-given-connections). |
 | `http.exchange(session, method, path, headers, body)` | One request over the reused socket; returns an `Exchange`. |
+| `http.exchangeBytes(session, method, path, headers, body)` | `exchange` with raw `bytes` bodies; returns a `BytesExchange` (`response` is a `BytesResponse`). |
 | `http.close(session)`                       | Close a `Session`'s connection. |
 | `http.openStream(method, url, headers, body, options?)` | Send a request and return a `Stream` once the head is read, the body unread. See [Streaming responses](#streaming-responses). |
 | `http.readStream(stream)`                   | The next piece of a `Stream`'s body: a `StreamRead{data, done, stream}`. |
@@ -118,7 +119,7 @@ def r as http.Response init http.send("GET", "https://example.com/", {}, "", $o)
 
 - **Redirects.** A `301` / `302` / `303` / `307` / `308` with a `Location` is
   followed up to `maxRedirects` hops (`0` returns the 3xx as-is). A `303` (and a
-  `301`/`302` on a `POST`) becomes a bodyless `GET`, except that a `HEAD` stays
+  `301`/`302` on a `POST`) becomes a bodyless `GET` without the `Content-*` headers, except that a `HEAD` stays
   one; `307` / `308` preserve the method and body. Cookies set along the chain
   are replayed on later hops, at most 3000 of them (kind `"limit"`). A hop from `https://` to plain `http://` would send the next request (path,
   and the body on a `307` / `308`) unencrypted, so it throws
@@ -142,6 +143,7 @@ def r as http.Response init http.send("GET", "https://example.com/", {}, "", $o)
 | Field | Zero value | Notes |
 |---|---|---|
 | `timeoutMs` | 30000 | Idle timeout for each read and each 16 KiB written, and the connect's deadline. `math.MAX_INT` = no idle timeout (the connect still gives up after 30 s). |
+| `deadlineMs` | none | The most the whole call may take, see [Timeouts](#timeouts). |
 | `maxBytes` | 64 MiB | Response-body cap, see [Response body and framing](#response-body-and-framing). `math.MAX_INT` = unlimited. |
 | `maxRedirects` | 0 (none) | 3xx hops to follow. |
 | `maxRetries` | 0 (none) | Retries of a 429 / 5xx. |
@@ -242,10 +244,13 @@ Any other request (a `POST`, a `PATCH`) may already have been acted on, so the
 `net.NetError` (reason `"closed"` or `"reset"`, `replied` false) reaches the
 caller, as does any failure on a socket dialed by that very call. When an
 `exchange` fails (a write that times out halfway through a body, a
-read timeout, a bad response, a body that is not UTF-8), its socket is closed so neither the next
+read timeout, a bad response), its socket is closed so neither the next
 request lands in the middle of the unsent body nor the late answer is read as
 the next one's;
-the next `exchange` on the session dials a new connection. It does **not**
+the next `exchange` on the session dials a new connection. A body that is not
+UTF-8 is kind `"http"` too, but the answer was read whole: the session you passed
+in stays usable, a `connectOver` one included. Fetch such bodies with
+`exchangeBytes`. `exchange` does **not**
 follow redirects (a redirect can cross origins and break the socket) - use
 `http.send` for that; `exchange` returns the 3xx.
 
@@ -422,9 +427,9 @@ while (true) {
 | One read | Chunked: the data of one chunk, a chunk over 64 KiB in pieces. Content-Length or close-delimited: what has arrived, up to 64 KiB. `Stream.pieceBytes` (1 to 65536, 0 = 64 KiB) lowers that bound; outside that range `readStream` throws `"http"` before reading. |
 | End | `done` true with empty `data` once the body is complete; the connection is closed then. Reading a done stream returns `done` again. |
 | Bodiless answers | HEAD, 1xx, 204, 304 and `Content-Length: 0` are `done` on the first read. |
-| `Options` | TLS, the body cap (64 MiB by default) over the whole stream, checked as it arrives (a `Content-Length` over it fails on the first read, before any body byte; `status` and `headers` are already set), and the idle timeout per read. `maxRedirects` and `maxRetries` must be 0: a 3xx comes back like any status and nothing is resent (anything else is kind `"http"`). |
+| `Options` | TLS, the body cap (64 MiB by default) over the whole stream, checked as it arrives (a `Content-Length` over it fails on the first read, before any body byte; `status` and `headers` are already set), the idle timeout per read, and `deadlineMs` for the stream up to its last byte, the time between reads included. `maxRedirects` and `maxRetries` must be 0: a 3xx comes back like any status and nothing is resent (anything else is kind `"http"`). |
 | Request | Written as `send` writes it, `Connection: close`; `body` is a string sent UTF-8-encoded. |
-| Errors | A read past the idle timeout is `"timeout"`; a server closing mid body `"closed"`; the body cap and an over-long chunk line (8 KiB) `"limit"`; chunk framing that is not `size CRLF data CRLF` `"http"`. After an error the connection is closed. |
+| Errors | A read past the idle timeout is `"timeout"`; a server closing mid body `"closed"`; the body cap, an over-long chunk line (8 KiB) and, under a body cap, too many chunks (one per 16 bytes of the cap, at least 1024 and at most 1,048,576) `"limit"`; chunk framing that is not `size CRLF data CRLF` `"http"`. After an error the connection is closed. |
 | Stopping | `closeStream`. Called from another task, it ends a `readStream` blocked there with kind `"closed"`. `task.cancel` of the reading task ends the blocked read too. |
 
 A long-lived stream (an event feed) sets `maxBytes: math.MAX_INT` and an idle
@@ -496,6 +501,16 @@ try {
 
 The timeout bounds each read and each 16 KiB written, not the whole transfer,
 so a large but steady download or upload is fine while a stalled one is cut off.
+A server that sends a byte now and then therefore holds the call for as long as it
+likes. `Options.deadlineMs` bounds the call as a whole, kind `"timeout"`:
+
+| | `timeoutMs` | `deadlineMs` |
+|---|---|---|
+| Bounds | a stall: each read, each 16 KiB written, the connect | one call from its start to the last byte of the answer |
+| Restarts | with every read and write | never: redirects, retries and their waits count |
+| `0` | 30 s | none |
+| `exchange` | each read and write | each `exchange` on its own |
+| `openStream` | each read | the stream up to its last byte |
 
 ## TLS (self-signed / private CA)
 

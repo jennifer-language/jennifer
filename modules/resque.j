@@ -142,7 +142,9 @@ func decodeRaw(queue as string, raw as bytes) {
     try {
         $text = encoding.decode("utf-8", $raw);
     } catch (e) {
-        throw malformedJob($queue, "not UTF-8, in hex: " + encoding.toText("hex", $raw));
+        # malformedJob shows at most 200 characters: 100 bytes are enough
+        def start as bytes init $raw[..math.min(len($raw), 100)];
+        throw malformedJob($queue, "not UTF-8, in hex: " + encoding.toText("hex", $start));
     }
     return decodeJob($queue, $text);
 }
@@ -331,7 +333,8 @@ export func reserve(session as redis.Session, queues as list of string) as Job {
  * `timeoutSec` elapses (Redis `BLPOP`) instead of polling with `reserve`. A
  * worker loop parks on the socket rather than spinning. Queues are honoured in
  * priority order (BLPOP returns from the first non-empty). `timeoutSec` 0 blocks
- * indefinitely (Redis semantics).
+ * indefinitely (Redis semantics). The session's `timeoutMs` and `deadlineMs`
+ * leave room for the wait.
  * @param session {redis.Session} the open Redis session
  * @param queues {list of string} the queue names to watch, in priority order
  * @param timeoutSec {int} seconds to block; 0 blocks until a job arrives
@@ -356,12 +359,17 @@ export func reserveBlocking(
     # server block longer than it would time the client out first. Widen the
     # deadline to outlast the BLPOP window (0 = block forever, so no deadline:
     # math.MAX_INT, since a Session.timeoutMs of 0 is redis's default, M32.20).
+    # A deadlineMs grows by the window as well, or goes with it.
     # This mutates only the value-copy of the session passed in, never the
     # caller's; the widening lives for this one call.
     if ($timeoutSec > 0) {
         $session.timeoutMs = ($timeoutSec * 1000) + 5000;
+        if ($session.deadlineMs > 0 and $session.deadlineMs < math.MAX_INT - $timeoutSec * 1000) {
+            $session.deadlineMs = $session.deadlineMs + $timeoutSec * 1000;
+        }
     } else {
         $session.timeoutMs = math.MAX_INT;
+        $session.deadlineMs = 0;
     }
     def r as list of bytes init redis.commandBytes($session, $args);
     if (len($r) >= 2) {

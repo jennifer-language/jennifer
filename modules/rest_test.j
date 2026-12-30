@@ -386,3 +386,17 @@ func testANonUtf8ErrorPageKeepsItsStatus() {
     task.wait($t1);
     net.close($listener);
 }
+
+# A long error page is cut in the message and whole in `body`.
+func testAnErrorMessageHoldsAnExcerpt() {
+    def page as string init strings.replicate("é", 5000);
+    def r as Response init Response{status: 502, headers: {}, body: $page};
+    try {
+        decodeOk("rest.getJson", $r);
+        throw Error{kind: "missed", message: "a 502"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "rest");
+        testing.assertEqual($e.body, $page);
+        testing.assertEqual($e.message, "rest.getJson: HTTP 502: " + $page[..MAX_EXCERPT] + "...");
+    }
+}

@@ -70,9 +70,10 @@ dispatched, so a `retry` sent in a block without data reaches the next event.
 |---|---|
 | status other than 200 | `SseError` with `status`, `headers` and `body`: at most the first 64 KiB of the error body, cut at a character boundary (the message adds " (body truncated to 65536 bytes)"); the rest is not read. A failure reading it (`options.maxBytes`, the idle timeout, a cut connection) still gives `SseError`, with the body read so far and " (body cut short: KIND)". A body that is not text is `""` with " (body is not valid UTF-8)". A `Content-Length` over `options.maxBytes` is one such failure (" (body cut short: limit)") |
 | 200 with a `Content-Type` other than `text/event-stream` (parameters allowed) | `SseError` with `status` and `headers`, `body` `""` |
-| a line or an event's data over 16 MiB (UTF-8 bytes) | `Error{kind: "limit"}` |
+| a line or an event's data over 16 MiB (UTF-8 bytes), or over 65,536 `data` lines in one event | `Error{kind: "limit"}` |
 | the whole stream over `options.maxBytes` (64 MiB by default) | `Error{kind: "limit"}` from `http` |
 | no byte within the idle timeout (`options.timeoutMs`, 30 s by default) | `Error{kind: "timeout"}` |
+| the stream not at its end after `options.deadlineMs` (none by default) | `Error{kind: "timeout"}` |
 | the server closes mid chunk | `Error{kind: "closed"}` |
 | `sse.close` from another task while `next` waits | `Error{kind: "closed"}` in the waiting task |
 | `format`: CR or LF in `event` or `id`, NUL in `id`, a negative `retryMs` | `SseError`, `status` 0 |

@@ -15,6 +15,7 @@ use testing;
 use encoding;
 use strings;
 use task;
+use time;
 
 # hex renders a bytes value as lowercase hex.
 func hex(b as bytes) {
@@ -385,7 +386,7 @@ func testAPeerCloseMidFrameIsClosed() {
     net.close($listener);
 }
 
-# A body split into many tiny and empty frames, across the BODY_BATCH joins,
+# A body split into many tiny frames, across the BODY_BATCH joins,
 # assembles in order.
 func testBodyFromManySmallFrames() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
@@ -404,7 +405,6 @@ func testBodyFromManySmallFrames() {
             putShort(putLongLong(putShort(putShort($e, 60), 0), 2500), 0));
         for (def i in 0..2500) {
             writeFrame($conn, FRAME_BODY, 1, $want[$i..$i + 1]);
-            writeFrame($conn, FRAME_BODY, 1, $e);
         }
         net.setReadDeadline($conn, 5000);
         net.readN($conn, 1);
@@ -996,7 +996,6 @@ func testMandatoryEntriesStayOffTheConfirmState() {
     testing.assertTrue(len($st.front) + len($st.back) <= 2 * MANDATORY_CHUNK);
     # a Return for route "b" takes seq 7, the oldest one; the six ahead leave
     $st = matchReturn(
-        $c,
         $st,
         "x",
         "b",
@@ -1018,7 +1017,7 @@ func testMandatoryEntriesStayOffTheConfirmState() {
     testing.assertEqual($st.front[$st.head].seq, 701);
     testing.assertTrue(len($st.front) + len($st.back) <= 2 * MANDATORY_CHUNK);
     # the next "b" entry after 700 is 707
-    $st = matchReturn($c, $st, "x", "b", $st.returned[0].err);
+    $st = matchReturn($st, "x", "b", $st.returned[0].err);
     testing.assertEqual($st.returned[1].seq, 707);
     $st = dropMandatory($st, 2000);
     testing.assertEqual($st.sentCount, 0);
@@ -1236,4 +1235,166 @@ func testAWriteToAStalledPeerTimesOut() {
     testing.assertTrue(isClosed($conn));
     net.close($peer);
     net.close($listener);
+}
+
+# frameBytes is one frame as it is on the wire.
+func frameBytes(ftype as int, channel as int, payload as bytes) as bytes {
+    def f as bytes;
+    $f = putLong(putShort(putOctet($f, $ftype), $channel), len($payload));
+    return putOctet(appendBytes($f, $payload), FRAME_END);
+}
+
+# bodyHeader is a content header frame declaring `size` body bytes.
+func bodyHeader(size as int) as bytes {
+    def e as bytes;
+    return frameBytes(
+        FRAME_HEADER,
+        1,
+        putShort(putLongLong(putShort(putShort($e, CLS_BASIC), 0), $size), 0));
+}
+
+# brokerSends accepts a connection, writes `wire` and waits for the close.
+func brokerSends(listener as net.Listener, wire as bytes) {
+    def srv as net.Conn init net.accept($listener);
+    try {
+        net.writeBytes($srv, $wire);
+        net.setReadDeadline($srv, 5000);
+        net.readAll($srv);
+    } catch (e) { # lint-disable: L103
+        # the client closed the connection
+    }
+    net.close($srv);
+}
+
+# bodyFailure is the error kind of reading a message body off `wire`, after which
+# the connection is closed.
+func bodyFailure(wire as bytes) as string {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        brokerSends($listener, $wire);
+    };
+    def c as net.Conn init net.connect(net.address($listener));
+    def kind as string init "";
+    try {
+        readMessageBody(newConn($c, 0));
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertTrue(isClosed($c));
+    task.wait($server);
+    net.close($listener);
+    return $kind;
+}
+
+# An empty body frame brings the body's end no nearer, so a broker could send
+# them for ever: refused. So is a body in more frames than any frame-max needs.
+func testBodyFramesMustMakeProgress() {
+    def e as bytes;
+    testing.assertEqual(
+        bodyFailure(binary.concat(bodyHeader(5), frameBytes(FRAME_BODY, 1, $e))),
+        "amqp");
+    def tiny as bytes init frameBytes(FRAME_BODY, 1, binary.make(1, 0));
+    while (len($tiny) < 9 * BODY_FRAMES) {
+        $tiny = binary.concat($tiny, $tiny);
+    }
+    $tiny = binary.join([bodyHeader(2 * BODY_FRAMES), $tiny, $tiny]);
+    testing.assertEqual(bodyFailure($tiny), "limit");
+}
+
+# A frame on a channel that was never opened is a protocol error.
+func testAFrameOnAnotherChannelIsRefused() {
+    testing.assertEqual(bodyFailure(frameBytes(FRAME_HEADER, 2, binary.make(14, 0))), "amqp");
+}
+
+# brokerTunes runs a handshake up to Connection.Tune with the given frame-max.
+func brokerTunes(listener as net.Listener, frameMax as int) {
+    def e as bytes;
+    def tune as bytes init putShort(putShort($e, CLS_CONNECTION), CONN_TUNE);
+    $tune = putShort(putLong(putShort($tune, 0), $frameMax), 0);
+    def start as bytes init putShort(putShort($e, CLS_CONNECTION), CONN_START);
+    brokerSends(
+        $listener,
+        binary.concat(frameBytes(FRAME_METHOD, 0, $start), frameBytes(FRAME_METHOD, 0, $tune)));
+}
+
+# A frame-max under the protocol's minimum is refused: 9 would split a publish
+# into frames of one byte. NUL in a credential would move the fields of SASL PLAIN.
+func testTheHandshakeIsStrict() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def parts as list of string init strings.split(net.address($listener), ":");
+    def o as Options init withPort(options("127.0.0.1", "u", "p"), convert.toInt($parts[1]));
+    for (def frameMax in [1, 9, 4095]) {
+        def server as task of null init spawn {
+            brokerTunes($listener, $frameMax);
+        };
+        testing.assertThrowsArgs("connect", [$o], "amqp");
+        task.wait($server);
+    }
+    net.close($listener);
+    def bad as Options init $o;
+    $bad.user = "u\0admin";
+    testing.assertThrowsArgs("connect", [$bad], "amqp");
+    $bad = $o;
+    $bad.password = "p\0";
+    testing.assertThrowsArgs("connect", [$bad], "amqp");
+    $bad = $o;
+    $bad.deadlineMs = -1;
+    testing.assertThrowsArgs("connect", [$bad], "amqp");
+}
+
+# deadlineMs bounds a whole call: a broker that keeps sending within the idle
+# timeout is cut off, and the connection closed. The wait for a delivery does
+# not count.
+func testDeadlineBoundsTheWholeCall() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        def srv as net.Conn init net.accept($listener);
+        time.sleep(time.fromMilliseconds(400));
+        def e as bytes;
+        def method as bytes init putShort(putShort($e, CLS_BASIC), B_DELIVER);
+        net.writeBytes($srv, frameBytes(FRAME_METHOD, 1, appendBytes($method, deliverArgs(1))));
+        writeContent($srv, encoding.encode("utf-8", "x"));
+        try {
+            def slow as bytes init bodyHeader(100);
+            for (def i in 0..len($slow)) {
+                net.writeBytes($srv, $slow[$i..$i + 1]);
+                time.sleep(time.fromMilliseconds(100));
+            }
+        } catch (err) { # lint-disable: L103
+            # the client closed the connection
+        }
+        net.close($srv);
+    };
+    def c as Conn init newConn(net.connect(net.address($listener)), 0);
+    $c.deadlineMs = 200;
+    testing.assertEqual(receiveDelivery($c).deliveryTag, 1);
+    testing.assertThrowsArgs("declareExchange", [$c, "logs", "fanout"], "timeout");
+    testing.assertTrue(isClosed($c.socket));
+    task.wait($server);
+    net.close($listener);
+}
+
+# A cancelled waitConfirm closes the connection and leaves a confirm state behind,
+# so another task's publish or waitConfirm fails instead of waiting for it.
+func testACancelledWaitConfirmBlocksNobody() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def c as Conn init newConn(net.connect(net.address($listener)), 0);
+    def st as ConfirmState init channel.recv($c.confirms);
+    $st.on = true;
+    $st.next = 2;
+    channel.send($c.confirms, $st);
+    def waiter as task of bool init spawn {
+        return waitConfirm($c);
+    };
+    while (channel.size($c.confirms) > 0) {
+        time.sleep(time.fromMilliseconds(1));
+    }
+    task.cancel($waiter);
+    testing.assertThrowsArgs("waitFor", [$waiter], "cancelled");
+    testing.assertThrowsArgs("waitConfirm", [$c], "closed");
+    testing.assertThrowsArgs("publishText", [$c, "", "q", "x"], "closed");
+    net.close($listener);
+}
+func waitFor(t as task of bool) {
+    task.wait($t);
 }

@@ -32,7 +32,7 @@ use net;
 use binary;
 use channel;
 use crypto;
-use lists;
+use maps;
 use strings;
 use convert;
 use math;
@@ -56,6 +56,9 @@ import "./kvstore.j" as kvstore;
  *   stops at 262,144 messages, the channel ceiling); negative throws kind "redis"
  * @field maxPendingBytes {int} the most payload bytes queued then: 0 is the default
  *   `MAX_PENDING_BYTES` (64 MiB), `math.MAX_INT` is unlimited; negative throws kind "redis"
+ * @field deadlineMs {int} the most one call may take as a whole, in milliseconds
+ *   (`Session.deadlineMs`): 0 (the default) and `math.MAX_INT` are no such limit, negative throws
+ *   "redis"
  */
 export def struct Options {
     host as string,
@@ -66,7 +69,8 @@ export def struct Options {
     db as int,
     allowInsecureAuth as bool init false,
     maxPending as int init 0,
-    maxPendingBytes as int init 0
+    maxPendingBytes as int init 0,
+    deadlineMs as int init 0
 };
 
 /**
@@ -103,6 +107,10 @@ def const MAX_REPLY_VALUES as int init 1048576;
 # MAX_REPLY_DEPTH caps how deep a reply's arrays nest (RESP2 replies nest a few
 # levels): a completed array is copied into its parent, once per level.
 def const MAX_REPLY_DEPTH as int init 32;
+
+# MAX_LINE_BYTES caps a line of a reply: a type byte with a length, a number, a
+# status or an error text, up to its CRLF.
+def const MAX_LINE_BYTES as int init 65536;
 
 # WRITE_CHUNK is the most bytes one write sends under one deadline.
 def const WRITE_CHUNK as int init 65536;
@@ -192,19 +200,21 @@ export def struct Message {
 # PubSub is a subscribed connection's read state, held in a one-slot channel so
 # every copy of the Session (one in a spawned receive loop, one that subscribes)
 # shares it, and so whoever holds it is the one reader of the socket: the bytes
-# read past the last reply, the pushed messages read while waiting for a
-# (un)subscribe to be confirmed (in arrival order, for `receiveMessage`), and
-# the barrier tokens read on behalf of another waiter. The queue is a channel,
-# so handing the state on does not copy it; it starts with no room to speak of
-# and gets its `maxPending` slots with the first message it has to hold.
-# `queuedBytes` counts the payloads on it.
+# read past the last reply and the pushed messages read while waiting for a
+# (un)subscribe to be confirmed (in arrival order, for `receiveMessage`). The
+# queue is a channel, so handing the state on does not copy it; it starts with
+# one slot and gets its `maxPending` slots with the second message it has to
+# hold. `queuedBytes` counts the payloads on it. `confirmed` is false on the
+# state; a value with it true tells a waiting (un)subscribe that another reader
+# took its confirmation off the socket. A task that holds the state runs no loop
+# outside a `try` that hands it back: a cancelled task would lose it there.
 def struct PubSub {
     buf as bytes,
     queue as channel of Message,
     queuedBytes as int,
     maxPending as int,
     maxPendingBytes as int,
-    tokens as list of string
+    confirmed as bool init false
 };
 
 /**
@@ -213,11 +223,20 @@ def struct PubSub {
  * @field timeoutMs {int} idle timeout of each read and each 64 KiB written, in milliseconds
  *   (0 = the 30000 default; `math.MAX_INT` = no deadline; negative throws "redis")
  * @field pubsub {channel of PubSub} the shared pub/sub read state (internal)
+ * @field deadlineMs {int} the most one call may take from its start to the end of its reply, in
+ *   milliseconds; past it kind "timeout", which closes the connection. 0 and `math.MAX_INT` are no
+ *   such limit (`timeoutMs` alone only bounds a stall), negative throws "redis". A command that
+ *   waits on the server (`BLPOP`) needs a longer one; `receiveMessage` counts from the first byte
+ *   of a message, not the wait for it
+ * @field waiting {channel of map of string to channel of PubSub} the (un)subscribe calls that wait
+ *   for their confirmation, by barrier token (internal)
  */
 export def struct Session {
     conn as net.Conn,
     timeoutMs as int,
-    pubsub as channel of PubSub
+    pubsub as channel of PubSub,
+    deadlineMs as int init 0,
+    waiting as channel of map of string to channel of PubSub
 };
 
 /**
@@ -275,7 +294,34 @@ func replyArray(items as list of Reply) {
 
 # CRLF terminates every RESP header line.
 def const CRLF as bytes init encoding.encode("utf-8", "\r\n");
-def const LF as bytes init encoding.encode("utf-8", "\n");
+
+# LineScan looks for the CRLF of a reply line in the chunks read for it: `size`
+# counts the line's bytes so far, `endsInCR` whether the last one is a CR.
+def struct LineScan {
+    size as int,
+    endsInCR as bool,
+    found as bool
+};
+
+# scanLine advances a LineScan over the next chunk. Only a chunk that completes a
+# CRLF is `found`, so the chunks are joined once however many LFs without a CR a
+# server sends. A line over MAX_LINE_BYTES is kind "limit".
+func scanLine(at as LineScan, chunk as bytes) as LineScan {
+    def end as int init binary.indexOf($chunk, CRLF);
+    def found as bool init $end >= 0;
+    if ($at.endsInCR and $chunk[0] == 10) {
+        $found = true;
+        $end = 0;
+    }
+    def size as int init $at.size + len($chunk);
+    if ($found) {
+        $size = $at.size + $end;
+    }
+    if ($size > MAX_LINE_BYTES) {
+        throw replyLimit("line is over {MAX_LINE_BYTES} bytes");
+    }
+    return LineScan{size: $size, endsInCR: $chunk[len($chunk) - 1] == 13, found: $found};
+}
 
 # malformed is the RedisError of a reply that breaks RESP2 framing.
 func malformed(what as string) {
@@ -415,10 +461,10 @@ func encodeCommandBytes(args as list of bytes) {
 # count, not by scanning. Any other failure (a timeout, a malformed reply, the
 # cap) leaves the reply partly unread, so it closes the connection: a later call
 # throws kind "closed" instead of reading this reply as its own.
-func readBulkReply(conn as net.Conn, timeoutMs as int) as bytes {
+func readBulkReply(conn as net.Conn, timeoutMs as int, by? as transport.Deadline) as bytes {
     def r as BulkRead;
     try {
-        $r = readBulkReplyRaw($conn, $timeoutMs);
+        $r = readBulkReplyRaw($conn, $timeoutMs, $by);
     } catch (e) {
         net.close($conn);
         throw $e;
@@ -436,21 +482,19 @@ def struct BulkRead {
     text as string
 };
 
-func readBulkReplyRaw(conn as net.Conn, timeoutMs as int) as BulkRead {
+func readBulkReplyRaw(conn as net.Conn, timeoutMs as int, by as transport.Deadline) as BulkRead {
     # Read until the reply's header line (the first CRLF) is in hand. The header
     # is short, so this settles in the first read; any payload bytes read
     # alongside it are the "overshoot" carried into the framed read below.
-    # Chunks collect in a list and join only once a chunk carries an LF (the
-    # header's CRLF may straddle two reads, so the joined head is what is
-    # searched).
+    # Chunks collect in a list and join only once the CRLF is in (scanLine).
     def parts as list of bytes;
-    def total as int init 0;
+    def scan as LineScan;
     def head as bytes;
     def nl as int init -1;
     while ($nl < 0) {
         # 0 clears a deadline an earlier timed read left armed (else a blocking
         # read could hit it).
-        net.setReadDeadline($conn, $timeoutMs);
+        net.setReadDeadline($conn, transport.timeLeft($by, $timeoutMs, "redis"));
         def chunk as bytes init net.readBytes($conn, 4096);
         if (len($chunk) == 0) {
             throw Error{
@@ -459,9 +503,8 @@ func readBulkReplyRaw(conn as net.Conn, timeoutMs as int) as BulkRead {
             };
         }
         $parts[] = $chunk;
-        $total = $total + len($chunk);
-        capReply($total);
-        if (binary.indexOf($chunk, LF) >= 0) {
+        $scan = scanLine($scan, $chunk);
+        if ($scan.found) {
             $head = binary.join($parts);
             $nl = binary.indexOf($head, CRLF);
         }
@@ -498,7 +541,7 @@ func readBulkReplyRaw(conn as net.Conn, timeoutMs as int) as BulkRead {
     def have as bytes init $head[$start..];
     def need as int init $n + 2 - len($have);
     if ($need > 0) {
-        $have = binary.concat($have, readExact($conn, $need, $timeoutMs));
+        $have = binary.concat($have, readExact($conn, $need, $timeoutMs, $by));
     }
     if ($have[$n..$n + 2] != CRLF) {
         throw malformed("a bulk string does not end in CRLF");
@@ -507,14 +550,14 @@ func readBulkReplyRaw(conn as net.Conn, timeoutMs as int) as BulkRead {
 }
 
 # writeAll sends `data` in WRITE_CHUNK pieces, each under a write deadline of
-# `timeoutMs` (0 = none), so a server that stops reading throws kind "timeout"
-# instead of blocking without limit. A failed write may have sent part of a
-# command, so it closes the connection.
-func writeAll(conn as net.Conn, data as bytes, timeoutMs as int) {
+# `timeoutMs` (0 = none; less near the end of `by`), so a server that stops
+# reading throws kind "timeout" instead of blocking without limit. A failed
+# write may have sent part of a command, so it closes the connection.
+func writeAll(conn as net.Conn, data as bytes, timeoutMs as int, by? as transport.Deadline) {
     def n as int init len($data);
     try {
         for (def i as int init 0; $i < $n; $i = $i + WRITE_CHUNK) {
-            net.setWriteDeadline($conn, $timeoutMs);
+            net.setWriteDeadline($conn, transport.timeLeft($by, $timeoutMs, "redis"));
             net.writeBytes($conn, $data[$i..math.min($i + WRITE_CHUNK, $n)]);
         }
         net.setWriteDeadline($conn, 0);
@@ -526,9 +569,9 @@ func writeAll(conn as net.Conn, data as bytes, timeoutMs as int) {
 
 # readExact reads exactly `n` bytes in one native call; `timeoutMs` is the idle
 # timeout, re-armed per underlying read, so it bounds a stall rather than the
-# whole value (0 waits without limit).
-func readExact(conn as net.Conn, n as int, timeoutMs as int) {
-    net.setReadDeadline($conn, 0);
+# whole value (0 waits without limit), which `by` does.
+func readExact(conn as net.Conn, n as int, timeoutMs as int, by as transport.Deadline) {
+    net.setReadDeadline($conn, transport.timeLeft($by, 0, "redis"));
     net.setIdleTimeout($conn, $timeoutMs);
     defer net.setIdleTimeout($conn, 0);
     return net.readN($conn, $n);
@@ -606,9 +649,13 @@ func scanResultFromReply(reply as Reply) {
 # connection's idle wait); a command-mode caller closes it anyway, since its
 # reply is still on the way. A bulk string that is no UTF-8 is not a framing
 # error: it is read past and reported in `bad`.
-func readOneValue(conn as net.Conn, pending as bytes, timeoutMs as int) as ReadValue {
+func readOneValue(
+    conn as net.Conn,
+    pending as bytes,
+    timeoutMs as int,
+    by? as transport.Deadline) as ReadValue {
     try {
-        return readValue($conn, $pending, $timeoutMs);
+        return readValue($conn, $pending, $timeoutMs, $by);
     } catch (e) {
         # A timeout is still "timeout" only when no byte of the reply was read
         # (the reads close the connection otherwise); anything else is out of
@@ -638,9 +685,13 @@ func decodeBulk(buf as bytes, after as int, n as int) as Reply {
 
 # readExactOrClose is `readExact` closing the connection when it fails: it may
 # have read part of what it asked for.
-func readExactOrClose(conn as net.Conn, n as int, timeoutMs as int) as bytes {
+func readExactOrClose(
+    conn as net.Conn,
+    n as int,
+    timeoutMs as int,
+    by as transport.Deadline) as bytes {
     try {
-        return readExact($conn, $n, $timeoutMs);
+        return readExact($conn, $n, $timeoutMs, $by);
     } catch (e) {
         net.close($conn);
         throw $e;
@@ -648,7 +699,11 @@ func readExactOrClose(conn as net.Conn, n as int, timeoutMs as int) as bytes {
 }
 
 # readValue is `readOneValue`'s decoder.
-func readValue(conn as net.Conn, pending as bytes, timeoutMs as int) as ReadValue {
+func readValue(
+    conn as net.Conn,
+    pending as bytes,
+    timeoutMs as int,
+    by as transport.Deadline) as ReadValue {
     def buf as bytes init $pending;
     def pos as int init 0;
     def used as int init 0;
@@ -667,7 +722,7 @@ func readValue(conn as net.Conn, pending as bytes, timeoutMs as int) as ReadValu
         def nl as int init binary.indexOf($buf, CRLF, $pos);
         if ($nl < 0) {
             $used = $used + $pos;
-            $buf = refillReply($conn, $buf[$pos..], $timeoutMs, $used, $fresh);
+            $buf = refillReply($conn, $buf[$pos..], $timeoutMs, $used, $fresh, $by);
             $fresh = true;
             $pos = 0;
             continue;
@@ -714,7 +769,8 @@ func readValue(conn as net.Conn, pending as bytes, timeoutMs as int) as ReadValu
                 def more as bytes init readExactOrClose(
                     $conn,
                     $n + 2 - (len($buf) - $after),
-                    $timeoutMs);
+                    $timeoutMs,
+                    $by);
                 $used = $used + $pos;
                 $buf = binary.concat($buf[$pos..], $more);
                 $pos = 0;
@@ -802,21 +858,32 @@ func replyLimit(what as string) as Error {
 def const READ_CHUNK as int init 65536;
 
 # refillReply returns `buf` (the undecoded tail of a reply) with socket reads
-# appended until one of them carries an LF, so the header line being looked for
-# can be complete. The reads collect in a list and join once, so a long line is
-# no quadratic re-copy either. `used` is the number of this reply's bytes
-# already decoded and dropped, so the 64 MiB cap counts the whole reply. Throws
-# kind "closed" on a closed connection; a failed read after part of the reply
-# arrived closes the connection.
-func refillReply(conn as net.Conn, buf as bytes, timeoutMs as int, used as int, fresh as bool) {
+# appended until the header line being looked for has its CRLF (scanLine). The
+# reads collect in a list and join once, so a long line is no quadratic re-copy
+# either. `used` is the number of this reply's bytes already decoded and dropped,
+# so the 64 MiB cap counts the whole reply. Throws kind "closed" on a closed
+# connection; a failed read after part of the reply arrived closes the
+# connection.
+func refillReply(
+    conn as net.Conn,
+    buf as bytes,
+    timeoutMs as int,
+    used as int,
+    fresh as bool,
+    by as transport.Deadline) {
     def parts as list of bytes init [$buf];
     def total as int init $used + len($buf);
-    while (true) {
-        # 0 clears a deadline an earlier timed read left armed (else a blocking
-        # read could hit it).
-        net.setReadDeadline($conn, $timeoutMs);
+    def scan as LineScan init LineScan{
+        size: len($buf),
+        endsInCR: len($buf) > 0 and $buf[len($buf) - 1] == 13,
+        found: false
+    };
+    while (not $scan.found) {
         def chunk as bytes;
         try {
+            # 0 clears a deadline an earlier timed read left armed (else a
+            # blocking read could hit it).
+            net.setReadDeadline($conn, transport.timeLeft($by, $timeoutMs, "redis"));
             $chunk = net.readBytes($conn, READ_CHUNK);
         } catch (e) {
             # Part of the reply was read (`fresh`: by an earlier refill) and
@@ -835,19 +902,17 @@ func refillReply(conn as net.Conn, buf as bytes, timeoutMs as int, used as int, 
         $parts[] = $chunk;
         $total = $total + len($chunk);
         capReply($total);
-        if (binary.indexOf($chunk, LF) >= 0) {
-            return binary.join($parts);
-        }
+        $scan = scanLine($scan, $chunk);
     }
-    return $buf;
+    return binary.join($parts);
 }
 
 # readReply reads one complete RESP reply. Over-read past the reply is discarded
 # (a single-command caller sends one command and reads one reply). A failed
 # read closes the connection, a timeout included: the reply is still on its
 # way, and the next command would read it as its own.
-func readReply(conn as net.Conn, timeoutMs as int) as Reply {
-    def rv as ReadValue init readRawReply($conn, $timeoutMs);
+func readReply(conn as net.Conn, timeoutMs as int, by? as transport.Deadline) as Reply {
+    def rv as ReadValue init readRawReply($conn, $timeoutMs, $by);
     if ($rv.bad != "") {
         throw redisError($rv.bad);
     }
@@ -855,9 +920,9 @@ func readReply(conn as net.Conn, timeoutMs as int) as Reply {
 }
 
 # readRawReply is readReply before the check for values that are no UTF-8.
-func readRawReply(conn as net.Conn, timeoutMs as int) as ReadValue {
+func readRawReply(conn as net.Conn, timeoutMs as int, by as transport.Deadline) as ReadValue {
     try {
-        return readOneValue($conn, emptyBytes(), $timeoutMs);
+        return readOneValue($conn, emptyBytes(), $timeoutMs, $by);
     } catch (e) {
         net.close($conn);
         throw $e;
@@ -868,13 +933,17 @@ func readRawReply(conn as net.Conn, timeoutMs as int) as ReadValue {
 # past one reply into the next (a pipelined batch coalesced into one TCP segment),
 # so the leftover is never dropped. A failed read closes the connection, as in
 # `readReply`.
-func readReplies(conn as net.Conn, timeoutMs as int, count as int) as list of Reply {
+func readReplies(
+    conn as net.Conn,
+    timeoutMs as int,
+    count as int,
+    by as transport.Deadline) as list of Reply {
     def replies as list of Reply init [];
     def pending as bytes init emptyBytes();
     def bad as string init "";
     try {
         while (len($replies) < $count) {
-            def rv as ReadValue init readOneValue($conn, $pending, $timeoutMs);
+            def rv as ReadValue init readOneValue($conn, $pending, $timeoutMs, $by);
             $replies[] = $rv.reply;
             $pending = $rv.rest;
             if ($bad == "") {
@@ -908,19 +977,32 @@ func netTimeout(ms as int) as int {
     return $ms;
 }
 
-# connectOptions bounds the connect (and the TLS handshake) by DEFAULT_TIMEOUT_MS.
-func connectOptions(tls as bool) {
-    return net.ConnectOptions{timeoutMs: DEFAULT_TIMEOUT_MS, tls: $tls};
+# callDeadline is the deadline of a call that starts now (Session.deadlineMs).
+func callDeadline(session as Session) as transport.Deadline {
+    if ($session.deadlineMs < 0) {
+        throw redisError("redis: Session.deadlineMs must not be negative (0 = none), got " +
+            "{$session.deadlineMs}");
+    }
+    return transport.deadlineIn($session.deadlineMs);
 }
 
-func dial(opts as Options) {
+# connectOptions bounds the connect (and the TLS handshake) by DEFAULT_TIMEOUT_MS
+# and the connect call's deadline.
+func connectOptions(tls as bool, by as transport.Deadline) {
+    return net.ConnectOptions{
+        timeoutMs: transport.timeLeft($by, DEFAULT_TIMEOUT_MS, "redis"),
+        tls: $tls
+    };
+}
+
+func dial(opts as Options, by as transport.Deadline) {
     if ($opts.port < 1 or $opts.port > 65535) {
         throw redisError("redis: port must be 1-65535, got {$opts.port}");
     }
     def addr as string init $opts.host + ":{$opts.port}";
     match ($opts.security) {
-        when Tls { return net.connect($addr, connectOptions(true)); }
-        when None { return net.connect($addr, connectOptions(false)); }
+        when Tls { return net.connect($addr, connectOptions(true, $by)); }
+        when None { return net.connect($addr, connectOptions(false, $by)); }
         when Starttls {
             throw redisError("redis: STARTTLS is not supported; use transport.Security.Tls " +
                 "(rediss) or .None");
@@ -939,8 +1021,9 @@ func dial(opts as Options) {
  */
 export func command(session as Session, args as list of string) as Reply {
     def timeoutMs as int init netTimeout($session.timeoutMs);
-    writeAll($session.conn, encoding.encode("utf-8", encodeCommand($args)), $timeoutMs);
-    def reply as Reply init readReply($session.conn, $timeoutMs);
+    def by as transport.Deadline init callDeadline($session);
+    writeAll($session.conn, encoding.encode("utf-8", encodeCommand($args)), $timeoutMs, $by);
+    def reply as Reply init readReply($session.conn, $timeoutMs, $by);
     if ($reply.kind == "error") {
         throw replyError($reply.str);
     }
@@ -960,8 +1043,9 @@ export func command(session as Session, args as list of string) as Reply {
  */
 export func commandBytes(session as Session, args as list of string) as list of bytes {
     def timeoutMs as int init netTimeout($session.timeoutMs);
-    writeAll($session.conn, encoding.encode("utf-8", encodeCommand($args)), $timeoutMs);
-    def reply as Reply init readRawReply($session.conn, $timeoutMs).reply;
+    def by as transport.Deadline init callDeadline($session);
+    writeAll($session.conn, encoding.encode("utf-8", encodeCommand($args)), $timeoutMs, $by);
+    def reply as Reply init readRawReply($session.conn, $timeoutMs, $by).reply;
     def out as list of bytes init [];
     match ($reply.kind) {
         when "error" { throw replyError($reply.str); }
@@ -996,9 +1080,9 @@ func bulkBytes(r as Reply) as bytes {
  * Open a session, authenticating and selecting a database when set.
  * @param opts {Options} the connection settings
  * @return {Session} the open session
- * @throws {RedisError} kind "redis" on a `port` outside 1-65535, a negative `db`, `maxPending` or
- *   `maxPendingBytes`, `.Starttls`, or a `password` over `.None` to a host that is not loopback
- *   without `allowInsecureAuth` (before connecting), or a refused AUTH / SELECT
+ * @throws {RedisError} kind "redis" on a `port` outside 1-65535, a negative `db`, `maxPending`,
+ *   `maxPendingBytes` or `deadlineMs`, `.Starttls`, or a `password` over `.None` to a host that is
+ *   not loopback without `allowInsecureAuth` (before connecting), or a refused AUTH / SELECT
  */
 export func connect(opts as Options) as Session {
     if ($opts.db < 0) {
@@ -1008,13 +1092,18 @@ export func connect(opts as Options) as Session {
         throw redisError("redis: Options.maxPending and maxPendingBytes must not be negative " +
             "(0 = the default)");
     }
+    if ($opts.deadlineMs < 0) {
+        throw redisError("redis: Options.deadlineMs must not be negative (0 = none), got " +
+            "{$opts.deadlineMs}");
+    }
     if (len($opts.password) > 0 and not transport.encrypted($opts.security) and
         not transport.isLoopback($opts.host) and
         not $opts.allowInsecureAuth) {
         throw redisError("redis: refusing to send AUTH credentials over an unencrypted " +
             "connection (security None); use Tls, or set allowInsecureAuth to force");
     }
-    def session as Session init newSession(dial($opts), DEFAULT_TIMEOUT_MS);
+    def by as transport.Deadline init transport.deadlineIn($opts.deadlineMs);
+    def session as Session init newSession(dial($opts, $by), DEFAULT_TIMEOUT_MS);
     # A refused AUTH / SELECT must not leak the socket; on success the caller
     # owns the open session.
     errdefer net.close($session.conn);
@@ -1025,11 +1114,14 @@ export func connect(opts as Options) as Session {
             $auth[] = $opts.user;
         }
         $auth[] = $opts.password;
+        $session.deadlineMs = transport.timeLeft($by, 0, "redis");
         command($session, $auth);
     }
     if ($opts.db > 0) {
+        $session.deadlineMs = transport.timeLeft($by, 0, "redis");
         command($session, ["SELECT", convert.toString($opts.db)]);
     }
+    $session.deadlineMs = $opts.deadlineMs;
     return $session;
 }
 
@@ -1071,8 +1163,9 @@ export func setBytes(session as Session, key as string, value as bytes) as null 
         $value
     ];
     def timeoutMs as int init netTimeout($session.timeoutMs);
-    writeAll($session.conn, encodeCommandBytes($args), $timeoutMs);
-    def reply as Reply init readReply($session.conn, $timeoutMs);
+    def by as transport.Deadline init callDeadline($session);
+    writeAll($session.conn, encodeCommandBytes($args), $timeoutMs, $by);
+    def reply as Reply init readReply($session.conn, $timeoutMs, $by);
     if ($reply.kind == "error") {
         throw replyError($reply.str);
     }
@@ -1091,8 +1184,13 @@ export func setBytes(session as Session, key as string, value as bytes) as null 
  */
 export func getBytes(session as Session, key as string) as bytes {
     def timeoutMs as int init netTimeout($session.timeoutMs);
-    writeAll($session.conn, encoding.encode("utf-8", encodeCommand(["GET", $key])), $timeoutMs);
-    return readBulkReply($session.conn, $timeoutMs);
+    def by as transport.Deadline init callDeadline($session);
+    writeAll(
+        $session.conn,
+        encoding.encode("utf-8", encodeCommand(["GET", $key])),
+        $timeoutMs,
+        $by);
+    return readBulkReply($session.conn, $timeoutMs, $by);
 }
 
 /**
@@ -1401,10 +1499,12 @@ func newSession(conn as net.Conn, timeoutMs as int) {
             queue: $queue,
             queuedBytes: 0,
             maxPending: MAX_PENDING,
-            maxPendingBytes: MAX_PENDING_BYTES,
-            tokens: []
+            maxPendingBytes: MAX_PENDING_BYTES
         });
-    return Session{conn: $conn, timeoutMs: $timeoutMs, pubsub: $pubsub};
+    def waiting as channel of map of string to channel of PubSub init channel.make(1);
+    def none as map of string to channel of PubSub init {};
+    channel.send($waiting, $none);
+    return Session{conn: $conn, timeoutMs: $timeoutMs, pubsub: $pubsub, waiting: $waiting};
 }
 
 # setPendingCaps applies the options' queue caps (0 = the default) to a new
@@ -1438,10 +1538,9 @@ func queueMessage(session as Session, st as PubSub, msg as Message) as PubSub {
         };
     }
     if ($held == channel.capacity($st.queue)) {
+        # Full below the cap: the one slot it starts with. (No loop: see PubSub.)
         def wider as channel of Message init channel.make($st.maxPending);
-        while (channel.size($st.queue) > 0) {
-            channel.send($wider, channel.recv($st.queue));
-        }
+        channel.send($wider, channel.recv($st.queue));
         $st.queue = $wider;
     }
     channel.send($st.queue, $msg);
@@ -1454,43 +1553,121 @@ func queueMessage(session as Session, st as PubSub, msg as Message) as PubSub {
 # `st.buf`). The caller holds the state; on a failed read it is handed back
 # before the error propagates, so a receive that timed out before any byte of
 # a reply arrived leaves the session usable (any other failure has closed it).
-func readPushed(session as Session, st as PubSub) {
+func readPushed(session as Session, st as PubSub, by as transport.Deadline) {
     try {
-        return readOneValue($session.conn, $st.buf, netTimeout($session.timeoutMs));
+        return readOneValue($session.conn, $st.buf, netTimeout($session.timeoutMs), $by);
     } catch (e) {
         channel.send($session.pubsub, $st);
         throw $e;
     }
 }
 
+# awaitPush waits for the first bytes of a pushed message, when none are in hand
+# yet, so that the message's deadline starts with it and not with the wait.
+func awaitPush(session as Session, st as PubSub) as PubSub {
+    if (len($st.buf) > 0) {
+        return $st;
+    }
+    try {
+        net.setReadDeadline($session.conn, netTimeout($session.timeoutMs));
+        $st.buf = net.readBytes($session.conn, READ_CHUNK);
+        if (len($st.buf) == 0) {
+            throw Error{kind: "closed", message: "redis: the server closed the connection"};
+        }
+    } catch (e) {
+        if ($e.kind != "timeout") {
+            net.close($session.conn);
+        }
+        channel.send($session.pubsub, $st);
+        throw $e;
+    }
+    return $st;
+}
+
+# expectToken registers an (un)subscribe call by its barrier token and returns
+# the channel that tells it when another reader has read the confirmation. It
+# runs before the command is written. forgetToken ends it.
+func expectToken(session as Session, token as string) as channel of PubSub {
+    def confirmed as channel of PubSub init channel.make(1);
+    def waiting as map of string to channel of PubSub init channel.recv($session.waiting);
+    $waiting[$token] = $confirmed;
+    channel.send($session.waiting, $waiting);
+    return $confirmed;
+}
+
+func forgetToken(session as Session, token as string) {
+    def waiting as map of string to channel of PubSub init channel.recv($session.waiting);
+    $waiting = maps.delete($waiting, $token);
+    channel.send($session.waiting, $waiting);
+}
+
+# passToken tells the call waiting for `token` that its confirmation was read.
+# A PING reply nobody waits for is dropped.
+func passToken(session as Session, token as string) {
+    def waiting as map of string to channel of PubSub init channel.recv($session.waiting);
+    channel.send($session.waiting, $waiting);
+    if (maps.has($waiting, $token) and channel.size($waiting[$token]) == 0) {
+        def st as PubSub;
+        $st.confirmed = true;
+        channel.send($waiting[$token], $st);
+    }
+}
+
+# takeTurn waits for the read state or for the confirmation another reader read
+# for this call, whichever comes first: that reader may be back in a read, with
+# the state, before this call looks.
+func takeTurn(
+    session as Session,
+    confirmed as channel of PubSub,
+    by as transport.Deadline) as PubSub {
+    while (true) {
+        def left as int init transport.timeLeft($by, 0, "redis");
+        if ($left == 0) {
+            return channel.select([$confirmed, $session.pubsub]);
+        }
+        try {
+            return channel.selectTimeout([$confirmed, $session.pubsub], $left);
+        } catch (e) {
+            # past the deadline: timeLeft throws
+            if ($e.kind != "timeout") {
+                throw $e;
+            }
+        }
+    }
+}
+
 # subscribeCommand sends a (P)SUBSCRIBE / (P)UNSUBSCRIBE and a barrier PING in
 # one write and returns once the PING's reply is read, so the server has acted
 # on the command. A message pushed meanwhile is queued for `receiveMessage`, in
-# order; a barrier reply another caller waits for is left for it. A server error
-# reply throws once the barrier is reached, so the connection stays in step.
+# order; another call's barrier reply is passed to it. A server error reply
+# throws once the barrier is reached, so the connection stays in step.
 func subscribeCommand(session as Session, verb as string, names as list of string) {
     def token as string init barrierToken();
     def wire as string init encodePipeline([subscribeArgs($verb, $names), ["PING", $token]]);
     def timeoutMs as int init netTimeout($session.timeoutMs);
-    writeAll($session.conn, encoding.encode("utf-8", $wire), $timeoutMs);
+    def by as transport.Deadline init callDeadline($session);
+    def confirmed as channel of PubSub init expectToken($session, $token);
+    defer forgetToken($session, $token);
+    writeAll($session.conn, encoding.encode("utf-8", $wire), $timeoutMs, $by);
     def failed as bool init false;
     def failure as string init "";
     while (true) {
-        def st as PubSub init channel.recv($session.pubsub);
-        def at as int init lists.indexOf($st.tokens, $token);
-        if ($at >= 0) {
-            # Another reader took this call's barrier reply off the socket.
-            $st.tokens = lists.concat($st.tokens[..$at], $st.tokens[$at + 1..]);
+        def st as PubSub init takeTurn($session, $confirmed, $by);
+        if ($st.confirmed) {
+            break;
+        }
+        if (channel.size($confirmed) > 0) {
             channel.send($session.pubsub, $st);
             break;
         }
-        def rv as ReadValue init readPushed($session, $st);
+        def rv as ReadValue init readPushed($session, $st, $by);
         $st.buf = $rv.rest;
         if ($rv.bad != "") {
             channel.send($session.pubsub, $st);
             throw redisError($rv.bad);
         }
         def reply as Reply init $rv.reply;
+        def got as string init "";
         if ($reply.kind == "error") {
             if (not $failed) {
                 $failed = true;
@@ -1498,17 +1675,17 @@ func subscribeCommand(session as Session, verb as string, names as list of strin
             }
         } else {
             def msg as Message init messageFromReply($reply);
-            def got as string init tokenFromReply($reply);
             if ($msg.kind == "message" or $msg.kind == "pmessage") {
                 $st = queueMessage($session, $st, $msg);
-            } elseif ($got == $token) {
-                channel.send($session.pubsub, $st);
-                break;
-            } elseif ($got != "") {
-                $st.tokens[] = $got;
+            } else {
+                $got = tokenFromReply($reply);
             }
         }
         channel.send($session.pubsub, $st);
+        if ($got == $token) {
+            break;
+        }
+        passToken($session, $got);
     }
     if ($failed) {
         throw replyError($failure);
@@ -1588,7 +1765,7 @@ export func publish(session as Session, channel as string, message as string) as
  * (the session's copies share their read state, so another task may
  * `subscribe` / `unsubscribe` meanwhile); the per-read idle timeout
  * (`Session.timeoutMs`, milliseconds) bounds the wait and raises a catchable
- * error on a stall.
+ * error on a stall, which leaves the session usable.
  * @param session {Session} the open, subscribed session
  * @return {Message} the next channel / pattern push
  * @throws {RedisError} kind "redis" on a server error reply; kind "closed" when the server closes
@@ -1604,7 +1781,8 @@ export func receiveMessage(session as Session) as Message {
             channel.send($session.pubsub, $st);
             return $first;
         }
-        def rv as ReadValue init readPushed($session, $st);
+        $st = awaitPush($session, $st);
+        def rv as ReadValue init readPushed($session, $st, callDeadline($session));
         $st.buf = $rv.rest;
         if ($rv.bad != "") {
             channel.send($session.pubsub, $st);
@@ -1620,11 +1798,8 @@ export func receiveMessage(session as Session) as Message {
             channel.send($session.pubsub, $st);
             return $msg;
         }
-        def got as string init tokenFromReply($reply);
-        if ($got != "") {
-            $st.tokens[] = $got;
-        }
         channel.send($session.pubsub, $st);
+        passToken($session, tokenFromReply($reply));
     }
     return Message{kind: "", channel: "", pattern: "", payload: ""};
 }
@@ -1641,10 +1816,11 @@ export func receiveMessage(session as Session) as Message {
  */
 export func pipeline(session as Session, commands as list of list of string) as list of Reply {
     def timeoutMs as int init netTimeout($session.timeoutMs);
-    writeAll($session.conn, encoding.encode("utf-8", encodePipeline($commands)), $timeoutMs);
+    def by as transport.Deadline init callDeadline($session);
+    writeAll($session.conn, encoding.encode("utf-8", encodePipeline($commands)), $timeoutMs, $by);
     # Read all N replies buffered - the server may return them coalesced in one
     # TCP segment, which a per-reply read would drop past the first.
-    return readReplies($session.conn, $timeoutMs, len($commands));
+    return readReplies($session.conn, $timeoutMs, len($commands), $by);
 }
 
 # --- transactions (exported) ---------------------------------------
@@ -1728,6 +1904,7 @@ export func kvStore(session as Session) as kvstore.Store {
         name: "redis",
         conn: $session.conn,
         timeoutMs: $session.timeoutMs,
+        deadlineMs: $session.deadlineMs,
         set: kvSet,
         get: kvGet,
         delete: kvDelete,
@@ -1740,7 +1917,9 @@ export func kvStore(session as Session) as kvstore.Store {
 # pub/sub read state is fresh and unused: a store's connection never
 # subscribes, and a command reads its reply straight off the connection.
 func kvSession(b as kvstore.Backend) {
-    return newSession($b.conn, $b.timeoutMs);
+    def session as Session init newSession($b.conn, $b.timeoutMs);
+    $session.deadlineMs = $b.deadlineMs;
+    return $session;
 }
 
 func kvSet(b as kvstore.Backend, key as string, value as string, ttlSec as int) {

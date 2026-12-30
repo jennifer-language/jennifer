@@ -679,6 +679,21 @@ func testClientAgentRoundTrip() {
         testing.assertEqual($e.kind, "limit");
         testing.assertContains($e.message, "maxWalkRows");
     }
+    # The bytes of OIDs and values are capped as well.
+    def walked as int init 0;
+    for (def v in $all) {
+        $walked = $walked + len($v.oid) + len($v.value);
+    }
+    $capped = $c;
+    $capped.maxWalkBytes = $walked;
+    testing.assertEqual(len(walk($capped, "1.3.6.1.2.1.1")), 3);
+    $capped.maxWalkBytes = $walked - 1;
+    testing.assertThrowsArgs("walk", [$capped, "1.3.6.1.2.1.1"], "limit");
+    $capped.maxWalkBytes = -1;
+    testing.assertThrowsArgs("walk", [$capped, "1.3.6.1.2.1.1"], "snmp");
+    def bad as Options;
+    $bad.maxWalkBytes = -1;
+    testing.assertThrowsArgs("client", ["127.0.0.1", "public", $bad], "snmp");
 
     def sr as list of Varbind init set($c, [stringVar("1.3.6.1.2.1.1.1.0", "updated")]);
     testing.assertEqual($sr[0].value, "updated");

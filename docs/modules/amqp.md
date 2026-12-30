@@ -8,12 +8,13 @@ built by hand from `bytes` and the bitwise operators. Needs the default
 
 | Failure | Error |
 | ------- | ----- |
-| Protocol error, including a broker method or header too short for its fields or a short string that is not UTF-8 | `amqp.AmqpError`, kind `"amqp"`, `scope` `""` |
+| Protocol error, including a broker method or header too short for its fields, a short string that is not UTF-8, an empty body frame before the body is complete, a frame on a channel never opened and a frame-max under 4096 | `amqp.AmqpError`, kind `"amqp"`, `scope` `""` |
 | Broker `Connection.Close` / `Channel.Close` (refused login, no such queue, ...) | `AmqpError` with `scope` `"connection"` / `"channel"`, `replyCode`, `replyText`, and the `classId` / `methodId` of the refused method |
 | Mandatory message returned by the broker | `AmqpError` with `scope` `"return"` (see [Mandatory publishing](#mandatory-publishing)) |
 | Socket failure (refused, reset) | `net.NetError`, kind `"net"` |
-| Stalled read or write | kind `"timeout"` |
+| Stalled read or write, or a call past `deadlineMs` | kind `"timeout"` |
 | Broker-declared frame over 64 MiB, or over the frame-max negotiated in Connection.Tune | kind `"limit"` |
+| A message body in more than 4096 frames and one per KiB of the body | kind `"limit"` |
 | A `publishMandatory` beyond 65536 awaiting `waitConfirm` (confirm mode) | kind `"limit"`, thrown before anything is sent |
 | Broker drops the connection mid-frame | kind `"closed"` (`connection closed after N of M bytes`) |
 
@@ -82,7 +83,11 @@ try {
 The dial has a 30 s timeout, and every read has a 30 s idle timeout (a
 `timeout` error) except `receiveDelivery`'s wait for the next push, so a broker
 that stalls mid-reply fails instead of hanging the program. A write to a broker
-that takes no data for 30 s times out too. Queue, exchange,
+that takes no data for 30 s times out too. These bound a stall, not a broker that
+keeps sending a byte now and then: `deadlineMs` (`Options`, then `Conn`) bounds a
+call as a whole, from its start to the end of its reply, past it kind `"timeout"`.
+`receiveDelivery` counts from the first byte of a delivery, not the wait for it.
+Queue, exchange,
 routing-key and consumer-tag names are AMQP short strings: over 255 bytes is an
 error, raised before anything is sent.
 
@@ -90,10 +95,11 @@ error, raised before anything is sent.
 | --------------- | ------- | - |
 | `host` | `""` | the broker host |
 | `port` | 5672 | the broker port, 1-65535; `0` is refused (kind `"amqp"`) |
-| `user`, `password` | `""` | the credentials |
+| `user`, `password` | `""` | the credentials; a NUL in either is refused (kind `"amqp"`) |
 | `vhost` | `"/"` | the virtual host; `""` is refused (kind `"amqp"`) |
 | `security` | `transport.Security.None` | see below |
 | `allowInsecureAuth` | `false` | send the credentials over `.None` anyway |
+| `deadlineMs` | `0`: none | the most one call may take, `connect` included; negative is refused (kind `"amqp"`) |
 
 `amqp.Options{host: "mq", user: "u", password: "p"}` equals `amqp.options("mq", "u", "p")`.
 
