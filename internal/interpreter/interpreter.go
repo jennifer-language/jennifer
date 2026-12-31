@@ -2097,7 +2097,7 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 			val = stampDeclaredType(c, st.VarType)
 			i.accountCopy(env, val, n)
 			if b := env.allocBudget(); b != nil {
-				if err := b.ChargeAt(n, st); err != nil {
+				if err := chargeBound(b, n, val, st.InitExpr, st); err != nil {
 					return err
 				}
 			}
@@ -2556,7 +2556,7 @@ func (i *Interpreter) execAssign(st *parser.AssignStmt, env *Environment) error 
 	} else {
 		val = stampDeclaredType(i.eagerCopy(val, st), b.DeclType)
 		if bud := env.allocBudget(); bud != nil {
-			if err := bud.ChargeAt(copyBytes(val), st); err != nil {
+			if err := chargeBound(bud, copyBytes(val), val, st.Value, st); err != nil {
 				return err
 			}
 		}
@@ -6996,6 +6996,10 @@ func (i *Interpreter) evalQualifiedCall(c *parser.QualifiedCallExpr, env *Enviro
 			n = allocEstimate(v)
 		} else {
 			n = movedGrowth(v, args, ctx.MovedArg-1)
+		}
+		if smallHandle(v, n) {
+			bud.Add(n)
+			return v, nil
 		}
 		if err := bud.ChargeAt(n, c); err != nil {
 			return runtime.Value{}, err

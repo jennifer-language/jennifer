@@ -462,3 +462,35 @@ func TestAllocBudgetCountsInPlaceGrowth(t *testing.T) {
 		}
 	}
 }
+
+// A handle a call returns is counted but not lost to the budget's error: the
+// variable has it, and the next counted operation raises. Whatever the step the
+// budget ends at, what the call opened can be closed.
+func TestAllocBudgetKeepsHandles(t *testing.T) {
+	out := runBudget(t, `
+		use io;
+		use fs;
+		use os;
+		use task;
+		func attempt(limit as int) as string {
+			task.setAllocBudget(task.allocatedBytes() + $limit);
+			def p as os.Process init os.spawn(["true"]);
+			def id as int init $p.pid;
+			try {
+				def xs as list of int init [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+			} catch (e) {
+				os.wait($p);
+				return "{$e.kind} {$id > 0}";
+			}
+			os.wait($p);
+			return "none";
+		}
+		for (def limit in [49, 60, 96, 140, 200, 100000]) {
+			def t as task of string init spawn { return attempt($limit); };
+			io.printf("%s;", task.wait($t));
+		}
+	`)
+	if want := strings.Repeat("limit true;", 5) + "none;"; out != want {
+		t.Fatalf("got %q, want %q", out, want)
+	}
+}

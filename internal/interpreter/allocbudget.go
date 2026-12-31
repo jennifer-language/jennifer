@@ -4,6 +4,7 @@
 package interpreter
 
 import (
+	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
@@ -17,6 +18,29 @@ func (e *Environment) allocBudget() *runtime.AllocBudget {
 		return nil
 	}
 	return e.depth.budget
+}
+
+// smallHandleBytes is the size up to which a struct is counted without raising
+// when a builtin returns it, and when a variable takes it from a call. It is
+// typically a handle to something the call opened (a socket, a stream, a
+// process), which an error at that point would leak: the program could not close
+// what it never got. The next counted operation raises.
+const smallHandleBytes = 1 << 10
+
+func smallHandle(v runtime.Value, n int64) bool {
+	return v.Kind == runtime.KindStruct && n <= smallHandleBytes
+}
+
+// chargeBound counts the n bytes of the copy v that a variable gets from src.
+func chargeBound(b *runtime.AllocBudget, n int64, v runtime.Value, src parser.Expr, at runtime.Positioned) error {
+	switch src.(type) {
+	case *parser.CallExpr, *parser.QualifiedCallExpr:
+		if smallHandle(v, n) {
+			b.Add(n)
+			return nil
+		}
+	}
+	return b.ChargeAt(n, at)
 }
 
 // allocEstimate estimates the bytes a builtin allocated to build its result v:
