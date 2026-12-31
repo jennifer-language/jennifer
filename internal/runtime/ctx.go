@@ -45,6 +45,9 @@ type Host interface {
 	AllocBudget(c BuiltinCtx) *AllocBudget
 	// ChargeCopy backs BuiltinCtx.ChargeCopy.
 	ChargeCopy(c BuiltinCtx, v Value) error
+	// SwapOut makes w the calling task's stdout (nil: the program's) and
+	// returns the one it replaces. Backs BuiltinCtx.CaptureOut.
+	SwapOut(c BuiltinCtx, w io.Writer) io.Writer
 }
 
 // Registry is what a library's Install registers its builtins, constants,

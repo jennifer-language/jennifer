@@ -6849,7 +6849,7 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Va
 			args = append(args, v)
 		}
 		pf, pl, pc := posFor(c)
-		ctx := runtime.BuiltinCtx{Out: i.Out, Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, Host: i, Cancel: env.rootCancel(), Deferring: env.deferring(), Frame: effectiveGlobal(env)}
+		ctx := runtime.BuiltinCtx{Out: i.stdout(env), Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, Host: i, Cancel: env.rootCancel(), Deferring: env.deferring(), Frame: effectiveGlobal(env)}
 		v, err := b.Fn(ctx, args)
 		if err != nil {
 			return runtime.Value{}, builtinError(err, pf, pl, pc)
@@ -6964,7 +6964,7 @@ func (i *Interpreter) evalQualifiedCall(c *parser.QualifiedCallExpr, env *Enviro
 		args = append(args, snapArg(v, c.ArgSnap, idx))
 	}
 	pf, pl, pc := posFor(c)
-	ctx := runtime.BuiltinCtx{Out: i.Out, Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, Host: i, Cancel: env.rootCancel(), Deferring: env.deferring(), Frame: effectiveGlobal(env), StableList: c.StableList}
+	ctx := runtime.BuiltinCtx{Out: i.stdout(env), Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, Host: i, Cancel: env.rootCancel(), Deferring: env.deferring(), Frame: effectiveGlobal(env), StableList: c.StableList}
 	var gate *hostGate
 	if c.InPlace {
 		ctx.MovedArg, gate = i.inPlaceHandOver(c, env)
@@ -7389,7 +7389,7 @@ func (i *Interpreter) callBuiltinValue(bi runtime.Builtin, c *parser.CallValueEx
 		args = append(args, snapArg(v, c.ArgSnap, idx))
 	}
 	pf, pl, pc := posFor(c)
-	ctx := runtime.BuiltinCtx{Out: i.Out, Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, Host: i, Cancel: env.rootCancel(), Deferring: env.deferring(), Frame: effectiveGlobal(env)}
+	ctx := runtime.BuiltinCtx{Out: i.stdout(env), Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, Host: i, Cancel: env.rootCancel(), Deferring: env.deferring(), Frame: effectiveGlobal(env)}
 	v, err := bi(ctx, args)
 	if err != nil {
 		return runtime.Value{}, builtinError(err, pf, pl, pc)

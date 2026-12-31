@@ -5,6 +5,7 @@ package interpreter
 
 import (
 	"fmt"
+	"io"
 	"sort"
 
 	"jennifer-lang.dev/jennifer/internal/parser"
@@ -135,6 +136,26 @@ func (i *Interpreter) AllocBudget(c runtime.BuiltinCtx) *runtime.AllocBudget {
 		return nil
 	}
 	return chain.budget
+}
+
+// stdout is where a builtin called in env writes: the running io.capture's
+// buffer, else the interpreter's Out.
+func (i *Interpreter) stdout(env *Environment) io.Writer {
+	if env.depth != nil && env.depth.out != nil {
+		return env.depth.out
+	}
+	return i.Out
+}
+
+// SwapOut sets the calling task's stdout (see runtime.Host).
+func (i *Interpreter) SwapOut(c runtime.BuiltinCtx, w io.Writer) io.Writer {
+	chain := ctxChain(c)
+	if chain == nil {
+		return nil
+	}
+	prev := chain.out
+	chain.out = w
+	return prev
 }
 
 // ctxPos is the position of the builtin call c belongs to.

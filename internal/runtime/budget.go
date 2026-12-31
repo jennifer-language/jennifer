@@ -88,6 +88,13 @@ func (b *AllocBudget) Add(n int64) {
 	}
 }
 
+// release takes back n bytes counted for a buffer that is gone.
+func (b *AllocBudget) release(n int64) {
+	for ; b != nil; b = b.parent {
+		b.used.Add(-n)
+	}
+}
+
 // Check raises the error of the innermost budget (this one or an enclosing one)
 // whose count has passed its trip point, else returns nil.
 func (b *AllocBudget) Check() *RuntimeError {

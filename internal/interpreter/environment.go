@@ -5,6 +5,7 @@ package interpreter
 
 import (
 	"fmt"
+	"io"
 	"sync"
 	"unsafe"
 
@@ -296,6 +297,10 @@ type callChainState struct {
 	// one nil check. A spawn copies its parent chain's pointer, so tasks spawned
 	// under a budget share it.
 	budget *runtime.AllocBudget
+	// out is where this chain's stdout goes while io.capture runs a function,
+	// nil for the interpreter's own. It follows the chain into other modules,
+	// not into a spawned task, which gets a chain of its own.
+	out io.Writer
 	// hostRoot is the global snapshot of a task spawned by the entry program's
 	// own code. When the task reaches the entry program again through a module
 	// (meta.callMain, a func value called there), it runs against this snapshot,

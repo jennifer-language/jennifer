@@ -27,6 +27,7 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "printf", printf)
 	in.RegisterNamespaced(LibraryName, "eprintf", eprintf)
 	in.RegisterNamespaced(LibraryName, "sprintf", sprintf)
+	in.RegisterNamespaced(LibraryName, "capture", captureFn)
 	in.RegisterNamespaced(LibraryName, "readLine", readLine)
 	in.RegisterNamespaced(LibraryName, "eof", eofFn)
 	in.RegisterNamespaced(LibraryName, "readBytes", readBytes)
@@ -71,6 +72,23 @@ func sprintf(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 		return runtime.Null(), err
 	}
 	return runtime.StringVal(s), nil
+}
+
+// captureFn implements `io.capture(f)`: calls f and returns what the calling
+// task wrote to stdout meanwhile, a readLine prompt included. What f returns is
+// dropped.
+func captureFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 1 {
+		return runtime.Null(), fmt.Errorf("io.capture expects 1 argument (func), got %d", len(args))
+	}
+	if args[0].Kind != runtime.KindFunc {
+		return runtime.Null(), fmt.Errorf("io.capture: argument must be func, got %s", args[0].Kind)
+	}
+	out, err := ctx.CaptureOut(args[0])
+	if err != nil {
+		return runtime.Null(), err
+	}
+	return runtime.StringVal(out), nil
 }
 
 // formatArgs implements the shared single-arg / format-string semantics:

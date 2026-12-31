@@ -12,13 +12,13 @@ import (
 )
 
 // Every library whose builtins re-enter the engine (BuiltinCtx.Invoke /
-// InvokeMove / CallByName / CallHost) has its callback builtins in
+// InvokeMove / CallByName / CallHost / CaptureOut) has its callback builtins in
 // jCallbackBuiltins: a spawn body calling one runs the callback against the
 // live globals only when the call is known (a kv.update missing from the
 // table ran its function on a snapshot without them). Checked per library
 // package; which of its builtins re-enter is the table's own business.
 func TestCallbackBuiltinsListed(t *testing.T) {
-	reenter := regexp.MustCompile(`\.(Invoke|InvokeMove|CallByName|CallHost)\(`)
+	reenter := regexp.MustCompile(`\.(Invoke|InvokeMove|CallByName|CallHost|CaptureOut)\(`)
 	libName := regexp.MustCompile(`const LibraryName = "(\w+)"`)
 	listed := map[string]bool{}
 	for k := range jCallbackBuiltins {

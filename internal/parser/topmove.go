@@ -31,7 +31,7 @@ package parser
 
 // CallbackBuiltins is the (canonical namespace, callee) of every builtin that
 // can re-enter and run *arbitrary .j code* - the higher-order `lists` layer
-// (each invokes its func-value argument via BuiltinCtx.Invoke), `heap.push`
+// (each invokes its func-value argument via BuiltinCtx.Invoke), `io.capture`, `heap.push`
 // (the heap's key function, held since heap.new), `kv.update` and the by-name
 // dispatchers (meta.call / meta.callMain via CallByName* / CallHostWith*;
 // testing.run / runArgs / assertThrows / assertThrowsArgs via CallByName*). A method calling one of
@@ -59,6 +59,7 @@ var CallbackBuiltins = map[[2]string]bool{
 	{"lists", "all"}:                true,
 	{"lists", "sortBy"}:             true,
 	{"lists", "sortWith"}:           true,
+	{"io", "capture"}:               true,
 	{"heap", "push"}:                true, // runs the key function heap.new was given
 	{"kv", "update"}:                true, // runs its function under the store's lock (M32.22)
 }

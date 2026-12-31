@@ -140,6 +140,9 @@ const MaxTokens = 1 << 20
 // is a positioned, catchable preprocess error.
 const MaxSourceBytes = 64 << 20
 
+// MaxCaptureBytes caps the text io.capture collects.
+const MaxCaptureBytes = 64 << 20
+
 // MaxAllocBytes caps one caller- or wire-sized buffer a library allocates or
 // reads in a single call: binary.make / join, a handle read (fs, devio, net), a
 // whole-file fs.readBytes / readString, a line from fs.readLine / io.readLine. A

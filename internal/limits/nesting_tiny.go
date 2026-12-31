@@ -97,6 +97,9 @@ const MaxTokens = 1 << 18
 // full rationale.
 const MaxSourceBytes = 8 << 20
 
+// MaxCaptureBytes caps the text io.capture collects.
+const MaxCaptureBytes = 32 << 20
+
 // MaxAllocBytes caps one caller- or wire-sized buffer on jennifer-tiny, whose
 // heap is far smaller than the default binary's: 32 MiB (an eighth of the std
 // 256 MiB, the scale of MaxSourceBytes) is generous for a constrained target

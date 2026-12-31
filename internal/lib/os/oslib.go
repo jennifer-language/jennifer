@@ -275,8 +275,8 @@ func hasEnvFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 // (right for a pty, wrong only for a non-terminal character device). Either way
 // a stream that can't be introspected conservatively reports false, since the
 // point of the check is to suppress a prompt or terminal escapes on anything
-// that isn't an interactive terminal.
-func isTerminalFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+// that isn't an interactive terminal. Inside io.capture stdout is no terminal.
+func isTerminalFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
 		return runtime.Null(), fmt.Errorf("os.isTerminal expects 1 argument (stream), got %d", len(args))
 	}
@@ -286,6 +286,9 @@ func isTerminalFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, er
 	var f *stdos.File
 	switch args[0].Str() {
 	case "stdout":
+		if ctx.Capturing() {
+			return runtime.BoolVal(false), nil
+		}
 		f = stdos.Stdout
 	case "stderr":
 		f = stdos.Stderr
