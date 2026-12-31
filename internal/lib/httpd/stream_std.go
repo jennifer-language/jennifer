@@ -38,8 +38,7 @@ const defaultMaxStreams = 256
 // a client that takes a large write slowly but steadily is not cut off.
 const streamPiece = 32 << 10
 
-// maxEndedStreams bounds the record of how streams ended that the program has
-// not closed yet (endedStreams).
+// maxEndedStreams bounds the record of how streams ended (endedStreams).
 const maxEndedStreams = 4096
 
 type streamOpKind int
@@ -98,7 +97,7 @@ var (
 	streams      = map[int64]*streamState{}
 	nextStreamID int64
 	// endedStreams remembers (boundedly, oldest first out) why a stream ended
-	// that the program has not closed, so its next call says so.
+	// other than by httpd.close, so its next call says so.
 	endedStreams     = map[int64]*streamEnd{}
 	endedStreamOrder []int64
 )
@@ -587,24 +586,49 @@ func closeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if s != nil {
 		if err := s.do(streamOp{kind: opClose}, nil); err != errStreamEnded {
 			if err != nil && s.isCut() {
-				dropEnded(id)
+				tellEnded(id)
 			}
 			return runtime.Null(), err
 		}
 	}
-	if end := dropEnded(id); end != nil && !end.told {
+	if end := tellEnded(id); end != nil {
 		return runtime.Null(), end.err(fn)
 	}
 	return runtime.Null(), nil
 }
 
-// dropEnded forgets why stream id ended, once the program has closed it.
-func dropEnded(id int64) *streamEnd {
+// tellEnded returns why stream id ended if no call has said so yet. The record
+// stays, for httpd.streamEnded.
+func tellEnded(id int64) *streamEnd {
 	streamsMu.Lock()
 	defer streamsMu.Unlock()
 	end := endedStreams[id]
-	delete(endedStreams, id)
+	if end == nil || end.told {
+		return nil
+	}
+	end.told = true
 	return end
+}
+
+// streamEndedFn implements `httpd.streamEnded(stream) -> string`: the kind of
+// the error that ended the stream ("closed", "timeout"), or "" while it is open
+// and once the program closed it. A serve loop uses it to tell a client that
+// left from an error of its handler.
+func streamEndedFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
+	const fn = "httpd.streamEnded"
+	if len(args) != 1 {
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (httpd.Stream), got %d", fn, len(args))
+	}
+	id, err := extractID(fn, "Stream", args[0])
+	if err != nil {
+		return runtime.Null(), err
+	}
+	streamsMu.Lock()
+	defer streamsMu.Unlock()
+	if end := endedStreams[id]; end != nil {
+		return runtime.StringVal(end.kind), nil
+	}
+	return runtime.StringVal(""), nil
 }
 
 // streamSetting reads the (httpd.Stream, ms) of the two settings; none reports

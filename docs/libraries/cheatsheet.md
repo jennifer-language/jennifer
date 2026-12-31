@@ -162,7 +162,7 @@ authoritative.
 | [`httpd`](httpd.md)`.setMaxBufferBudget(bytes)` | Move the process-wide memory-guard ceiling (default 4 GiB) `listen` enforces; raise it for a big-RAM host, lower it for a small one (floored at 10 MiB). |
 | [`httpd`](httpd.md)`.setMaxBufferBudgetFromRAM(fraction)` | Opt-in, cgroup-aware: set the budget to `fraction` of the detected machine limit (min of host RAM and cgroup limit) -> the bytes set; errors if undeterminable. |
 | [`httpd`](httpd.md)`.address($srv)` / `.shutdown($srv)`  | Bound address of a server / graceful drain (unblocks parked `accept`).                                                            |
-| [`httpd`](httpd.md)`.maxInFlight($srv)`                 | The server's in-flight request limit (bound a serve loop's workers to it).                                                         |
+| [`httpd`](httpd.md)`.maxInFlight($srv)` / `.maxStreams($srv)` | The server's limits on in-flight requests and on open streams (bound a serve loop's workers to them). |
 | [`httpd`](httpd.md)`.accept($srv)`                    | Block for the next request -> `httpd.Request` (the pull loop); throws `"closed"` once the server is shut down. |
 | [`httpd`](httpd.md)`.method($req)` / `.path($req)` / `.query($req, name)` / `.rawQuery($req)` / `.header($req, name)` / `.body($req)` / `.remoteAddr($req)` | Read the accepted request (`query` / `header` -> `""` if absent; `rawQuery` = the query string as sent, no `?`; `body` -> `bytes`). |
 | [`httpd`](httpd.md)`.host($req)`                      | The host the client asked for: the request line's authority, else the `Host` header. |

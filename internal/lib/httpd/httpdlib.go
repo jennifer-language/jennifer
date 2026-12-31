@@ -82,6 +82,7 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "setMaxBufferBudgetFromRAM", setMaxBufferBudgetFromRAMFn)
 	in.RegisterNamespaced(LibraryName, "address", addressFn)
 	in.RegisterNamespaced(LibraryName, "maxInFlight", maxInFlightFn)
+	in.RegisterNamespaced(LibraryName, "maxStreams", maxStreamsFn)
 	in.RegisterNamespaced(LibraryName, "shutdown", shutdownFn)
 
 	// Pull loop.
@@ -120,6 +121,7 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "close", closeFn)
 	in.RegisterNamespaced(LibraryName, "setWriteDeadline", setWriteDeadlineFn)
 	in.RegisterNamespaced(LibraryName, "setIdleTimeout", setIdleTimeoutFn)
+	in.RegisterNamespaced(LibraryName, "streamEnded", streamEndedFn)
 	in.RegisterNamespaced(LibraryName, "upgrade", upgradeFn)
 }
 

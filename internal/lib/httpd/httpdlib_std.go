@@ -1273,6 +1273,23 @@ func maxInFlightFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	return runtime.IntVal(int64(st.inFlight)), nil
 }
 
+// maxStreamsFn implements httpd.maxStreams(srv): the server's limit
+// on open streams and upgraded connections, for the same purpose.
+func maxStreamsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
+	if len(args) != 1 {
+		return runtime.Null(), fmt.Errorf("httpd.maxStreams expects 1 argument (httpd.Server), got %d", len(args))
+	}
+	id, err := extractID("httpd.maxStreams", "Server", args[0])
+	if err != nil {
+		return runtime.Null(), err
+	}
+	st, err := resolveServer("httpd.maxStreams", id)
+	if err != nil {
+		return runtime.Null(), err
+	}
+	return runtime.IntVal(st.maxStreams), nil
+}
+
 func shutdownFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
 		return runtime.Null(), fmt.Errorf("httpd.shutdown expects 1 argument (httpd.Server), got %d", len(args))

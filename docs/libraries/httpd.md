@@ -59,6 +59,7 @@ for (def i in 0..4) {
 | `httpd.setMaxBufferBudgetFromRAM(fraction)` | `int` | Opt-in, cgroup-aware: set the budget to `fraction` (`0 < f <= 1`) of the detected machine limit (min of host RAM and any cgroup limit); returns the bytes it set. Errors on a host where the limit can't be determined. |
 | `httpd.address(srv)` | `string` | The actual bound address (resolve `":0"` to the chosen port). |
 | `httpd.maxInFlight(srv)` | `int` | The server's in-flight request limit (`maxInFlight`), so a serve loop can bound its own workers to match (`web.serveOn` does). |
+| `httpd.maxStreams(srv)` | `int` | The server's limit on open streams and upgraded connections (`maxStreams`), for the same purpose. |
 | `httpd.accept(srv)` | `httpd.Request` | Block for the next request. Once the server is shut down (a parked `accept` included) it throws `Error{kind: "closed"}`. |
 | `httpd.method(req)` | `string` | `"GET"`, `"POST"`, ... |
 | `httpd.path(req)` | `string` | URL path, decoded, e.g. `/users/42`. Never has a `.` or `..` segment and is always valid UTF-8: the engine answers other requests `400` itself (see below the table). |
@@ -83,6 +84,7 @@ for (def i in 0..4) {
 | `httpd.flush(stream)` | `null` | Send what `write` has buffered. |
 | `httpd.close(stream)` | `null` | Flush and end the response. A second `close` does nothing. |
 | `httpd.setWriteDeadline(stream, ms)` / `httpd.setIdleTimeout(stream, ms)` | `null` | Bound the whole stream / one stalled write. `0` or `math.MAX_INT` is no limit; negative is an error. |
+| `httpd.streamEnded(stream)` | `string` | The error kind that ended the stream, `"closed"` or `"timeout"`; `""` while it is open and once `close` ended it. Tells a client that left from an error of the handler's own. |
 | `httpd.upgrade(req, status, headers)` | `net.Conn` | Send the response head and hand the connection to the program (see [Connection upgrade](#connection-upgrade)). |
 | `httpd.serveFile(req, path)` | `null` | Answer with a file (content type, range requests handled by `net/http`). A directory is served through its `index.html`; one without is `404` unless `dirListing` is on. With `etag` on, plus a content-hash `ETag` (see [Static files](#static-files)). |
 | `httpd.serveDir(req, root)` | `null` | Answer with the file under `root` matching the request path (neither `..` nor a symlink can escape `root`). Dotfiles, directories without an `index.html` and symlinks out of `root` are `404` (see [Static files](#static-files)). |

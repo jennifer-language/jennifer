@@ -656,3 +656,48 @@ func TestUpgradeRefusals(t *testing.T) {
 		t.Errorf("status %d after the refusal", resp.StatusCode)
 	}
 }
+
+// streamEnded tells why a stream ended other than by httpd.close, also after
+// the close that cleans up; maxStreams reads the server's limit back.
+func TestStreamEnded(t *testing.T) {
+	srv, _, addr := streamServer(t, field("maxStreams", runtime.IntVal(3)))
+	if v, err := maxStreamsFn(runtime.BuiltinCtx{}, []Value{srv}); err != nil || v.Int() != 3 {
+		t.Fatalf("maxStreams = %v, %v", v, err)
+	}
+	ended := func(s Value) string {
+		t.Helper()
+		v, err := streamEndedFn(runtime.BuiltinCtx{}, []Value{s})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.Str()
+	}
+	for _, leaves := range []bool{false, true} {
+		c, _, req := accepted(t, srv, addr, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+		s, err := openTestStream(req, headersVal())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := ended(s); got != "" {
+			t.Fatalf("an open stream has ended: %q", got)
+		}
+		want := ""
+		if leaves {
+			want = "closed"
+			c.Close()
+			for deadline := time.Now().Add(10 * time.Second); ended(s) == "" && time.Now().Before(deadline); {
+				time.Sleep(time.Millisecond)
+			}
+			wantKind(t, "write", write(s, "x"), "closed", "client closed")
+		}
+		for range 2 {
+			if err := closeStream(s); err != nil {
+				t.Fatalf("close: %v", err)
+			}
+			if got := ended(s); got != want {
+				t.Fatalf("after close: %q, want %q", got, want)
+			}
+		}
+		c.Close()
+	}
+}

@@ -14,6 +14,7 @@ setMaxBufferBudget(int) null -- Sets the process-wide memory budget in bytes tha
 setMaxBufferBudgetFromRAM(int|float) int -- Sets the memory budget to the fraction of the detected RAM or cgroup limit and returns the bytes set.
 address(httpd.Server) string -- Returns the address the server is bound to, with the chosen port for ":0".
 maxInFlight(httpd.Server) int -- Returns the server's limit on requests in flight.
+maxStreams(httpd.Server) int -- Returns the server's limit on open streams and upgraded connections.
 shutdown(httpd.Server) null -- Drains the server gracefully: stops accepting, gives accepted requests 5 s to finish, then closes the rest.
 accept(httpd.Server) httpd.Request -- Blocks for the next request; throws "closed" once the server is shut down.
 method(httpd.Request) string -- Returns the request method, such as "GET".
@@ -40,6 +41,7 @@ flush(httpd.Stream) null -- Sends what write has buffered.
 close(httpd.Stream) null -- Flushes and ends the response; a second close does nothing.
 setWriteDeadline(httpd.Stream, int) null -- Ends the whole stream this many milliseconds from now; 0 is no deadline.
 setIdleTimeout(httpd.Stream, int) null -- Bounds how long a write may stall, in milliseconds (default: writeTimeoutMs); 0 is no limit.
+streamEnded(httpd.Stream) string -- Returns the error kind that ended the stream, "closed" or "timeout", or "" while it is open and once the program closed it.
 upgrade(httpd.Request, int, map of string to string) net.Conn -- Sends a 101 head (2xx for CONNECT) and hands the HTTP/1.1 connection to the program.
 serveFile(httpd.Request, string) null -- Answers the request with the file at the path, handling content type and range requests.
 serveDir(httpd.Request, string) null -- Answers the request with the file under the root matching the request path, never escaping the root.

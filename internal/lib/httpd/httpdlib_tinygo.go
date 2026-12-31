@@ -37,6 +37,9 @@ func addressFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 func maxInFlightFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.maxInFlight")
 }
+func maxStreamsFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("httpd.maxStreams")
+}
 func shutdownFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.shutdown")
 }
@@ -102,6 +105,9 @@ func setWriteDeadlineFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 }
 func setIdleTimeoutFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.setIdleTimeout")
+}
+func streamEndedFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("httpd.streamEnded")
 }
 func upgradeFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.upgrade")
