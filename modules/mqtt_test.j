@@ -1119,7 +1119,17 @@ func brokerBadTopic(listener as net.Listener, n as int) {
         net.writeBytes($srv, encoding.fromText("hex", "32060002ff410005"));
     }
     net.setReadDeadline($srv, 5000);
-    def got as int init len(net.readAll($srv));
+    def got as int init 0;
+    try {
+        def piece as bytes init net.readBytes($srv, 4096);
+        while (len($piece) > 0) {
+            $got = $got + len($piece);
+            $piece = net.readBytes($srv, 4096);
+        }
+    } catch (e) {
+        # The client closes with a packet unread, which may reset the connection.
+        testing.assertEqual($e.reason, "reset");
+    }
     net.close($srv);
     return $got;
 }
