@@ -351,9 +351,11 @@ is the full catalog; the table below is a representative selection.
 | ---- | ----------- |
 | `examples/*.j` | Example programs. |
 | `examples/expected/*.txt` | Expected stdout per example (no entry == not in the golden suite). |
-| `bench/benchmark.j` | The benchmark's harness: the command line, host detection, the report model and the suite dispatch ([benchmark.md](benchmark.md)). |
-| `bench/v1.inc.j` ... `v4.inc.j` | The frozen suites v1 to v4, one file each, included by `benchmark.j`; v1's driver runs at the end of `benchmark.j`. |
-| `bench/v5.inc.j` | Suite v5, the calibrated workloads and their harness, included by `benchmark.j`. |
+| `bench/benchmark.j` | The frozen suites v1 to v4: the command line, the report model and the suite dispatch ([benchmark.md](benchmark.md)). |
+| `bench/v1.inc.j` ... `v4.inc.j` | One frozen suite each, included by `benchmark.j`; v1's driver runs at the end of `benchmark.j`. |
+| `bench/v5.j`, `bench/v5.inc.j` | Suite v5, a program of its own: the command line, and the calibrated workloads with their harness. |
+| `bench/record.sh` | Records v1 to v5 under both installed interpreters in one Markdown file, with GNU `time` and the toolchain versions. |
+| `bench/host.inc.j` | Host detection for the report header, included by both programs. |
 | `bench/tree.j` | The module the `--suite v4` `module handle call` row imports. |
 | `bench/run.sh` | Runs the benchmark under `./jennifer` and `./jennifer-tiny`, as CI does. |
 | `examples/with_import/` | Subdirectory demonstrating `include` file splices. |

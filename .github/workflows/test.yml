@@ -230,7 +230,7 @@ jobs:
           # The generator scripts (scripts/*.j) embed long SVG and Markdown
           # templates, so they drop L203 the same way.
           ./jennifer lint --format=github --sysmoddir modules --checks='!L203' scripts/*.j
-          ./jennifer lint --format=github --sysmoddir modules bench/benchmark.j bench/tree.j
+          ./jennifer lint --format=github --sysmoddir modules bench/benchmark.j bench/v5.j bench/tree.j
 
       - name: Lint the shipped modules
         # Lint modules/ too. Two scope decisions:
@@ -374,7 +374,7 @@ jobs:
         # matrix might add, where the numbers would be noise anyway.
         if: ${{ runner.os == 'Linux' && runner.arch == 'X64' }}
         timeout-minutes: 30
-        # Runs bench/benchmark.j on both binaries (bench/run.sh) as a smoke /
+        # Runs the benchmark programs on both binaries (bench/run.sh) as a smoke /
         # regression signal: it catches a performance-path change that hangs,
         # crashes or computes a wrong checksum. Suite v5 runs in its quick form
         # (20 ms per run, 3 runs; the reference runs use the defaults, 200 ms
@@ -386,7 +386,7 @@ jobs:
         run: |
           bench/run.sh --suite v5 --target-ms 20 --runs 3
           for s in v1 v2 v3 v4; do bench/run.sh --suite "$s"; done
-          ./jennifer run bench/benchmark.j --format json --target-ms 5 --runs 1 \
+          ./jennifer run bench/v5.j --format json --target-ms 5 --runs 1 \
             | python3 -c 'import json, sys; r = json.load(sys.stdin); w = r["workloads"]; assert r["schema"] == "jennifer-benchmark/v5" and len(w) == 9, r; assert all(x["nsPerOp"] > 0 and x["runs"] == 1 for x in w), w; print("v5 json: %d workloads" % len(w))'
 
       - name: em-dash scan (project rule)

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
-# Suite v5 (M32.24), included by benchmark.j: workloads a program does, each
+# Suite v5 (M32.24), included by v5.j: workloads a program does, each
 # scaled to about TARGET_MS per run and reported as nanoseconds per
 # operation, the median of RUNS runs with their minimum and maximum. The
 # calibration runs double as the warm-up. FROZEN once v5 has reference

@@ -74,7 +74,8 @@ It is independent of `release.yml` and needs no secrets beyond the built-in
    - `make build` produces both binaries cleanly.
    - `bench/run.sh` (suite v5) runs to completion under both binaries
      and the numbers look healthy; a perf-relevant release records them in
-     `docs/technical/benchmark.md` from the reference machine.
+     `docs/technical/benchmark.md` from the reference machine
+     (`bench/record.sh`).
    - `grep -rPn '\xe2\x80\x94|\xe2\x80\x93'` is empty (CI also
      enforces this; doing it locally first avoids a wasted CI run).
 2. **No version markers to bump by hand.** `meta.VERSION` and the
