@@ -1613,6 +1613,14 @@ func passToken(session as Session, token as string) {
     }
 }
 
+# handBack gives the read state back after a reply that was no message, passing
+# on the barrier token the reply carried. The token goes first: a call that took
+# the state before it was told would wait for a reply already read.
+func handBack(session as Session, st as PubSub, token as string) {
+    defer channel.send($session.pubsub, $st);
+    passToken($session, $token);
+}
+
 # takeTurn waits for the read state or for the confirmation another reader read
 # for this call, whichever comes first: that reader may be back in a read, with
 # the state, before this call looks.
@@ -1681,11 +1689,11 @@ func subscribeCommand(session as Session, verb as string, names as list of strin
                 $got = tokenFromReply($reply);
             }
         }
-        channel.send($session.pubsub, $st);
         if ($got == $token) {
+            channel.send($session.pubsub, $st);
             break;
         }
-        passToken($session, $got);
+        handBack($session, $st, $got);
     }
     if ($failed) {
         throw replyError($failure);
@@ -1798,8 +1806,7 @@ export func receiveMessage(session as Session) as Message {
             channel.send($session.pubsub, $st);
             return $msg;
         }
-        channel.send($session.pubsub, $st);
-        passToken($session, tokenFromReply($reply));
+        handBack($session, $st, tokenFromReply($reply));
     }
     return Message{kind: "", channel: "", pattern: "", payload: ""};
 }

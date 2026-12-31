@@ -578,6 +578,42 @@ func testSubscribeWhileAnotherTaskReceives() {
     net.close($listener);
 }
 
+# The reader of a call's confirmation tells that call before it gives the read
+# state back: the call would otherwise take the state and wait for the reply
+# that was just read. The call's registry is held, so telling it blocks.
+func testConfirmationIsPassedBeforeTheState() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        def srv as net.Conn init net.accept($listener);
+        net.writeBytes($srv, b("*2\r\n$4\r\npong\r\n$1\r\nt\r\n"));
+        net.readBytes($srv, 1);
+        net.close($srv);
+    };
+    def s as Session init newSession(
+        net.connect(net.address($listener), net.ConnectOptions{timeoutMs: 2000}),
+        5000);
+    def confirmed as channel of PubSub init expectToken($s, "t");
+    def held as map of string to channel of PubSub init channel.recv($s.waiting);
+    def receiver as task of null init spawn {
+        receiveMessage($s);
+        return null;
+    };
+    waitHeld($s);
+    time.sleep(time.fromMilliseconds(200));
+    testing.assertEqual(channel.size($s.pubsub), 0);
+    channel.send($s.waiting, $held);
+    testing.assertTrue(channel.recvTimeout($confirmed, 10000).confirmed);
+    net.close($s.conn);
+    try {
+        task.wait($receiver);
+        throw Error{kind: "missed", message: "a closed session"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "closed");
+    }
+    task.wait($server);
+    net.close($listener);
+}
+
 # ---- a session out of step is closed ----
 
 # serveEach accepts one connection and answers each command it reads with the
