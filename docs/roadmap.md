@@ -1192,68 +1192,44 @@ one.
 
 #### M33.33 - `time`: ISO weeks and calendar arithmetic
 
-**Planned**, the ISO week **done**. `time` reads the parts of a date but cannot
-build one from numbers or step it by the calendar: a program formats a string for
-`time.parse`, adds 24-hour days that miss the wall clock by an hour across a
-daylight-saving change, or carries its own month lengths (`ical` does).
+**Done.** `time` read the parts of a date but could not build one from numbers or
+step it by the calendar.
 
-- **Done: `time.isoWeek(t)`, `time.isoWeekYear(t)`** and the layout codes `%V`
-  and `%G`, for formatting.
-- **`time.date(year, month, day)`** and a form with the time of day: a `Time` from
-  numbers, in UTC, an offset or an IANA zone. An impossible date throws `"time"`,
-  as in `parse`.
-- **`time.addDays` / `addMonths` / `addYears`**: calendar steps that keep the wall
-  clock. With a zone name the offset is resolved again after the step, by
-  `parseIn`'s rules for gaps and overlaps.
-- **`time.startOf(t, unit)`** for day, ISO week, month and year.
-- **`time.yearDay(t)`**, `time.daysInMonth(year, month)`, `time.isLeapYear(year)`.
-- **A date from an ISO week**: year, week and weekday to a `Time`, so `2026-W53-5`
-  can be read.
-- **`ical` uses them** in place of its own `daysInMonth` and `addMonthsUtc`.
+- **`isoWeek`, `isoWeekYear`** and the layout codes `%V` and `%G`, for formatting.
+- **`date`, `dateTime`, `fromIsoWeek`** build a `Time` from numbers. An impossible
+  date throws `"time"`, as in `parse`.
+- **`addDays`, `addMonths`, `addYears`** keep the wall clock, **`startOf`** gives
+  the start of a day, ISO week, month or year; `yearDay`, `daysInMonth` and
+  `isLeapYear`.
+- **A month step to a day the month lacks lands on its last day**, as in
+  `java.time` and SQL. `ical` drops such an instance, as RFC 5545 asks, by
+  comparing the day afterwards.
+- **The zone is an optional last argument**, a `time.Zone` or an IANA name; the
+  offset is resolved again after the step, by `parseIn`'s rules. A function of its
+  own per zone would have doubled seven names.
 - **Not here:** a `Time` that carries its zone (`horizon.md`), locale names and
   week rules other than ISO 8601.
-
-Settle in the entry: what a month step does with a day the target month lacks
-(31 January plus one month: the last day, or an error); whether the zone is an
-optional argument or a function of its own, as `parseIn` is.
-
-- **Docs:** `docs/libraries/time.md`, libsig, the cheatsheet, `JENNIFER.md`,
-  CHANGELOG.
-- **Tests:** month ends and 29 February, both daylight-saving changes, years with
-  53 weeks, the ends of the `int` nanosecond range, both binaries.
 
 **Requires:** none.
 
 #### M33.34 - `io.capture`: the output of a call as a string
 
-**Planned.** Nothing can take what `io.printf` writes: a test cannot check printed
-text without starting a second process, and a function that prints cannot feed a
-page or a mail. PHP has output buffers for this (`ob_start`).
+**Done.** `io.capture(f)` calls `f` and returns what it wrote to stdout. One call
+instead of PHP's `ob_start` and stop: the capture cannot be left open, and it
+nests.
 
-- **`io.capture(f as func()) as string`** calls `f` and returns what it wrote to
-  stdout. One call instead of PHP's start and stop: the capture cannot be left
-  open, and it nests, the inner one taking its own part.
 - **An error in `f` propagates**, and the text so far is dropped. `exit` in `f`
   ends the program.
-- **Only the calling task's stdout.** Another task keeps writing to the terminal,
-  also one that `f` spawned. `io.eprintf` is not captured, nor is a child process
-  that inherits the program's streams.
-- **At most 64 MiB**, then kind `"limit"`; the text counts against the task's
-  allocation budget.
+- **Only the calling task's stdout.** A task `f` spawns is not captured: it may
+  outlive the call. `io.eprintf` and a child process are not captured either.
+- **`os.isTerminal("stdout")` is false inside**; the `term` functions act on the
+  device and stay as they are.
+- **At most 64 MiB, 32 MiB on `jennifer-tiny`**, then kind `"limit"`; the text
+  counts against the task's allocation budget.
 - **Not here:** stdout set for the rest of the program, filters over the output,
-  and a stderr counterpart. `web` handlers return their body and `tengine` renders
-  to a string, so neither needs it.
+  and a stderr counterpart.
 
-Settle in the entry: whether tasks spawned by `f` belong to the capture after all;
-what `os.isTerminal("stdout")` and the `term` functions answer inside it; the cap
-on `jennifer-tiny`.
-
-- **Docs:** `docs/libraries/io.md`, `docs/libraries/testing.md` (checking printed
-  output), libsig, the cheatsheet, `JENNIFER.md`, CHANGELOG.
-- **Tests:** nesting, an error and an `exit` inside, a parallel task printing
-  meanwhile, a function of another module, the cap, both binaries.
-
-**Requires:** none. The writer is `BuiltinCtx.Out` (`internal/runtime/ctx.go`).
+**Requires:** none.
 
 ---
 

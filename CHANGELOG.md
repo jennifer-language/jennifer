@@ -83,6 +83,15 @@ Milestone M33.
 - `time.isoWeek` and `time.isoWeekYear`, the ISO 8601 week of a time and the year
   it belongs to, and the layout codes `%V` and `%G` for `time.format` (M33.33).
 
+- Calendar arithmetic in `time` (M33.33): `date`, `dateTime` and `fromIsoWeek`
+  build a time from numbers, `addDays`, `addMonths` and `addYears` step it at the
+  same wall clock, `startOf` gives the start of its day, ISO week, month or year.
+  All take a zone, by IANA name with its daylight saving. `yearDay`,
+  `daysInMonth` and `isLeapYear` answer the rest.
+
+- `io.capture(f)` returns what a function prints, for a test, a page or a mail
+  (M33.34).
+
 - `httpd.formFields` parses an urlencoded body once per request, which
   `web.form` and `formValue` now use; `meta.signatureMain` gives the type of a
   function of the entry program.

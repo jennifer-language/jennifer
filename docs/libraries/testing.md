@@ -128,6 +128,23 @@ An assertion `throw`s, so the **first** failing case stops that test function
 `assertEqual` line. Put a distinguishing value in the case to tell which row
 failed.
 
+### Checking printed output
+
+`io.capture` returns what a function prints:
+
+```jennifer
+use io;
+use testing;
+
+func greet(name as string) {
+    io.printf("Hello, %s!\n", $name);
+}
+
+func testGreet() {
+    testing.assertEqual(io.capture(func() { greet("Ada"); }), "Hello, Ada!\n");
+}
+```
+
 ## The `testing.Result` struct
 
 ```text

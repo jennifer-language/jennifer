@@ -717,9 +717,9 @@ result, errors and examples (a unique prefix is enough).
   ResizeOptions; types: Image. Immutable: edit `pixels`, rebuild with
   `fromPixels`. A `Color{}` without `a` is transparent.
 - **`intl`** - formatNumber load locale setLocale tr.
-- **`io`** - eof eprintf printf readBytes readChars readLine readLines sprintf.
-  No C flags: `%-20s` is `%s|pad=20|align=left`; quote other modifier values:
-  `%a|sep=" | "`.
+- **`io`** - capture eof eprintf printf readBytes readChars readLine readLines
+  sprintf. No C flags: `%-20s` is `%s|pad=20|align=left`; quote other modifier
+  values: `%a|sep=" | "`.
 - **`json`** - append asBool asDecimal asFloat asFloats asInt asInts asString
   asStrings decode encode encodePretty get has insert isNull keys length list
   map mergePatch move remove scalar set typeOf; structs: DecodeOptions
@@ -813,14 +813,15 @@ result, errors and examples (a unique prefix is enough).
 - **`testing`** - assertContains assertEqual assertFalse assertNotEqual
   assertThrows assertThrowsArgs assertTrue report reset results run runArgs;
   structs: Result.
-- **`time`** - add after before day equal format fromHours fromIso
-  fromMilliseconds fromMinutes fromSeconds fromUnix fromUnixMilliseconds
-  fromUnixNanos hasZone hour hours inZone iso isoWeek isoWeekYear local
-  milliseconds minute minutes month nanosecond now parse parseIn second seconds
-  sleep sub unix unixMilliseconds unixNanos utc weekday year zone; structs:
+- **`time`** - add addDays addMonths addYears after before date dateTime day
+  daysInMonth equal format fromHours fromIso fromIsoWeek fromMilliseconds
+  fromMinutes fromSeconds fromUnix fromUnixMilliseconds fromUnixNanos hasZone
+  hour hours inZone isLeapYear iso isoWeek isoWeekYear local milliseconds minute
+  minutes month nanosecond now parse parseIn second seconds sleep startOf sub
+  unix unixMilliseconds unixNanos utc weekday year yearDay zone; structs:
   Duration Time Zone; constants: PROGRAM_START UTC. A `Time` keeps its offset,
-  not its zone (`inZone(t, "Europe/Vienna")` for DST); `sleep` takes a
-  `Duration`.
+  not its zone: pass the name for DST (`inZone(t, "Europe/Vienna")`,
+  `addMonths(t, 1, "Europe/Vienna")`); `sleep` takes a `Duration`.
 - **`toml`** - append asBool asDatetime asDecimal asFloat asFloats asInt asInts
   asLocal asString asStrings decode encode encodePretty get has insert
   isDatetime keys length list map move remove scalar set typeOf; structs:

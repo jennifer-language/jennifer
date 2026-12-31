@@ -50,6 +50,30 @@ def msg as string init io.sprintf("%d + %d = %d", 1, 2, 3);
 io.printf("%s\n", $msg);   # "1 + 2 = 3"
 ```
 
+## `capture`
+
+`io.capture(f)` calls `f`, a function without parameters, and **returns** what it
+wrote to stdout. What `f` returns is dropped.
+
+```jennifer
+func report() {
+    io.printf("total: %d\n", 3);
+}
+def text as string init io.capture(report);   # "total: 3\n"
+```
+
+- Captures nest: an inner one takes its own part.
+- An error in `f` propagates and the text so far is lost; `exit` ends the
+  program.
+- **Only the calling task's stdout**, functions of other modules and
+  `io.readLine` prompts included. A task that `f` spawns still writes to the
+  program's stdout, as do a child process (`os.run` returns its output) and
+  `io.eprintf` to stderr.
+- `os.isTerminal("stdout")` is `false` inside, so a program that colours only a
+  terminal captures plain text. The `term` functions still act on the terminal.
+- At most 64 MiB (32 MiB on `jennifer-tiny`), then kind `"limit"`. The text
+  counts against [`task.setAllocBudget`](task.md).
+
 ## Format verbs
 
 | Verb | Required kind | Notes                         |

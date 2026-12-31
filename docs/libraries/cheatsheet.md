@@ -197,6 +197,7 @@ authoritative.
 | [`intl`](intl.md)`.load(lang, catalog)`               | Merge a `map of string to string` into the catalog for `lang`; the first language loaded is the default.                            |
 | [`intl`](intl.md)`.setLocale(lang)` / `.locale()`     | Set / read the current locale (e.g. `"de-AT"`; `locale()` is `""` until set); `setLocale` needs a loaded catalog for the tag or its language.                                                       |
 | [`intl`](intl.md)`.tr(key[, params])`                 | Translate `key` (fallback: locale -> base language -> default -> the key); `params` (a `map`) fills `%name%` placeholders (`%%` escapes a literal `%`). |
+| [`io`](io.md)`.capture(f)`                            | Call `f` and return what it wrote to stdout.                                                                                        |
 | [`io`](io.md)`.eof()`                                 | True if and only if the next `io.readLine()` would error. Pair with `while (not io.eof()) {...}`.                                   |
 | [`io`](io.md)`.readBytes(n)` / `.readChars(n)`         | Up to `n` bytes / runes from stdin (fewer at end of input).                                                                         |
 | [`io`](io.md)`.printf(format, args...)`               | Format-string write to stdout. Verbs: `%d %f %s %t %v %a %%`; per-verb `\|key=value` modifiers (`pad`, `prec`, `base`, `null=*`, ...). |
@@ -537,13 +538,17 @@ authoritative.
 | [`task`](task.md)`.waitAnyTimeout($ts, ms)`           | Like `waitAny`, but throws a catchable `Error{kind: "timeout"}` if none finishes within `ms`.                                       |
 | [`task`](task.md)`.waitTimeout($t, ms)`               | Like `wait`, but throws a catchable `Error{kind: "timeout"}` if `$t` doesn't finish within `ms`.                                    |
 | [`time`](time.md)`.add($t, $d)`                       | `time.Time` shifted by duration `$d`.                                                                                               |
+| [`time`](time.md)`.addDays($t, n[, zone])` / `addMonths` / `addYears` | Calendar steps at the same wall clock; a day the month lacks becomes its last day. |
 | [`time`](time.md)`.after($a, $b)`                     | True if `$a` is strictly later than `$b`.                                                                                           |
 | [`time`](time.md)`.before($a, $b)`                    | True if `$a` is strictly earlier than `$b`.                                                                                         |
+| [`time`](time.md)`.date(y, m, d[, zone])` / `.dateTime(y, m, d, h, mi, s[, zone])` | A `time.Time` from numbers, at UTC or in a zone; an impossible date is kind `"time"`. |
+| [`time`](time.md)`.daysInMonth(y, m)` / `.isLeapYear(y)` | Days in a month, 28 to 31 / whether the year has a 29 February. |
 | [`time`](time.md)`.day($t)`                           | Day of month, 1-31.                                                                                                                 |
 | [`time`](time.md)`.equal($a, $b)`                     | True if `$a` and `$b` are the same UTC instant.                                                                                     |
 | [`time`](time.md)`.format($t, layout)`                | Strftime-style format. Codes: `%Y %m %d %H %I %p %M %S %z %a %A %b %B %j %u %V %G %%`; numeric ones take `\|pad=N` (`%d\|pad=0` unpadded). |
 | [`time`](time.md)`.fromHours(n)`                      | `time.Duration` of `n` hours.                                                                                                       |
 | [`time`](time.md)`.fromIso(s)`                        | Parse RFC 3339; accepts `Z` or `+HH:MM`; optional fractional seconds.                                                               |
+| [`time`](time.md)`.fromIsoWeek(y, week, weekday[, zone])` | Midnight of an ISO 8601 week date. |
 | [`time`](time.md)`.fromMilliseconds(n)`               | `time.Duration` of `n` milliseconds.                                                                                                |
 | [`time`](time.md)`.fromMinutes(n)`                    | `time.Duration` of `n` minutes.                                                                                                     |
 | [`time`](time.md)`.fromSeconds(n)`                    | `time.Duration` of `n` seconds.                                                                                                     |
@@ -568,6 +573,7 @@ authoritative.
 | [`time`](time.md)`.second($t)`                        | Second 0-59.                                                                                                                        |
 | [`time`](time.md)`.seconds($d)`                       | Span as whole seconds (int).                                                                                                        |
 | [`time`](time.md)`.sleep($d)` | Block the running task for `$d`. Zero returns at once; negative throws `"runtime"`. Returns null. |
+| [`time`](time.md)`.startOf($t, unit[, zone])` | Start of the `"day"`, ISO `"week"`, `"month"` or `"year"`. |
 | [`time`](time.md)`.sub($a, $b)`                       | Signed `time.Duration` between two `time.Time` values.                                                                              |
 | [`time`](time.md)`.unix($t)`                          | Unix-second instant of `$t` (int).                                                                                                  |
 | [`time`](time.md)`.unixMilliseconds($t)`              | Unix-millisecond instant of `$t` (int).                                                                                             |
@@ -575,6 +581,7 @@ authoritative.
 | [`time`](time.md)`.utc()`                             | Current instant in UTC (`time.Time`).                                                                                               |
 | [`time`](time.md)`.weekday($t)`                       | ISO 8601 weekday: Monday = 1 ... Sunday = 7.                                                                                        |
 | [`time`](time.md)`.year($t)`                          | Calendar year (int).                                                                                                                |
+| [`time`](time.md)`.yearDay($t)`                       | Day of the year, 1-366.                                                                                                             |
 | [`time`](time.md)`.zone(offset, name)`                | Build a `time.Zone` from an integer offset (seconds east of UTC) and a display name.                                                |
 | [`toml`](toml.md)`.decode(s)`                         | Parse TOML text into an opaque `toml.Value` handle (walk it with the accessors below).                                             |
 | [`toml`](toml.md)`.decode(s, o)` | `decode` under lower caps (`toml.DecodeOptions{maxDepth, maxNodes}`; `0` = default). |

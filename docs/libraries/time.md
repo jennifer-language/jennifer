@@ -59,6 +59,9 @@ def struct time.Zone { offset as int, name as string };
 | `time.fromUnixNanos(ns)`          | `time.Time`     | At UTC. `ns` is `int`.                                                           |
 | `time.fromIso(s)`                 | `time.Time`     | Parse an RFC 3339 string: `YYYY-MM-DDTHH:MM:SS`, an optional `.` and 1 to 9 fraction digits, then `Z` or `+HH:MM` / `-HH:MM` with `HH` 00 to 23 and `MM` 00 to 59. Any other shape or offset is an error of kind `"time"`. |
 | `time.parse(s, layout)`           | `time.Time`     | Parse using a strftime layout. See [Format codes](#format-codes) below.          |
+| `time.date(y, m, d[, zone])`      | `time.Time`     | Midnight of a date, at UTC or in `zone`. See [Calendar arithmetic](#calendar-arithmetic). |
+| `time.dateTime(y, m, d, h, mi, s[, zone])` | `time.Time` | A date with its time of day.                                               |
+| `time.fromIsoWeek(y, week, weekday[, zone])` | `time.Time` | Midnight of an ISO 8601 week date: `2026-W53-5` is `time.fromIsoWeek(2026, 53, 5)`. |
 | `time.fromSeconds(n)`             | `time.Duration` | Span of `n` seconds.                                                             |
 | `time.fromMilliseconds(n)`        | `time.Duration` | Span of `n` milliseconds.                                                        |
 | `time.fromMinutes(n)`             | `time.Duration` | Span of `n` minutes.                                                             |
@@ -105,6 +108,7 @@ the time's stored `offset`.
 | `time.weekday($t)`     | 1-7 (ISO 8601)   | Monday = 1, Sunday = 7 (not Go's 0-based).                           |
 | `time.isoWeek($t)`     | 1-53 (ISO 8601)  | Weeks start on Monday; week 1 holds the year's first Thursday.       |
 | `time.isoWeekYear($t)` | full year        | The year that week belongs to: 1 January 2027 is in week 53 of 2026. |
+| `time.yearDay($t)`     | 1-366            | Day of the year.                                                     |
 
 ### Duration accessors
 
@@ -132,6 +136,45 @@ at the requested unit.
 Comparison is on the underlying UTC instant, so `13:00 CET` and
 `12:00 UTC` compare equal. The library has no operator overloading:
 write `time.add($t, $d)`, not `$t + $d`.
+
+## Calendar arithmetic
+
+`time.add` moves an instant by a span. These move the wall clock by calendar
+units, whose length varies: a day of 23 or 25 hours, a month of 28 to 31 days.
+
+| Call | Returns | Notes |
+|---|---|---|
+| `time.addDays($t, n[, zone])` | `time.Time` | `n` days later at the same wall clock; a negative `n` goes back |
+| `time.addMonths($t, n[, zone])` | `time.Time` | the same day `n` months later; a day the month lacks becomes its last day |
+| `time.addYears($t, n[, zone])` | `time.Time` | the same date `n` years later; 29 February becomes 28 February in a common year |
+| `time.startOf($t, unit[, zone])` | `time.Time` | the start of the `"day"`, `"week"` (ISO, Monday), `"month"` or `"year"` |
+| `time.daysInMonth(year, month)` | `int` | 28 to 31 |
+| `time.isLeapYear(year)` | `bool` | whether the year has a 29 February |
+
+```jennifer
+use io;
+use time;
+
+def zone as string init "Europe/Vienna";
+def start as time.Time init time.dateTime(2026, 1, 31, 9, 0, 0, $zone);
+for (def n in 0..4) {
+    io.printf("%s\n", time.iso(time.addMonths($start, $n, $zone)));
+}
+# 2026-01-31T09:00:00+01:00
+# 2026-02-28T09:00:00+01:00
+# 2026-03-31T09:00:00+02:00
+# 2026-04-30T09:00:00+02:00
+```
+
+- **`zone`** is a `time.Zone` or an IANA name. The step then happens on the wall
+  clock there, and the offset is the one that zone has afterwards, by the rules
+  for [gaps and overlaps](#iana-zones-and-daylight-saving). Without it a step
+  keeps the offset of `$t`, and a constructor reads UTC. Pass the name on every
+  step: a `time.Time` does not remember it.
+- **Step from the start, not from the last result.** 31 January plus one month
+  twice is 28 March; plus two months it is 31 March.
+- **A step of 0** is the same instant, with the zone's offset.
+- An impossible date (`time.date(2026, 2, 29)`) is kind `"time"`.
 
 ## Measuring total runtime
 
@@ -229,7 +272,8 @@ io.printf("%s\n", time.iso($meeting)); # 2026-01-15T09:00:00-05:00
 - **A `time.Time` keeps an offset, not a zone.** A name fixes the offset of
   one instant; `time.add` keeps it, so adding a day across a daylight-saving
   change moves the instant by 24 hours and the wall clock by 23 or 25. To
-  step in a zone's wall clock, step the text and read it with `parseIn`.
+  step in a zone's wall clock, use [`addDays`](#calendar-arithmetic) with the
+  zone.
 - **Gaps and overlaps** follow RFC 5545 (as `java.time` does). A wall-clock
   time that a spring change skips (02:30 on a day that jumps from 02:00 to
   03:00) takes the offset before the gap, so it reads as 03:30; one that an
@@ -343,9 +387,9 @@ def parsed as time.Time init time.fromIso("2024-06-15T13:34:56+01:00");
 
 | Kind | Raised for |
 |---|---|
-| `"time"` | an input string in `parse` / `parseIn` / `fromIso` that does not match the layout or RFC 3339, names an impossible date or a UTC offset past 23:59, has a `%H` that contradicts its `%I` or `%p` (`"03:00 PM"` with `%H:%M %p`), or lies outside the representable range; an unknown zone name, `""` or `"Local"` in `inZone` / `parseIn` |
+| `"time"` | an input string in `parse` / `parseIn` / `fromIso` that does not match the layout or RFC 3339, names an impossible date or a UTC offset past 23:59, has a `%H` that contradicts its `%I` or `%p` (`"03:00 PM"` with `%H:%M %p`), or lies outside the representable range; an unknown zone name, `""` or `"Local"` wherever a name is taken; an impossible date, time of day or ISO week in `date` / `dateTime` / `fromIsoWeek` / `daysInMonth` |
 | `"limit"` | a `pad` above 4096 |
-| `"runtime"` | misuse: a wrong argument count or type, a malformed layout (unknown code, bad modifier), an offset past +/- 23:59 or not in whole minutes, arithmetic or `fromUnix*` past the representable range, a negative `sleep` |
+| `"runtime"` | misuse: a wrong argument count or type, a malformed layout (unknown code, bad modifier), an offset past +/- 23:59 or not in whole minutes, arithmetic or `fromUnix*` past the representable range, an unknown `startOf` unit, a negative `sleep` |
 
 ### Messages
 
