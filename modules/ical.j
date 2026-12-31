@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.31.0
+# pragma-jennifer-version: >=0.32.0
 
 # A hand-rolled iCalendar parser: its parse dispatch legitimately runs past the
 # L201 statement-count limit. Every other lint check stays active.
@@ -1628,43 +1628,6 @@ func parseRule(ev as Event, expand as bool, line as int) {
     return $r;
 }
 
-func pad2(n as int) {
-    def s as string init convert.toString($n);
-    if (len($s) < 2) {
-        return "0" + $s;
-    }
-    return $s;
-}
-
-func pad4(n as int) {
-    def s as string init convert.toString($n);
-    while (len($s) < 4) {
-        $s = "0" + $s;
-    }
-    return $s;
-}
-
-# daysInMonth returns the number of days in month `m` of year `y` (leap-aware).
-func daysInMonth(y as int, m as int) {
-    if ($m == 2) {
-        if (($y % 4 == 0 and not ($y % 100 == 0)) or $y % 400 == 0) {
-            return 29;
-        }
-        return 28;
-    }
-    if ($m == 4 or $m == 6 or $m == 9 or $m == 11) {
-        return 30;
-    }
-    return 31;
-}
-
-# buildUtc constructs a UTC instant from calendar components.
-func buildUtc(y as int, mo as int, d as int, h as int, mi as int, s as int) {
-    return time.parse(
-        pad4($y) + pad2($mo) + pad2($d) + "T" + pad2($h) + pad2($mi) + pad2($s) + "Z",
-        "%Y%m%dT%H%M%SZ");
-}
-
 # addMonthsUtc adds `n` calendar months to an instant, keeping the day of the
 # month. It returns an empty list when that day does not exist in the target
 # month (Jan 31 + 1 month): RFC 5545 3.3.10 drops such an invalid instance
@@ -1672,11 +1635,10 @@ func buildUtc(y as int, mo as int, d as int, h as int, mi as int, s as int) {
 func addMonthsUtc(t as time.Time, n as int) {
     def out as list of time.Time init [];
     def u as time.Time init time.inZone($t, time.UTC);
-    def total as int init (time.month($u) - 1) + $n;
-    def ny as int init time.year($u) + $total // 12;
-    def nmo as int init $total % 12 + 1;
-    if (time.day($u) <= daysInMonth($ny, $nmo)) {
-        $out[] = buildUtc($ny, $nmo, time.day($u), time.hour($u), time.minute($u), time.second($u));
+    def moved as time.Time init time.addMonths($u, $n);
+    # time.addMonths moves a missing day to the month's last one
+    if (time.day($moved) == time.day($u)) {
+        $out[] = $moved;
     }
     return $out;
 }
@@ -1705,9 +1667,8 @@ func occurrenceAt(start as time.Time, freq as string, interval as int, n as int)
         ];
         return $out;
     } catch (e) {
-        # "time": time.parse of an out-of-range date; "runtime": time.add past
-        # the range.
-        if (not ($e.kind == "time" or $e.kind == "runtime")) {
+        # "runtime": time.add or addMonths past the range.
+        if (not ($e.kind == "runtime")) {
             throw $e;
         }
         throw icalError(0, "RRULE: the recurrence runs past the representable time range");

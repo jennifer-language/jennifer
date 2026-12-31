@@ -91,6 +91,18 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "isoWeek", isoWeekFn)
 	in.RegisterNamespaced(LibraryName, "isoWeekYear", isoWeekYearFn)
 
+	in.RegisterNamespaced(LibraryName, "yearDay", yearDayFn)
+	in.RegisterNamespaced(LibraryName, "daysInMonth", daysInMonthFn)
+	in.RegisterNamespaced(LibraryName, "isLeapYear", isLeapYearFn)
+
+	in.RegisterNamespacedOwned(LibraryName, "date", dateFn)
+	in.RegisterNamespacedOwned(LibraryName, "dateTime", dateTimeFn)
+	in.RegisterNamespacedOwned(LibraryName, "fromIsoWeek", fromIsoWeekFn)
+	in.RegisterNamespacedOwned(LibraryName, "addDays", addDaysFn)
+	in.RegisterNamespacedOwned(LibraryName, "addMonths", addMonthsFn)
+	in.RegisterNamespacedOwned(LibraryName, "addYears", addYearsFn)
+	in.RegisterNamespacedOwned(LibraryName, "startOf", startOfFn)
+
 	in.RegisterNamespacedOwned(LibraryName, "fromSeconds", fromSecondsFn)
 	in.RegisterNamespacedOwned(LibraryName, "fromMilliseconds", fromMillisecondsFn)
 	in.RegisterNamespacedOwned(LibraryName, "fromMinutes", fromMinutesFn)

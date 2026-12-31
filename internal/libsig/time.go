@@ -5,7 +5,7 @@ package libsig
 
 func init() {
 	addDataKind("time", "time")
-	add("time", "-- note: A `Time` keeps its offset, not its zone (`inZone(t, \"Europe/Vienna\")` for DST); `sleep` takes a `Duration`.")
+	add("time", "-- note: A `Time` keeps its offset, not its zone: pass the name for DST (`inZone(t, \"Europe/Vienna\")`, `addMonths(t, 1, \"Europe/Vienna\")`); `sleep` takes a `Duration`.")
 	add("time", `
 owned now() time.Time -- Returns the current instant in the host's local zone.
 owned utc() time.Time -- Returns the current instant in UTC.
@@ -25,6 +25,16 @@ nanosecond(time.Time) int -- Returns the fractional second of the time in nanose
 weekday(time.Time) int -- Returns the ISO 8601 weekday of the time, Monday 1 to Sunday 7.
 isoWeek(time.Time) int -- Returns the ISO 8601 week number of the time, 1 to 53; weeks start on Monday.
 isoWeekYear(time.Time) int -- Returns the year the ISO week of the time belongs to, which near New Year can differ from year.
+yearDay(time.Time) int -- Returns the day of the year of the time, 1 to 366.
+daysInMonth(int, int) int -- Returns the number of days in the month (second) of the year (first); a month outside 1 to 12 throws kind "time".
+isLeapYear(int) bool -- Reports whether the year has a 29 February.
+owned date(int, int, int, time.Zone|string?) time.Time -- Returns midnight of year, month and day in the zone or IANA zone name (default UTC); an impossible date throws kind "time".
+owned dateTime(int, int, int, int, int, int, time.Zone|string?) time.Time -- Returns the time of year, month, day, hour, minute and second in the zone or IANA zone name (default UTC); an impossible one throws kind "time".
+owned fromIsoWeek(int, int, int, time.Zone|string?) time.Time -- Returns midnight of the ISO week year, week and weekday (Monday 1) in the zone or IANA zone name (default UTC); a week the year lacks throws kind "time".
+owned addDays(time.Time, int, time.Zone|string?) time.Time -- Returns the time a count of calendar days later (negative: earlier) at the same wall clock, in the time's offset or the zone.
+owned addMonths(time.Time, int, time.Zone|string?) time.Time -- Returns the time a count of calendar months later at the same day and wall clock; a day the month lacks becomes its last day.
+owned addYears(time.Time, int, time.Zone|string?) time.Time -- Returns the time a count of calendar years later at the same day and wall clock; 29 February becomes 28 February in a common year.
+owned startOf(time.Time, string, time.Zone|string?) time.Time -- Returns the start of the "day", ISO "week", "month" or "year" the time is in, in the time's offset or the zone.
 owned fromSeconds(int) time.Duration -- Returns a duration of the given count of seconds.
 owned fromMilliseconds(int) time.Duration -- Returns a duration of the given count of milliseconds.
 owned fromMinutes(int) time.Duration -- Returns a duration of the given count of minutes.
