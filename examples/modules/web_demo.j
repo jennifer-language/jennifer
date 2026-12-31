@@ -14,15 +14,18 @@ use io;
 use httpd;
 use task;
 use json;
-use maps;
+use kv;
 use strings;
+use time;
 import "../../modules/web.j" as web;
 import "../../modules/http.j" as http;
+import "../../modules/sse.j" as sse;
 
-# The app owns its session store. A real app would use the `session` module over
-# `memcache`; here a simple in-program map keyed by session id keeps the demo
-# self-contained. `web` only manages the id cookie.
-def store as map of string to int init {};
+# The app owns its session store. A real app would use the `session` module; here
+# a `kv` store of counts keyed by session id keeps the demo self-contained: its
+# handlers run at the same time and may not change a global. `web` only manages
+# the id cookie.
+def visits as kv.Store init kv.open();
 
 # --- handlers: each takes a web.Context ------------------------------------
 
@@ -53,13 +56,25 @@ func showUser(ctx as web.Context) {
  */
 func hit(ctx as web.Context) {
     def id as string init web.sessionId($ctx, "sid");
-    def n as int init 0;
-    if (maps.has($store, $id)) {
-        $n = $store[$id];
-    }
-    $n = $n + 1;
-    $store[$id] = $n;
+    def n as int init kv.incr($visits, $id, 1);
     web.text($ctx, 200, "visits this session: {$n}\n");
+}
+
+/**
+ * Handle GET /progress - report a job's progress as server-sent events. The
+ * stream ends when the handler returns.
+ * @param ctx {web.Context} the request context
+ */
+func progress(ctx as web.Context) {
+    def out as web.ResponseStream init web.events($ctx);
+    for (def percent in [0, 50, 100]) {
+        def e as sse.Event;
+        $e.event = "progress";
+        $e.data = "{$percent}%";
+        web.write($out, sse.format($e));
+        web.flush($out);
+        time.sleep(time.fromMilliseconds(20));
+    }
 }
 
 /**
@@ -79,6 +94,7 @@ $app = web.before($app, addServerHeader);
 $app = web.get($app, "/", showHome);
 $app = web.get($app, "/users/:id", showUser);
 $app = web.get($app, "/hit", hit);
+$app = web.get($app, "/progress", progress);
 
 # --- serve on an ephemeral port, in the background --------------------------
 
@@ -110,6 +126,25 @@ def withCookie as map of string to string init {};
 $withCookie["Cookie"] = $pair;
 def secondHit as http.Response init http.get("http://" + $addr + "/hit", $withCookie);
 io.printf("GET /hit (same)-> %d %s", $secondHit.status, $secondHit.body);
+
+# Each event is read as the handler sends it.
+def events as sse.Stream init sse.open(
+    "GET",
+    "http://" + $addr + "/progress",
+    $noHeaders,
+    "",
+    http.defaultOptions());
+io.printf("GET /progress  -> %d", $events.status);
+while (true) {
+    def r as sse.Read init sse.next($events);
+    $events = $r.stream;
+    if ($r.done) {
+        break;
+    }
+    io.printf(" %s", $r.event.data);
+}
+io.printf("\n");
+sse.close($events);
 
 # --- shut down cleanly ------------------------------------------------------
 

@@ -13,6 +13,10 @@
 # maps / strings / convert / uuid, so the overlay only adds testing.
 use testing;
 use net;
+use time;
+use binary;
+import "./http.j" as http;
+import "./sse.j" as sse;
 
 # Dummy handler func values to register as routes / middleware.
 func hHome(ctx as Context) {
@@ -608,6 +612,18 @@ func gateAdmin(ctx as Context) {
     return true;
 }
 
+# onlyPlace is the place of a request handled outside a serve loop.
+func onlyPlace() {
+    def p as Place init Place{
+        slots: channel.make(1),
+        streaming: channel.make(1),
+        maxStreams: 1,
+        opened: channel.make(1)
+    };
+    channel.send($p.slots, true);
+    return $p;
+}
+
 # statusFor sends `GET target` through handleOne and returns the status code.
 func statusFor(app as App, target as string) {
     def srv as httpd.Server init httpd.listen("127.0.0.1:0");
@@ -624,7 +640,7 @@ func statusFor(app as App, target as string) {
         return encoding.decode("utf-8", $head);
     };
     def req as httpd.Request init httpd.accept($srv);
-    handleOne($app, $req);
+    handleOne($app, $req, onlyPlace());
     def reply as string init task.wait($client);
     httpd.shutdown($srv);
     return strings.split($reply, " ")[1];
@@ -664,7 +680,7 @@ func replyFor(app as App, target as string, headers as string) {
         return encoding.decode("iso-8859-1", net.readAll($c));
     };
     def req as httpd.Request init httpd.accept($srv);
-    handleOne($app, $req);
+    handleOne($app, $req, onlyPlace());
     def reply as string init task.wait($client);
     httpd.shutdown($srv);
     return $reply;
@@ -877,5 +893,330 @@ func testServeOnEnds() {
         throw Error{kind: "missed", message: "a cancelled server"};
     } catch (e) {
         testing.assertEqual($e.kind, "cancelled");
+    }
+}
+
+# --- streaming ---
+
+# A server on the app, in a task of its own, with the given limits.
+def struct Serving {
+    srv as httpd.Server,
+    loop as task of null
+};
+func serving(app as App, maxInFlight as int, maxStreams as int) {
+    def srv as httpd.Server init httpd.listen(
+        "127.0.0.1:0",
+        httpd.Options{maxInFlight: $maxInFlight, maxStreams: $maxStreams});
+    def loop as task of null init spawn {
+        serveOn($app, $srv);
+        return null;
+    };
+    return Serving{srv: $srv, loop: $loop};
+}
+func stopServing(s as Serving) {
+    httpd.shutdown($s.srv);
+    task.wait($s.loop);
+}
+
+# asked opens a connection and sends `GET target`.
+func asked(s as Serving, target as string) {
+    def c as net.Conn init net.connect(httpd.address($s.srv));
+    net.setIdleTimeout($c, 10000);
+    net.writeBytes(
+        $c,
+        encoding.encode(
+            "utf-8",
+            "GET " + $target + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"));
+    return $c;
+}
+func readUntil(c as net.Conn, end as string) {
+    def got as string init "";
+    while (not strings.contains($got, $end)) {
+        def piece as bytes init net.readBytes($c, 4096);
+        if (len($piece) == 0) {
+            throw Error{kind: "missed", message: "no " + $end + " in " + $got};
+        }
+        $got = $got + encoding.decode("utf-8", $piece);
+    }
+    return $got;
+}
+func answer(s as Serving, target as string) {
+    def c as net.Conn init asked($s, $target);
+    defer net.close($c);
+    return encoding.decode("utf-8", net.readAll($c));
+}
+
+# The head and a flushed part arrive while the handler still runs, with the
+# headers set on the context and the CORS policy's; the handler's return ends
+# the response whole.
+func testStreamInParts() {
+    def go as channel of bool init channel.make(1);
+    def late as channel of string init channel.make(1);
+    def app as App init get(new(), "/parts", func(ctx as Context) {
+        def o as CookieOptions;
+        setHeader($ctx, "X-Own", "1");
+        setCookie($ctx, "c", "v", $o);
+        def out as ResponseStream init stream($ctx, 201, "text/plain");
+        write($out, "one\n");
+        flush($out);
+        channel.recvTimeout($go, 10000);
+        writeBytes($out, encoding.encode("utf-8", "two\n"));
+        try {
+            text($ctx, 200, "no");
+        } catch (e) {
+            channel.send($late, $e.kind);
+        }
+    });
+    $app = cors(
+        $app,
+        CorsOptions{
+            allowOrigin: "*",
+            allowMethods: "",
+            allowHeaders: "",
+            allowCredentials: false,
+            maxAgeSec: 0
+        });
+    def s as Serving init serving($app, 0, 0);
+    def c as net.Conn init asked($s, "/parts");
+    def head as string init readUntil($c, "one\n");
+    for (def part in [
+        "HTTP/1.1 201 ",
+        "Content-Type: text/plain\r\n",
+        "X-Own: 1\r\n",
+        "Set-Cookie: c=v",
+        "Access-Control-Allow-Origin: *\r\n",
+        "Transfer-Encoding: chunked\r\n"
+    ]) {
+        testing.assertContains($head, $part);
+    }
+    channel.send($go, true);
+    def rest as string init encoding.decode("utf-8", net.readAll($c));
+    testing.assertContains($rest, "two\n");
+    testing.assertTrue(strings.endsWith($rest, "0\r\n\r\n"));
+    testing.assertEqual(channel.recvTimeout($late, 10000), "closed");
+    net.close($c);
+    stopServing($s);
+}
+
+func testStreamReadByHttp() {
+    def app as App init get(new(), "/n", func(ctx as Context) {
+        def out as ResponseStream init stream($ctx, 200, "text/plain");
+        for (def i in 0..500) {
+            write($out, "line {$i}\n");
+        }
+        close($out);
+        close($out);
+    });
+    def s as Serving init serving($app, 0, 0);
+    def st as http.Stream init http.openStream(
+        "GET",
+        "http://" + httpd.address($s.srv) + "/n",
+        {},
+        "",
+        http.defaultOptions());
+    def got as bytes;
+    while (true) {
+        def r as http.StreamRead init http.readStream($st);
+        $st = $r.stream;
+        if (len($r.data) == 0) {
+            break;
+        }
+        $got = binary.concat($got, $r.data);
+    }
+    def lines as list of string init strings.split(encoding.decode("utf-8", $got), "\n");
+    testing.assertEqual(len($lines), 501);
+    testing.assertEqual($lines[499], "line 499");
+    http.closeStream($st);
+    stopServing($s);
+}
+
+func testEventsReadBySse() {
+    def app as App init get(new(), "/events", func(ctx as Context) {
+        def out as ResponseStream init events($ctx);
+        for (def i in 1..4) {
+            def ev as sse.Event;
+            $ev.event = "tick";
+            $ev.data = convert.toString($i);
+            write($out, sse.format($ev));
+            flush($out);
+        }
+    });
+    def s as Serving init serving($app, 0, 0);
+    def st as sse.Stream init sse.open(
+        "GET",
+        "http://" + httpd.address($s.srv) + "/events",
+        {},
+        "",
+        http.defaultOptions());
+    testing.assertEqual($st.headers["cache-control"], "no-store");
+    testing.assertEqual($st.headers["x-accel-buffering"], "no");
+    def seen as string init "";
+    while (true) {
+        def r as sse.Read init sse.next($st);
+        $st = $r.stream;
+        if ($r.done) {
+            break;
+        }
+        $seen = $seen + $r.event.event + $r.event.data + " ";
+    }
+    testing.assertEqual($seen, "tick1 tick2 tick3 ");
+    sse.close($st);
+    stopServing($s);
+}
+
+# reporting is an app whose error handler sends each error's kind to `seen`.
+func reporting(seen as channel of string) {
+    return onError(new(), func(e as Error) as null {
+        channel.send($seen, $e.kind);
+    });
+}
+
+# A client that leaves ends the handler with "closed", which is no handler
+# error; one that streams nothing more is only told by its next write.
+func testClientLeavingIsNoError() {
+    def seen as channel of string init channel.make(10);
+    def ended as channel of string init channel.make(1);
+    def app as App init get(reporting($seen), "/endless", func(ctx as Context) {
+        def out as ResponseStream init events($ctx);
+        try {
+            while (true) { # lint-disable: L105
+                write($out, "data: x\n\n");
+                flush($out);
+                time.sleep(time.fromMilliseconds(5));
+            }
+        } catch (e) {
+            channel.send($ended, $e.kind);
+            throw $e;
+        }
+    });
+    $app = get($app, "/other", func(ctx as Context) {
+        def out as ResponseStream init stream($ctx, 200, "text/plain");
+        close($out);
+        write($out, "after its end");
+    });
+    def s as Serving init serving($app, 0, 0);
+    def c as net.Conn init asked($s, "/endless");
+    readUntil($c, "data: x");
+    net.close($c);
+    testing.assertEqual(channel.recvTimeout($ended, 10000), "closed");
+    # writing to a stream the handler closed is its own mistake
+    testing.assertTrue(strings.endsWith(answer($s, "/other"), "0\r\n\r\n"));
+    testing.assertEqual(channel.recvTimeout($seen, 10000), "closed");
+    testing.assertEqual(channel.size($seen), 0);
+    stopServing($s);
+}
+
+# A handler that throws breaks the response off, so that a part never passes
+# for the whole, and the error is reported.
+func testFailedStreamIsBrokenOff() {
+    def seen as channel of string init channel.make(10);
+    def app as App init get(reporting($seen), "/dies", func(ctx as Context) {
+        def out as ResponseStream init stream($ctx, 200, "text/plain");
+        write($out, "part");
+        flush($out);
+        throw Error{kind: "boom", message: "handler died"};
+    });
+    $app = get($app, "/short", func(ctx as Context) {
+        setHeader($ctx, "Content-Length", "10");
+        def out as ResponseStream init stream($ctx, 200, "text/plain");
+        write($out, "part");
+    });
+    def s as Serving init serving($app, 0, 0);
+    def got as string init "";
+    try {
+        $got = answer($s, "/dies");
+    } catch (e) { # lint-disable: L103
+        # a reset, which is as clear
+    }
+    testing.assertFalse(strings.contains($got, "0\r\n\r\n"));
+    testing.assertEqual(channel.recvTimeout($seen, 10000), "boom");
+    try {
+        answer($s, "/short");
+    } catch (e) { # lint-disable: L103
+        # a reset, as above
+    }
+    testing.assertEqual(channel.recvTimeout($seen, 10000), "runtime");
+    stopServing($s);
+}
+
+# statusOf is the status code of an answer.
+func statusOf(reply as string) {
+    return strings.split($reply, " ")[1];
+}
+
+# held opens `/hold`, again while the stream before has not given its place
+# back: its worker does so just after the end of the response.
+func held(s as Serving) {
+    def by as time.Time init time.add(time.now(), time.fromSeconds(10));
+    while (true) { # lint-disable: L105
+        def c as net.Conn init asked($s, "/hold");
+        try {
+            readUntil($c, "held");
+            return $c;
+        } catch (e) {
+            net.close($c);
+            if ($e.kind != "missed" or time.after(time.now(), $by)) {
+                throw $e;
+            }
+        }
+        time.sleep(time.fromMilliseconds(5));
+    }
+}
+
+# An open stream holds no place for requests; over maxStreams the request is
+# answered 503, and a finished stream's place serves the next one.
+func testOpenStreamsLeaveRoomForRequests() {
+    def go as channel of bool init channel.make(1);
+    def app as App init get(new(), "/hold", func(ctx as Context) {
+        def out as ResponseStream init stream($ctx, 200, "text/plain");
+        write($out, "held");
+        flush($out);
+        channel.recvTimeout($go, 10000);
+    });
+    $app = get($app, "/plain", func(ctx as Context) {
+        text($ctx, 200, "hi");
+    });
+    def s as Serving init serving($app, 1, 1);
+    for (def round in 0..3) {
+        def c as net.Conn init held($s);
+        testing.assertEqual(statusOf(answer($s, "/plain")), "200");
+        def refused as string init answer($s, "/hold");
+        testing.assertEqual(statusOf($refused), "503");
+        testing.assertContains($refused, "Retry-After: 1\r\n");
+        channel.send($go, true);
+        net.readAll($c);
+        net.close($c);
+    }
+    stopServing($s);
+}
+
+def const BUDGET_STEP as int init 700;
+
+# A request gives its place back wherever its allocation budget ends: a budget
+# too small for the routing, for the head, for a write. A place that is kept
+# shows in the next request, which waits for good or gets a 503.
+func testBudgetKeepsPlaces() {
+    def app as App init get(new(), "/some", func(ctx as Context) {
+        def out as ResponseStream init stream($ctx, 200, "text/plain");
+        write($out, strings.replicate("x", 200));
+        flush($out);
+    });
+    for (def i in 1..13) {
+        def s as Serving init serving(allocBudget($app, $i * BUDGET_STEP), 1, 1);
+        for (def round in 0..3) {
+            def reply as string init "503 503";
+            def by as time.Time init time.add(time.now(), time.fromSeconds(10));
+            while (statusOf($reply) == "503" and time.before(time.now(), $by)) {
+                try {
+                    $reply = answer($s, "/some");
+                } catch (e) {
+                    # broken off, not left waiting
+                    testing.assertNotEqual($e.kind, "timeout");
+                    $reply = "cut off";
+                }
+            }
+            testing.assertNotEqual(statusOf($reply), "503");
+        }
+        stopServing($s);
     }
 }

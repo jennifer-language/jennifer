@@ -120,9 +120,28 @@ $s = sse.open("GET", $url, $headers, "");
 
 ## Serving
 
-`sse.format` writes the event lines a server sends, each to an
+`sse.format` writes the event lines a server sends. In a
+[`web`](web.md#streaming-responses) handler:
+
+```jennifer
+import "web.j" as web;
+import "sse.j" as sse;
+
+func progress(ctx as web.Context) {
+    def out as web.ResponseStream init web.events($ctx);
+    for (def percent in [0, 50, 100]) {
+        def e as sse.Event;
+        $e.event = "progress";
+        $e.data = "{$percent}";
+        web.write($out, sse.format($e));
+        web.flush($out);
+    }
+}
+```
+
+Without `web`, write to an
 [`httpd` stream](../libraries/httpd.md#streaming-responses) opened with
-`Content-Type: text/event-stream`: `httpd.write` the event, then `httpd.flush`.
+`Content-Type: text/event-stream`.
 
 ## Performance
 

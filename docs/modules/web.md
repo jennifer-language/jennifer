@@ -166,6 +166,63 @@ touches `httpd` directly:
 | `web.redirect($ctx, status, location)` | `null` | Redirect (301/302/303/307/308) with a `Location` header. |
 | `web.serveFile($ctx, path)` | `null` | Respond with a file from disk. |
 | `web.serveDir($ctx, root)` | `null` | Serve static files from a directory root (`httpd.serveDir`: dotfiles, unindexed directories and symlinks out of `root` are `404`). |
+| `web.stream($ctx, status, contentType)` | `web.ResponseStream` | Respond in parts (see [Streaming responses](#streaming-responses)). |
+| `web.events($ctx)` | `web.ResponseStream` | Respond with server-sent events. |
+
+## Streaming responses
+
+`web.stream` sends the head at once, with every header set on the context, and
+returns the stream the handler writes the body to:
+
+```jennifer
+import "web.j" as web;
+
+func export(ctx as web.Context) {
+    def out as web.ResponseStream init web.stream($ctx, 200, "text/csv; charset=utf-8");
+    for (def id in 1..1000001) {
+        web.write($out, "{$id}\n");
+    }
+}
+```
+
+| Call | Returns | Notes |
+| ---- | ------- | ----- |
+| `web.write($out, text)` / `web.writeBytes($out, data)` | `null` | Write a part. A few KiB are buffered. |
+| `web.flush($out)` | `null` | Send what is buffered now. |
+| `web.close($out)` | `null` | End the response before the handler returns. A second `close` does nothing. |
+
+`web.events` is `stream` with status 200 and the headers of an event stream:
+`Content-Type: text/event-stream`, `Cache-Control: no-store` and
+`X-Accel-Buffering: no`, without which nginx holds events back. The
+[`sse`](sse.md) module writes the events:
+
+```jennifer
+use time;
+import "web.j" as web;
+import "sse.j" as sse;
+
+func clock(ctx as web.Context) {
+    def out as web.ResponseStream init web.events($ctx);
+    while (true) {
+        def tick as sse.Event;
+        $tick.data = time.iso(time.now());
+        web.write($out, sse.format($tick));
+        web.flush($out);
+        time.sleep(time.fromSeconds(1));
+    }
+}
+```
+
+| Point | Rule |
+| ----- | ---- |
+| The handler returns | the stream is closed for it, so a task it started cannot go on writing: wait for the task in the handler |
+| The handler throws | the connection is broken off, so the client does not take a part for the whole. The error is reported as any other |
+| The client leaves | the next call throws `"closed"`. It may escape: `web` neither logs it nor calls the error handler. A handler that only waits does not notice, so write something now and then (an SSE comment line, `": ping\n\n"`) |
+| The client stops reading | a write throws `"timeout"` after the server's `writeTimeoutMs`, treated the same. `httpd.setIdleTimeout($out.handle, ms)` changes the time, `httpd.setWriteDeadline($out.handle, ms)` bounds the whole stream |
+| Respond timeout | ends when the head is sent |
+| Limits | a streaming handler counts against `httpd.Options.maxStreams` (256) until it returns, not against `maxInFlight`. Past it, `stream` and `events` throw a `WebError` (`"limit"`, status 503) with the request still open; one that escapes is answered `503` with `Retry-After` |
+| `web.allocBudget` | keeps counting everything the handler allocates, so it ends an endless stream at some point |
+| `204`, `304` | refused, they have no body |
 
 ## Cookies
 
@@ -339,6 +396,8 @@ never stops the accept loop) and answers it:
 | `web.WebError` with a 4xx `status` (400: a request body that cannot be read) | that status, `400 <message>` | no |
 | `web.WebError` of kind `"limit"`, status 413 (a body past a parser cap, such as 10000 form fields) | `413 content too large` | no |
 | the same while the request's allocation budget (`web.allocBudget`) is spent | `500 internal server error` | kind / message |
+| `web.WebError` of kind `"limit"`, status 503 (over `maxStreams`, see [Streaming responses](#streaming-responses)) | `503 service unavailable` | kind / message |
+| `"closed"` or `"timeout"` because the client of a response stream left or stopped reading | none, it is gone | no |
 | any other kind `"limit"` (a cap the server hit on its own work: an outbound response, a query result, the allocation budget) | `500 internal server error` | kind / message / position |
 | anything else | `500 internal server error` | kind / message / position |
 
@@ -578,7 +637,7 @@ func sendReport(ctx as web.Context) {
 | Call | |
 | ---- | - |
 | `web.run($app, addr)` | Listen on `addr` and serve forever (blocks; interrupt to stop). |
-| `web.serveOn($app, srv)` | Serve on an already-listening `httpd.Server` you hold - so you can shut it down (or serve from a `spawn`). Runs at most `httpd.maxInFlight(srv)` handlers at once; further requests wait in the engine. Returns once the server is shut down; any other error of `httpd.accept` (`"cancelled"` in a cancelled task) is thrown. A request no worker can be started for is answered `503` and logged. |
+| `web.serveOn($app, srv)` | Serve on an already-listening `httpd.Server` you hold - so you can shut it down (or serve from a `spawn`). Runs at most `httpd.maxInFlight(srv)` handlers at once, plus `httpd.maxStreams(srv)` that stream; further requests wait in the engine. Returns once the server is shut down; any other error of `httpd.accept` (`"cancelled"` in a cancelled task) is thrown. A request no worker can be started for is answered `503` and logged. |
 
 `web.run` is the common path. Use `web.serveOn` when you want the server handle,
 e.g. to shut down from another task, or to open the server with

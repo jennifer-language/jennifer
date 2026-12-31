@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.31.0
+# pragma-jennifer-version: >=0.32.0
 # pragma-jennifer-capability: net
 
 /**
@@ -26,7 +26,8 @@
  * tasks started in this module, so a handler reads the entry program's live
  * globals but may not change them: assigning a top-level variable throws
  * `"runtime"`. Keep state shared between requests in a `kv` store, the `session`
- * module or a channel.
+ * module or a channel. A handler that streams (`web.stream`, `web.events`) counts
+ * against `httpd.Options.maxStreams` instead of the in-flight limit.
  * @module web
  * @note Handlers run concurrently: they read globals live, assigning one throws
  *   "runtime"; share state via `kv`, `session` or a channel. A throw is a
@@ -127,24 +128,52 @@ export def struct CorsOptions {
 };
 
 /**
+ * A request's place in the serve loop. Exported only to satisfy the
+ * referential-closure rule (Context holds one); programs never build one.
+ * @field slots {channel of bool} the loop's places for requests, one value each
+ * @field streaming {channel of bool} its places for handlers that stream, one value each
+ * @field maxStreams {int} how many handlers may stream (0 = not under a serve loop)
+ * @field opened {channel of int} the id of the response stream the handler opened, 0 for
+ *   one whose client had left; closed when the request is done
+ */
+export def struct Place {
+    slots as channel of bool,
+    streaming as channel of bool,
+    maxStreams as int,
+    opened as channel of int
+};
+
+/**
  * What a handler receives: the underlying request handle plus the path
  * parameters captured from the matched route (`:id` -> params["id"]).
  * @field req {httpd.Request} the underlying request handle
  * @field params {map of string to string} the captured path parameters
+ * @field place {Place} the request's place in the serve loop
  */
 export def struct Context {
     req as httpd.Request,
-    params as map of string to string
+    params as map of string to string,
+    place as Place
+};
+
+/**
+ * A response written in parts, from `web.stream` or `web.events`.
+ * @field handle {httpd.Stream} the underlying stream, for `httpd.setWriteDeadline`
+ *   and `httpd.setIdleTimeout`
+ */
+export def struct ResponseStream {
+    handle as httpd.Stream
 };
 
 /**
  * The error `web` throws, for every error of kind `"web"`: a request body that
  * cannot be read (status 400) or a misconfiguration (status 500). A body parser
  * (`bodyJson`, `form`, `multipartForm`) also throws it, with kind `"limit"` and
- * status 413, for a request body past one of its caps. One that escapes a
- * handler or middleware is answered with its `status`; a 4xx is answered
- * without the 500 error dump.
- * @field kind {string} "web", or "limit" for a request body past a parser cap
+ * status 413, for a request body past one of its caps, and `stream` / `events`
+ * with kind `"limit"` and status 503 over the server's stream limit. One that
+ * escapes a handler or middleware is answered with its `status`; a 4xx is
+ * answered without the 500 error dump.
+ * @field kind {string} "web", or "limit" for a cap: of a body parser, on open streams
  * @field message {string} what went wrong
  * @field status {int} the HTTP status the safety net answers it with
  */
@@ -909,6 +938,199 @@ export func sendGzip(ctx as Context, status as int, body as string) as null {
     httpd.respond($ctx.req, $status, $body);
 }
 
+# --- streaming ---------------------------------------------------------------
+
+/**
+ * Answer in parts: send the response head and return the stream the handler
+ * writes the body to, with `write` / `writeBytes`, `flush` and `close`. The
+ * headers set on the context go out with the head, and the request is answered:
+ * no `respond` after it. The respond timeout ends here.
+ *
+ * The stream ends when the handler returns. A handler that throws breaks the
+ * connection off, so the client does not take the part it has for the whole.
+ * Once the client has left, the next call throws `"closed"`; when it stops
+ * reading, a write throws `"timeout"`. Neither is logged nor given to the error
+ * handler when it escapes.
+ * @param ctx {Context} the request context
+ * @param status {int} the HTTP status code
+ * @param contentType {string} the Content-Type header
+ * @return {ResponseStream} the open stream
+ * @throws {WebError} kind "limit", status 503, when `httpd.Options.maxStreams` handlers
+ *   stream already; the request can still be answered
+ * @example
+ * func export(ctx as web.Context) {
+ *     def out as web.ResponseStream init web.stream($ctx, 200, "text/csv; charset=utf-8");
+ *     for (def id in 1..1000001) {
+ *         web.write($out, "{$id}\n");
+ *     }
+ * }
+ */
+export func stream(ctx as Context, status as int, contentType as string) as ResponseStream {
+    return openStream($ctx, $status, {"Content-Type": $contentType});
+}
+
+/**
+ * Answer with server-sent events: `stream` with status 200, `Content-Type:
+ * text/event-stream`, `Cache-Control: no-store` and `X-Accel-Buffering: no`
+ * (nginx would hold events back). Write each event with `sse.format`, then
+ * `flush`.
+ * @param ctx {Context} the request context
+ * @return {ResponseStream} the open stream
+ * @throws {WebError} as `stream`
+ */
+export func events(ctx as Context) as ResponseStream {
+    return openStream(
+        $ctx,
+        200,
+        {
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no"
+        });
+}
+
+/**
+ * Write text to a response stream. A few KiB are buffered; `flush` sends them.
+ * Several tasks may write to one stream; each call's text stays in one piece.
+ * @param out {ResponseStream} the open stream
+ * @param text {string} the text
+ * @throws {Error} kind "closed" when the client has left or the stream is closed, "timeout"
+ *   when the client stopped reading
+ */
+export func write(out as ResponseStream, text as string) as null {
+    httpd.write($out.handle, $text);
+}
+
+/**
+ * Write bytes to a response stream, as `write` does text.
+ * @param out {ResponseStream} the open stream
+ * @param data {bytes} the bytes
+ * @throws {Error} as `write`
+ */
+export func writeBytes(out as ResponseStream, data as bytes) as null {
+    httpd.write($out.handle, $data);
+}
+
+/**
+ * Send what `write` has buffered.
+ * @param out {ResponseStream} the open stream
+ * @throws {Error} as `write`
+ */
+export func flush(out as ResponseStream) as null {
+    httpd.flush($out.handle);
+}
+
+/**
+ * Flush and end the response before the handler returns. A second `close` does
+ * nothing.
+ * @param out {ResponseStream} the stream
+ * @throws {Error} as `write`; kind "runtime" when a Content-Length was set and less was written
+ */
+export func close(out as ResponseStream) as null {
+    httpd.close($out.handle);
+}
+
+func openStream(ctx as Context, status as int, headers as map of string to string) {
+    if ($ctx.place.maxStreams == 0) {
+        # a Context built by the program, not by serveOn
+        return ResponseStream{handle: httpd.respondStream($ctx.req, $status, $headers)};
+    }
+    return ResponseStream{handle: httpd.Stream{id: takeStream($ctx, $status, $headers)}};
+}
+
+# takeStream sends the head and moves the request from the serve loop's places
+# for requests to those for streams, so that open streams keep no request out.
+# It returns the stream's id. The id and the places are plain values: a request
+# over its allocation budget cannot fail between the steps of the move.
+func takeStream(ctx as Context, status as int, headers as map of string to string) as int {
+    def p as Place init $ctx.place;
+    if (channel.size($p.streaming) >= $p.maxStreams) {
+        throw tooManyStreams($p);
+    }
+    channel.send($p.streaming, true);
+    def waiting as bool init httpd.isOpen($ctx.req);
+    def id as int init 0;
+    try {
+        $id = sendHead($ctx.req, $status, $headers);
+        channel.send($p.opened, $id);
+    } catch (e) {
+        channel.recv($p.streaming);
+        def waits as bool init httpd.isOpen($ctx.req);
+        if ($e.kind == "limit" and $waits) {
+            throw tooManyStreams($p);
+        }
+        if ($id > 0) {
+            # The handler has returned, and left this task behind.
+            breakOff(httpd.Stream{id: $id});
+        } elseif ($waiting and not $waits and ($e.kind == "closed" or $e.kind == "timeout")) {
+            channel.send($p.opened, 0);
+        }
+        throw $e;
+    }
+    channel.recv($p.slots);
+    return $id;
+}
+
+func sendHead(req as httpd.Request, status as int, headers as map of string to string) as int {
+    def handle as httpd.Stream init httpd.respondStream($req, $status, $headers);
+    return $handle.id;
+}
+
+func tooManyStreams(p as Place) {
+    return WebError{
+        kind: "limit",
+        message: "web.stream: the server already has {$p.maxStreams} open streams " +
+            "(httpd.Options.maxStreams)",
+        status: 503
+    };
+}
+
+# breakOff ends a stream without its regular end, so the client sees that the
+# response is not whole. On one that has ended it does nothing.
+func breakOff(handle as httpd.Stream) {
+    try {
+        httpd.setWriteDeadline($handle, 1);
+    } catch (e) { # lint-disable: L103
+        # it has ended
+    }
+}
+
+# openedStream is the id of the stream the handler opened: 0 for one whose
+# client had left before the head, -1 for none.
+func openedStream(p as Place) as int {
+    if ($p.maxStreams == 0 or channel.size($p.opened) == 0) {
+        return -1;
+    }
+    def id as int init channel.recv($p.opened);
+    channel.send($p.opened, $id);
+    return $id;
+}
+
+# clientLeft reports whether an error of the given kind, thrown by a handler, is
+# what ended its response stream: the client left or stopped reading.
+func clientLeft(id as int, kind as string) as bool {
+    if ($kind != "closed" and $kind != "timeout") {
+        return false;
+    }
+    return $id == 0 or $id > 0 and httpd.streamEnded(httpd.Stream{id: $id}) == $kind;
+}
+
+# leave gives a request's place back, and ends a stream still open. `opened` is
+# closed first: a task the handler left behind can open no stream any more.
+func leave(p as Place) {
+    channel.close($p.opened);
+    def id as int init 0;
+    for (def opened in $p.opened) {
+        $id = $opened;
+    }
+    if ($id == 0) {
+        channel.recv($p.slots);
+        return;
+    }
+    channel.recv($p.streaming);
+    breakOff(httpd.Stream{id: $id});
+}
+
 # --- cookies ----------------------------------------------------------------
 
 /**
@@ -1277,6 +1499,9 @@ func ensureAnswered(req as httpd.Request, status as int, body as string) {
     }
     try {
         dropBodyHeaders($req);
+        if ($status == 503) {
+            httpd.setHeader($req, "Retry-After", "1");
+        }
         httpd.respond($req, $status, $body);
     } catch (err) { # lint-disable: L103
         # already answered - nothing to do.
@@ -1289,6 +1514,19 @@ func logSafe(value as string) as string {
     return regex.replace('[\x00-\x1f\x7f-\x9f]', $value, "?");
 }
 
+# runRoute runs the middleware chain and the handler, and ends the response
+# stream they opened.
+func runRoute(app as App, handler as func, ctx as Context) {
+    def cont as bool init runMiddleware($app, $ctx);
+    if ($cont) {
+        $handler($ctx);
+    }
+    def opened as int init openedStream($ctx.place);
+    if ($opened > 0) {
+        httpd.close(httpd.Stream{id: $opened});
+    }
+}
+
 # dispatch runs the middleware chain then the handler, guaranteeing a response.
 # Both the middleware chain and the handler run under one try: a throw from
 # either is contained here and turned into a 500 by the safety net below - it
@@ -1299,11 +1537,21 @@ func dispatch(app as App, handler as func, ctx as Context, req as httpd.Request)
     # these accessors would throw.
     def where as string init httpd.method($req) + " " + logSafe(httpd.path($req));
     try {
-        def cont as bool init runMiddleware($app, $ctx);
-        if ($cont) {
-            $handler($ctx);
-        }
+        runRoute($app, $handler, $ctx);
     } catch (err) {
+        def opened as int init openedStream($ctx.place);
+        def kind as string init "";
+        try {
+            $kind = $err.kind;
+        } catch (notShaped) {
+            $kind = "";
+        }
+        if (clientLeft($opened, $kind)) {
+            return;
+        }
+        if ($opened > 0) {
+            breakOff(httpd.Stream{id: $opened});
+        }
         # A late reply is the engine refusing a write to a request it already
         # answered with 503 after the respond timeout: an Error of kind
         # "closed" once httpd.timedOut is true. A handler may throw any value;
@@ -1334,7 +1582,8 @@ func dispatch(app as App, handler as func, ctx as Context, req as httpd.Request)
         # read, 413 for one past a body parser's cap). Anything else is a 500:
         # a plain "limit" is a cap the server hit on its own work, and a 413
         # raised while the request's allocation budget (web.allocBudget) is
-        # spent is the server declining to spend more on it.
+        # spent is the server declining to spend more on it. A "limit" with
+        # status 503 is the cap on open streams (web.stream).
         # A typed def throws for a value of another type, which tells them apart.
         def status as int init 500;
         def reason as string init "500 internal server error\n";
@@ -1351,6 +1600,9 @@ func dispatch(app as App, handler as func, ctx as Context, req as httpd.Request)
                 $status = 413;
                 $reason = "413 content too large\n";
             }
+        } elseif ($isWeb and $we.status == 503 and $we.kind == "limit") {
+            $status = 503;
+            $reason = "503 service unavailable\n";
         } elseif ($isWeb and $we.status >= 400 and $we.status < 500) {
             $status = $we.status;
             $reason = convert.toString($status) + " " + $we.message + "\n";
@@ -1784,7 +2036,7 @@ func loopFailed(app as App, err as Error) {
 
 # handleOne routes and answers a single accepted request. Any error it raises
 # is caught per-request in serveOn (turned into a 500), never ending the loop.
-func handleOne(app as App, req as httpd.Request) {
+func handleOne(app as App, req as httpd.Request, place as Place) {
     def m as string init httpd.method($req);
     def p as string init httpd.path($req);
     # An empty segment ("//admin", "/a//b") never comes from a link, and
@@ -1803,7 +2055,7 @@ func handleOne(app as App, req as httpd.Request) {
             httpd.setRequestValue($req, PATH_NOTE, $served);
         }
     }
-    def ctx as Context init Context{req: $req, params: $matched.params};
+    def ctx as Context init Context{req: $req, params: $matched.params, place: $place};
     if (corsEnabled($app)) {
         applyCors($ctx, $app.cors);
     }
@@ -1824,6 +2076,10 @@ func handleOne(app as App, req as httpd.Request) {
     }
 }
 
+# STREAMING_CEILING bounds the handlers that stream at once when
+# httpd.Options.maxStreams is larger or none.
+def const STREAMING_CEILING as int init 65536;
+
 /**
  * Serve on an already-listening httpd.Server, dispatching each request to its
  * matched handler. Blocks until the server is shut down. Use this when you want to
@@ -1843,7 +2099,12 @@ export func serveOn(app as App, srv as httpd.Server) as null {
     # load would pile up workers (and the memory each holds) without limit. A
     # full channel parks the loop before accept, so further requests wait in the
     # engine and get its 503 instead of a worker.
+    # A handler that streams gives its slot back and takes one of `streaming`,
+    # which its client leaving does not free: the handler notices only when it
+    # writes, and many such must not pile up either.
     def slots as channel of bool init channel.make(httpd.maxInFlight($srv));
+    def maxStreams as int init math.min(httpd.maxStreams($srv), STREAMING_CEILING);
+    def streaming as channel of bool init channel.make($maxStreams);
     while (true) {
         channel.send($slots, true);
         def req as httpd.Request;
@@ -1855,18 +2116,26 @@ export func serveOn(app as App, srv as httpd.Server) as null {
             }
             throw $acceptErr;
         }
-        startWorker($app, $req, $slots);
+        startWorker(
+            $app,
+            $req,
+            Place{
+                slots: $slots,
+                streaming: $streaming,
+                maxStreams: $maxStreams,
+                opened: channel.make(1)
+            });
     }
 }
 
 # work handles one request in its worker. It throws nothing: an error is
 # reported and the request answered 500.
-func work(app as App, req as httpd.Request) as null {
+func work(app as App, req as httpd.Request, place as Place) as null {
     try {
         if ($app.allocBudget > 0) {
             task.setAllocBudget($app.allocBudget);
         }
-        handleOne($app, $req);
+        handleOne($app, $req, $place);
     } catch (reqErr) {
         def report as Error init Error{kind: $reqErr.kind, message: $reqErr.message};
         try {
@@ -1882,19 +2151,19 @@ func work(app as App, req as httpd.Request) as null {
 
 # startWorker handles one request in a spawned worker of its own, so a slow
 # handler does not block the accept loop or the requests behind it. The worker
-# holds one of the `slots` and gives it back; task.discard marks the
+# holds one of the loop's places and gives it back; task.discard marks the
 # worker observed so the task registry prunes it once done - a per-request spawn
 # must not accumulate handles for the life of the server. A request no worker
 # could be started for is answered 503, and the server goes on.
-func startWorker(app as App, req as httpd.Request, slots as channel of bool) as null {
+func startWorker(app as App, req as httpd.Request, place as Place) as null {
     def worker as task of null;
     try {
         $worker = spawn {
-            defer channel.recv($slots);
-            work($app, $req);
+            defer leave($place);
+            work($app, $req, $place);
         };
     } catch (spawnErr) {
-        channel.recv($slots);
+        channel.recv($place.slots);
         loopFailed($app, $spawnErr);
         ensureAnswered($req, 503, "503 service unavailable\n");
         return;
