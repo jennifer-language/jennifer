@@ -329,3 +329,6 @@ Milestone M33.
   and a function of the same name. `jennifer fix` damaged a file that starts with
   a byte order mark. Breakpoints were one line off in debug clients that count
   lines from 0.
+
+- The released `jennifer-tiny` records the TinyGo version it was built with;
+  `meta.TOOLCHAIN` and `version -v` said "version not recorded".

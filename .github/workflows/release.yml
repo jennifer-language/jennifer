@@ -153,7 +153,12 @@ jobs:
           GOARCH: ${{ matrix.arch }}
           GOARM: ${{ matrix.goarm }}
         run: |
-          tinygo build -scheduler=tasks -stack-size=4mb -no-debug -o jennifer-tiny ./cmd/jennifer
+          # The script records `tinygo version` for meta.TOOLCHAIN and
+          # `jennifer-tiny version -v`. It exits 0 without a binary when the
+          # toolchain cannot build one, which must fail a release.
+          rm -f jennifer-tiny
+          ./scripts/build-tinygo.sh jennifer-tiny ./cmd/jennifer -scheduler=tasks -stack-size=4mb -no-debug
+          test -x jennifer-tiny
 
       - name: Smoke-test the binaries
         run: |
@@ -172,7 +177,13 @@ jobs:
             # per arch, so it runs on every row).
             "$bin" run examples/recursion_limit.j | diff -u examples/expected/recursion_limit.txt -
           done
-          ./jennifer version -v
+          for bin in $bins; do
+            "$bin" version -v | tee "$RUNNER_TEMP/version.txt"
+            if grep -q 'version not recorded' "$RUNNER_TEMP/version.txt"; then
+              echo "::error::$bin does not record its toolchain"
+              exit 1
+            fi
+          done
 
       - name: Generate the symbol index
         # symbols.json (M31.21): every builtin and module symbol of this tag,
@@ -229,7 +240,7 @@ jobs:
           exit $rc
 
       - name: Golden examples under the release jennifer-tiny (amd64 only)
-        # The release build uses its own tinygo command rather than the
+        # The release build passes its own flags (-no-debug) rather than the
         # Makefile, so check the binary actually being shipped against every
         # golden (test.yml covers the Makefile build). amd64 only: the goldens
         # are verified there; a foreign-arch libm may differ in a printed
