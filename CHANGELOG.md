@@ -42,6 +42,12 @@ Milestone M33.
   the program for another protocol, `httpd.upgrade`. `httpd.Options.maxStreams`
   (256) bounds both; they hold no in-flight slot (M33.5).
 
+- `web` handlers respond in parts: `web.stream(ctx, status, contentType)`, and
+  `web.events(ctx)` for server-sent events, return a `web.ResponseStream` for
+  `write`, `writeBytes`, `flush` and `close`. A client that leaves is not a
+  handler error. `httpd.maxStreams(srv)` and `httpd.streamEnded(stream)` help
+  other serve loops do the same (M33.6).
+
 - Mutual TLS: `net.TLSOptions.certPem` and `keyPem` are the certificate a
   client presents to a server that asks for one, in every module that takes a
   `net.TLSOptions`; `http` drops it on a redirect to another origin.

@@ -198,28 +198,20 @@ Rules: [Streaming responses](libraries/httpd.md#streaming-responses),
 
 #### M33.6 - `web`: streaming responses
 
-**Planned.** User feedback: "server side response needs a streaming
-response in `web`". With M33.5, a `web` handler can write its response in
-parts.
+**Done.** `web.stream(ctx, status, contentType)` and `web.events(ctx)` send the
+head and return a `web.ResponseStream` for `write`, `writeBytes`, `flush` and
+`close`.
 
-- **`web.stream(ctx, status, contentType) -> web.ResponseStream`**, `write`,
-  `flush`, `close`: headers set on the context (`setHeader`, cookies, CORS)
-  go out with the head; `ctx` cannot `respond` afterwards.
-- **Server-sent events:** `web.events(ctx) -> web.ResponseStream` sets
-  `text/event-stream` and no caching, so a handler writes `sse.format`
-  events; the `sse` "Serving" section shows it instead of raw `net`.
-- **Lifecycle:** the respond timeout ends when the head is sent; a stream
-  ends when the handler returns (closed for it) or the client leaves
-  (`"closed"` from `write`, which `web` does not log as an error).
-- **Name:** `ResponseStream`, not `Stream`: `http.Stream` and `sse.Stream`
-  are read from, this one is written to.
-- **Budget:** `web.allocBudget` keeps applying to a streaming handler, as to
-  any other.
-- **Tests:** a handler streaming numbered chunks read with
-  `http.openStream` / `readStream`; an
-  SSE handler read by `sse`; a client leaving mid-stream.
+| Settled | |
+|---|---|
+| Name | `ResponseStream`: `http.Stream` and `sse.Stream` are read from, this one is written to |
+| End | the handler's return closes the stream; a throw breaks the connection off |
+| Client gone or stalled | `"closed"` / `"timeout"` from the next call, neither logged nor given to the error handler when it is what ended the stream (`httpd.streamEnded`) |
+| Places | a streaming handler gives its `maxInFlight` place back and holds one of `maxStreams` until it returns, not until its client leaves: a handler that waits does not notice |
+| Over `maxStreams` | `WebError`, kind `"limit"`, status 503, the request still open |
+| Allocation budget | keeps applying. A small struct a call returns is counted without raising there, so a budget that ends at that point leaks no stream or socket |
 
-**Requires:** M33.5.
+Rules: [Streaming responses](modules/web.md#streaming-responses).
 
 #### M33.7 - `web`: WebSocket server
 

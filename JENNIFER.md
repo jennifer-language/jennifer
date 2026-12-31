@@ -702,13 +702,13 @@ result, errors and examples (a unique prefix is enough).
 - **`heap`** - new peek pop push size; structs: Options; types: Heap. A value,
   not a handle: `$h = heap.push($h, x)`.
 - **`httpd`** `[full]` - accept address body close etag flush formFields
-  formParts header host isOpen listen maxInFlight method path query rawQuery
-  remoteAddr removeHeader requestValue respond respondStream serveDir serveFile
-  setHeader setIdleTimeout setMaxBufferBudget setMaxBufferBudgetFromRAM
-  setRequestValue setWriteDeadline shutdown timedOut upgrade write; structs:
-  Options Request Server Stream. A pull loop: `accept` a Request, `respond` to
-  it; `spawn` several loops for a pool. After `shutdown`, and on a finished
-  request, calls throw "closed".
+  formParts header host isOpen listen maxInFlight maxStreams method path query
+  rawQuery remoteAddr removeHeader requestValue respond respondStream serveDir
+  serveFile setHeader setIdleTimeout setMaxBufferBudget
+  setMaxBufferBudgetFromRAM setRequestValue setWriteDeadline shutdown
+  streamEnded timedOut upgrade write; structs: Options Request Server Stream. A
+  pull loop: `accept` a Request, `respond` to it; `spawn` several loops for a
+  pool. After `shutdown`, and on a finished request, calls throw "closed".
 - **`i2c`** `[full]` - close open read readReg write writeRead writeReg;
   structs: Bus. Linux only.
 - **`images`** - alphaPixels colorPixels create crop decode dither draw encode
@@ -1153,16 +1153,16 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   withFullName withName withNickname withNote withOrg withPhoto withUrl;
   structs: Address Card Typed VcardError.
 - **`web`** `[full]` - allocBudget basicAuth bearerToken before body bodyJson
-  cookie cors csrfCheck csrfToken delete etag form formValue get header html
-  isOpen joinRoute method mount multipartForm new notFound onError onServerError
-  param patch path post put query rawQuery redirect remoteAddr remoteHost
-  renewSession resetForError respond route run sendGzip sendJson serveDir
-  serveFile serveOn sessionId setCookie setHeader text; structs: App
-  BasicCredentials Context CookieOptions CorsOptions Route WebError. Handlers
-  run concurrently: they read globals live, assigning one throws "runtime";
-  share state via `kv`, `session` or a channel. A throw is a logged 500. `path`
-  is the matched route's form (`/admin/` reads `/admin`); `httpd.path` is the
-  path as sent.
+  close cookie cors csrfCheck csrfToken delete etag events flush form formValue
+  get header html isOpen joinRoute method mount multipartForm new notFound
+  onError onServerError param patch path post put query rawQuery redirect
+  remoteAddr remoteHost renewSession resetForError respond route run sendGzip
+  sendJson serveDir serveFile serveOn sessionId setCookie setHeader stream text
+  write writeBytes; structs: App BasicCredentials Context CookieOptions
+  CorsOptions Place ResponseStream Route WebError. Handlers run concurrently:
+  they read globals live, assigning one throws "runtime"; share state via `kv`,
+  `session` or a channel. A throw is a logged 500. `path` is the matched route's
+  form (`/admin/` reads `/admin`); `httpd.path` is the path as sent.
 - **`webapi`** `[full]` - alias attach authenticator delete denied deprecate
   deprecatedSince discovery evaluate fail failFields feature formData get guard
   identity jsonData limitKey limiter mount negotiate new notFound onError page
