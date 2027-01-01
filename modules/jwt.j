@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.31.0
+# pragma-jennifer-version: >=0.32.0
 
 /**
  * JSON Web Tokens (RFC 7519): sign, verify, and decode compact JWTs. Claims are
  * a `json.Value` object; the token is the usual `header.payload.signature` of
- * base64url segments. Thirteen algorithms across five families: HMAC
+ * base64url segments. Sixteen algorithms across six families: HMAC
  * (`HS256` / `HS384` / `HS512`, over a shared secret), RSA PKCS#1 v1.5
  * (`RS256` / `RS384` / `RS512`), RSA-PSS (`PS256` / `PS384` / `PS512`), ECDSA
- * (`ES256` / `ES384` / `ES512`), and Ed25519 (`EdDSA`). The key is always `bytes`: an HMAC secret
+ * (`ES256` / `ES384` / `ES512`), Ed25519 (`EdDSA`), and the post-quantum ML-DSA
+ * (`ML-DSA-44` / `ML-DSA-65` / `ML-DSA-87`, RFC 9964). The key is always `bytes`: an HMAC secret
  * (at least as long as the hash: 32 / 48 / 64 bytes, RFC 7518 3.2), a PEM-encoded RSA / EC
- * key, or a raw Ed25519 key from `crypto.keypair("ed25519")`.
+ * key, a raw Ed25519 key from `crypto.keypair("ed25519")`, or an ML-DSA key, raw from
+ * `crypto.keypair("mldsa65")` or as PEM.
  *
  * `verify` takes the algorithm you *expect* and rejects a token whose header
  * disagrees - this closes the classic JWT algorithm-confusion attack (a forged
@@ -18,12 +20,12 @@
  * enforces the `exp` (expiry) and `nbf` (not-before) time claims when present.
  * Every rejection is an `Error` of kind "value".
  *
- * RS* / PS* / ES* need the `crypto` library's RSA / ECDSA surface, which is on
+ * RS* / PS* / ES* / ML-DSA-* need the `crypto` library's RSA, ECDSA and ML-DSA, which are on
  * the default `jennifer` binary; HS* and `EdDSA` run on both binaries.
  * @module jwt
  * @note `decode` / `header` do not verify. Without a `Policy`, `iss` / `aud` go
- *   unchecked and a token without `exp` passes. RS, PS, ES need the default
- *   binary.
+ *   unchecked and a token without `exp` passes. RS, PS, ES, ML-DSA need the
+ *   default binary.
  * @example
  * use json;
  * use crypto;
@@ -60,7 +62,10 @@ def const SUPPORTED as list of string init [
     "ES256",
     "ES384",
     "ES512",
-    "EdDSA"
+    "EdDSA",
+    "ML-DSA-44",
+    "ML-DSA-65",
+    "ML-DSA-87"
 ];
 
 /**
@@ -166,15 +171,17 @@ func algHash(alg as string) {
     return "";
 }
 
-# cryptoAlg maps an RS* / PS* / ES* / EdDSA alg to its crypto.sign /
+# cryptoAlg maps an RS* / PS* / ES* / EdDSA / ML-DSA-* alg to its crypto.sign /
 # crypto.verify algorithm name: "RS256" -> "rsa-pkcs1-sha256", "PS256" ->
 # "rsa-pss-sha256" (RFC 7518 3.5: MGF1 with the same hash, salt as long as the
-# hash, which crypto's PSS uses), "ES384" -> "ecdsa-sha384", "EdDSA" -> "ed25519".
+# hash, which crypto's PSS uses), "ES384" -> "ecdsa-sha384", "EdDSA" -> "ed25519",
+# "ML-DSA-65" -> "mldsa65" (pure, empty context, as RFC 9964 requires).
 func cryptoAlg(alg as string) {
     match (family($alg)) {
         when "rsa" { return "rsa-pkcs1-" + algHash($alg); }
         when "rsa-pss" { return "rsa-pss-" + algHash($alg); }
         when "ecdsa" { return "ecdsa-" + algHash($alg); }
+        when "mldsa" { return "mldsa" + strings.trimPrefix($alg, "ML-DSA-"); }
         else { return "ed25519"; }
     }
 }
@@ -191,6 +198,9 @@ func family(alg as string) {
     }
     if (strings.startsWith($alg, "ES")) {
         return "ecdsa";
+    }
+    if (strings.startsWith($alg, "ML-DSA-")) {
+        return "mldsa";
     }
     return "eddsa";
 }
@@ -304,6 +314,15 @@ func requireJwkUsable(fnName as string, jwk as json.Value, alg as string) {
     def want as string init "RSA";
     if (family($alg) == "ecdsa") {
         $want = "EC";
+    } elseif (family($alg) == "mldsa") {
+        $want = "AKP";
+        # RFC 9964 3: "alg" is required in an AKP key, it names the parameter set
+        if ($jwkAlg == "") {
+            throw Error{
+                kind: "value",
+                message: $fnName + ": an AKP JWK needs an \"alg\" (RFC 9964)"
+            };
+        }
     }
     if ($kty != $want) {
         throw Error{
@@ -423,6 +442,38 @@ func requireKeyCurve(fnName as string, alg as string, key as bytes) {
     }
 }
 
+# mldsaKey is an ML-DSA key as crypto.sign / crypto.verify take it: raw bytes of
+# the algorithm's size as they are, anything else read as a PEM. A raw key is
+# never a PEM: no ML-DSA PEM has the length of a raw key.
+func mldsaKey(fnName as string, alg as string, key as bytes, private as bool) {
+    def rawSize as int init 32;
+    if (not $private) {
+        match ($alg) {
+            when "ML-DSA-44" { $rawSize = 1312; }
+            when "ML-DSA-65" { $rawSize = 1952; }
+            else { $rawSize = 2592; }
+        }
+    }
+    if (len($key) == $rawSize) {
+        return $key;
+    }
+    try {
+        if ($private) {
+            return crypto.privateKeyFromPem(cryptoAlg($alg), $key);
+        }
+        return crypto.publicKeyFromPem(cryptoAlg($alg), $key);
+    } catch (e) {
+        if ($e.kind != "crypto") {
+            throw $e;
+        }
+        throw Error{
+            kind: "value",
+            message: $fnName + ": " + $alg + " needs a key of {$rawSize} raw bytes or its PEM: " +
+                $e.message
+        };
+    }
+}
+
 # shownText is a token-supplied string (a kid, a curve) as an error message
 # may repeat it: whole when it is short printable ASCII, else cut to "...".
 # The header is unverified, so a value with control characters or of any length
@@ -435,7 +486,7 @@ func shownText(s as string) {
 }
 
 # requireJwksAlg refuses the algorithms a JWKS cannot serve: HMAC (a JWKS
-# publishes public keys) and EdDSA (crypto.jwkToPem converts RSA / EC keys).
+# publishes public keys) and EdDSA (crypto.jwkToPem converts RSA, EC and AKP keys).
 func requireJwksAlg(fnName as string, alg as string) {
     requireAlg($alg);
     if (strings.startsWith($alg, "HS")) {
@@ -462,6 +513,8 @@ func computeSig(alg as string, input as bytes, key as bytes) {
     }
     if ($fam == "ecdsa") {
         requireKeyCurve("jwt.sign", $alg, $key);
+    } elseif ($fam == "mldsa") {
+        return crypto.sign(cryptoAlg($alg), $input, mldsaKey("jwt.sign", $alg, $key, true));
     }
     return crypto.sign(cryptoAlg($alg), $input, $key);
 }
@@ -476,6 +529,12 @@ func checkSig(alg as string, input as bytes, sig as bytes, key as bytes) {
     }
     if ($fam == "ecdsa") {
         requireKeyCurve("jwt.verify", $alg, $key);
+    } elseif ($fam == "mldsa") {
+        return crypto.verify(
+            cryptoAlg($alg),
+            $input,
+            $sig,
+            mldsaKey("jwt.verify", $alg, $key, false));
     }
     return crypto.verify(cryptoAlg($alg), $input, $sig, $key);
 }
@@ -485,10 +544,11 @@ func checkSig(alg as string, input as bytes, sig as bytes, key as bytes) {
 /**
  * Sign `claims` into a compact JWT with the given algorithm. The header is
  * `{"alg": alg, "typ": "JWT"}`; the payload is the encoded claims. `key` is the
- * HMAC secret, a PEM RSA / EC private key, or an Ed25519 private key, by family.
- * @param alg {string} the JOSE algorithm (e.g. "HS256", "RS256", "ES256", "EdDSA")
+ * HMAC secret, a PEM RSA / EC private key, an Ed25519 private key, or an ML-DSA
+ * private key (the raw seed or its PEM), by family.
+ * @param alg {string} the JOSE algorithm (e.g. "ML-DSA-65", "ES384", "EdDSA", "HS256")
  * @param claims {json.Value} the claims object (the token payload)
- * @param key {bytes} the signing key (HMAC secret / PEM / Ed25519 private)
+ * @param key {bytes} the signing key (HMAC secret / PEM / Ed25519 or ML-DSA private)
  * @return {string} the signed `header.payload.signature` token
  * @throws {Error} on an unsupported algorithm or a key the algorithm rejects
  */
@@ -503,9 +563,9 @@ export func sign(alg as string, claims as json.Value, key as bytes) as string {
  * Sign `claims` like `sign`, adding a `kid` (key id) to the header so the
  * verifier can pick the key: `{"alg": alg, "kid": kid, "typ": "JWT"}`. An empty
  * `kid` is left out, which makes this the same as `sign`.
- * @param alg {string} the JOSE algorithm (e.g. "HS256", "RS256", "ES256", "EdDSA")
+ * @param alg {string} the JOSE algorithm (e.g. "ML-DSA-65", "ES384", "EdDSA", "HS256")
  * @param claims {json.Value} the claims object (the token payload)
- * @param key {bytes} the signing key (HMAC secret / PEM / Ed25519 private)
+ * @param key {bytes} the signing key (HMAC secret / PEM / Ed25519 or ML-DSA private)
  * @param kid {string} the key id for the header ("" for none)
  * @return {string} the signed `header.payload.signature` token
  * @throws {Error} on an unsupported algorithm or a key the algorithm rejects
@@ -554,7 +614,8 @@ func signHeader(claims as json.Value, key as bytes, alg as string, headerJson as
  * assume, hence the explicit opt-in.
  * @param alg {string} the algorithm the caller requires (e.g. "HS256", "RS256")
  * @param token {string} the compact JWT
- * @param key {bytes} the verification key (HMAC secret / PEM public / Ed25519 public)
+ * @param key {bytes} the verification key (HMAC secret / PEM public / Ed25519 or ML-DSA
+ *   public)
  * @param policy? {Policy} the expected issuer / audience, the `exp` requirement, and the
  *   leeway; left out, none of them
  * @return {json.Value} the verified claims
@@ -675,7 +736,7 @@ func applyPolicy(fnName as string, claims as json.Value, policy as Policy) {
  * Verify a JWT, selecting the verification key by the header's `kid` (key id).
  * Reads `kid` from the (unverified) header, looks it up in `keysByKid`, and
  * verifies with the matching value - a shared secret for HS\*, or, for RS\* /
- * PS\* / ES\*, either a PEM public key **or a JWK** (a JSON object with a `"kty"`
+ * PS\* / ES\* / ML-DSA-\*, either a PEM public key **or a JWK** (a JSON object with a `"kty"`
  * member, checked for its `use` / `alg` / `kty` as in `verifyJwks` and converted
  * to a PEM via `crypto.jwkToPem`, which needs the default `jennifer` binary). A
  * token with no `kid` header, or a `kid` absent from the map, is an `Error` of
@@ -691,7 +752,7 @@ func applyPolicy(fnName as string, claims as json.Value, policy as Policy) {
  * and have your RSA public PEM read as an HMAC secret). Pin `alg` to what the
  * issuer uses.
  *
- * For a raw **JWKS** (a JSON set of `{"kty","kid","n","e"|"x","y"}` keys), use
+ * For a raw **JWKS** (a JSON set of `{"kty","kid","n","e"|"x","y"|"alg","pub"}` keys), use
  * `verifyJwks`, which resolves the `kid` and converts the JWK to a key via
  * `crypto.jwkToPem` - or convert the set once with `jwksKeys` and pass the
  * result here, so a verifier handling many tokens does not re-parse the set per
@@ -703,7 +764,7 @@ func applyPolicy(fnName as string, claims as json.Value, policy as Policy) {
  * @param alg {string} the algorithm the caller requires (e.g. "HS256", "RS256")
  * @param token {string} the compact JWT
  * @param keysByKid {map of string to string} `kid` -> HMAC secret, PEM key text, or a JWK (RS\* /
- *   PS\* / ES\*)
+ *   PS\* / ES\* / ML-DSA-\*)
  * @param policy? {Policy} the expected issuer / audience, the `exp` requirement, and the
  *   leeway; left out, none of them
  * @return {json.Value} the verified claims
@@ -750,7 +811,7 @@ func headerKid(fnName as string, token as string) {
 }
 
 # keyMaterialFor turns a kid-map value into the key text verify() needs. For an
-# asymmetric alg (RS* / PS* / ES*), a value that is a JWK (a JSON object carrying a
+# asymmetric alg (RS* / PS* / ES* / ML-DSA-*), a value that is a JWK (a JSON object carrying a
 # "kty" member) is checked for its use / alg / kty and converted to a PEM public
 # key via crypto.jwkToPem, so the map may hold JWKs directly rather than
 # pre-converted PEMs; a PEM passes through unchanged. For an HMAC alg the value
@@ -802,7 +863,7 @@ func jwkPem(fnName as string, jwkText as string) {
  * `crypto.jwkToPem`, and verifies. The JWK must be fit for the job: a `use`
  * other than "sig", an `alg` other than the expected one, or a `kty` of the
  * wrong family, or an EC key on another curve than the `alg`'s, is refused
- * (RFC 8725 3.1, RFC 7518 3.4). For RS\* / PS\* / ES\* only: a JWKS carries
+ * (RFC 8725 3.1, RFC 7518 3.4). For RS\* / PS\* / ES\* / ML-DSA-\* only: a JWKS carries
  * public keys, so an HMAC `alg` is refused (use `verifyWithKeys` with the shared
  * secret), and so is `EdDSA` (pass its key to `verify`).
  *
@@ -901,7 +962,7 @@ func jwkKid(jwk as json.Value) {
  * a `kid`, a `use` of "sig" (or none), an `alg` of `alg` (or none), and the
  * `kty` of its family. Fetch and convert the set when it changes, then verify
  * each token against the map; this skips the per-token parse and conversion
- * `verifyJwks` does. For RS\* / PS\* / ES\* only, and needs the default `jennifer`
+ * `verifyJwks` does. For RS\* / PS\* / ES\* / ML-DSA-\* only, and needs the default `jennifer`
  * binary, as `verifyJwks`.
  * @param alg {string} the algorithm the keys will verify (e.g. "RS256", "ES256")
  * @param jwksJson {string} the JWKS JSON (`{"keys":[{...}, ...]}`)

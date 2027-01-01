@@ -4,7 +4,7 @@ Import with `import "jwt.j" as jwt;`. Sign, verify, and decode compact JWTs.
 Claims are a [`json.Value`](../libraries/json.md) object; a token is the usual
 `header.payload.signature` of base64url segments.
 
-Thirteen algorithms across five families:
+Sixteen algorithms across six families:
 
 | Family  | Algorithms                  | Key (`bytes`)                                  | `crypto.sign` name       |
 | ------- | --------------------------- | ---------------------------------------------- | ------------------------ |
@@ -13,9 +13,10 @@ Thirteen algorithms across five families:
 | RSA-PSS | `PS256` / `PS384` / `PS512` | a PEM RSA key (PKCS#1 / PKCS#8 / PKIX)         | `"rsa-pss-sha256"` ...   |
 | ECDSA   | `ES256` / `ES384` / `ES512` | a PEM EC key (SEC1 / PKCS#8 / PKIX)            | `"ecdsa-sha256"` ...     |
 | EdDSA   | `EdDSA`                     | a raw Ed25519 key, `crypto.keypair("ed25519")` | `"ed25519"`              |
+| ML-DSA  | `ML-DSA-44` / `ML-DSA-65` / `ML-DSA-87` | an ML-DSA key, raw (`crypto.keypair("mldsa65")`) or PEM | `"mldsa44"` ... |
 
 The key is always `bytes`: a secret, a PEM blob read from disk, or a raw
-Ed25519 key, depending on the algorithm family. Read a key file with
+Ed25519 or ML-DSA key, depending on the algorithm family. Read a key file with
 `fs.readSecretBytes`, which refuses one that others could read or replace
 (see [`fs`](../libraries/fs.md#reading-a-secret)).
 
@@ -42,8 +43,8 @@ Runnable: [`examples/modules/jwt_demo.j`](https://github.com/jennifer-language/j
 | `jwt.verify(alg, token, key, policy?)` | `json.Value` | Verify the signature, the header algorithm, and `exp` / `nbf`; return the claims. A `jwt.Policy` adds the claim checks (issuer / audience / required `exp`) and its `leewaySec`. Throws on any failure. |
 | `jwt.Policy`                  | struct       | `{iss, aud, requireExp, leewaySec}`: the expected issuer and audience (`""` skips a check), whether `exp` is required, and the clock-skew leeway in seconds (0 to 86400). |
 | `jwt.verifyWithKeys(alg, token, keysByKid, policy?)` | `json.Value` | Select the verification key by the header's `kid` from a `map of string to string` (secret, PEM text, or a JWK), then `verify` with the policy. |
-| `jwt.verifyJwks(alg, token, jwksJson, policy?)` | `json.Value` | Verify against a **JWKS** (`{"keys":[...]}`): select the JWK by the header's `kid`, check it is meant for this `alg`, convert it with `crypto.jwkToPem`, then `verify` with the policy - with one, the form to use for an OIDC issuer's tokens. RS\* / PS\* / ES\* only; needs the default binary. |
-| `jwt.jwksKeys(alg, jwksJson)` | `map of string to string` | Convert a JWKS once into `kid -> PEM` for the keys usable with `alg`, for `verifyWithKeys` - no per-token parse. RS\* / PS\* / ES\* only; needs the default binary. |
+| `jwt.verifyJwks(alg, token, jwksJson, policy?)` | `json.Value` | Verify against a **JWKS** (`{"keys":[...]}`): select the JWK by the header's `kid`, check it is meant for this `alg`, convert it with `crypto.jwkToPem`, then `verify` with the policy - with one, the form to use for an OIDC issuer's tokens. RS\* / PS\* / ES\* / ML-DSA-\* only; needs the default binary. |
+| `jwt.jwksKeys(alg, jwksJson)` | `map of string to string` | Convert a JWKS once into `kid -> PEM` for the keys usable with `alg`, for `verifyWithKeys` - no per-token parse. RS\* / PS\* / ES\* / ML-DSA-\* only; needs the default binary. |
 | `jwt.decode(token)`           | `json.Value` | The payload claims **without verifying** - for inspection only.        |
 | `jwt.header(token)`           | `json.Value` | The token header (its `alg` / `kid`), also without verifying.          |
 
@@ -144,18 +145,36 @@ def token as string init jwt.sign("HS256", $claims, $secret);
   P-384 key would otherwise sign and verify `"ES256"` tokens. Another curve, or
   a PEM that is no EC key, is an `Error` of kind `"value"`.
 - **EdDSA**: the `public` / `private` `bytes` from `crypto.keypair("ed25519")`.
+- **ML-DSA-\*** (RFC 9964): the `public` / `private` `bytes` from
+  `crypto.keypair("mldsa44")`, `"mldsa65"` or `"mldsa87"`, or the same keys as
+  PEM (`crypto.privateKeyPem`). A key of another parameter set or size is an
+  `Error` of kind `"value"`.
 
 `jwt` does not generate keys itself. Bring them from your identity provider or
-`openssl`, or make them with `crypto.keypair`: `"rsa2048"` / `"p256"` (and the
+`openssl`, or make them with `crypto.keypair`: `"p384"` / `"rsa3072"` (and the
 other sizes and curves) return a `crypto.Keypair` whose `private` signs and
-whose `public` PEM verifies; `"ed25519"` returns the raw EdDSA pair.
+whose `public` PEM verifies; `"ed25519"` returns the raw EdDSA pair. `"mldsa65"` the raw
+ML-DSA pair.
+
+## Which algorithm
+
+| For | Use | Size of a signature in the token |
+| --- | --- | --- |
+| one service that signs and verifies | `HS256`, a shared secret; not affected by quantum computers | 43 characters |
+| new tokens with public keys | `ML-DSA-65`, quantum-resistant | 4412 characters |
+| a verifier without ML-DSA | `ES384` | 128 characters |
+
+NIST [disallows](../libraries/crypto.md) `EdDSA` and `ES256` after 2027, and
+plans to disallow every RSA and EC signature after 2032. An `ML-DSA-65` token is about
+4.5 KB: it exceeds the 4 KB a browser keeps per cookie, and the header limit
+of some proxies. `ML-DSA-44` signatures are 3227 characters.
 
 ## Selecting a key by `kid`
 
 When an issuer rotates keys, each token's header carries a `kid` (key id) naming
 which key signed it. `jwt.verifyWithKeys` reads that `kid`, looks it up in a
 caller-supplied `map of string to string`, and verifies with the matching value
-- an HMAC secret for HS\*, or PEM key text or a JWK for RS\* / PS\* / ES\* (each is
+- an HMAC secret for HS\*, or PEM key text or a JWK for RS\* / PS\* / ES\* / ML-DSA-\* (each is
 decoded to `bytes` for you). A token with no `kid`, or a `kid` absent from the
 map, is an error.
 
@@ -174,7 +193,7 @@ above stays in force. Pin `alg` to what the issuer uses.
 For a raw JWKS endpoint (`{"keys":[{"kty":..,"kid":..,"n":..,"e":..}, ...]}`),
 `jwt.verifyJwks` finds the JWK whose `kid` matches the header, converts it to a
 PEM public key with [`crypto.jwkToPem`](../libraries/crypto.md), and verifies.
-It is for RS\* / PS\* / ES\* only, since a JWKS carries public keys: for HMAC use
+It is for RS\* / PS\* / ES\* / ML-DSA-\* only, since a JWKS carries public keys: for HMAC use
 `verifyWithKeys` with the shared secret, and for `EdDSA` pass the key to
 `verify`.
 
@@ -185,9 +204,9 @@ def claims as json.Value init jwt.verifyJwks("RS256", $token, $jwks);
 
 **A JWK must be meant for the job.** The selected key is refused when its `use`
 is not `"sig"`, its `alg` is not the one you asked for, or its `kty` is the
-wrong family (`RSA` for RS\* / PS\*, `EC` for ES\*) - an issuer binds each key to one
+wrong family (`RSA` for RS\* / PS\*, `EC` for ES\*, `AKP` for ML-DSA-\*) - an issuer binds each key to one
 algorithm (RFC 8725 3.1). An EC key must also be on the curve of the algorithm
-(`crv` `P-256` for ES256, `P-384` for ES384, `P-521` for ES512, RFC 7518 3.4).
+(`crv` `P-256` for ES256, `P-384` for ES384, `P-521` for ES512, RFC 7518 3.4), and an `AKP` key must carry its `alg` (RFC 9964).
 Otherwise members the key does not carry are not checked. The same rule
 applies to a JWK held in a `verifyWithKeys` map.
 
@@ -264,8 +283,8 @@ key-length check), so a missing secret fails closed instead of opening the API.
 ## Platforms
 
 HS\* (over `hash.hmac`) and `EdDSA` (over `crypto.sign` / `crypto.verify`
-with `"ed25519"`) run on both binaries. RS\* / PS\* / ES\* need the `crypto`
-library's RSA / ECDSA surface, which is on the default `jennifer` binary; on
+with `"ed25519"`) run on both binaries. RS\* / PS\* / ES\* / ML-DSA-\* need the `crypto`
+library's RSA, ECDSA and ML-DSA, which are on the default `jennifer` binary; on
 `jennifer-tiny` they throw a "not available" error (the same split as `net`).
 
 ## Academy talks

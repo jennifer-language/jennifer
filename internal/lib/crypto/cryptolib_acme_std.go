@@ -14,6 +14,7 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	crand "crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -136,9 +137,30 @@ func jwkPublicFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, err
 		jwk := `{"crv":"` + crv + `","kty":"EC","x":"` + b64uRaw.EncodeToString(point[1:1+size]) +
 			`","y":"` + b64uRaw.EncodeToString(point[1+size:]) + `"}`
 		return runtime.StringVal(jwk), nil
+	case *mldsa.PublicKey:
+		// RFC 9964: an AKP key's thumbprint members are alg, kty and pub.
+		alg, err := joseMLDSA(pub.Parameters())
+		if err != nil {
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkPublic: %v", err)
+		}
+		jwk := `{"alg":"` + alg + `","kty":"AKP","pub":"` + b64uRaw.EncodeToString(pub.Bytes()) + `"}`
+		return runtime.StringVal(jwk), nil
 	default:
-		return runtime.Null(), dataerr.New("crypto", "crypto.jwkPublic: unsupported key type")
+		return runtime.Null(), dataerr.New("crypto", "crypto.jwkPublic: unsupported key type (want RSA, EC or ML-DSA)")
 	}
+}
+
+// joseMLDSANames maps the JOSE algorithm of an AKP key (RFC 9964) to this
+// library's name.
+var joseMLDSANames = map[string]string{"ML-DSA-44": "mldsa44", "ML-DSA-65": "mldsa65", "ML-DSA-87": "mldsa87"}
+
+func joseMLDSA(p mldsa.Parameters) (string, error) {
+	for jose, algo := range joseMLDSANames {
+		if mldsaParams(algo) == p {
+			return jose, nil
+		}
+	}
+	return "", fmt.Errorf("unsupported ML-DSA parameter set")
 }
 
 func curveName(c elliptic.Curve) (string, error) {
@@ -171,8 +193,8 @@ func curveByName(name string) (elliptic.Curve, error) {
 }
 
 // jwkToPemFn implements crypto.jwkToPem(jwkJson) -> bytes: the inverse of
-// jwkPublic. It parses a public JWK (an RSA `{kty,n,e}` or EC `{kty,crv,x,y}`
-// key; the base64url members are the RFC 7518 big-endian integers) and returns a
+// jwkPublic. It parses a public JWK (an RSA `{kty,n,e}`, EC `{kty,crv,x,y}` or
+// ML-DSA `{kty,alg,pub}` key; the base64url members are the RFC 7518 big-endian integers) and returns a
 // PKIX / SubjectPublicKeyInfo PEM ("PUBLIC KEY") - exactly the shape
 // crypto.verify takes for "rsa-*" / "ecdsa-*", so a JWKS entry resolves to a
 // verification key. This is the missing half that lets `jwt` verify against a
@@ -207,7 +229,7 @@ func jwkMembers(text string) (map[string]string, error) {
 			return nil, err
 		}
 		switch name {
-		case "kty", "n", "e", "crv", "x", "y":
+		case "kty", "n", "e", "crv", "x", "y", "alg", "pub":
 			var v string
 			if err := json.Unmarshal(raw, &v); err != nil {
 				return nil, fmt.Errorf("member %q is not a string", name)
@@ -320,8 +342,27 @@ func jwkToPemFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: invalid public key: %v", err)
 		}
 		pub = ecPub
+	case "AKP":
+		// RFC 9964: alg is required and names the parameter set.
+		algo, ok := joseMLDSANames[members["alg"]]
+		if !ok {
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: an AKP JWK needs \"alg\" ML-DSA-44, ML-DSA-65 or ML-DSA-87, got %q", members["alg"])
+		}
+		params := mldsaParams(algo)
+		raw, err := jwkBytes(members["pub"])
+		if err != nil {
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: bad AKP \"pub\": %v", err)
+		}
+		if len(raw) != params.PublicKeySize() {
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: \"pub\" must be %d bytes for %s, got %d", params.PublicKeySize(), members["alg"], len(raw))
+		}
+		mlPub, err := mldsa.NewPublicKey(params, raw)
+		if err != nil {
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: invalid public key: %v", err)
+		}
+		pub = mlPub
 	default:
-		return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: unsupported key type %q (want \"RSA\" or \"EC\")", jwk.Kty)
+		return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: unsupported key type %q (want \"RSA\", \"EC\" or \"AKP\")", jwk.Kty)
 	}
 	der, err := x509.MarshalPKIXPublicKey(pub)
 	if err != nil {

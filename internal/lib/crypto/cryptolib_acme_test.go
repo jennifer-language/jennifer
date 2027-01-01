@@ -363,3 +363,43 @@ func TestJwkToPemCanonicalBase64(t *testing.T) {
 }
 
 const b64urlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+// An ML-DSA key's JWK is the AKP form of RFC 9964, and jwkToPem turns it back
+// into the public key.
+func TestJwkMLDSA(t *testing.T) {
+	for jose, algo := range joseMLDSANames {
+		pub, priv := genKeypair(t, algo)
+		keyPem, err := privateKeyPemFn(noCtx, []runtime.Value{strArg(algo), bytesArg(priv)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		jwk, err := jwkPublicFn(noCtx, []runtime.Value{bytesArg(keyPem.Bytes())})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b64 := base64.RawURLEncoding.EncodeToString(pub)
+		if want := `{"alg":"` + jose + `","kty":"AKP","pub":"` + b64 + `"}`; jwk.Str() != want {
+			t.Fatalf("%s: jwkPublic = %.60s..., want %.60s...", jose, jwk.Str(), want)
+		}
+		back, err := jwkToPemFn(noCtx, []runtime.Value{strArg(jwk.Str())})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := publicKeyFromPemFn(noCtx, []runtime.Value{strArg(algo), bytesArg(back.Bytes())})
+		if err != nil || string(raw.Bytes()) != string(pub) {
+			t.Errorf("%s: jwkToPem gives another key (%v)", jose, err)
+		}
+		for _, bad := range []string{
+			`{"kty":"AKP","pub":"` + b64 + `"}`,
+			`{"kty":"AKP","alg":"ML-DSA-99","pub":"` + b64 + `"}`,
+			`{"kty":"AKP","alg":"` + jose + `"}`,
+			`{"kty":"AKP","alg":"` + jose + `","pub":"` + b64[:len(b64)-8] + `"}`,
+			`{"kty":"AKP","alg":"` + jose + `","pub":"` + b64 + `="}`,
+		} {
+			_, err := jwkToPemFn(noCtx, []runtime.Value{strArg(bad)})
+			if err == nil || dataerr.KindOf(err) != "crypto" {
+				t.Errorf("%s: jwkToPem(%.50s...) = %v, want kind crypto", jose, bad, err)
+			}
+		}
+	}
+}

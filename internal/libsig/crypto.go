@@ -5,7 +5,7 @@ package libsig
 
 func init() {
 	addDataKind("crypto", "crypto")
-	add("crypto", "-- note: On `jennifer-tiny` RSA, ECDSA, ML-KEM, ML-DSA, HPKE, PEM, JWK and `csr` throw. `deriveKey` has no defaults; never reuse an AEAD nonce.")
+	add("crypto", "-- note: On `jennifer-tiny` RSA, ECDSA, ML-KEM, ML-DSA, HPKE, PEM, JWK and `csr` throw. New code signs with `mldsa65` and wraps with `hpke-mlkem768x25519`; where a protocol lacks them, `p384`, not `p256` or `ed25519`. `deriveKey` has no defaults; never reuse an AEAD nonce.")
 	add("crypto", `
 owned randBytes(int) bytes -- Returns the given number of cryptographically secure random bytes (0 to 64 MiB).
 randInt(int, int) int -- Returns a cryptographically secure uniform random int in the inclusive range from the low to the high bound.
@@ -28,8 +28,8 @@ verifyPassword(bytes, string) bool -- Reports in constant time whether the passw
 owned mtweiKeygen() crypto.Keypair -- Generates a MikroTik EC-SRP client keypair: a 32-byte private scalar and a 33-byte compressed public key.
 owned mtweiId(string, string, bytes) bytes -- Returns the 32-byte MikroTik EC-SRP validator SHA256(salt + SHA256(user ":" password)) for the router's 16-byte salt.
 owned mtweiClientKey(bytes, bytes, bytes, bytes) bytes -- Returns the 32-byte MikroTik EC-SRP login proof from the private key, server key, client key and validator.
-jwkPublic(bytes) string -- Returns the RFC 7638 canonical public JWK JSON of an RSA or EC private key PEM.
-owned jwkToPem(string) bytes -- Converts a public RSA or EC (P-256, P-384, P-521) JWK to a PKIX PUBLIC KEY PEM; a malformed JWK or off-curve point throws.
+jwkPublic(bytes) string -- Returns the RFC 7638 canonical public JWK JSON of an RSA, EC or ML-DSA private key PEM.
+owned jwkToPem(string) bytes -- Converts a public RSA, EC (P-256, P-384, P-521) or ML-DSA (kty AKP) JWK to a PKIX PUBLIC KEY PEM; a malformed JWK or off-curve point throws.
 owned csr(bytes, list of string) bytes -- Returns a DER PKCS#10 certificate signing request for the domains (first is the common name), signed with the private key PEM.
 owned privateKeyPem(string, bytes) bytes -- Wraps a raw Ed25519, X25519 or ML-DSA private key of the algorithm in a PKCS#8 PRIVATE KEY PEM.
 owned publicKeyPem(string, bytes) bytes -- Wraps a raw Ed25519, X25519 or ML-DSA public key of the algorithm in a PKIX PUBLIC KEY PEM.

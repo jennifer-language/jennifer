@@ -27,6 +27,21 @@ is a new name, never a new function:
 
 An unknown name is an error that lists the known ones.
 
+**Pick a post-quantum algorithm for anything new.** RSA and elliptic curves
+fall to a large quantum computer, and a recorded key exchange can be opened
+later. [NIST's timelines](https://csrc.nist.gov/projects/crypto-transitions/timelines)
+(30 December 2026):
+
+| Names here | Status | Disallowed | Use instead |
+| --- | --- | --- | --- |
+| `"ed25519"`, `"ecdsa-sha256"` with a `"p256"` key | deprecated | after 2027 | `"mldsa65"`; where the other side cannot, `"ecdsa-sha384"` with a `"p384"` key |
+| `"ecdsa-*"` with `"p384"` / `"p521"`, `"rsa-*"` | acceptable, deprecated after 2028 | after 2032 (planned) | `"mldsa65"` |
+| `"x25519"`, `"nacl-sealedbox"` | not a NIST curve; as quantum-vulnerable as P-256 | - | `"hpke-mlkem768x25519"`, or `"mlkem768"` combined with X25519 |
+
+After "disallowed", verifying old signatures and opening old data stays allowed.
+A protocol that fixes its algorithm (ACME, JWT, Discord, GitHub's secrets) keeps it
+until the protocol offers another. AES, SHA-2 and the password hashes are not affected.
+
 **Weak algorithms are there for interop only.** A name a protocol or format
 requires but that no new design should pick is offered by name, never as a
 default, and every unknown-name list tags it `(weak)`:
@@ -317,19 +332,20 @@ def plain as bytes init crypto.blockDecrypt("aes-cbc-pkcs7", $ct, $encKey, $iv);
 use crypto;
 use encoding;
 
-def kp as crypto.Keypair init crypto.keypair("ed25519");
+def kp as crypto.Keypair init crypto.keypair("mldsa65");
 def msg as bytes init encoding.encode("utf-8", "ship it");
-def sig as bytes init crypto.sign("ed25519", $msg, $kp.private);
-def ok as bool init crypto.verify("ed25519", $msg, $sig, $kp.public);   # true
+def sig as bytes init crypto.sign("mldsa65", $msg, $kp.private);
+def ok as bool init crypto.verify("mldsa65", $msg, $sig, $kp.public);   # true
 ```
 
-For a new design pick `"ed25519"` (or `"rsa-pss-*"`); `"rsa-pkcs1-*"` is
-for verifiers that expect PKCS#1 v1.5 (JWT `RS256`, most X.509 and SSH
-deployments). `"mldsa65"` is the quantum-resistant choice (NIST security
-category 3); `"mldsa44"` and `"mldsa87"` are categories 2 and 5. An ML-DSA
+For a new design pick `"mldsa65"`, the quantum-resistant set NIST recommends by
+default (security category 3); `"mldsa44"` and `"mldsa87"` are categories 2 and
+5. `"ed25519"` is for `jennifer-tiny`, which has no ML-DSA, and for protocols
+that fix it; `"rsa-pkcs1-*"` is for verifiers that expect PKCS#1 v1.5 (JWT
+`RS256`, most X.509 and SSH deployments). An ML-DSA
 signature verifies under any FIPS 204 implementation given the same message
 and an empty context; a verifier that expects HashML-DSA or a context string
-does not accept it. Default binary only.
+does not accept it. ML-DSA is on the default binary only.
 
 Publish the public key; keep the private key secret. An Ed25519 private key
 whose public half (bytes 32-63) does not belong to its seed is refused: two
@@ -367,8 +383,8 @@ only):
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `crypto.jwkPublic(privatePem)` | `string` | The **RFC 7638 canonical** public JWK JSON of an RSA or EC key (members sorted, no whitespace). |
-| `crypto.jwkToPem(jwkJson)` | `bytes` | The inverse: a public JWK (RSA `{kty, n, e}` or EC `{kty, crv, x, y}`) as a PKIX `PUBLIC KEY` PEM, the form `verify` takes. Resolves a JWKS entry (by `kid`) to a verification key. The numbers are unpadded base64url in its canonical form, without line breaks, and have one width: `x` and `y` the curve's full size, `n` and `e` no leading zero byte (RFC 7518), so a key has one spelling. Curves `P-256` / `P-384` / `P-521`; an off-curve point or malformed JWK is an error, as are a member given twice or under another case (`"KTY"`), an even or sub-3 RSA exponent, and an even or sub-1024-bit modulus. |
+| `crypto.jwkPublic(privatePem)` | `string` | The **RFC 7638 canonical** public JWK JSON of an RSA, EC or ML-DSA key (members sorted, no whitespace). |
+| `crypto.jwkToPem(jwkJson)` | `bytes` | The inverse: a public JWK (RSA `{kty, n, e}`, EC `{kty, crv, x, y}`, or ML-DSA `{kty, alg, pub}` with `kty` `AKP`, RFC 9964) as a PKIX `PUBLIC KEY` PEM, the form `verify` takes (an ML-DSA one goes through `publicKeyFromPem` first). Resolves a JWKS entry (by `kid`) to a verification key. The numbers are unpadded base64url in its canonical form, without line breaks, and have one width: `x` and `y` the curve's full size, `n` and `e` no leading zero byte (RFC 7518), so a key has one spelling. Curves `P-256` / `P-384` / `P-521`; an off-curve point or malformed JWK is an error, as are a member given twice or under another case (`"KTY"`), an even or sub-3 RSA exponent, and an even or sub-1024-bit modulus. |
 | `crypto.csr(privatePem, domains)` | `bytes` | A DER PKCS#10 certificate-signing request over a `list of string` of domains (subject-alt DNS names; the first is the common name), signed with the key: RSA, EC, Ed25519 or ML-DSA (the last two as [PEM keys](#pem-keys)). |
 
 `jwkPublic` is canonical, so its SHA-256 is the **JWK thumbprint** (RFC 7638),
@@ -379,8 +395,8 @@ use crypto;
 use encoding;
 use hash;
 
-def key as crypto.Keypair init crypto.keypair("p256");
-def jwk as string init crypto.jwkPublic($key.private);       # {"crv":"P-256","kty":"EC",...}
+def key as crypto.Keypair init crypto.keypair("p384");
+def jwk as string init crypto.jwkPublic($key.private);       # {"crv":"P-384","kty":"EC",...}
 def thumbprint as bytes init hash.compute("sha256", encoding.encode("utf-8", $jwk));
 def csr as bytes init crypto.csr($key.private, ["example.com", "www.example.com"]);
 ```
@@ -523,7 +539,8 @@ def key as bytes init crypto.deriveKey("hkdf-sha256", $bob, $salt, 32, crypto.Kd
 ## Key wrapping
 
 `crypto.wrap` / `crypto.unwrap` encrypt to the holder of a public key. For a
-new design pick `"hpke-mlkem768x25519"` (post-quantum) or `"nacl-sealedbox"`.
+new design pick `"hpke-mlkem768x25519"` (post-quantum); `"nacl-sealedbox"` is
+for `jennifer-tiny` and for services that take nothing else.
 
 ### RSA-OAEP
 

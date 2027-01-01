@@ -10,6 +10,8 @@
 # by bare identifier as well as its exported surface. HMAC and EdDSA keys are
 # makeable in pure Jennifer, so they are covered here; RS256 / ES256 need PEM
 # keys and are covered by the Go test (cmd/jennifer/jwt_test.go).
+use binary;
+use hash;
 use encoding;
 use testing;
 use json;
@@ -1132,4 +1134,109 @@ func leewayPolicy(seconds as int) as Policy {
     def p as Policy;
     $p.leewaySec = $seconds;
     return $p;
+}
+
+# ---- ML-DSA (RFC 9964) ----
+
+def const MLDSA as list of string init ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"];
+
+func mldsaPem(alg as string, seed as bytes) {
+    return crypto.privateKeyPem(cryptoAlg($alg), $seed);
+}
+
+func kindOf(f as func()) as string {
+    try {
+        $f();
+    } catch (e) {
+        return $e.kind;
+    }
+    return "";
+}
+
+func testMldsaRoundTrip() {
+    for (def alg in MLDSA) {
+        def algo as string init cryptoAlg($alg);
+        def kp as crypto.Keypair init crypto.keypair($algo);
+        def tok as string init sign($alg, sampleClaims(), $kp.private);
+        testing.assertEqual(json.asString(header($tok), "/alg"), $alg);
+        testing.assertEqual(json.asString(verify($alg, $tok, $kp.public), "/sub"), "ada");
+        # the same keys as PEM, on both sides
+        def pemTok as string init sign($alg, sampleClaims(), mldsaPem($alg, $kp.private));
+        testing.assertEqual(
+            json.asString(verify($alg, $pemTok, crypto.publicKeyPem($algo, $kp.public)), "/sub"),
+            "ada");
+        def other as crypto.Keypair init crypto.keypair($algo);
+        testing.assertEqual(kindOf(func() {
+            verify($alg, $tok, $other.public);
+        }), "value");
+    }
+}
+
+# The kid of each RFC 9964 A.1 key is its thumbprint; its private key is the
+# all-zero seed.
+func testMldsaJwkMatchesRfc9964() {
+    def kids as list of string init [
+        "T4xl70S7MT6Zeq6r9V9fPJGVn76wfnXJ21-gyo0Gu6o",
+        "Suiu29qbfuaBaR4Ats-c6XQBePB_OpAxAwcTR_0KXVM",
+        "tRn1JNIkgMsABVQBlXeDHxAIcclh-2IX0UdDEzPt5XU"
+    ];
+    for (def i in 0..3) {
+        def jwk as string init crypto.jwkPublic(mldsaPem(MLDSA[$i], binary.make(32)));
+        testing.assertEqual(
+            encodeSegment(hash.compute("sha256", encoding.encode("utf-8", $jwk))),
+            $kids[$i]);
+    }
+}
+
+func testMldsaJwks() {
+    def kp as crypto.Keypair init crypto.keypair("mldsa65");
+    def pem as bytes init mldsaPem("ML-DSA-65", $kp.private);
+    def tok as string init signWithKid("ML-DSA-65", sampleClaims(), $pem, "pq1");
+    def set as string init jwksFor($pem, "pq1");
+    testing.assertEqual(json.asString(verifyJwks("ML-DSA-65", $tok, $set), "/sub"), "ada");
+    def keys as map of string to string init jwksKeys("ML-DSA-65", $set);
+    testing.assertEqual(json.asString(verifyWithKeys("ML-DSA-65", $tok, $keys), "/sub"), "ada");
+    def asJwk as map of string to string init {"pq1": crypto.jwkPublic($pem)};
+    testing.assertEqual(json.asString(verifyWithKeys("ML-DSA-65", $tok, $asJwk), "/sub"), "ada");
+    testing.assertEqual(jwksKeys("ML-DSA-44", $set), {});
+}
+
+# A key is bound to its alg: another parameter set, a JWK without "alg" and a
+# key of the wrong size are refused.
+func testMldsaKeyMustFit() {
+    def kp as crypto.Keypair init crypto.keypair("mldsa65");
+    def pem as bytes init mldsaPem("ML-DSA-65", $kp.private);
+    def tok as string init signWithKid("ML-DSA-65", sampleClaims(), $pem, "pq1");
+    def set as string init jwksFor($pem, "pq1");
+    def noAlg as string init strings.replace($set, "\"alg\":\"ML-DSA-65\",", "");
+    testing.assertNotEqual($noAlg, $set);
+    def calls as list of func() init [
+        func() {
+            sign("ML-DSA-44", sampleClaims(), $pem);
+        },
+        func() {
+            sign("ML-DSA-65", sampleClaims(), $kp.public);
+        },
+        func() {
+            sign("ML-DSA-65", sampleClaims(), crypto.keypair("p256").private);
+        },
+        func() {
+            verify("ML-DSA-65", $tok, $kp.private);
+        },
+        func() {
+            verify("ML-DSA-44", $tok, $kp.public);
+        },
+        func() {
+            verifyJwks("ML-DSA-65", $tok, $noAlg);
+        },
+        func() {
+            verifyJwks("ML-DSA-65", $tok, jwksFor(crypto.keypair("p256").private, "pq1"));
+        },
+        func() {
+            verifyJwks("ML-DSA-65", $tok, strings.replace($set, "ML-DSA-65", "ML-DSA-87"));
+        }
+    ];
+    for (def i in 0..len($calls)) {
+        testing.assertEqual("{$i} " + kindOf($calls[$i]), "{$i} value");
+    }
 }
