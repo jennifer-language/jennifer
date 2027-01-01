@@ -51,7 +51,9 @@ TLS: RSA key exchange as an opt-in in `net.TLSOptions` (M33.29). `resque` reads
 and writes php-resque's jobs beside Ruby's (M33.30). Mutual TLS: a client
 certificate in `net.TLSOptions` and `sql` (M33.31), and an `httpd` server that
 asks for one (M33.32). From user feedback: the ISO week and calendar arithmetic
-in `time` (M33.33), and capturing what a call prints (M33.34).
+in `time` (M33.33), and capturing what a call prints (M33.34). Post-quantum: ML-DSA
+signatures in `jwt` (M33.35), and certificate profiles, ML-DSA keys and Merkle Tree
+Certificates in `acme` (M33.36).
 
 #### M33.1 - generic functions (was DRAFT#33)
 
@@ -456,7 +458,7 @@ arrives as a JWK (from a JWKS, a DPoP proof's header) or an Ed25519 key has
 no such path.
 
 - **`jwt.thumbprint(jwkJson as string) as string`**: the required members
-  only (RSA `e kty n`, EC `crv kty x y`, OKP `crv kty x`), sorted, no
+  only (RSA `e kty n`, EC `crv kty x y`, OKP `crv kty x`, AKP `alg kty pub`), sorted, no
   whitespace, SHA-256, base64url without padding. Other members are
   ignored; a missing required member or an unknown `kty` throws `"value"`.
 - **`jwt.thumbprintUri(jwkJson)`**: the RFC 9278 form,
@@ -465,7 +467,8 @@ no such path.
   use needs them); building JWKs (the `jose` deck idea).
 
 - **Docs:** `jwt` entry in `JENNIFER.md`, the module's doc comments.
-- **Tests:** RFC 7638's RSA example; RFC 8037's Ed25519 example; an EC key
+- **Tests:** RFC 7638's RSA example; RFC 8037's Ed25519 example; RFC 9964's
+  ML-DSA keys; an EC key
   equal to `crypto.hash` over `crypto.jwkPublic`; extra members (`kid`,
   `use`) change nothing; a missing member and an unknown `kty` throw.
 
@@ -1220,6 +1223,37 @@ nests.
   counts against the task's allocation budget.
 - **Not here:** stdout set for the rest of the program, filters over the output,
   and a stderr counterpart.
+
+**Requires:** none.
+
+#### M33.35 - `jwt`: ML-DSA signatures
+
+**Done.** `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87` (RFC 9964) in `sign`, `verify`,
+`verifyWithKeys`, `verifyJwks` and `jwksKeys`.
+
+- **Keys** are raw bytes, as `crypto.keypair("mldsa65")` returns them, or PEM. A key
+  of another parameter set is kind `"value"`.
+- **JWKs** have `kty` `AKP`, and their `alg` is required. `crypto.jwkPublic` and
+  `crypto.jwkToPem` read and write them.
+- **Not here:** private JWKs (the `jose` deck), SLH-DSA.
+
+**Requires:** none.
+
+#### M33.36 - `acme`: profiles, ML-DSA and Merkle Tree Certificates
+
+**Done.** What a CA that issues post-quantum certificates needs of its client.
+
+- **Profiles** (draft-ietf-acme-profiles): `Client.profiles`, and
+  `OrderOptions.profile`. One the CA does not offer is refused before a request.
+- **ML-DSA account keys** (RFC 9964). Certificate keys go through `crypto.csr`.
+- **`fetchCertificate(client, url)`** returns the chain, its
+  `CERTIFICATE PROPERTIES` block and its alternates. An optional alternate that is
+  not ready (202) is `ready: false` with `retryAfterSec`
+  (draft-ietf-plants-merkle-tree-certs).
+- **Not here:** verifying a Merkle Tree proof, and serving several chains by trust
+  anchor in `httpd`; both wait for Go's `crypto/tls`.
+
+Both drafts may change before they are RFCs; check them again before the release.
 
 **Requires:** none.
 

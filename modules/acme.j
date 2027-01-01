@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.31.0
+# pragma-jennifer-version: >=0.32.0
 
 /**
  * An ACME (RFC 8555) client: obtain and renew TLS certificates from Let's
  * Encrypt and compatible CAs. It drives the full flow - account registration, a
  * new order, HTTP-01 or DNS-01 challenge, CSR finalize, and certificate download
  * - over `http` + `json`, with every request a JWS signed by the account key
- * (`RS256` for an RSA key; `ES256` / `ES384` / `ES512` for an EC key, by curve).
- * Keys and the CSR come from the `crypto` library, so this needs the default
- * `jennifer` binary.
+ * (`RS256` for an RSA key; `ES256` / `ES384` / `ES512` for an EC key, by curve;
+ * `ML-DSA-*` for an ML-DSA key). Keys and the CSR come from the `crypto`
+ * library, so this needs the default `jennifer` binary.
  *
  * The building blocks are separate calls, not one `obtain()`, because proving
  * domain control is the caller's job: between `order` and `finalize` you must
@@ -41,13 +41,14 @@
  * use crypto;
  * import "acme.j" as acme;
  *
- * def key as bytes init crypto.keypair("p256").private;
+ * def key as bytes init crypto.keypair("p384").private;
  * def client as acme.Client init acme.connect(
  *     "https://acme-staging-v02.api.letsencrypt.org/directory", $key);
  * $client = acme.register($client, "you@example.com");
  * def order as acme.Order init acme.order($client, ["example.com"]);
  */
 import "./http.j" as http;
+import "./uri.j" as uri;
 include "server_text.inc.j";
 use json;
 use crypto;
@@ -57,6 +58,7 @@ use convert;
 use regex;
 use strings;
 use lists;
+use maps;
 use time;
 use channel;
 
@@ -72,9 +74,11 @@ use channel;
  * @field newOrder {string} the CA's new-order endpoint
  * @field accountKey {bytes} the account private key, PEM-encoded
  * @field alg {string} the JWS algorithm for the key: `RS256` for RSA; `ES256` / `ES384` / `ES512`
- * for EC, by curve
+ * for EC, by curve; `ML-DSA-44` / `65` / `87` for ML-DSA
  * @field kid {string} the account URL (empty until `register`)
  * @field allowInsecureHttp {bool} allow `http://` to a non-loopback host (set from `Options`)
+ * @field profiles {map of string to string} the certificate profiles the CA offers, name to the URL
+ *   of its description; empty when it offers none
  * @field nonces {channel of string} the anti-replay nonce for the next request, shared by every
  *   copy of the client (internal; set by `connect`)
  */
@@ -87,6 +91,7 @@ export def struct Client {
     alg as string,
     kid as string,
     allowInsecureHttp as bool,
+    profiles as map of string to string init {},
     nonces as channel of string
 };
 
@@ -105,13 +110,24 @@ export def struct Options {
  * @field authorizations {list of string} the per-identifier authorization URLs
  * @field finalize {string} the finalize URL (POST the CSR here)
  * @field certificate {string} the certificate URL (empty until issued)
+ * @field profile {string} the certificate profile ("" from a CA without profiles)
  */
 export def struct Order {
     url as string,
     status as string,
     authorizations as list of string,
     finalize as string,
-    certificate as string
+    certificate as string,
+    profile as string init ""
+};
+
+/**
+ * Options for `order`.
+ * @field profile {string} the certificate profile to ask for, one of `Client.profiles`; "" leaves
+ *   the choice to the CA
+ */
+export def struct OrderOptions {
+    profile as string
 };
 
 /**
@@ -226,6 +242,7 @@ func fetchNonce(client as Client) {
         $client.allowInsecureHttp,
         "HEAD",
         $client.newNonce,
+        "",
         "");
     if ($resp.status != 200 and $resp.status != 204) {
         throw problemError("acme: the newNonce request failed ({$resp.status})", $resp);
@@ -252,7 +269,10 @@ func isNonceSafe(s as string) {
     return regex.matches('\A[A-Za-z0-9_-]+\z', $s);
 }
 
-# signAlgo maps a JOSE alg to its crypto.sign algorithm name. The suffix is the
+# ML_DSA starts the JOSE alg of an ML-DSA key (RFC 9964).
+def const ML_DSA as string init "ML-DSA-";
+
+# signAlgo maps an RS* / ES* JOSE alg to its crypto.sign algorithm name. The suffix is the
 # hash width, so ES384 -> "ecdsa-sha384", RS512 -> "rsa-pkcs1-sha512", and so on.
 func signAlgo(alg as string) {
     def family as string init "ecdsa-";
@@ -269,13 +289,23 @@ func signAlgo(alg as string) {
 }
 
 func signInput(client as Client, input as bytes) {
+    if (strings.startsWith($client.alg, ML_DSA)) {
+        def algo as string init "mldsa" + strings.trimPrefix($client.alg, ML_DSA);
+        return crypto.sign($algo, $input, crypto.privateKeyFromPem($algo, $client.accountKey));
+    }
     return crypto.sign(signAlgo($client.alg), $input, $client.accountKey);
 }
 
 # jws POSTs a signed request to url. `payload` is the JSON body ("" for the
 # POST-as-GET form). `useJwk` embeds the account public JWK (account creation);
-# otherwise the account `kid` is used. Returns the http.Response.
-func jws(client as Client, url as string, payload as string, useJwk as bool) {
+# otherwise the account `kid` is used. `accept` is the Accept header, "" for
+# none. Returns the http.Response.
+func jws(
+    client as Client,
+    url as string,
+    payload as string,
+    useJwk as bool,
+    accept as string) as http.Response {
     if (not $useJwk and $client.kid == "") {
         throw acmeError("acme: the client has no account; call acme.register first", 0);
     }
@@ -298,7 +328,12 @@ func jws(client as Client, url as string, payload as string, useJwk as bool) {
     def sig as bytes init signInput($client, encoding.encode("utf-8", $signingInput));
     def jwsBody as string init '{"protected":"' + $head + "\",\"payload\":\"" + $body +
         "\",\"signature\":\"" + encodeSeg($sig) + '"}';
-    def resp as http.Response init exchange($client.allowInsecureHttp, "POST", $url, $jwsBody);
+    def resp as http.Response init exchange(
+        $client.allowInsecureHttp,
+        "POST",
+        $url,
+        $jwsBody,
+        $accept);
     keepNonce($client, $resp);
     return $resp;
 }
@@ -306,11 +341,19 @@ func jws(client as Client, url as string, payload as string, useJwk as bool) {
 # exchange sends one request to the CA, over https only (see requireHttps). A
 # malformed HTTP answer is an AcmeError; the generic kinds (a socket failure, a
 # deadline, a cap, ...) go on as http threw them.
-func exchange(allowInsecureHttp as bool, method as string, url as string, body as string) {
+func exchange(
+    allowInsecureHttp as bool,
+    method as string,
+    url as string,
+    body as string,
+    accept as string) {
     requireHttps($url, $allowInsecureHttp);
     def headers as map of string to string init {};
     if ($method == "POST") {
         $headers["Content-Type"] = "application/jose+json";
+    }
+    if ($accept != "") {
+        $headers["Accept"] = $accept;
     }
     try {
         return http.request($method, $url, $headers, $body);
@@ -392,15 +435,17 @@ func problemError(message as string, resp as http.Response) {
     } catch (e) {
         $err.problem = json.decode("null");
     }
-    for (def k in $resp.headers) {
-        if (strings.lower($k) == "retry-after") {
-            def ra as string init strings.trim($resp.headers[$k]);
-            if (regex.matches('^[0-9]{1,9}$', $ra)) {
-                $err.retryAfterSec = convert.toInt($ra);
-            }
-        }
-    }
+    $err.retryAfterSec = retryAfter($resp);
     return $err;
+}
+
+# retryAfter is the Retry-After header's seconds, 0 when absent or a date.
+func retryAfter(resp as http.Response) as int {
+    def ra as string init strings.trim(http.header($resp, "Retry-After"));
+    if (regex.matches('^[0-9]{1,9}$', $ra)) {
+        return convert.toInt($ra);
+    }
+    return 0;
 }
 
 # withProblem fills an error's problem fields from a problem document (a JSON
@@ -497,27 +542,43 @@ func jsonQuote(s as string) {
 # BAD_NONCE is the problem type of an expired or unknown nonce.
 def const BAD_NONCE as string init "urn:ietf:params:acme:error:badNonce";
 
-# jwsOk is jws plus a check of the status against the ones RFC 8555 gives the
+# jwsRetry is jws, once more after a `badNonce` problem with the nonce that
+# answer brought (RFC 8555 6.5): CAs expire nonces at will, so a client is
+# expected to retry it.
+func jwsRetry(
+    client as Client,
+    url as string,
+    payload as string,
+    useJwk as bool,
+    accept as string) as http.Response {
+    def resp as http.Response init jws($client, $url, $payload, $useJwk, $accept);
+    if ($resp.status == 400 and strings.contains($resp.body, BAD_NONCE)) {
+        return jws($client, $url, $payload, $useJwk, $accept);
+    }
+    return $resp;
+}
+
+# refused is the AcmeError of an answer with another status than the request's.
+func refused(url as string, resp as http.Response) as AcmeError {
+    return problemError(
+        "acme: request to " + $url + " failed ({$resp.status}): " +
+            plain($resp.body, PROBLEM_MAX),
+        $resp);
+}
+
+# jwsOk is jwsRetry plus a check of the status against the ones RFC 8555 gives the
 # request (`created`: 201 or 200, else 200). Any other is an error: a redirect
 # is not followed, and an ACME error answer carries an RFC 7807 problem
-# document, which the error does too. A `badNonce` problem is retried once, with
-# the nonce that answer brought (RFC 8555 6.5): CAs expire nonces at will, so a
-# client is expected to retry it.
+# document, which the error does too.
 func jwsOk(
     client as Client,
     url as string,
     payload as string,
     useJwk as bool,
     created as bool) as http.Response {
-    def resp as http.Response init jws($client, $url, $payload, $useJwk);
-    if ($resp.status == 400 and strings.contains($resp.body, BAD_NONCE)) {
-        $resp = jws($client, $url, $payload, $useJwk);
-    }
+    def resp as http.Response init jwsRetry($client, $url, $payload, $useJwk, "");
     if ($resp.status != 200 and not ($created and $resp.status == 201)) {
-        throw problemError(
-            "acme: request to " + $url + " failed ({$resp.status}): " +
-                plain($resp.body, PROBLEM_MAX),
-            $resp);
+        throw refused($url, $resp);
     }
     return $resp;
 }
@@ -525,7 +586,8 @@ func jwsOk(
 # ---- account + directory ----
 
 # algForKey picks the JWS algorithm for an account key from its public JWK:
-# RSA -> RS256; EC by curve -> ES256 (P-256) / ES384 (P-384) / ES512 (P-521).
+# RSA -> RS256; EC by curve -> ES256 (P-256) / ES384 (P-384) / ES512 (P-521);
+# ML-DSA -> its JWK's alg (RFC 9964).
 # The curve *must* drive the ES alg - JOSE binds ES256 to P-256, ES384 to P-384,
 # ES512 to P-521, so a P-384 key signed as "ES256" is a malformed JWS the CA
 # rejects. An unrecognised key type is an error rather than a silent wrong guess.
@@ -543,13 +605,19 @@ func algForKey(accountKey as bytes) {
     if (strings.contains($jwk, "\"crv\":\"P-521\"")) {
         return "ES512";
     }
-    throw acmeError("acme: unsupported account key type (want RSA or EC P-256/P-384/P-521)", 0);
+    if (strings.contains($jwk, "\"kty\":\"AKP\"")) {
+        return json.asString(json.decode($jwk), "/alg");
+    }
+    throw acmeError(
+        "acme: unsupported account key type (want RSA, EC P-256/P-384/P-521 or ML-DSA)",
+        0);
 }
 
 /**
  * Build a client from a CA directory URL and an account private key (PEM
- * `bytes`, RSA or EC - the `private` half of `crypto.keypair("rsa2048")` or
- * `crypto.keypair("p256")`). Fetches the directory to learn the CA's endpoints.
+ * `bytes`, RSA, EC or ML-DSA - the `private` half of `crypto.keypair("p384")` or
+ * `crypto.keypair("rsa3072")`; ML-DSA only where the CA takes it for accounts).
+ * Fetches the directory to learn the CA's endpoints and certificate profiles.
  * Does not yet register. `Options.allowInsecureHttp` lets the client talk
  * plain `http://` to a non-loopback test CA (RFC 8555 requires https; never
  * set it for a real CA - anyone on the path could then redirect the
@@ -564,7 +632,7 @@ func algForKey(accountKey as bytes) {
  *   use crypto;
  *   import "acme.j" as acme;
  *
- *   def key as bytes init crypto.keypair("p256").private;
+ *   def key as bytes init crypto.keypair("p384").private;
  *   def client as acme.Client init acme.connect(
  *       "http://ca.lab.internal:4001/directory", $key,
  *       acme.Options{allowInsecureHttp: true});
@@ -572,7 +640,12 @@ func algForKey(accountKey as bytes) {
 export func connect(directoryUrl as string, accountKey as bytes, options? as Options) as Client {
     requireHttps($directoryUrl, $options.allowInsecureHttp);
     def alg as string init algForKey($accountKey);
-    def resp as http.Response init exchange($options.allowInsecureHttp, "GET", $directoryUrl, "");
+    def resp as http.Response init exchange(
+        $options.allowInsecureHttp,
+        "GET",
+        $directoryUrl,
+        "",
+        "");
     if ($resp.status != 200) {
         throw problemError("acme.connect: directory fetch failed ({$resp.status})", $resp);
     }
@@ -586,10 +659,35 @@ export func connect(directoryUrl as string, accountKey as bytes, options? as Opt
         alg: $alg,
         kid: "",
         allowInsecureHttp: $options.allowInsecureHttp,
+        profiles: readProfiles($dir, $resp.status),
         nonces: newNonces()
     };
     for (def u in [$out.newNonce, $out.newAccount, $out.newOrder]) {
         requireHttps($u, $out.allowInsecureHttp);
+    }
+    return $out;
+}
+
+# readProfiles reads the directory's meta.profiles (draft-ietf-acme-profiles): a
+# map of profile name to the URL of its description, {} when there is none.
+func readProfiles(dir as json.Value, status as int) as map of string to string {
+    def out as map of string to string init {};
+    if (not json.has($dir, "/meta/profiles")) {
+        return $out;
+    }
+    if (json.typeOf($dir, "/meta/profiles") != "map") {
+        throw acmeError("acme: the directory's /meta/profiles is not an object", $status);
+    }
+    def profiles as json.Value init json.get($dir, "/meta/profiles");
+    for (def name in json.keys($profiles)) {
+        def at as string init "/" +
+            strings.replace(strings.replace($name, "~", "~0"), "/", "~1");
+        if ($name == "" or json.typeOf($profiles, $at) != "string") {
+            throw acmeError(
+                "acme: the directory's profile " + jsonQuote($name) + " is not a name with a URL",
+                $status);
+        }
+        $out[$name] = json.asString($profiles, $at);
     }
     return $out;
 }
@@ -644,35 +742,68 @@ func parseOrder(url as string, resp as http.Response) {
     if (json.has($v, "/certificate")) {
         $cert = member($v, "/certificate", "order", $resp.status);
     }
+    def profile as string init "";
+    if (json.has($v, "/profile")) {
+        $profile = member($v, "/profile", "order", $resp.status);
+    }
     return Order{
         url: $url,
         status: $status,
         authorizations: $authz,
         finalize: member($v, "/finalize", "order", $resp.status),
-        certificate: $cert
+        certificate: $cert,
+        profile: $profile
     };
 }
 
 /**
  * Create an order for one or more domains. The returned order is `pending` with
  * one authorization URL per domain.
+ *
+ * `OrderOptions.profile` asks for one of the CA's certificate profiles
+ * (`Client.profiles`), which settle what it issues: the lifetime, the key
+ * usages, the signature algorithm. One the CA does not offer is refused before
+ * anything is sent; one it refuses for this order is an `AcmeError` with the
+ * `problemType` `urn:ietf:params:acme:error:invalidProfile`.
  * @param client {Client} a registered client
  * @param domains {list of string} the domains to certify (the first is the CN)
+ * @param opts? {OrderOptions} the profile; left out, the CA's choice
  * @return {Order} the new order
- * @throws {AcmeError} on an order error, or a response without the order URL
+ * @throws {AcmeError} on an order error, a profile the CA does not offer, an answer with another
+ *   profile than the one asked for, or a response without the order URL
+ * @example
+ *   def order as acme.Order init acme.order(
+ *       $client, ["example.com"], acme.OrderOptions{profile: "shortlived"});
  */
-export func order(client as Client, domains as list of string) as Order {
+export func order(client as Client, domains as list of string, opts? as OrderOptions) as Order {
+    if ($opts.profile != "" and not maps.has($client.profiles, $opts.profile)) {
+        throw acmeError(
+            "acme.order: the CA offers no profile " + jsonQuote($opts.profile) + " (it offers: " +
+                strings.join(maps.keys($client.profiles), ", ") + ")",
+            0);
+    }
     def ids as list of string init [];
     for (def d in $domains) {
         $ids[] = '{"type":"dns","value":"' + jsonEsc($d) + '"}';
     }
-    def payload as string init '{"identifiers":[' + strings.join($ids, ",") + ']}';
+    def payload as string init '{"identifiers":[' + strings.join($ids, ",") + ']';
+    if ($opts.profile != "") {
+        $payload = $payload + ",\"profile\":\"" + jsonEsc($opts.profile) + "\"";
+    }
+    $payload = $payload + '}';
     def resp as http.Response init jwsOk($client, $client.newOrder, $payload, false, true);
     def url as string init http.header($resp, "Location");
     if (len($url) == 0) {
         throw acmeError("acme.order: no order Location header", 0);
     }
-    return parseOrder($url, $resp);
+    def out as Order init parseOrder($url, $resp);
+    if ($opts.profile != "" and $out.profile != $opts.profile) {
+        throw acmeError(
+            "acme.order: asked for the profile " + jsonQuote($opts.profile) +
+                ", the CA's order has " + jsonQuote($out.profile),
+            0);
+    }
+    return $out;
 }
 
 /**
@@ -921,7 +1052,136 @@ export func finalizeOrder(
 }
 
 /**
+ * What a certificate URL served.
+ * @field ready {bool} false while the certificate is not available yet (only an optional alternate)
+ * @field chain {string} the PEM certificate chain, leaf first; "" when not `ready`
+ * @field properties {string} the `CERTIFICATE PROPERTIES` PEM block of the chain, for a server that
+ *   negotiates trust anchors (`properties + chain` is the file); "" when the CA sent none
+ * @field alternates {list of string} the URLs of other chains for the same certificate
+ * @field optionalAlternates {list of string} the URLs of optional chains, which may not be ready:
+ *   a Merkle Tree CA's landmark-relative certificate
+ * @field retryAfterSec {int} when not `ready`, the seconds to wait before asking again; 0 when the
+ *   CA gave none, or a date
+ */
+export def struct Certificate {
+    ready as bool,
+    chain as string,
+    properties as string,
+    alternates as list of string,
+    optionalAlternates as list of string,
+    retryAfterSec as int
+};
+
+# CHAIN_TYPES is the Accept header of a certificate download: the chain with a
+# CertificatePropertyList (draft-ietf-tls-trust-anchor-ids 7.4), else RFC 8555's.
+def const CHAIN_TYPES as string init "application/pem-certificate-chain-with-properties, " +
+    "application/pem-certificate-chain;q=0.9";
+
+# CHAIN_PATTERN is a whole chain file: at most one property list, then
+# certificates, and nothing else.
+def const CHAIN_PATTERN as string init '\A\s*(-----BEGIN CERTIFICATE PROPERTIES-----' +
+    '[A-Za-z0-9+/=\s]+-----END CERTIFICATE PROPERTIES-----\s*)?' +
+    '((?:-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----\s*)+)\z';
+
+/**
+ * Fetch a certificate by URL: an order's `certificate`, or one of the
+ * `alternates` / `optionalAlternates` an earlier call returned.
+ *
+ * A Merkle Tree CA serves the certificate to deploy from the order, and a
+ * smaller landmark-relative one from an optional alternate some time later.
+ * Until then that URL answers with `ready` false: ask again after
+ * `retryAfterSec`, and do not hold back the first certificate for it, or give
+ * it up when the alternate fails.
+ * @param client {Client} a registered client
+ * @param url {string} the certificate URL
+ * @return {Certificate} the chain, or `ready` false
+ * @throws {AcmeError} when the CA refuses, or the answer is not a PEM certificate chain
+ * @example
+ *   def cert as acme.Certificate init acme.fetchCertificate($client, $issued.certificate);
+ *   for (def url in $cert.optionalAlternates) {
+ *       def alt as acme.Certificate init acme.fetchCertificate($client, $url);
+ *       if (not $alt.ready) {
+ *           io.printf("ask again in %d s\n", $alt.retryAfterSec);
+ *       }
+ *   }
+ */
+export func fetchCertificate(client as Client, url as string) as Certificate {
+    def resp as http.Response init jwsRetry($client, $url, "", false, CHAIN_TYPES);
+    if ($resp.status == 202) {
+        return Certificate{
+            ready: false,
+            chain: "",
+            properties: "",
+            alternates: [],
+            optionalAlternates: [],
+            retryAfterSec: retryAfter($resp)
+        };
+    }
+    if ($resp.status != 200) {
+        throw refused($url, $resp);
+    }
+    def m as regex.Match init regex.find(CHAIN_PATTERN, $resp.body);
+    if ($m.start < 0) {
+        throw acmeError(
+            "acme.fetchCertificate: the answer is not a PEM certificate chain",
+            $resp.status);
+    }
+    return Certificate{
+        ready: true,
+        chain: $m.groups[1],
+        properties: $m.groups[0],
+        alternates: linked($resp, $url, "alternate"),
+        optionalAlternates: linked($resp, $url, "acme-optional-alternate"),
+        retryAfterSec: 0
+    };
+}
+
+# LINK_PATTERN is one link of a Link header (RFC 8288 3): the target and its
+# parameters. A quoted value may hold any character, a `<` or `,` too.
+def const LINK_PATTERN as string init '<([^>]*)>((?:\s*;\s*[^\s=;,"]+(?:\s*=\s*' +
+    '(?:"(?:[^"\\]|\\.)*"|[^\s;,"]*))?)*)';
+
+# LINK_PARAM is one parameter: its name, and its value quoted or bare.
+def const LINK_PARAM as string init ';\s*([^\s=;,"]+)(?:\s*=\s*' +
+    '(?:"((?:[^"\\]|\\.)*)"|([^\s;,"]*)))?';
+
+# linked lists the targets of an answer's links with the relation `rel`, as
+# absolute URLs. Only a link's first `rel` counts, which may name several
+# relations; they compare case-insensitively.
+func linked(resp as http.Response, base as string, rel as string) as list of string {
+    def out as list of string init [];
+    for (def link in regex.findAll(LINK_PATTERN, http.header($resp, "Link"))) {
+        for (def p in regex.findAll(LINK_PARAM, $link.groups[1])) {
+            if (strings.lower($p.groups[0]) != "rel") {
+                continue;
+            }
+            def rels as list of string init strings.split(
+                strings.lower($p.groups[1] + $p.groups[2]),
+                " ");
+            if (lists.contains($rels, $rel)) {
+                $out[] = absolute($link.groups[0], $base);
+            }
+            break;
+        }
+    }
+    return $out;
+}
+
+# absolute resolves a link's target against the URL that sent it.
+func absolute(target as string, base as string) as string {
+    try {
+        return uri.resolve($base, strings.trim($target));
+    } catch (e) {
+        if ($e.kind != "uri") {
+            throw $e;
+        }
+        throw acmeError("acme: malformed URL in a Link header", 0);
+    }
+}
+
+/**
  * Download the issued certificate chain (PEM) for a valid order.
+ * `fetchCertificate` also returns the CA's alternate chains.
  * @param client {Client} a registered client
  * @param order {Order} a `valid` order (with a `certificate` URL)
  * @return {string} the PEM certificate chain (leaf first)

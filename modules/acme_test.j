@@ -550,7 +550,7 @@ func testANonUtf8AnswerKeepsItsStatus() {
         serveLatin1($listener, "502 Bad Gateway");
     };
     try {
-        exchange(true, "GET", $addr + "/dir", "");
+        exchange(true, "GET", $addr + "/dir", "", "");
         throw Error{kind: "missed", message: "a body that is not UTF-8"};
     } catch (e) {
         testing.assertEqual($e.kind, "acme");
@@ -705,4 +705,222 @@ func testMessageIsPlain() {
     def err as AcmeError init settledError("m", $v, "/error");
     testing.assertEqual($err.message, "m: x?y z");
     testing.assertEqual($err.detail, "x\u001by\nz");
+}
+
+# ---- profiles (draft-ietf-acme-profiles) ----
+
+func readProfilesOf(dir as string) as map of string to string {
+    return readProfiles(json.decode($dir), 200);
+}
+
+func testReadProfiles() {
+    testing.assertEqual(readProfilesOf('{}'), {});
+    testing.assertEqual(readProfilesOf('{"meta":{"website":"x"}}'), {});
+    testing.assertEqual(
+        readProfilesOf('{"meta":{"profiles":{"a/b~c":"https://ca/1","mtc":"data:,x"}}}'),
+        {"a/b~c": "https://ca/1", "mtc": "data:,x"});
+    for (def bad in ['[]', '"x"', 'null', '{"a":1}', '{"":"https://ca"}']) {
+        def kind as string init "";
+        try {
+            readProfilesOf('{"meta":{"profiles":' + $bad + '}}');
+        } catch (e) {
+            $kind = $e.kind;
+        }
+        testing.assertEqual($kind, "acme");
+    }
+}
+
+# orderCa answers /nonce and one order naming `profile`, and returns the order
+# request's payload.
+func orderCa(srv as httpd.Server, profile as string) as string {
+    def payload as string init "";
+    for (def i in 0..2) {
+        def r as httpd.Request init httpd.accept($srv);
+        httpd.setHeader($r, "Replay-Nonce", "n{$i}");
+        if (httpd.path($r) == "/nonce") {
+            httpd.respond($r, 200, "");
+            continue;
+        }
+        def jws as json.Value init json.decode(encoding.decode("utf-8", httpd.body($r)));
+        $payload = encoding.decode(
+            "utf-8",
+            encoding.fromText("base64-url", padded(json.asString($jws, "/payload"))));
+        httpd.setHeader($r, "Location", "/order/1");
+        httpd.respond(
+            $r,
+            201,
+            '{"status":"pending","authorizations":[],"finalize":"x"' + $profile + '}');
+    }
+    return $payload;
+}
+
+func testOrderAsksForAProfile() {
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    defer httpd.shutdown($srv);
+    def c as Client init registered("http://" + httpd.address($srv));
+    $c.profiles = {"classic": "https://ca/c", "mtc": "https://ca/m"};
+    def server as task of string init spawn {
+        return orderCa($srv, ',"profile":"mtc"');
+    };
+    def o as Order init order($c, ["example.com"], OrderOptions{profile: "mtc"});
+    testing.assertEqual($o.profile, "mtc");
+    testing.assertEqual(
+        task.wait($server),
+        '{"identifiers":[{"type":"dns","value":"example.com"}],"profile":"mtc"}');
+    # without one the request has no such member, and the order says the CA's choice
+    $server = spawn {
+        return orderCa($srv, ',"profile":"classic"');
+    };
+    testing.assertEqual(order($c, ["example.com"]).profile, "classic");
+    testing.assertEqual(
+        task.wait($server),
+        '{"identifiers":[{"type":"dns","value":"example.com"}]}');
+    # a CA that ignores the request, or answers with another profile
+    for (def other in ["", ',"profile":"classic"']) {
+        $server = spawn {
+            return orderCa($srv, $other);
+        };
+        def message as string init "";
+        try {
+            order($c, ["example.com"], OrderOptions{profile: "mtc"});
+        } catch (e) {
+            $message = $e.message;
+        }
+        testing.assertContains($message, "asked for the profile");
+        task.wait($server);
+    }
+}
+
+# A profile the CA does not offer is refused before a request: the client has
+# no CA to ask here.
+func testAnUnknownProfileIsRefused() {
+    def c as Client init registered("http://127.0.0.1:1");
+    $c.profiles = {"classic": "https://ca/c"};
+    def message as string init "";
+    try {
+        order($c, ["example.com"], OrderOptions{profile: "mtc"});
+    } catch (e) {
+        testing.assertEqual($e.kind, "acme");
+        $message = $e.message;
+    }
+    testing.assertContains($message, 'offers no profile "mtc" (it offers: classic)');
+}
+
+# ---- certificates ----
+
+func linksOf(value as string, rel as string) as list of string {
+    def resp as http.Response;
+    $resp.headers = {"link": $value};
+    return linked($resp, "https://ca.example/cert/1", $rel);
+}
+
+func testLinked() {
+    def all as string init '<https://ca.example/dir>;rel="index", ' +
+        '</alt/1>; rel=alternate, <alt/2> ; title="a, <b>; rel=\"x\"" ; REL = "Other ALTERNATE", ' +
+        '<https://x.example/a,b>;rel="acme-optional-alternate";rel="alternate", <>;rel="alternate"';
+    testing.assertEqual(
+        linksOf($all, "alternate"),
+        ["https://ca.example/alt/1", "https://ca.example/cert/alt/2", "https://ca.example/cert/1"]);
+    testing.assertEqual(linksOf($all, "acme-optional-alternate"), ["https://x.example/a,b"]);
+    testing.assertEqual(linksOf("", "alternate"), []);
+}
+
+def const CERT as string init "-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n";
+def const PROPS as string init "-----BEGIN CERTIFICATE PROPERTIES-----\nAAA=\n" +
+    "-----END CERTIFICATE PROPERTIES-----\n";
+
+# certCa answers /nonce and one certificate request, and returns its Accept.
+func certCa(srv as httpd.Server, status as int, body as string) as string {
+    def accept as string init "";
+    for (def i in 0..2) {
+        def r as httpd.Request init httpd.accept($srv);
+        httpd.setHeader($r, "Replay-Nonce", "n{$i}");
+        if (httpd.path($r) == "/nonce") {
+            httpd.respond($r, 200, "");
+            continue;
+        }
+        $accept = httpd.header($r, "Accept");
+        if ($status != 200) {
+            httpd.setHeader($r, "Retry-After", "3600");
+        }
+        httpd.setHeader($r, "Link", '</landmark>;rel="acme-optional-alternate"');
+        httpd.respond($r, $status, $body);
+    }
+    return $accept;
+}
+
+func fetched(status as int, body as string) as Certificate {
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    defer httpd.shutdown($srv);
+    def base as string init "http://" + httpd.address($srv);
+    def server as task of string init spawn {
+        return certCa($srv, $status, $body);
+    };
+    def out as Certificate init fetchCertificate(registered($base), $base + "/cert/1");
+    testing.assertContains(task.wait($server), "application/pem-certificate-chain-with-properties");
+    for (def url in $out.optionalAlternates) {
+        testing.assertEqual($url, $base + "/landmark");
+    }
+    return $out;
+}
+
+func testFetchCertificate() {
+    def c as Certificate init fetched(200, PROPS + CERT + CERT);
+    testing.assertTrue($c.ready);
+    testing.assertEqual($c.properties, PROPS);
+    testing.assertEqual($c.chain, CERT + CERT);
+    testing.assertEqual(len($c.optionalAlternates), 1);
+    testing.assertEqual($c.alternates, []);
+    $c = fetched(200, CERT);
+    testing.assertEqual($c.properties, "");
+    testing.assertEqual($c.chain, CERT);
+}
+
+func testACertificateThatIsNotReady() {
+    def c as Certificate init fetched(202, "");
+    testing.assertFalse($c.ready);
+    testing.assertEqual($c.retryAfterSec, 3600);
+    testing.assertEqual($c.chain, "");
+}
+
+func testFetchCertificateRefusesOtherAnswers() {
+    for (def body in [
+        "",
+        "<html>",
+        PROPS,
+        CERT + PROPS,
+        PROPS + PROPS + CERT,
+        CERT + "text",
+        "text\n" + CERT
+    ]) {
+        def kind as string init "";
+        try {
+            fetched(200, $body);
+        } catch (e) {
+            $kind = $e.kind;
+        }
+        testing.assertEqual($kind, "acme");
+    }
+    def err as AcmeError;
+    try {
+        fetched(404, "");
+    } catch (e) {
+        $err = $e;
+    }
+    testing.assertEqual([$err.status, $err.retryAfterSec], [404, 3600]);
+}
+
+# ---- ML-DSA account keys (RFC 9964) ----
+
+func testMldsaAccountKey() {
+    for (def n in ["44", "65", "87"]) {
+        def algo as string init "mldsa" + $n;
+        def kp as crypto.Keypair init crypto.keypair($algo);
+        def c as Client init client();
+        $c.accountKey = crypto.privateKeyPem($algo, $kp.private);
+        $c.alg = algForKey($c.accountKey);
+        testing.assertEqual($c.alg, "ML-DSA-" + $n);
+        def input as bytes init encoding.encode("utf-8", "a.b");
+        testing.assertTrue(crypto.verify($algo, $input, signInput($c, $input), $kp.public));
+    }
 }

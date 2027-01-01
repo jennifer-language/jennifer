@@ -116,6 +116,15 @@ Milestone M33.
   direction text is shown in, and `L304` (misplaced-requirement-header, error) a
   `# pragma-jennifer-*` line after the first statement.
 
+- `jwt` signs and verifies `ML-DSA-44`, `ML-DSA-65` and `ML-DSA-87` (RFC 9964),
+  quantum-resistant, with raw or PEM keys and with `AKP` keys from a JWKS;
+  `crypto.jwkPublic` and `crypto.jwkToPem` convert ML-DSA keys (M33.35).
+
+- `acme` orders a certificate profile, `acme.OrderOptions.profile`, from those the
+  CA offers in `Client.profiles`; takes ML-DSA account keys; and
+  `acme.fetchCertificate` returns a chain with the URLs of its alternates, the
+  landmark-relative certificate of a Merkle Tree CA among them (M33.36).
+
 ### Changed
 
 - A `sql.Connection` opens at most 20 connections, keeps as many idle, and

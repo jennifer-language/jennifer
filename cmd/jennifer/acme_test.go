@@ -7,6 +7,7 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -17,6 +18,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -44,6 +46,9 @@ type acmeServer struct {
 	authValid bool                      // challenge accepted -> authz valid
 	orderDone bool                      // finalize done -> order valid
 	csrDNS    []string                  // SANs pulled from the finalize CSR
+	csrKey    any                       // the CSR's public key, which the leaf certifies
+	profile   string                    // the profile the order asked for
+	landmark  int                       // requests for the optional alternate so far
 	caKey     *ecdsa.PrivateKey
 	caCert    *x509.Certificate
 	thumb     string // base64url SHA-256 thumbprint of the account JWK
@@ -87,6 +92,7 @@ func newACMEServer(t *testing.T) (*acmeServer, *httptest.Server) {
 	mux.HandleFunc("/finalize/1", s.finalize)
 	mux.HandleFunc("/order/1", s.order)
 	mux.HandleFunc("/cert/1", s.cert)
+	mux.HandleFunc("/landmark/1", s.landmarkCert)
 	srv := httptest.NewServer(mux)
 	s.base = srv.URL
 	return s, srv
@@ -176,7 +182,8 @@ func (s *acmeServer) verifyJWS(t *testing.T, w http.ResponseWriter, body []byte,
 	return payload, jwk, true
 }
 
-// verifySig is the independent JWS signature check over the four ACME algs.
+// verifySig is the independent JWS signature check over the ACME algs and ML-DSA
+// (RFC 9964).
 func verifySig(alg string, jwk map[string]any, input, sig []byte) bool {
 	digest, hsh := hashFor(alg, input)
 	kty, _ := jwk["kty"].(string)
@@ -214,6 +221,14 @@ func verifySig(alg string, jwk map[string]any, input, sig []byte) bool {
 		r := new(big.Int).SetBytes(sig[:size])
 		sv := new(big.Int).SetBytes(sig[size:])
 		return ecdsa.Verify(pub, digest, r, sv)
+	case alg == "ML-DSA-65" && kty == "AKP" && jwk["alg"] == alg:
+		raw, _ := jwk["pub"].(string)
+		b, err := base64.RawURLEncoding.DecodeString(raw)
+		if err != nil {
+			return false
+		}
+		pub, err := mldsa.NewPublicKey(mldsa.MLDSA65(), b)
+		return err == nil && mldsa.Verify(pub, input, sig, nil) == nil
 	}
 	return false
 }
@@ -269,7 +284,8 @@ func (s *acmeServer) fail(w http.ResponseWriter, detail string) {
 
 func (s *acmeServer) directory(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	fmt.Fprintf(w, `{"newNonce":%q,"newAccount":%q,"newOrder":%q}`,
+	fmt.Fprintf(w, `{"newNonce":%q,"newAccount":%q,"newOrder":%q,`+
+		`"meta":{"profiles":{"classic":"https://ca.example/classic","mtc":"https://ca.example/mtc"}}}`,
 		s.base+"/new-nonce", s.base+"/new-account", s.base+"/new-order")
 }
 
@@ -316,13 +332,19 @@ func (s *acmeServer) newOrder(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	// echo back an order referencing our single authz.
-	_ = payload
+	var req struct{ Profile string }
+	_ = json.Unmarshal(payload, &req)
+	if req.Profile == "" {
+		req.Profile = "classic"
+	}
+	s.mu.Lock()
+	s.profile = req.Profile
+	s.mu.Unlock()
 	w.Header().Set("Location", s.base+"/order/1")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	fmt.Fprintf(w, `{"status":"pending","authorizations":[%q],"finalize":%q}`,
-		s.base+"/authz/1", s.base+"/finalize/1")
+	fmt.Fprintf(w, `{"status":"pending","profile":%q,"authorizations":[%q],"finalize":%q}`,
+		req.Profile, s.base+"/authz/1", s.base+"/finalize/1")
 }
 
 func (s *acmeServer) authz(w http.ResponseWriter, r *http.Request) {
@@ -380,6 +402,7 @@ func (s *acmeServer) finalize(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	s.csrDNS = csr.DNSNames
+	s.csrKey = csr.PublicKey
 	s.orderDone = true
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
@@ -410,10 +433,32 @@ func (s *acmeServer) cert(w http.ResponseWriter, r *http.Request) {
 	if _, _, ok := s.verifyJWS(t, w, readBody(r), s.base+"/cert/1"); !ok {
 		return
 	}
-	// Issue a leaf cert over the CSR's SANs, signed by our test CA.
-	leafKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	w.Header().Add("Link", `<`+s.base+`/directory>;rel="index"`)
+	w.Header().Add("Link", `</landmark/1>;rel="acme-optional-alternate"`)
+	s.issue(w)
+}
+
+// landmarkCert is the optional alternate: not ready on the first request.
+func (s *acmeServer) landmarkCert(w http.ResponseWriter, r *http.Request) {
+	if _, _, ok := s.verifyJWS(testingFromReq(r), w, readBody(r), s.base+"/landmark/1"); !ok {
+		return
+	}
 	s.mu.Lock()
-	dns := s.csrDNS
+	s.landmark++
+	first := s.landmark == 1
+	s.mu.Unlock()
+	if first {
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	s.issue(w)
+}
+
+// issue answers with a leaf over the CSR's key and SANs, signed by the test CA.
+func (s *acmeServer) issue(w http.ResponseWriter) {
+	s.mu.Lock()
+	dns, leafKey := s.csrDNS, s.csrKey
 	s.mu.Unlock()
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(2),
@@ -423,7 +468,7 @@ func (s *acmeServer) cert(w http.ResponseWriter, r *http.Request) {
 		NotAfter:     time.Now().Add(24 * time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, s.caCert, &leafKey.PublicKey, s.caKey)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, s.caCert, leafKey, s.caKey)
 	if err != nil {
 		s.fail(w, "issue: "+err.Error())
 		return
@@ -440,6 +485,8 @@ func thumbprint(jwk map[string]any) string {
 	var canon string
 	if kty == "RSA" {
 		canon = fmt.Sprintf(`{"e":%q,"kty":"RSA","n":%q}`, jwk["e"], jwk["n"])
+	} else if kty == "AKP" {
+		canon = fmt.Sprintf(`{"alg":%q,"kty":"AKP","pub":%q}`, jwk["alg"], jwk["pub"])
 	} else {
 		canon = fmt.Sprintf(`{"crv":%q,"kty":"EC","x":%q,"y":%q}`, jwk["crv"], jwk["x"], jwk["y"])
 	}
@@ -455,20 +502,7 @@ var curT struct {
 }
 
 func readBody(r *http.Request) []byte {
-	b := make([]byte, r.ContentLength)
-	if r.ContentLength <= 0 {
-		var all []byte
-		buf := make([]byte, 512)
-		for {
-			n, err := r.Body.Read(buf)
-			all = append(all, buf[:n]...)
-			if err != nil {
-				break
-			}
-		}
-		return all
-	}
-	_, _ = r.Body.Read(b)
+	b, _ := io.ReadAll(r.Body)
 	return b
 }
 
@@ -483,12 +517,13 @@ func testingFromReq(_ *http.Request) *testing.T {
 // the server derived, and the keyAuthorization the module produced, so the test
 // can assert they agree.
 func runACMEFlow(t *testing.T, keyGen string) {
-	runACMEFlowStale(t, keyGen, 0)
+	runACMEFlowStale(t, keyGen, `crypto.keypair("p256").private`, "", 0)
 }
 
 // runACMEFlowStale is runACMEFlow with the first `stale` nonces the server hands
-// out expired, so the first signed request(s) meet a badNonce problem.
-func runACMEFlowStale(t *testing.T, keyGen string, stale int) {
+// out expired, so the first signed request(s) meet a badNonce problem; certKey
+// makes the certificate key, and profile is the one the order asks for.
+func runACMEFlowStale(t *testing.T, keyGen, certKey, profile string, stale int) {
 	curT.Lock()
 	curT.t = t
 	curT.Unlock()
@@ -513,7 +548,7 @@ def client as acme.Client init acme.connect(%q, $key);
 $client = acme.register($client, "admin@example.com");
 testing.assertContains($client.kid, "/account/1");
 
-def order as acme.Order init acme.order($client, ["example.com"]);
+def order as acme.Order init acme.order($client, ["example.com"], acme.OrderOptions{profile: %q});
 testing.assertEqual($order.status, "pending");
 testing.assertEqual(len($order.authorizations), 1);
 
@@ -531,14 +566,23 @@ acme.accept($client, $ch.url);
 def settled as acme.Authorization init acme.waitAuthorization($client, $order.authorizations[0], acme.PollOptions{intervalMs: 1, maxTries: 5});
 testing.assertEqual($settled.status, "valid");
 
-def certKey as bytes init crypto.keypair("p256").private;
+def certKey as bytes init %s;
 def csr as bytes init crypto.csr($certKey, ["example.com"]);
 def issued as acme.Order init acme.finalizeOrder($client, $order, $csr, acme.PollOptions{intervalMs: 1, maxTries: 5});
 testing.assertEqual($issued.status, "valid");
 
 def chain as string init acme.downloadCertificate($client, $issued);
 testing.assertContains($chain, "BEGIN CERTIFICATE");
-`, acmeMod, keyGen, srv.URL+"/directory", kaPath)
+
+# the landmark alternate: named by the certificate, not ready at first
+def cert as acme.Certificate init acme.fetchCertificate($client, $issued.certificate);
+testing.assertEqual(len($cert.optionalAlternates), 1);
+def alt as acme.Certificate init acme.fetchCertificate($client, $cert.optionalAlternates[0]);
+testing.assertEqual($alt.ready, false);
+testing.assertEqual($alt.retryAfterSec, 60);
+$alt = acme.fetchCertificate($client, $cert.optionalAlternates[0]);
+testing.assertTrue($alt.ready and $alt.chain != "");
+`, acmeMod, keyGen, srv.URL+"/directory", profile, kaPath, certKey)
 
 	progPath := filepath.Join(dir, "flow.j")
 	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {
@@ -555,6 +599,9 @@ testing.assertContains($chain, "BEGIN CERTIFICATE");
 	defer s.mu.Unlock()
 	if len(s.csrDNS) != 1 || s.csrDNS[0] != "example.com" {
 		t.Errorf("%s: server saw CSR SANs %v, want [example.com]", keyGen, s.csrDNS)
+	}
+	if profile != "" && s.profile != profile {
+		t.Errorf("%s: the order asked for profile %q, want %q", keyGen, s.profile, profile)
 	}
 	ka, err := os.ReadFile(kaPath)
 	if err != nil {
@@ -581,7 +628,14 @@ func TestAcmeFullFlowES384(t *testing.T) {
 // A badNonce rejection is retried once with a fresh nonce (RFC 8555 6.5), so a
 // CA expiring a nonce does not fail the flow.
 func TestAcmeRetriesBadNonce(t *testing.T) {
-	runACMEFlowStale(t, `crypto.keypair("p256").private`, 1)
+	runACMEFlowStale(t, `crypto.keypair("p256").private`, `crypto.keypair("p256").private`, "", 1)
+}
+
+// An ML-DSA account key, an ML-DSA certificate key and a requested profile; the
+// fake CA checks the JWS and the CSR with crypto/mldsa.
+func TestAcmeFullFlowMLDSA(t *testing.T) {
+	key := `crypto.privateKeyPem("mldsa65", crypto.keypair("mldsa65").private)`
+	runACMEFlowStale(t, key, key, "mtc", 0)
 }
 
 func TestAcmeFullFlowRS256(t *testing.T) {

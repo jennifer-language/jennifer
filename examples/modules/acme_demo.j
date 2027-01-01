@@ -13,15 +13,15 @@ use io;
 use crypto;
 import "../../modules/acme.j" as acme;
 
-# An account key (EC P-256 -> ES256, or crypto.keypair("rsa2048").private -> RS256).
-def key as bytes init crypto.keypair("p256").private;
+# An account key (EC P-384 -> ES384, or crypto.keypair("rsa3072").private -> RS256).
+def key as bytes init crypto.keypair("p384").private;
 io.printf("account key (PEM, %d bytes) generated\n", len($key));
 
 # Build a client by hand to show the offline challenge math (real code uses
 # acme.connect, which fetches the CA directory over the network).
 def client as acme.Client;
 $client.accountKey = $key;
-$client.alg = "ES256";
+$client.alg = "ES384";
 
 # For a challenge token TOKEN the CA hands you:
 def token as string init "sample-challenge-token";
@@ -37,7 +37,7 @@ io.printf(
 # your job: publish the key authorization at the well-known path (e.g. with the
 # `web` / `httpd` server) before this returns from `accept`.
 func getCertificate(directoryUrl as string, email as string, domains as list of string) {
-    def accountKey as bytes init crypto.keypair("p256").private;
+    def accountKey as bytes init crypto.keypair("p384").private;
     def session as acme.Client init acme.connect($directoryUrl, $accountKey);
     $session = acme.register($session, $email);
 
@@ -55,7 +55,7 @@ func getCertificate(directoryUrl as string, email as string, domains as list of 
     }
 
     # A separate certificate key, and a CSR for the domains.
-    def certKey as bytes init crypto.keypair("p256").private;
+    def certKey as bytes init crypto.keypair("p384").private;
     def request as bytes init crypto.csr($certKey, $domains);
     def issued as acme.Order init acme.finalizeOrder(
         $session,

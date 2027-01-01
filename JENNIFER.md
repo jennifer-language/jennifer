@@ -677,7 +677,9 @@ result, errors and examples (a unique prefix is enough).
   publicKeyFromPem publicKeyPem randBytes randInt sign unwrap verify
   verifyPassword wrap; structs: Encapsulation KdfParams Keypair. On
   `jennifer-tiny` RSA, ECDSA, ML-KEM, ML-DSA, HPKE, PEM, JWK and `csr` throw.
-  `deriveKey` has no defaults; never reuse an AEAD nonce.
+  New code signs with `mldsa65` and wraps with `hpke-mlkem768x25519`; where a
+  protocol lacks them, `p384`, not `p256` or `ed25519`. `deriveKey` has no
+  defaults; never reuse an AEAD nonce.
 - **`decimal`** - abs add compare div divRound from isInteger mul neg normalize
   pow round scale sign sub sum toFloat toInt; structs: RoundOptions; types:
   Decimal. Operands are Decimal, int or decimal string; a float only via `from`.
@@ -869,9 +871,9 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
 - Keyword names avoided: `listObjects readDir`, not `list`.
 
 - **`acme`** `[full]` - accept authorization challenge connect dnsRecord
-  downloadCertificate fetchOrder finalizeOrder keyAuthorization order register
-  waitAuthorization; structs: AcmeError Authorization Challenge Client Options
-  Order PollOptions.
+  downloadCertificate fetchCertificate fetchOrder finalizeOrder keyAuthorization
+  order register waitAuthorization; structs: AcmeError Authorization Certificate
+  Challenge Client Options Order OrderOptions PollOptions.
 - **`amqp`** `[full]` - ack bindQueue cancelConsume close confirmSelect connect
   consume declareExchange declareQueue declareQuorumQueue get nack options
   publish publishMandatory publishText qos receiveDelivery waitConfirm
@@ -973,7 +975,7 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
 - **`jwt`** - decode header jwksKeys sign signWithKid verify verifyJwks
   verifyWithKeys; structs: Policy. `decode` / `header` do not verify. Without a
   `Policy`, `iss` / `aud` go unchecked and a token without `exp` passes. RS, PS,
-  ES need the default binary.
+  ES, ML-DSA need the default binary.
 - **`kvstore`** - delete fileStore get inProcessStore incrWindow remoteStore set
   touch; structs: Backend; enums: Store. `ttlSec` 0 never expires; the memcache
   / redis backends need the default binary.
